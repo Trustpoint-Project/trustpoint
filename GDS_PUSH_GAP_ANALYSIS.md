@@ -3,10 +3,9 @@
 **Status:** working document, basis for implementation
 **Date:** 2026-11-26
 **Standard:** OPC UA Part 12, v1.05.07
-**Implementation baseline:** `trustpoint/request/gds_push/gds_push_service.py` (1322 lines), `trustpoint/devices/tasks.py`, `trustpoint/devices/models.py`, `trustpoint/devices/views/gds_push.py`, `trustpoint/pki/default_certificate_profiles/opc_ua*.json`
+**Implementation baseline:** `trustpoint/request/gds_push/gds_push_service.py`, `trustpoint/devices/tasks.py`, `trustpoint/devices/models.py`, `trustpoint/devices/views/gds_push.py`, `trustpoint/pki/default_certificate_profiles/opc_ua*.json`
 
-> Line numbers refer to the baseline above and will drift as the code changes.
-> Re-check the referenced method before editing.
+> The map in §7 uses function and class names because line numbers drift as the code changes.
 
 ## 1. Scope and positioning
 
@@ -77,7 +76,7 @@ The main remaining gaps are:
 
 1. conditional §6 GDS directory/discovery and `ManagedApplications` features,
 2. no warning for hardware-configuration vs runtime-managed certificate conflicts (WF-12),
-4. optional `CreateSelfSignedCertificate` and Create Endpoint workflows
+3. optional `CreateSelfSignedCertificate` and Create Endpoint workflows
    (WF-05/WF-07).
 
 ## 3. Findings
@@ -88,8 +87,8 @@ The main remaining gaps are:
 |---|---|---|---|---|---|---|
 | GDS-01 | P2 | GDS is an OPC UA server exposing `Directory`, registration and discovery (§6.1–§6.5) | Missing | No OPC UA server exists in Trustpoint; `gds_push_service.py` only creates `asyncua.Client` instances. | Conditional on decision B. Either document "Trustpoint is a CertificateManager, not a GDS", or implement a §6 server (large, separate project). | [ ] |
 | GDS-02 | P2 | Application registration: `FindApplications`, `RegisterApplication`, `UpdateApplication`, `UnregisterApplication`, `GetApplication` (§6.4, §6.5.4–6.5.9); `ApplicationAdmin` grants (v1.05.07, §7.2) | Missing | No calls to these methods anywhere. No `ApplicationId` is persisted and no per-user application grants exist. | Conditional on decision B. Add a GDS client service, persist `ApplicationId` per device/application, and map `ApplicationAdmin` to a configured subset of applications. | [ ] |
-| GDS-03 | P2 | Persist `ApplicationRecordDataType`: `ApplicationUri`, `ProductUri`, `DiscoveryUrls`, `ServerCapabilities`, `ApplicationNames` (§6.5.5) | Missing | `OpcUaGdsPushConfig` has only IP, port, OPC user/password, truststore and renewal settings (`devices/models.py:203`). | Conditional on decision B. Add fields; use discovery to populate them. | [ ] |
-| GDS-04 | P3 | Browse `Directory/CertificateGroups` and persist selected `CertificateGroupIds` (§6.4) | Missing | Trustpoint browses the server's own `ServerConfiguration/CertificateGroups` directly (`gds_push_service.py:1686`). | Conditional on decision B. Otherwise keep direct browsing (current behavior is valid for interpretation A). | [ ] |
+| GDS-03 | P2 | Persist `ApplicationRecordDataType`: `ApplicationUri`, `ProductUri`, `DiscoveryUrls`, `ServerCapabilities`, `ApplicationNames` (§6.5.5) | Missing | `OpcUaGdsPushConfig` has only IP, port, OPC user/password, truststore and renewal settings (`devices/models.py` `OpcUaGdsPushConfig`). | Conditional on decision B. Add fields; use discovery to populate them. | [ ] |
+| GDS-04 | P3 | Browse `Directory/CertificateGroups` and persist selected `CertificateGroupIds` (§6.4) | Missing | Trustpoint browses the server's own `ServerConfiguration/CertificateGroups` directly (`gds_push_service.py` `_discover_certificate_groups`). | Conditional on decision B. Otherwise keep direct browsing (current behavior is valid for interpretation A). | [ ] |
 | GDS-05 | — | Minimise connection time; disconnect after each sequence (§6.3) | Implemented | New client/session per operation in `devices/tasks.py`. | Keep. | [x] |
 | GDS-06 | P2 | Credentials must have the server's `SecurityAdmin` role (§6.2, §7.2) | Implemented | The role cannot be read over OPC UA, but failures are classified: `BadUserAccessDenied` names the SecurityAdmin/certificate-management role, and identity-token, signature, security-policy and certificate-URI/use status codes get specific hints. | Done for error classification; the role itself still must be granted out of band. | [x] |
 | GDS-07 | P2 | LDS/GDS discovery and autopopulation: `FindServersOnNetwork`/`FindServers` scan, admin approval, GDS self-registration with an LDS, mDNS (§4, §6.1, Annex C) | Missing | Devices are added manually by IP and port. No LDS scan, `FindServers`, or approval staging. The .NET GDS sample implements a scan → stage → `DiscoveryAdmin` approval → `RegisterApplication` flow. | Conditional on interpretation A/B. Add a scan-and-stage flow only if automatic discovery is in scope; never auto-register without an approval gate. | [ ] |
@@ -117,9 +116,9 @@ The main remaining gaps are:
 |---|---|---|---|---|---|---|
 | METH-01 | P0 | `CreateSigningRequest`: Nonce shall be at least 32 bytes when `RegeneratePrivateKey=TRUE` (§7.10.10) | Implemented | Passes `os.urandom(32)` when rollover is requested; unit test asserts the nonce and the test server rejects a missing/short nonce. | Done. | [x] |
 | METH-02 | P0 | `CertificateTypeId` must be one permitted by the group's `CertificateTypes` (§7.10.5, §7.8.3.1) | Implemented | `_select_application_certificate_type` reads `CertificateTypes`, filters RSA/ECC types by `SecurityConfig`, prefers RSA, then named ECC curves, and retains the currently assigned type when it is still permitted. Groups with no permitted application type are skipped. | Done; discovery and SecurityConfig policy tests added. | [x] |
-| METH-03 | — | `UpdateCertificate` arguments: group, type, DER cert, issuer list, key format/key (§7.10.5) | Implemented | Correct for the server-generated-key case (`:1135–1143`). `IssuerCertificates` is redundant for application certificates per the standard and is ignored by the server. | Keep; extend for METH-04. | [x] |
+| METH-03 | — | `UpdateCertificate` arguments: group, type, DER cert, issuer list, key format/key (§7.10.5) | Implemented | Correct for the server-generated-key case (`_update_single_certificate`). `IssuerCertificates` is redundant for application certificates per the standard and is ignored by the server. | Keep; extend for METH-04. | [x] |
 | METH-04 | P2 | Upload an externally generated private key (PKCS#8/PKCS#12) (§7.7.4, §7.10.5) | Implemented | Generated keys are uploaded in a server-advertised format: PFX (PKCS#12), PEM (PKCS#8), or base64 PKCS#8 DER. RSA key size and ECC curve are selected from `SecurityConfig`; Curve25519/448 is rejected. | Done. | [x] |
-| METH-05 | — | TrustList write sequence: `Open(Write\|EraseExisting)`, `Write`, `CloseAndUpdate`, `ApplyChanges` (§7.7.3, §7.8.2.2) | Implemented | Correct modes and order (`:944–979`). | Keep. Verify the expected `CloseAndUpdate` status codes against Mantis 9851 (possible incorrect status code in the specification/stack). node-opcua's Part 12 fixes (#1776/#1779) cover `AddCertificate`/`RemoveCertificate` status codes, chain completeness and CRL cleanup; relevant if those methods are added. | [x] |
+| METH-05 | — | TrustList write sequence: `Open(Write\|EraseExisting)`, `Write`, `CloseAndUpdate`, `ApplyChanges` (§7.7.3, §7.8.2.2) | Implemented | Correct modes and order (`_write_trustlist`). | Keep. Verify the expected `CloseAndUpdate` status codes against Mantis 9851 (possible incorrect status code in the specification/stack). node-opcua's Part 12 fixes (#1776/#1779) cover `AddCertificate`/`RemoveCertificate` status codes, chain completeness and CRL cleanup; relevant if those methods are added. | [x] |
 | METH-06 | P3 | Write block size must not exceed `MaxByteStringLength` (§7.7.3) | Implemented | `_read_server_capabilities` reads `MaxByteStringLength`; `_effective_chunk_size` clamps the write block to it (0 = no limit, 1024 default). | Done; clamping test added. | [x] |
 | METH-07 | P1 | Read `ServerConfiguration` capabilities: `MaxTrustListSize`, `SupportedPrivateKeyFormats`, `SupportsTransactions`, `InApplicationSetup`, `HasSecureElement`, `ServerCapabilities` (§7.10.3) | Implemented | `_read_server_capabilities` probes all six properties after connect (browse path for `SupportsTransactions`) and stores them on the service. `MaxTrustListSize` is enforced during preflight. Security-policy selection also uses the server's advertised SignAndEncrypt endpoints. | Done; tests cover property reads, policy selection and max-size rejection. | [x] |
 | METH-08 | P2 | Use `GetCertificates`, `GetRejectedList`, `TrustList.Read`, `TransactionDiagnostics`, and the staged `DeleteCertificate`/`CreateSelfSignedCertificate` (§7.10.7/8/12/17, §7.8.2.4) | Implemented | `GetCertificates` reads current certificates and prefers the existing type; `GetRejectedList` and `TrustList.Read` are used; `TransactionDiagnostics` is appended to `ApplyChanges` failures. A device inventory snapshot (groups, type slots, subjects, expiry, SHA-256, trust-list counts, rejected certificates) is stored and shown on the help page. `DeleteCertificate`/`CreateSelfSignedCertificate` are intentionally unused: Trustpoint replaces the active slot and does not generate device-local self-signed identities. | Done for the CA-based push workflow. | [x] |
@@ -135,7 +134,7 @@ The main remaining gaps are:
 
 | ID | Priority | Requirement | Status | Evidence / current behavior | Required change | Done |
 |---|---|---|---|---|---|---|
-| TL-01 | — | `SpecifiedLists` mask and four lists (§7.8.2.8) | Implemented | `All` with all four lists populated (`:278–283`). | Keep. | [x] |
+| TL-01 | — | `SpecifiedLists` mask and four lists (§7.8.2.8) | Implemented | `All` with all four lists populated (`_build_trustlist_for_server`). | Keep. | [x] |
 | TL-02 | P1 | List semantics: trusted anchors vs issuers (§7.8.2.8) | Implemented | The root CA and its CRL go to `TrustedCertificates`/`TrustedCrls`; issuing and intermediate CAs and their CRLs go to `IssuerCertificates`/`IssuerCrls`. Merge also removes a trusted certificate from the issuer list. | Done; tests assert root-only trust anchors and cross-list de-duplication. Verify against a strict server with a multi-level chain. | [x] |
 | TL-03 | — | Provide all issuers/CRLs needed for the new certificate (§7.7.2) | Implemented | Domain CA chain + CRLs. | Keep; include the server's new issuer after selection. | [x] |
 | TL-04 | P0 | Do not destroy unrelated trust entries | Implemented | Managed mode (default) preserves entries Trustpoint does not own and prunes only previously deployed managed entries. Authoritative mode is explicitly selected through a removal preview and replaces only the targeted application groups. HTTPS/UserToken groups remain untouched. | Done; mode, preview and per-group preservation tests added. | [x] |
@@ -243,32 +242,31 @@ The sample implements v1.05.07 and exposes behavior that is easy to miss from th
 - [ ] **WF-12** Warn about hardware-configuration vs runtime-managed certificate conflicts.
 - [x] **OPS-04** Add configurable timeouts, bounded retries and a per-device operation lock.
 - [x] **OPS-03** Run the open62541 GDS receiver conformance workflow against the PushManagement client.
-- [ ] **GDS-07** Add LDS/GDS scan-and-stage discovery with `DiscoveryAdmin` approval (conditional).
 
 **Exit criteria:** a fresh server can be onboarded from discovery without manual certificate export; failures show the server's transaction diagnosis and the rejected-certificate list.
 
-### Milestone 4 — Optional standard features (only if required)
+### Milestone 4 — Optional standard features (only if required; deferred to a separate branch)
 
 - [ ] **WF-05** `CreateSelfSignedCertificate` when no certificate exists.
 - [ ] **METH-10** `ManagedApplications` / `ApplicationConfigurationType`.
 - [ ] **WF-07** Create Endpoint / Update Configuration workflows.
-- [x] **TL-05** Configurable CRL requirement (allow missing root CRL).
-- [ ] **WF-08** Configurable discovery/endpoint URL and hostname support.
 - [ ] **GDS-01 … GDS-04** §6 GDS role and registration (only for interpretation B).
+- [ ] **GDS-07** Add LDS/GDS scan-and-stage discovery with `DiscoveryAdmin` approval (conditional).
+
+Already done in this branch, not deferred: TL-05 (configurable CRL requirement) and WF-08 (configurable discovery/endpoint URL, see §3.2).
 
 ## 5. Decisions needed
 
-1. **GDS or CertificateManager?** Does Trustpoint replace the GDS (interpretation A) or integrate with one (B)? This decides whether §6 is in scope.
-2. **Trust-list authority.** Is Trustpoint the sole authority for a server's application trust list, or must it merge with existing entries? The protocol forces a full replacement per group; the scope decision matters.
-3. **Target servers.** Resolved by Decision 3: `SecurityConfig` is the central authority. The client supports the RSA OPC UA SecurityPolicies it implements; ECC SecurityPolicies are reported as unsupported by the Python client library. Legacy policies require explicit opt-in.
-2. **Trust-list authority.** Resolved by Decision 2: managed mode is the default and never claims pre-existing entries; authoritative mode is opt-in after a removal preview. Ownership is persisted per certificate group only after verification.
-4. **Renewal policy.** Is interval-based renewal a product requirement, or should renewal be driven by certificate expiry/CRL state?
-5. **Managed applications.** Must Trustpoint manage client/non-UA applications behind a proxy?
-6. **Audit and approval.** Is four-eyes approval or a full audit trail required for certificate/trust-list replacement?
+1. **GDS or CertificateManager?** Does Trustpoint replace the GDS (interpretation A) or integrate with one (B)? This decides whether §6 is in scope. This branch assumes A (CertificateManager only); §6 work is deferred (Milestone 4).
+2. **Trust-list authority.** Resolved: managed mode is the default and never claims pre-existing entries; authoritative mode is opt-in after a removal preview. Ownership is persisted per certificate group only after verification.
+3. **Target servers.** Resolved: `SecurityConfig` is the central authority. The client supports the RSA OPC UA SecurityPolicies it implements; ECC SecurityPolicies are reported as unsupported by the Python client library. Legacy policies require explicit opt-in.
+4. **Renewal policy.** Resolved: the configured interval schedules reconciliation, and `opc_gds_push_renewal_threshold_days` decides whether a certificate is renewed (WF-02).
+5. **Managed applications.** Must Trustpoint manage client/non-UA applications behind a proxy? (METH-10, open.)
+6. **Audit and approval.** Audit records are implemented (METH-11); the open part is four-eyes approval for certificate/trust-list replacement.
 
 ## 6. Verification checklist
 
-Before closing the core conformance work, verify each item against a strict server:
+Before closing the core conformance work, verify each item against a strict server. An unchecked box is not an implementation status: several requirements are covered by unit/integration tests but have not been exercised against an external strict server. Use §3 for implementation status.
 
 - [ ] `CreateSigningRequest` rejects a missing nonce (proves Trustpoint sends one).
 - [ ] Group with only `RsaSha256ApplicationCertificateType` is updated successfully.
@@ -309,40 +307,40 @@ Before closing the core conformance work, verify each item against a strict serv
 - [x] CA rollover deploys both old and new TrustLists before certificate replacement, and finalization requires both TrustLists plus the replacement certificate.
 - [ ] A hardware-configuration vs runtime-managed certificate conflict is detected and reported (WF-12).
 
-## 7. File and line map (current code, 2026-11-27)
+## 7. File and symbol map
 
 | Topic | Location |
 |---|---|
-| Device connection settings, renewal settings | `trustpoint/devices/models.py:203` |
-| Scheduled renewal, trust list then certificate | `trustpoint/devices/tasks.py:23` |
-| Standalone trust-list push | `trustpoint/devices/tasks.py:92` |
-| Standalone certificate push | `trustpoint/devices/tasks.py:109` |
-| Trust-list construction (CA chain + CRLs) | `trustpoint/request/gds_push/gds_push_service.py:263` |
-| Secure client, hard-coded policy | `trustpoint/request/gds_push/gds_push_service.py:716` |
-| Server certificate pinning | `trustpoint/request/gds_push/gds_push_service.py:629` |
-| Endpoint discovery | `trustpoint/request/gds_push/gds_push_service.py:870` |
-| Certificate group discovery | `trustpoint/request/gds_push/gds_push_service.py:1686` |
-| Trust-list group discovery (application groups only) | `trustpoint/request/gds_push/gds_push_service.py:1176` |
-| Trust-list write sequence | `trustpoint/request/gds_push/gds_push_service.py:1447` |
-| TrustList read | `trustpoint/request/gds_push/gds_push_service.py:1313` |
-| Trust-list limits preflight | `trustpoint/request/gds_push/gds_push_service.py:1272` |
-| TrustList merge (certs/CRLs) | `trustpoint/request/gds_push/gds_push_service.py:1250` |
-| Server capability read | `trustpoint/request/gds_push/gds_push_service.py:1372` |
-| Status-code error rendering | `trustpoint/request/gds_push/gds_push_service.py:1210` |
-| Reconnect verification | `trustpoint/request/gds_push/gds_push_service.py:1362` |
-| Write chunk clamp | `trustpoint/request/gds_push/gds_push_service.py:1440` |
-| Rejected list read | `trustpoint/request/gds_push/gds_push_service.py:1414` |
-| Combined trust-list + certificate workflow | `trustpoint/request/gds_push/gds_push_service.py:1612` |
+| Device connection settings, renewal settings | `trustpoint/devices/models.py` (`OpcUaGdsPushConfig`) |
+| Scheduled renewal, trust list then certificate | `trustpoint/devices/tasks.py` (`perform_gds_push_update`, `_run_combined_update`) |
+| Standalone trust-list push | `trustpoint/devices/tasks.py` (`update_gds_push_trustlist`) |
+| Standalone certificate push | `trustpoint/devices/tasks.py` (`update_gds_push_server_certificate`) |
+| Trust-list construction (CA chain + CRLs) | `trustpoint/request/gds_push/gds_push_service.py` (`_build_trustlist_for_server`) |
+| Secure client and policy selection | `trustpoint/request/gds_push/gds_push_service.py` (`_create_secure_client`, `_select_security_policy`) |
+| Server certificate pinning | `trustpoint/request/gds_push/gds_push_service.py` (`_get_server_certificate`, `_validate_server_certificate_chain`) |
+| Endpoint discovery | `trustpoint/request/gds_push/gds_push_service.py` (`discover_server`, `_analyze_endpoints`) |
+| Certificate group discovery | `trustpoint/request/gds_push/gds_push_service.py` (`_discover_certificate_groups`) |
+| Trust-list group discovery (application groups only) | `trustpoint/request/gds_push/gds_push_service.py` (`_discover_trustlist_nodes`) |
+| Trust-list write sequence | `trustpoint/request/gds_push/gds_push_service.py` (`_write_trustlist`) |
+| TrustList read | `trustpoint/request/gds_push/gds_push_service.py` (`_read_trustlist`) |
+| Trust-list limits preflight | `trustpoint/request/gds_push/gds_push_service.py` (`_validate_trustlist_limits`) |
+| TrustList merge (certs/CRLs) | `trustpoint/request/gds_push/gds_push_service.py` (`_merge_trustlists`, `_merge_crls`) |
+| Server capability read | `trustpoint/request/gds_push/gds_push_service.py` (`_read_server_capabilities`) |
+| Status-code error rendering | `trustpoint/request/gds_push/gds_push_service.py` (`_status_error`) |
+| Reconnect verification | `trustpoint/request/gds_push/gds_push_service.py` (`_verify_server_connection`) |
+| Write chunk clamp | `trustpoint/request/gds_push/gds_push_service.py` (`_effective_chunk_size`) |
+| Rejected list read | `trustpoint/request/gds_push/gds_push_service.py` (`_read_rejected_certificates`) |
+| Combined trust-list + certificate workflow | `trustpoint/request/gds_push/gds_push_service.py` (`update_trustlist_and_certificate`) |
 | Per-group certificate due decision | `trustpoint/request/gds_push/gds_push_service.py` (`_certificate_group_due`) |
 | Reconciliation (trust-list drift + per-group expiry) | `trustpoint/request/gds_push/gds_push_service.py` (`reconcile`) |
-| Per-device database lock | `trustpoint/devices/models.py` (`GdsPushOperationLock`), `trustpoint/devices/tasks.py` |
-| Trust-list mode, ownership state and additional material | `trustpoint/devices/models.py` (`OpcUaGdsPushConfig`), `trustpoint/request/gds_push/gds_push_service.py` |
-| Managed trust-list pruning | `trustpoint/request/gds_push/gds_push_service.py` (`_effective_trustlist`) |
+| Per-device database lock | `trustpoint/devices/models.py` (`GdsPushOperationLock`), `trustpoint/devices/tasks.py` (`_acquire_device_lock`) |
+| Trust-list mode, ownership state and additional material | `trustpoint/devices/models.py` (`OpcUaGdsPushConfig`), `trustpoint/request/gds_push/gds_push_service.py` (`_effective_trustlist`, `opc_gds_push_managed_trustlist_state`) |
+| Managed trust-list pruning | `trustpoint/request/gds_push/gds_push_service.py` (`_effective_trustlist`, `_prune_stale_managed_entries`) |
 | Rollover TrustList deployment tracking | `trustpoint/pki/models/ca_rollover.py` (`CaRolloverTrustlistDeployment`) |
-| Certificate update (CSR, nonce, type) | `trustpoint/request/gds_push/gds_push_service.py:1735` |
-| CSR signing / certificate issuance | `trustpoint/request/gds_push/gds_push_service.py:1820` |
-| Local truststore replacement | `trustpoint/request/gds_push/gds_push_service.py:1932` |
-| Discovery view (dead certificate flag) | `trustpoint/devices/views/credential_issuance.py:587–589` |
+| Certificate update (CSR, nonce, type) | `trustpoint/request/gds_push/gds_push_service.py` (`update_server_certificate`, `_update_single_certificate`) |
+| CSR signing / certificate issuance | `trustpoint/request/gds_push/gds_push_service.py` (`_sign_csr`) |
+| Local truststore replacement | `trustpoint/request/gds_push/gds_push_service.py` (`_update_truststore_with_new_certificate`) |
+| Discovery view (server-certificate import) | `trustpoint/devices/views/credential_issuance.py` (`server_certificate_available`) |
 | Client certificate profile | `trustpoint/pki/default_certificate_profiles/opc_ua_domain_credential.json` |
 | Server certificate profile | `trustpoint/pki/default_certificate_profiles/opc_ua.json` |
 | Test server | `trustpoint/request/gds_push/asyncua-gds-push-test/server.py` |
