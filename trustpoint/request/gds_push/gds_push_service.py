@@ -1994,11 +1994,13 @@ class GdsPushService(LoggerMixin):
 
         return purpose, certificate_types
 
-    async def _discover_trustlist_nodes(self, client: Client) -> list[dict[str, Any]]:
-        """Discover TrustLists of application certificate groups on the server."""
+    async def _discover_trustlist_nodes(
+        self, client: Client, *, application_only: bool = True
+    ) -> list[dict[str, Any]]:
+        """Discover TrustLists of certificate groups on the server."""
         trustlist_nodes = []
 
-        for group in await self._discover_certificate_groups(client):
+        for group in await self._discover_certificate_groups(client, application_only=application_only):
             try:
                 trustlist_node = await group['group_node'].get_child('TrustList')
             except Exception as e:  # noqa: BLE001
@@ -2620,6 +2622,7 @@ class GdsPushService(LoggerMixin):
         expected_by_group: dict[str, ua.TrustListDataType],
         *,
         client: Client | None = None,
+        application_only: bool = True,
     ) -> tuple[bool, str]:
         """Reconnect (or reuse a client) and verify deployed TrustLists match the expected state."""
         if not expected_by_group:
@@ -2631,9 +2634,11 @@ class GdsPushService(LoggerMixin):
                 verify_client = client
             if client is None:
                 async with verify_client:
-                    nodes = await self._discover_trustlist_nodes(verify_client)
+                    nodes = await self._discover_trustlist_nodes(
+                        verify_client, application_only=application_only
+                    )
                     return await self._compare_deployed_trustlists(nodes, expected_by_group)
-            nodes = await self._discover_trustlist_nodes(verify_client)
+            nodes = await self._discover_trustlist_nodes(verify_client, application_only=application_only)
             return await self._compare_deployed_trustlists(nodes, expected_by_group)
         except Exception as e:  # noqa: BLE001
             return False, str(e)
@@ -3673,6 +3678,14 @@ class GdsPushService(LoggerMixin):
             type_identifier = GdsPushService._node_id_int(type_id)
             if type_identifier is not None and str(type_identifier) == str(mapping.certificate_type_id):
                 return type_id
+        if mapping.certificate_type_name:
+            for type_id in group.get('certificate_types') or []:
+                type_identifier = GdsPushService._node_id_int(type_id)
+                if (
+                    type_identifier is not None
+                    and GdsPushService.certificate_type_name(type_identifier) == mapping.certificate_type_name
+                ):
+                    return type_id
         return None
 
     async def _record_mapping_status(
@@ -3795,6 +3808,25 @@ class GdsPushService(LoggerMixin):
                     messages.append(f'✗ {mapping.certificate_type_name}')
                     continue
 
+                mapped_certificate = mapping.issued_credential.credential.certificate
+                mapped_certificate_status = (
+                    await sync_to_async(lambda cert=mapped_certificate: cert.certificate_status)()
+                    if mapped_certificate is not None
+                    else None
+                )
+                if (
+                    mapped_certificate is None
+                    or mapped_certificate_status != mapped_certificate.CertificateStatus.OK
+                ):
+                    had_failure = True
+                    await self._record_mapping_status(
+                        mapping,
+                        GdsPushCertificateMapping.DeploymentStatus.FAILED,
+                        'The mapped Application Credential certificate is missing, expired or revoked.',
+                    )
+                    messages.append(f'✗ {mapping.certificate_type_name}')
+                    continue
+
                 group_key = str(group['node_id'])
                 if group_key not in written_groups:
                     written_groups.add(group_key)
@@ -3822,6 +3854,8 @@ class GdsPushService(LoggerMixin):
                     messages.append(f'✗ {mapping.certificate_group_name}')
                     continue
 
+                type_identifier = self._node_id_int(certificate_type)
+                https_url = getattr(config, 'opc_gds_push_https_endpoint_url', '') or ''
                 if group['node_id'] not in group_cache:
                     group_cache[group['node_id']] = await self._read_group_certificates(client, group['node_id'])
                 current_certificates = group_cache[group['node_id']]
@@ -3830,6 +3864,7 @@ class GdsPushService(LoggerMixin):
                     if last_deployed is not None and now - last_deployed < dt.timedelta(
                         hours=renewal_interval_hours
                     ):
+                        had_failure = True
                         await self._record_mapping_status(
                             mapping,
                             GdsPushCertificateMapping.DeploymentStatus.UNVERIFIED,
@@ -3848,16 +3883,29 @@ class GdsPushService(LoggerMixin):
                         except ValueError:
                             due = True
                     if not due:
+                        status = GdsPushCertificateMapping.DeploymentStatus.DEPLOYED
+                        status_message = 'Current mapped certificate is within its renewal threshold.'
+                        if (
+                            current_der is not None
+                            and https_url
+                            and type_identifier in CertificateTypes.TLS_SERVER_TYPE_IDS
+                        ):
+                            ok, error = await asyncio.to_thread(
+                                self._verify_https_endpoint, https_url, bytes(current_der)
+                            )
+                            if not ok:
+                                status = GdsPushCertificateMapping.DeploymentStatus.UNVERIFIED
+                                status_message = error
+                                had_failure = True
                         await self._record_mapping_status(
                             mapping,
-                            GdsPushCertificateMapping.DeploymentStatus.DEPLOYED,
-                            'Current mapped certificate is within its renewal threshold.',
+                            status,
+                            status_message,
                             hashlib.sha256(bytes(current_der)).hexdigest() if current_der is not None else '',
                         )
                         continue
 
                 profile = await self._mapping_profile(mapping)
-                type_identifier = self._node_id_int(certificate_type)
                 if profile is None or type_identifier is None:
                     had_failure = True
                     await self._record_mapping_status(
@@ -3944,37 +3992,14 @@ class GdsPushService(LoggerMixin):
                         await sync_to_async(
                             lambda cid=issued_credential.pk, mid=mapping.pk: GdsPushCertificateMapping.objects.filter(
                                 pk=mid
-                            ).update(last_issued_credential_id=cid)
+                            ).update(last_issued_credential_id=cid, issued_credential_id=cid)
                         )()
                 messages.append(f'✓ {mapping.certificate_group_name}')
 
             if self._apply_changes_required:
                 await self._apply_changes(client)
-                if mapped_effective_by_group:
-                    trustlists_verified, trustlist_error = await self._verify_trustlist_deployment(
-                        mapped_effective_by_group,
-                        client=client,
-                    )
-                    if trustlists_verified:
-                        state_by_group = self._compute_managed_state(
-                            mapped_current_by_group,
-                            dict.fromkeys(mapped_effective_by_group, desired),
-                            adopt_all=self._trustlist_mode() == 'authoritative',
-                        )
-                        existing_state = dict(
-                            getattr(config, 'opc_gds_push_managed_trustlist_state', {}) or {}
-                        )
-                        existing_state.update(state_by_group)
-                        await self._record_managed_trustlist_state(existing_state)
-                    else:
-                        had_failure = True
-                        self.logger.warning(
-                            'Mapped TrustList verification failed for device %s: %s',
-                            self.device.pk,
-                            trustlist_error,
-                        )
 
-        if not pending:
+        if not pending and not mapped_effective_by_group:
             return (
                 not had_failure,
                 f'Mapped credentials: {", ".join(messages) if messages else "nothing to do"}',
@@ -3984,6 +4009,7 @@ class GdsPushService(LoggerMixin):
         async with verify_client:
             verify_groups = await self._discover_certificate_groups(verify_client, application_only=False)
             for mapping, certificate_type, expected_der in pending:
+                type_identifier = self._node_id_int(certificate_type)
                 group = self._mapping_group(mapping, verify_groups)
                 if group is None:
                     had_failure = True
@@ -4009,8 +4035,6 @@ class GdsPushService(LoggerMixin):
                         hashlib.sha256(expected_der).hexdigest(),
                     )
                     continue
-                https_url = getattr(config, 'opc_gds_push_https_endpoint_url', '') or ''
-                type_identifier = self._node_id_int(certificate_type)
                 if https_url and type_identifier in CertificateTypes.TLS_SERVER_TYPE_IDS:
                     ok, error = await asyncio.to_thread(
                         self._verify_https_endpoint, https_url, expected_der
@@ -4029,6 +4053,29 @@ class GdsPushService(LoggerMixin):
                     GdsPushCertificateMapping.DeploymentStatus.DEPLOYED,
                     'Certificate deployed and verified.',
                     hashlib.sha256(expected_der).hexdigest(),
+                )
+
+        if mapped_effective_by_group:
+            trustlists_verified, trustlist_error = await self._verify_trustlist_deployment(
+                mapped_effective_by_group,
+                client=verify_client,
+                application_only=False,
+            )
+            if trustlists_verified:
+                state_by_group = self._compute_managed_state(
+                    mapped_current_by_group,
+                    dict.fromkeys(mapped_effective_by_group, desired),
+                    adopt_all=self._trustlist_mode() == 'authoritative',
+                )
+                existing_state = dict(getattr(config, 'opc_gds_push_managed_trustlist_state', {}) or {})
+                existing_state.update(state_by_group)
+                await self._record_managed_trustlist_state(existing_state)
+            else:
+                had_failure = True
+                self.logger.warning(
+                    'Mapped TrustList verification failed for device %s: %s',
+                    self.device.pk,
+                    trustlist_error,
                 )
 
         return not had_failure, f'Mapped credentials: {", ".join(messages)}'

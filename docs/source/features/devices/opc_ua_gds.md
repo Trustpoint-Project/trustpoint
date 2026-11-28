@@ -200,15 +200,17 @@ Default type-to-profile mappings:
 | Vendor-specific type | credential profile or explicit override |
 
 Mapped credentials are evaluated and verified independently. Deployment status
-is stored per mapping, and the latest Application Credential created by a mapped
-renewal is linked from the mapping. The client certificate slot is verified
-through `GetCertificates`; when **HTTPS Endpoint URL** is configured, an
-activated HTTPS server certificate is also compared with the certificate
-presented by that endpoint. If `GetCertificates` is unavailable, a recent mapped
-deployment is not reissued again until the configured renewal interval has
-passed. HTTPS and TLS mappings do not apply OPC UA ApplicationUri/SAN continuity
-rules. TrustList ownership is recorded per mapped certificate group after
-verification.
+is stored per mapping, and the mapping advances to the latest Application
+Credential created by a mapped renewal. Revoked or expired mapped credentials
+are not renewed. The client certificate slot is verified through
+`GetCertificates`; when **HTTPS Endpoint URL** is configured, an activated HTTPS
+server certificate is also compared with the certificate presented by that
+endpoint. If `GetCertificates` is unavailable, a recent mapped deployment is not
+reissued again until the configured renewal interval has passed and the result
+is reported as unverified. HTTPS and TLS mappings do not apply OPC UA
+ApplicationUri/SAN continuity rules. TrustList verification uses non-application
+groups and a fresh connection after activation; ownership is recorded per mapped
+certificate group only after verification.
 
 Use **Update mapped credentials** to run the mapped slots immediately, or leave
 periodic reconciliation enabled to renew them with the device's threshold.

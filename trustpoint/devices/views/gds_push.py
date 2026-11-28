@@ -173,7 +173,6 @@ class OpcUaGdsPushApplicationCredentialMappingsView(
         context['discovered_groups'] = getattr(
             device.opc_ua_gds_push_config, 'opc_gds_push_certificate_groups', []
         ) or []
-        context['profile_clone_url'] = reverse('pki:cert_profiles-add')
         return context
 
     def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:  # noqa: ARG002

@@ -4513,7 +4513,22 @@ class TestGdsPushApplicationCredentialMappings:
         ):
             success, _message = async_to_sync(service.update_mapped_credentials)()
 
-        assert success is True
+        assert success is False
         update_certificate.assert_not_awaited()
         mapping.refresh_from_db()
         assert mapping.deployment_status == GdsPushCertificateMapping.DeploymentStatus.UNVERIFIED
+
+    @pytest.mark.asyncio
+    async def test_trustlist_discovery_can_include_non_application_groups(self, mock_opc_device):
+        """Mapped HTTPS/TLS groups must be discoverable for post-deployment TrustList verification."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        client = Mock()
+        with patch.object(
+            service,
+            '_discover_certificate_groups',
+            new_callable=AsyncMock,
+            return_value=[],
+        ) as discover_groups:
+            await service._discover_trustlist_nodes(client, application_only=False)
+
+        discover_groups.assert_awaited_once_with(client, application_only=False)

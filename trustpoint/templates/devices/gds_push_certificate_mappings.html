@@ -18,9 +18,6 @@
       {% csrf_token %}
       <button class="btn btn-primary" type="submit">{% trans "Update mapped credentials" %}</button>
     </form>
-    <a class="btn btn-outline-secondary" href="{% url 'pki:cert_profiles-add' %}?clone=">
-      {% trans "Clone / adapt certificate profile" %}
-    </a>
   </div>
 
   <h2 class="h4">{% trans "Mappings" %}</h2>
