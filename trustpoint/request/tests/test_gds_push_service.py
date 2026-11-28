@@ -2629,7 +2629,7 @@ class TestGdsPushServiceAdditionalCoverage:
         assert certificate == b'new-cert'
         assert 'reconnect verified' in message
         apply_changes.assert_awaited_once_with(client)
-        update_store.assert_awaited_once_with(b'new-cert', [b'issuer'])
+        update_store.assert_awaited_once_with([b'new-cert'], [b'issuer'], replaced_server_cert_ders=[])
 
     @pytest.mark.asyncio
     async def test_combined_update_stops_on_trustlist_failure(self, mock_opc_device):
@@ -3383,7 +3383,10 @@ class TestGdsPushServiceAdditionalCoverage:
         service = GdsPushService(mock_opc_device, insecure=True)
         truststore = Mock(unique_name='server-store')
         old_order = Mock(certificate=Mock(common_name='old-server'))
+        old_order.certificate.pk = 999
+        old_order.certificate.get_certificate_serializer.return_value.as_der.return_value = b'not-a-cert'
         truststore.truststoreordermodel_set.get.return_value = old_order
+        truststore.truststoreordermodel_set.select_related.return_value = [old_order]
         truststore.truststoreordermodel_set.all.return_value.delete.return_value = (2, {})
         service.server_truststore = truststore
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -3551,7 +3554,7 @@ class TestGdsPushServiceAdditionalCoverage:
 
         assert (success, certificate) == (True, b'new-cert')
         assert 'Successfully updated 1/1' in message
-        update.assert_awaited_once_with(b'new-cert', [b'issuer'])
+        update.assert_awaited_once_with([b'new-cert'], [b'issuer'], replaced_server_cert_ders=[])
 
 
 class TestGdsPushHardeningRegressions:
@@ -3809,7 +3812,7 @@ class TestGdsPushHardeningRegressions:
 
         assert success is False
         assert certificate is None
-        assert 'could not be verified' in message
+        assert 'could not be verified' in message or 'no expected certificate could be verified' in message
         update_store.assert_not_awaited()
 
     @pytest.mark.asyncio
@@ -4041,8 +4044,8 @@ class TestGdsPushHardeningRegressions:
             with pytest.raises(GdsPushError, match='public key from the validated CSR'):
                 await service._sign_csr(csr.public_bytes(serialization.Encoding.DER))
 
-    def test_renewal_selects_one_slot_per_group(self, mock_opc_device):
-        """The pinned truststore supports one active server leaf, so renew one managed slot per group."""
+    def test_renewal_selects_all_due_slots_per_group(self, mock_opc_device):
+        """Multi-pin truststore support renews every due slot in a group."""
         service = GdsPushService(mock_opc_device, insecure=True)
         now = datetime.datetime.now(datetime.UTC)
         selected = ua.NodeId(23538)
@@ -4071,8 +4074,8 @@ class TestGdsPushHardeningRegressions:
             allow_empty=False,
         )
 
-        assert len(slots) == 1
-        assert slots[0]['certificate_type_id'] == selected
+        assert len(slots) == 2
+        assert {slot['certificate_type_id'] for slot in slots} == {ua.NodeId(12560), selected}
 
     @pytest.mark.asyncio
     async def test_get_certificates_access_denied_is_not_treated_as_legacy(self, mock_opc_device):
@@ -4532,3 +4535,70 @@ class TestGdsPushApplicationCredentialMappings:
             await service._discover_trustlist_nodes(client, application_only=False)
 
         discover_groups.assert_awaited_once_with(client, application_only=False)
+
+    @pytest.mark.asyncio
+    async def test_create_self_signed_certificate_calls_server_method(self, mock_opc_device):
+        """CreateSelfSignedCertificate is invoked and activation is applied."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        client = AsyncMock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=None)
+        server_config = Mock()
+        server_config.get_child = AsyncMock(return_value=Mock(nodeid=ua.NodeId(1, 2)))
+        server_config.call_method = AsyncMock(return_value=b'self-signed')
+        server_node = Mock()
+        server_node.get_child = AsyncMock(return_value=server_config)
+        client.get_node = Mock(return_value=server_node)
+        with (
+            patch.object(service, '_create_secure_client', new_callable=AsyncMock, return_value=client),
+            patch.object(service, '_read_server_capabilities', new_callable=AsyncMock),
+            patch.object(service, '_apply_changes', new_callable=AsyncMock) as apply_changes,
+        ):
+            success, message, certificate = await service.create_self_signed_certificate(
+                ua.NodeId(1, 1),
+                ua.NodeId(12560),
+                subject_name='CN=server',
+                dns_names=['server.local'],
+                ip_addresses=[],
+            )
+
+        assert success, message
+        assert certificate == b'self-signed'
+        apply_changes.assert_awaited_once_with(client)
+
+    @pytest.mark.asyncio
+    async def test_managed_application_certificates_use_application_configuration_node(self, mock_opc_device):
+        """GetCertificates must be called on the managed application, not the local ServerConfiguration."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        client = Mock()
+        client.get_node = Mock(side_effect=AssertionError('local server node must not be used'))
+        configuration_node = Mock()
+        configuration_node.get_child = AsyncMock(return_value=Mock(nodeid=ua.NodeId(1, 2)))
+        configuration_node.call_method = AsyncMock(return_value=([ua.NodeId(12560)], [b'cert']))
+
+        result = await service._read_group_certificates(
+            client, ua.NodeId(1, 1), configuration_node=configuration_node
+        )
+
+        assert result == {ua.NodeId(12560): b'cert'}
+        client.get_node.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_configuration_update_defers_confirm_update(self, mock_opc_device):
+        """ConfirmUpdate is not called before reconnect; the update id is returned to the caller."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        client = AsyncMock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=None)
+        file_node = Mock()
+        file_node.get_child = AsyncMock(return_value=Mock(nodeid=ua.NodeId(1, 2)))
+        file_node.call_method = AsyncMock(side_effect=[1, None, 'update-id'])
+        configuration_node = Mock()
+        configuration_node.get_child = AsyncMock(return_value=file_node)
+        with patch.object(service, '_create_secure_client', new_callable=AsyncMock, return_value=client):
+            success, message = await service.update_configuration_file(
+                configuration_node, b'config', 'version', []
+            )
+
+        assert success, message
+        assert 'ConfirmUpdate' in message

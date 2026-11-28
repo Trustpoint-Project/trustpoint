@@ -215,6 +215,21 @@ certificate group only after verification.
 Use **Update mapped credentials** to run the mapped slots immediately, or leave
 periodic reconciliation enabled to renew them with the device's threshold.
 
+## Advanced Certificate Manager operations
+
+- A server truststore can pin more than one server leaf. During validation the
+  endpoint certificate is matched against that pinned set, allowing several
+  active certificate slots to be renewed without replacing the local trust pin
+  with a single unrelated leaf.
+- `CreateSelfSignedCertificate` is available for an empty certificate slot. It
+  is an explicit operation and is not used for ordinary CA-managed renewal.
+- Managed applications under `Resources/ManagedApplications` can be discovered
+  with their application URI, enabled state and certificate groups/types.
+- Configuration files can be read and updated through the standard
+  `ConfigurationFile` Open/Read/Write/CloseAndUpdate/ConfirmUpdate sequence.
+- Certificate inventory reports the server clock and time skew; Trustpoint never
+  changes the PLC clock.
+
 ## Permissions
 
 Every push, inventory refresh and renewal-settings action requires the
