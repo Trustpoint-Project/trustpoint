@@ -391,6 +391,14 @@ class OpcUaGdsPushConfig(models.Model):
             errors['opc_gds_push_additional_trust_store'] = (
                 'Additional trust material must use a different truststore than server authentication.'
             )
+        if (
+            self.opc_gds_push_additional_trust_store_id
+            and self.opc_gds_push_additional_trust_store is not None
+            and self.opc_gds_push_additional_trust_store.intended_usage != TruststoreModel.IntendedUsage.OPC_UA_GDS_PUSH
+        ):
+            errors['opc_gds_push_additional_trust_store'] = (
+                'Additional trust material must be an OPC UA GDS Push truststore.'
+            )
         if errors:
             raise ValidationError(errors)
 

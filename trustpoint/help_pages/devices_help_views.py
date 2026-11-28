@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import ipaddress
 import json
+from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, override
+from typing import TYPE_CHECKING, Any, ClassVar, cast, override
 
 from cryptography import x509
 from django.conf import settings
@@ -208,6 +209,7 @@ class BaseHelpView(UserPermissionRequiredMixin, PageContextMixin, DetailView[Dev
             host_cmp_path=f'{host_base}/.well-known/cmp/p/{domain.unique_name}',
             host_est_path=f'{host_base}/.well-known/est/{domain.unique_name}',
             cred_count=cred_count,
+            request=self.request,
         )
 
     @override
@@ -1823,18 +1825,25 @@ class OpcUaGdsPushOnboardingStrategy(HelpPageStrategy):
         sections = [
             self._build_summary_section(help_context),
             self._build_ca_hierarchy_section(device),
+            self._build_trustlist_mode_section(device, user=self._user(help_context)),
+            self._build_actions_section(device, user=self._user(help_context)),
+            self._build_inventory_section(device, user=self._user(help_context)),
             self._build_download_section(device),
-            self._build_actions_section(device),
-            self._build_trustlist_mode_section(device),
-            self._build_inventory_section(device),
-            self._build_renewal_settings_section(device, domain_credential=True),
+            self._build_renewal_settings_section(device, user=self._user(help_context), domain_credential=True),
         ]
 
         return sections, _non_lazy('Help - OPC UA GDS Push Certificate Management')
 
+    @staticmethod
+    def _user(help_context: HelpContext) -> Any:
+        """Return the requesting user when the context was built by a real view."""
+        request = getattr(help_context, 'request', None)
+        return getattr(request, 'user', None)
+
     def _build_summary_section(self, help_context: HelpContext) -> HelpSection:
         """Build the summary section with basic device information."""
         domain = help_context.domain
+        device = help_context.get_device_or_http_404()
         if domain is None:
             err_msg = 'Domain is required'
             raise Http404(err_msg)
@@ -1861,86 +1870,160 @@ class OpcUaGdsPushOnboardingStrategy(HelpPageStrategy):
                     str(domain.public_key_info),
                     ValueRenderType.CODE,
                 ),
+                self._build_last_operation_row(device),
             ],
         )
 
-    def _build_actions_section(self, device: DeviceModel) -> HelpSection:
-        """Build the actions section with available operations."""
-        has_domain_credential = IssuedCredentialModel.objects.filter(
-            device=device, issued_credential_type=IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL
-        ).exists()
+    @staticmethod
+    def _build_last_operation_row(device: DeviceModel) -> HelpRow:
+        """Show the most recent completed GDS Push result, if one is recorded."""
+        entry = None
+        if isinstance(device, DeviceModel):
+            from django.contrib.contenttypes.models import ContentType  # noqa: PLC0415
 
-        discover_server_url = reverse('devices:devices_discover_server', kwargs={'pk': device.pk})
+            from management.models import AuditLog  # noqa: PLC0415
 
-        discover_html = (
-            '<form method="post" action="' + discover_server_url + '" class="d-inline">'
-            'CSRF_TOKEN_PLACEHOLDER'
-            '<button type="submit" class="btn btn-info">Discover Server</button>'
-            '</form>'
-            '<p class="text-muted mt-2">Connects to the OPC UA server without authentication '
-            'to retrieve server information and certificates for initial configuration.</p>'
+            entry = (
+                AuditLog.objects.filter(
+                    target_content_type=ContentType.objects.get_for_model(device),
+                    target_object_id=str(device.pk),
+                    operation_type=AuditLog.OperationType.GDS_PUSH_UPDATE,
+                )
+                .order_by('-timestamp')
+                .first()
+            )
+        if entry is None:
+            return HelpRow(
+                _non_lazy('Last Operation'),
+                _non_lazy('No completed GDS Push operation recorded yet.'),
+                ValueRenderType.PLAIN,
+            )
+        details = entry.details if isinstance(entry.details, dict) else {}
+        result = str(details.get('result', 'unknown'))
+        message = str(details.get('message', ''))
+        css = {
+            'success': 'text-bg-success',
+            'failed': 'text-bg-danger',
+            'error': 'text-bg-danger',
+            'skipped': 'text-bg-warning',
+        }.get(result, 'text-bg-secondary')
+        html = (
+            f'<span class="badge {css}">{escape(result)}</span> '
+            f'<span class="text-muted">{escape(entry.timestamp.strftime("%Y-%m-%d %H:%M UTC"))}</span>'
+        )
+        if message:
+            html += f'<div class="text-break mt-1">{escape(message)}</div>'
+        return HelpRow(_non_lazy('Last Operation'), html, ValueRenderType.HTML)
+
+    def _build_actions_section(self, device: DeviceModel, user: Any = None) -> HelpSection:
+        """Build the actions section with the operations the current user may perform."""
+        domain = device.domain
+        has_domain_credential = (
+            bool(domain)
+            and IssuedCredentialModel.objects.filter(
+                device=device,
+                domain=domain,
+                issued_credential_type=IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL,
+                credential__certificate__isnull=False,
+                credential__certificate__revoked_certificate__isnull=True,
+            ).exists()
+        )
+        has_truststore = bool(getattr(device.opc_ua_gds_push_config, 'opc_trust_store_id', None))
+        can_manage_devices = user is None or user.has_perm(AppPermissions.MANAGE_DEVICES)
+        can_manage = user is None or (
+            user.has_perm(AppPermissions.MANAGE_DEVICES) and user.has_perm(AppPermissions.MANAGE_GDS_PUSH)
+        )
+        can_issue = user is None or (
+            user.has_perm(AppPermissions.ISSUE_CERTIFICATES) and user.has_perm(AppPermissions.MANAGE_GDS_PUSH)
         )
 
-        if has_domain_credential:
-            update_trustlist_url = reverse('devices:devices_update_trustlist', kwargs={'pk': device.pk})
-            update_cert_url = reverse('devices:devices_update_server_certificate', kwargs={'pk': device.pk})
-
-            trustlist_html = (
-                '<form method="post" action="' + update_trustlist_url + '" class="d-inline">'
+        rows: list[HelpRow] = []
+        if can_manage_devices:
+            discover_server_url = reverse('devices:devices_discover_server', kwargs={'pk': device.pk})
+            discover_note = _non_lazy(
+                'Connects to the OPC UA server without authentication to retrieve server information '
+                'and certificates for initial configuration.'
+            )
+            discover_html = (
+                f'<form method="post" action="{discover_server_url}" class="d-inline" '
+                'id="gds-push-discover-form">'
                 'CSRF_TOKEN_PLACEHOLDER'
-                '<button type="submit" class="btn btn-primary">Update Trustlist</button>'
+                f'<button type="submit" class="btn btn-secondary">{_non_lazy("Discover Server")}</button>'
                 '</form>'
-                '<p class="text-muted mt-2">Updates the device\'s trust list with CA certificates '
-                'and CRLs from the associated truststore.</p>'
+                f'<p class="text-muted mt-2">{discover_note}</p>'
             )
+            rows.append(HelpRow(_non_lazy('Discover Server'), discover_html, ValueRenderType.HTML))
 
-            cert_html = (
-                '<form method="post" action="' + update_cert_url + '" class="d-inline">'
-                'CSRF_TOKEN_PLACEHOLDER'
-                '<button type="submit" class="btn btn-primary">Update Server Certificate</button>'
-                '</form>'
-                '<p class="text-muted mt-2">Generates a new CSR on the server, signs it with the '
-                'domain CA, and updates the server certificate.</p>'
-            )
+        if not has_domain_credential:
+            clm_url = reverse('devices:devices_certificate_lifecycle_management', kwargs={'pk': device.pk})
+            if can_manage_devices:
+                domain_note = _non_lazy(
+                    'Issue a domain credential for this device before updating the trust list or '
+                    'server certificate. It authenticates Trustpoint to the OPC UA server.'
+                )
+                next_step_html = (
+                    f'<p class="mb-2">{domain_note}</p>'
+                    f'<a class="btn btn-secondary" href="{clm_url}">{_non_lazy("Issue Domain Credential")}</a>'
+                )
+            else:
+                next_step_html = _non_lazy(
+                    'A domain credential is required before the trust list or server certificate can be '
+                    'updated. Ask an administrator to issue it.'
+                )
+            rows.append(HelpRow(_non_lazy('Domain Credential Required'), next_step_html, ValueRenderType.HTML))
+        elif not has_truststore:
+            association_url = reverse('devices:devices_truststore_association', kwargs={'pk': device.pk})
+            if can_manage_devices:
+                truststore_note = _non_lazy(
+                    'Associate the truststore that contains the OPC UA server certificate before updating the device.'
+                )
+                next_step_html = (
+                    f'<p class="mb-2">{truststore_note}</p>'
+                    f'<a class="btn btn-secondary" href="{association_url}">{_non_lazy("Associate Truststore")}</a>'
+                )
+            else:
+                next_step_html = _non_lazy(
+                    'A server authentication truststore must be associated before the device can be updated.'
+                )
+            rows.append(HelpRow(_non_lazy('Truststore Required'), next_step_html, ValueRenderType.HTML))
+        else:
+            if can_manage:
+                update_trustlist_url = reverse('devices:devices_update_trustlist', kwargs={'pk': device.pk})
+                trustlist_note = _non_lazy(
+                    'Updates the device trust list with the domain CA chain and CRLs, plus any '
+                    'additional trust material.'
+                )
+                trustlist_html = (
+                    f'<form method="post" action="{update_trustlist_url}" class="d-inline" '
+                    'id="gds-push-update-trustlist-form">'
+                    'CSRF_TOKEN_PLACEHOLDER'
+                    f'<button type="submit" class="btn btn-secondary">{_non_lazy("Update Trustlist")}</button>'
+                    '</form>'
+                    f'<p class="text-muted mt-2">{trustlist_note}</p>'
+                )
+                rows.append(HelpRow(_non_lazy('Update Trustlist'), trustlist_html, ValueRenderType.HTML))
+            if can_issue:
+                update_cert_url = reverse('devices:devices_update_server_certificate_confirm', kwargs={'pk': device.pk})
+                cert_note = _non_lazy(
+                    'Refreshes the trust list, then replaces the active server certificate. '
+                    'The server may disconnect clients.'
+                )
+                cert_html = (
+                    f'<a class="btn btn-primary" href="{update_cert_url}">'
+                    f'{_non_lazy("Update Server Certificate")}</a>'
+                    f'<p class="text-muted mt-2">{cert_note}</p>'
+                )
+                rows.append(HelpRow(_non_lazy('Update Server Certificate'), cert_html, ValueRenderType.HTML))
 
-            return HelpSection(
-                _non_lazy('Available Actions'),
-                [
-                    HelpRow(
-                        _non_lazy('Discover Server'),
-                        discover_html,
-                        ValueRenderType.HTML,
-                    ),
-                    HelpRow(
-                        _non_lazy('Update Trustlist'),
-                        trustlist_html,
-                        ValueRenderType.HTML,
-                    ),
-                    HelpRow(
-                        _non_lazy('Update Server Certificate'),
-                        cert_html,
-                        ValueRenderType.HTML,
-                    ),
-                ],
-            )
-
-        return HelpSection(
-            _non_lazy('Available Actions'),
-            [
+        if not rows:
+            rows.append(
                 HelpRow(
-                    _non_lazy('Discover Server'),
-                    discover_html,
-                    ValueRenderType.HTML,
-                ),
-                HelpRow(
-                    _non_lazy('Domain Credential Required'),
-                    'Before you can update the trustlist or server certificate, you must first issue '
-                    'a domain credential for this device. This credential is used to authenticate '
-                    'securely with the OPC UA server.',
+                    _non_lazy('No Actions'),
+                    _non_lazy('You do not have permission to perform GDS Push actions for this device.'),
                     ValueRenderType.PLAIN,
-                ),
-            ],
-        )
+                )
+            )
+        return HelpSection(_non_lazy('Available Actions'), rows)
 
     def _build_ca_hierarchy_html(self, ca_chain: list[CaModel]) -> tuple[str, bool]:
         """Build HTML representation of CA hierarchy and check for missing CRLs.
@@ -1951,7 +2034,9 @@ class OpcUaGdsPushOnboardingStrategy(HelpPageStrategy):
         Returns:
             Tuple of (hierarchy_html, has_missing_crl).
         """
-        hierarchy_html = '<div class="font-monospace"><strong>Certificate Authority Hierarchy:</strong><br>'
+        hierarchy_html = (
+            f'<div class="font-monospace"><strong>{_non_lazy("Certificate Authority Hierarchy:")}</strong><br>'
+        )
 
         has_missing_crl = False
         for idx, ca in enumerate(ca_chain):
@@ -1972,21 +2057,34 @@ class OpcUaGdsPushOnboardingStrategy(HelpPageStrategy):
                 crl_link = ''
                 if ca.crl_pem:
                     try:
-                        x509.load_pem_x509_crl(ca.crl_pem.encode())
+                        crl_crypto = x509.load_pem_x509_crl(ca.crl_pem.encode())
+                        next_update = getattr(crl_crypto, 'next_update_utc', None)
+                        if isinstance(next_update, datetime) and next_update < timezone.now():
+                            crl_status = 'EXPIRED'
+                            has_missing_crl = True
+                        else:
+                            crl_status = 'OK'
                         active_crl = ca.get_active_crl()
                         if active_crl:
                             crl_detail_url = reverse('pki:crl-detail', kwargs={'pk': active_crl.pk})
                             crl_link = f'<a href="{crl_detail_url}" target="_blank">CRL</a> '
-                        crl_status = 'OK'
                     except (ValueError, TypeError):
                         crl_status = 'INVALID'
+                        has_missing_crl = True
                 else:
                     has_missing_crl = True
 
                 ca_detail_url = reverse('pki:issuing_cas-detail', kwargs={'pk': ca.pk})
                 ca_link = format_html('<a href="{}" target="_blank">{}</a>', ca_detail_url, cn_value)
+                status_class = {
+                    'OK': 'text-bg-success',
+                    'EXPIRED': 'text-bg-danger',
+                    'INVALID': 'text-bg-danger',
+                    'MISSING': 'text-bg-danger',
+                }.get(crl_status, 'text-bg-secondary')
+                crl_status_html = f'<span class="badge {status_class}">{crl_status}</span>'
                 indent = '&nbsp;' * (idx * 4)
-                hierarchy_html += f'{indent}└─ {ca_link} [{crl_link}{crl_status}]<br>'
+                hierarchy_html += f'{indent}└─ {ca_link} [{crl_link}{crl_status_html}]<br>'
 
             except (ValueError, TypeError, AttributeError):
                 continue
@@ -2002,7 +2100,7 @@ class OpcUaGdsPushOnboardingStrategy(HelpPageStrategy):
                 [
                     HelpRow(
                         _non_lazy('No CA Configured'),
-                        'No issuing CA is configured for this device.',
+                        _non_lazy('No issuing CA is configured for this device.'),
                         ValueRenderType.PLAIN,
                     ),
                 ],
@@ -2027,10 +2125,10 @@ class OpcUaGdsPushOnboardingStrategy(HelpPageStrategy):
                     HelpRow(
                         _non_lazy('Warning'),
                         '<div class="alert alert-warning" role="alert">'
-                        '<strong>CRL Missing:</strong> One or more Certificate Authorities in the chain '
-                        'are missing Certificate Revocation Lists (CRLs). CRLs are mandatory for OPC UA '
-                        'GDS Push trustlist operations. Please generate CRLs for all CAs before '
-                        'proceeding with trustlist updates.'
+                        '<strong>CRL problem:</strong> One or more Certificate Authorities in the chain '
+                        'are missing a Certificate Revocation List (CRL), or their CRL is invalid or expired. '
+                        'CRLs are mandatory for OPC UA GDS Push trustlist operations. Please fix the CRLs '
+                        'before proceeding with trustlist updates.'
                         '</div>',
                         ValueRenderType.HTML,
                     )
@@ -2047,7 +2145,7 @@ class OpcUaGdsPushOnboardingStrategy(HelpPageStrategy):
                 [
                     HelpRow(
                         _non_lazy('Error'),
-                        'Invalid truststore configuration for the issuing CA.',
+                        _non_lazy('Invalid truststore configuration for the issuing CA.'),
                         ValueRenderType.PLAIN,
                     ),
                 ],
@@ -2057,10 +2155,13 @@ class OpcUaGdsPushOnboardingStrategy(HelpPageStrategy):
         """Build the download section for trust bundle."""
         if device.domain and device.domain.issuing_ca:
             download_url = reverse('devices:trust_bundle_download', kwargs={'pk': device.domain.issuing_ca.pk})
+            download_note = _non_lazy(
+                'Download a ZIP file containing all CA certificates and CRLs in DER format for use with OPC UA servers.'
+            )
             download_html = (
-                f'<a href="{download_url}" class="btn btn-primary">Download Trust Bundle</a>'
-                '<p class="text-muted mt-2">Download a ZIP file containing all CA certificates '
-                'and CRLs in DER format for use with OPC UA servers.</p>'
+                f'<a href="{download_url}" class="btn btn-secondary">'
+                f'{_non_lazy("Download Trust Bundle")}</a>'
+                f'<p class="text-muted mt-2">{download_note}</p>'
             )
             return HelpSection(
                 _non_lazy('Download Trust Bundle'),
@@ -2078,38 +2179,50 @@ class OpcUaGdsPushOnboardingStrategy(HelpPageStrategy):
             [
                 HelpRow(
                     _non_lazy('Trust Bundle Download'),
-                    '<p class="text-muted">No issuing CA configured for this device.</p>',
+                    f'<p class="text-muted">{_non_lazy("No issuing CA configured for this device.")}</p>',
                     ValueRenderType.HTML,
                 ),
             ],
         )
 
-    def _build_trustlist_mode_section(self, device: DeviceModel) -> HelpSection:
+    def _build_trustlist_mode_section(self, device: DeviceModel, user: Any = None) -> HelpSection:
         """Render the TrustList management mode and the switch/preview controls."""
         config = device.opc_ua_gds_push_config
         mode = config.opc_gds_push_trustlist_mode
-        mode_url = reverse('devices:devices_trustlist_mode', kwargs={'pk': device.pk})
+        can_manage = user is None or (
+            user.has_perm(AppPermissions.MANAGE_DEVICES) and user.has_perm(AppPermissions.MANAGE_GDS_PUSH)
+        )
+        if can_manage:
+            mode_url = reverse('devices:devices_trustlist_mode', kwargs={'pk': device.pk})
+            if mode == 'authoritative':
+                action_html = (
+                    f'<form method="post" action="{mode_url}" class="d-inline" '
+                    'id="gds-push-managed-mode-form">'
+                    'CSRF_TOKEN_PLACEHOLDER'
+                    '<input type="hidden" name="mode" value="managed">'
+                    f'<button type="submit" class="btn btn-secondary">{_non_lazy("Switch to Managed Mode")}</button>'
+                    '</form>'
+                )
+            else:
+                action_html = (
+                    f'<form method="post" action="{mode_url}" class="d-inline" '
+                    'id="gds-push-authoritative-preview-form">'
+                    'CSRF_TOKEN_PLACEHOLDER'
+                    '<input type="hidden" name="mode" value="authoritative">'
+                    f'<button type="submit" class="btn btn-outline-danger">'
+                    f'{_non_lazy("Preview Authoritative Mode")}</button>'
+                    '</form>'
+                )
+        else:
+            action_html = _non_lazy('You do not have permission to change the trust-list mode.')
+
         if mode == 'authoritative':
-            action_html = (
-                '<form method="post" action="' + mode_url + '" class="d-inline">'
-                'CSRF_TOKEN_PLACEHOLDER'
-                '<input type="hidden" name="mode" value="managed">'
-                '<button type="submit" class="btn btn-secondary">Switch to Managed Mode</button>'
-                '</form>'
-            )
-            description = (
+            description = _non_lazy(
                 'Authoritative mode replaces the targeted TrustLists with the desired state. '
                 'Entries outside that state are removed on the next update.'
             )
         else:
-            action_html = (
-                '<form method="post" action="' + mode_url + '" class="d-inline">'
-                'CSRF_TOKEN_PLACEHOLDER'
-                '<input type="hidden" name="mode" value="authoritative">'
-                '<button type="submit" class="btn btn-warning">Preview Authoritative Mode</button>'
-                '</form>'
-            )
-            description = (
+            description = _non_lazy(
                 'Managed mode preserves entries Trustpoint does not own and removes only previously '
                 'deployed Trustpoint-managed entries that are no longer required.'
             )
@@ -2117,25 +2230,47 @@ class OpcUaGdsPushOnboardingStrategy(HelpPageStrategy):
             _non_lazy('Trust-List Management'),
             [
                 HelpRow(_non_lazy('Current Mode'), mode.title(), ValueRenderType.PLAIN),
-                HelpRow(_non_lazy('Mode'), description, ValueRenderType.PLAIN),
+                HelpRow(_non_lazy('Effect'), description, ValueRenderType.PLAIN),
                 HelpRow(_non_lazy('Change Mode'), action_html, ValueRenderType.HTML),
             ],
         )
 
-    def _build_inventory_section(self, device: DeviceModel) -> HelpSection:
+    @staticmethod
+    def _copy_code(value: str) -> str:
+        """Render a monospace value with the shared copy-to-clipboard control."""
+        label = _non_lazy('Copy to clipboard')
+        return (
+            '<div class="copy-container position-relative"><code class="command-text text-break">'
+            + escape(value)
+            + '</code><button type="button" class="copy-button" data-tooltip="'
+            + label
+            + '" aria-label="'
+            + label
+            + '"><svg class="icon icon-copy" width="40" height="40" fill="currentColor" '
+            'aria-hidden="true">'
+            f'<use href="{settings.STATIC_URL}img/icons.svg#icon-copy"></use></svg></button></div>'
+        )
+
+    def _build_inventory_section(self, device: DeviceModel, user: Any = None) -> HelpSection:
         """Render the last certificate inventory read from the device."""
         config = device.opc_ua_gds_push_config
         inventory = config.opc_gds_push_certificate_inventory
         if not isinstance(inventory, dict):
             inventory = {}
         updated_at = config.opc_gds_push_certificate_inventory_updated_at
-        refresh_url = reverse('devices:devices_refresh_inventory', kwargs={'pk': device.pk})
-        refresh_html = (
-            '<form method="post" action="' + refresh_url + '" class="d-inline">'
-            'CSRF_TOKEN_PLACEHOLDER'
-            '<button type="submit" class="btn btn-info">Refresh Certificate Inventory</button>'
-            '</form>'
+        can_manage = user is None or (
+            user.has_perm(AppPermissions.MANAGE_DEVICES) and user.has_perm(AppPermissions.MANAGE_GDS_PUSH)
         )
+        if can_manage:
+            refresh_url = reverse('devices:devices_refresh_inventory', kwargs={'pk': device.pk})
+            refresh_html = (
+                f'<form method="post" action="{refresh_url}" class="d-inline" id="gds-push-refresh-inventory-form">'
+                'CSRF_TOKEN_PLACEHOLDER'
+                f'<button type="submit" class="btn btn-secondary">{_non_lazy("Refresh Certificate Inventory")}</button>'
+                '</form>'
+            )
+        else:
+            refresh_html = _non_lazy('You do not have permission to refresh the inventory.')
 
         rows: list[str] = []
         for group in inventory.get('certificate_groups', []):
@@ -2143,7 +2278,7 @@ class OpcUaGdsPushOnboardingStrategy(HelpPageStrategy):
             if not certificates:
                 rows.append(
                     '<tr><td>' + escape(str(group.get('name', ''))) + '</td>'
-                    '<td colspan="4" class="text-muted">No certificate reported</td></tr>'
+                    f'<td colspan="4" class="text-muted">{_non_lazy("No certificate reported")}</td></tr>'
                 )
             rows.extend(
                 '<tr>'
@@ -2151,34 +2286,82 @@ class OpcUaGdsPushOnboardingStrategy(HelpPageStrategy):
                 '<td>' + escape(str(certificate.get('type', ''))) + '</td>'
                 '<td>' + escape(str(certificate.get('subject', ''))) + '</td>'
                 '<td>' + escape(str(certificate.get('not_after', ''))) + '</td>'
-                '<td><code>' + escape(str(certificate.get('sha256', ''))[:16]) + '…</code></td>'
+                '<td>' + self._copy_code(str(certificate.get('sha256', ''))) + '</td>'
                 '</tr>'
                 for certificate in certificates
             )
 
         if rows:
             table_html = (
-                '<div class="table-responsive"><table class="table table-sm">'
-                '<thead><tr><th>Group</th><th>Type</th><th>Subject</th><th>Not After</th><th>SHA-256</th></tr></thead>'
+                '<div class="table-responsive"><table class="table table-hover align-middle">'
+                '<thead><tr>'
+                f'<th scope="col">{_non_lazy("Group")}</th>'
+                f'<th scope="col">{_non_lazy("Type")}</th>'
+                f'<th scope="col">{_non_lazy("Subject")}</th>'
+                f'<th scope="col">{_non_lazy("Not After")}</th>'
+                f'<th scope="col">{_non_lazy("SHA-256")}</th>'
+                '</tr></thead>'
                 '<tbody>' + ''.join(rows) + '</tbody></table></div>'
             )
         else:
-            table_html = '<p class="text-muted">No certificate inventory has been read from this device yet.</p>'
+            table_html = (
+                f'<p class="text-muted">{_non_lazy("No certificate inventory has been read from this device yet.")}</p>'
+            )
+
+        capabilities = inventory.get('capabilities') or {}
+        capabilities_html = ''
+        if capabilities:
+            capability_rows = ''.join(
+                '<tr><td>' + escape(str(name)) + '</td><td>' + escape(str(value)) + '</td></tr>'
+                for name, value in capabilities.items()
+            )
+            capabilities_html = (
+                f'<h6 class="mt-3">{_non_lazy("Server capabilities")}</h6>'
+                '<div class="table-responsive"><table class="table table-hover align-middle"><thead><tr>'
+                f'<th scope="col">{_non_lazy("Property")}</th><th scope="col">{_non_lazy("Value")}</th>'
+                '</tr></thead><tbody>' + capability_rows + '</tbody></table></div>'
+            )
 
         trust_lists = inventory.get('trust_lists') or []
         rejected = inventory.get('rejected') or []
-        summary = (
-            f'<p class="text-muted mt-2">Trust lists: {len(trust_lists)} · '
-            f'Rejected certificates: {len(rejected)}'
-            + (f' · Updated: {updated_at.strftime("%Y-%m-%d %H:%M UTC")}' if updated_at else '')
-            + '</p>'
-        )
+        rejected_html = ''
+        if rejected:
+            rejected_rows = []
+            for raw_entry in rejected:
+                entry = raw_entry if isinstance(raw_entry, dict) else {}
+                rejected_rows.append(
+                    '<tr>'
+                    '<td>' + escape(str(entry.get('subject') or '—')) + '</td>'
+                    '<td>' + escape(str(entry.get('issuer') or '—')) + '</td>'
+                    '<td>' + self._copy_code(str(entry.get('sha256') or '—')) + '</td>'
+                    '</tr>'
+                )
+            rejected_html = (
+                f'<h6 class="mt-3">{_non_lazy("Rejected certificates")}</h6>'
+                '<div class="table-responsive"><table class="table table-hover align-middle"><thead><tr>'
+                f'<th scope="col">{_non_lazy("Subject")}</th>'
+                f'<th scope="col">{_non_lazy("Issuer")}</th>'
+                f'<th scope="col">{_non_lazy("SHA-256")}</th>'
+                '</tr></thead><tbody>' + ''.join(rejected_rows) + '</tbody></table></div>'
+            )
+
+        summary_parts = [
+            f'{_non_lazy("Trust lists")}: {len(trust_lists)}',
+            f'{_non_lazy("Rejected certificates")}: {len(rejected)}',
+        ]
+        if updated_at:
+            summary_parts.append(f'{_non_lazy("Updated")}: {updated_at.strftime("%Y-%m-%d %H:%M UTC")}')
+        summary = '<p class="text-muted mt-2">' + ' · '.join(summary_parts) + '</p>'
 
         return HelpSection(
             _non_lazy('Certificate Inventory'),
             [
                 HelpRow(_non_lazy('Device Inventory'), refresh_html, ValueRenderType.HTML),
-                HelpRow(_non_lazy('Last Read'), table_html + summary, ValueRenderType.HTML),
+                HelpRow(
+                    _non_lazy('Last Read'),
+                    table_html + capabilities_html + rejected_html + summary,
+                    ValueRenderType.HTML,
+                ),
             ],
         )
 
@@ -2187,6 +2370,7 @@ class OpcUaGdsPushOnboardingStrategy(HelpPageStrategy):
         device: DeviceModel,
         *,
         domain_credential: bool = False,
+        user: Any = None,
     ) -> HelpSection:
         """Render the shared periodic renewal form for server updates or domain credentials.
 
@@ -2205,13 +2389,14 @@ class OpcUaGdsPushOnboardingStrategy(HelpPageStrategy):
             next_run = device.opc_ua_gds_push_config.opc_gds_push_domain_credential_next_renewal_at
             enabled_field = 'opc_gds_push_enable_domain_credential_renewal'
             interval_field = 'opc_gds_push_domain_credential_renewal_interval'
-            title = 'Periodic Domain Credential Renewal'
-            description = (
+            title = _non_lazy('Periodic Domain Credential Renewal')
+            description = _non_lazy(
                 'How often a new domain credential and private key are issued using the domain profile. '
                 'The previous credential is revoked after successful issuance. Minimum 1 hour. '
                 'Servers authorizing an exact client certificate must be configured to accept its replacement.'
             )
             switch_id, interval_id = 'enableDomainCredentialRenewal', 'domainCredentialRenewalInterval'
+            form_id = 'gds-push-domain-renewal-form'
         else:
             route = 'devices:devices_cert_renewal_settings'
             enabled = device.opc_ua_gds_push_config.opc_gds_push_enable_periodic_update
@@ -2224,33 +2409,39 @@ class OpcUaGdsPushOnboardingStrategy(HelpPageStrategy):
             max_trustlist_element_size = device.opc_ua_gds_push_config.opc_gds_push_max_trustlist_element_size
             enabled_field = 'opc_gds_push_enable_periodic_update'
             interval_field = 'opc_gds_push_renewal_interval'
-            title = 'Periodic Server Certificate & Trustlist Renewal'
-            description = 'How often the server certificate and trustlist are automatically renewed. Minimum 1 hour.'
+            title = _non_lazy('Periodic Server Certificate & Trustlist Renewal')
+            description = _non_lazy(
+                'How often the server certificate and trustlist are automatically renewed. Minimum 1 hour.'
+            )
             switch_id, interval_id = 'enablePeriodicRenewal', 'renewalInterval'
+            form_id = 'gds-push-server-renewal-form'
         renewal_url = reverse(route, kwargs={'pk': device.pk})
+        can_manage = user is None or (
+            user.has_perm(AppPermissions.MANAGE_DEVICES) and user.has_perm(AppPermissions.MANAGE_GDS_PUSH)
+        )
 
-        escaped_title = title.replace('&', '&amp;')
+        escaped_title = str(title).replace('&', '&amp;')
         checked_attr = 'checked' if enabled else ''
 
         if enabled and next_run is not None:
             now = timezone.now()
             if next_run > now:
                 next_run_html = (
-                    f'<span class="badge bg-success me-2">Enabled</span>'
+                    f'<span class="badge text-bg-success me-2">{_non_lazy("Enabled")}</span>'
                     f'<span>{next_run.strftime("%Y-%m-%d %H:%M UTC")}</span>'
                 )
             else:
                 next_run_html = (
-                    '<span class="badge bg-warning text-dark me-2">Pending</span>'
-                    '<span>Scheduled — awaiting worker execution</span>'
+                    f'<span class="badge text-bg-warning me-2">{_non_lazy("Pending")}</span>'
+                    f'<span>{_non_lazy("Scheduled — awaiting worker execution")}</span>'
                 )
         elif enabled:
             next_run_html = (
-                '<span class="badge bg-secondary me-2">Enabled</span>'
-                '<span>Not yet scheduled — save settings to schedule the first update</span>'
+                f'<span class="badge text-bg-secondary me-2">{_non_lazy("Enabled")}</span>'
+                f'<span>{_non_lazy("Not yet scheduled — save settings to schedule the first update")}</span>'
             )
         else:
-            next_run_html = '<span class="badge bg-secondary">Disabled</span>'
+            next_run_html = f'<span class="badge text-bg-secondary">{_non_lazy("Disabled")}</span>'
 
         regenerate_html = ''
         if not domain_credential:
@@ -2261,105 +2452,130 @@ class OpcUaGdsPushOnboardingStrategy(HelpPageStrategy):
                 '         id="regenerateServerKey" name="opc_gds_push_regenerate_server_key" '
                 f'         {regenerate_checked}>'
                 '  <label class="form-check-label" for="regenerateServerKey">'
-                '    Generate a new server private key on renewal'
+                f'    {_non_lazy("Generate a new server private key on renewal")}'
                 '  </label>'
                 '  <div class="form-text text-muted">'
-                '    Disabled by default so secure elements and non-exportable keys are reused.'
+                f'    {_non_lazy("Disabled by default so secure elements and non-exportable keys are reused.")}'
                 '  </div>'
                 '</div>'
             )
 
         limits_html = ''
         additional_id = getattr(device.opc_ua_gds_push_config, 'opc_gds_push_additional_trust_store_id', None)
-        truststore_options = ''.join(
-            f'<option value="{store.pk}"'
-            + (' selected' if store.pk == additional_id else '')
-            + f'>{escape(store.unique_name)}</option>'
-            for store in TruststoreModel.objects.order_by('unique_name')
-        )
         if not domain_credential:
+            truststore_options = ''.join(
+                f'<option value="{store.pk}"'
+                + (' selected' if store.pk == additional_id else '')
+                + f'>{escape(store.unique_name)}</option>'
+                for store in TruststoreModel.objects.filter(
+                    intended_usage=TruststoreModel.IntendedUsage.OPC_UA_GDS_PUSH
+                ).order_by('unique_name')
+            )
             server_validation = device.opc_ua_gds_push_config.opc_gds_push_server_validation
             pinned_selected = 'selected' if server_validation == 'pinned' else ''
             ca_selected = 'selected' if server_validation == 'ca' else ''
+            ca_validation_note = _non_lazy(
+                'Use CA chain validation when the server certificate rotates; the current '
+                'certificate must chain to a CA in the truststore.'
+            )
+            additional_note = _non_lazy(
+                'Certificates in this OPC UA GDS Push truststore are added to the desired TrustList in both modes.'
+            )
+            limits_note = _non_lazy(
+                'Counts unique certificates and CRLs. Example: S7-1500 devices may allow 62 entries '
+                'and 4,096 bytes per element; verify against the device documentation.'
+            )
+            security_note = _non_lazy(
+                'Issued certificate key sizes, curves, signature algorithms and OPC UA security '
+                'policies are controlled centrally by the Security Configuration.'
+            )
             limits_html = (
                 '<hr>'
-                '<h6 class="mt-3">Server certificate validation</h6>'
-                '<label for="serverValidation" class="form-label">Validation mode</label>'
+                f'<h6 class="mt-3">{_non_lazy("Server certificate validation")}</h6>'
+                f'<label for="serverValidation" class="form-label">{_non_lazy("Validation mode")}</label>'
                 '<select class="form-select" id="serverValidation" name="opc_gds_push_server_validation">'
-                f'  <option value="pinned" {pinned_selected}>Pinned leaf certificate (truststore order 0)</option>'
-                f'  <option value="ca" {ca_selected}>CA chain validation (truststore CA certificates)</option>'
+                f'  <option value="pinned" {pinned_selected}>'
+                f'{_non_lazy("Pinned leaf certificate (truststore order 0)")}</option>'
+                f'  <option value="ca" {ca_selected}>'
+                f'{_non_lazy("CA chain validation (truststore CA certificates)")}</option>'
                 '</select>'
-                '<div class="form-text text-muted">'
-                '  Use CA chain validation when the server certificate rotates; the current certificate '
-                'must chain to a CA in the truststore.'
-                '</div>'
-                '<label for="additionalTrustStore" class="form-label mt-3">Additional trust material</label>'
+                f'<div class="form-text text-muted">  {ca_validation_note}</div>'
+                '<label for="additionalTrustStore" class="form-label mt-3">'
+                f'{_non_lazy("Additional trust material")}</label>'
                 '<select class="form-select" id="additionalTrustStore" '
                 '        name="opc_gds_push_additional_trust_store">'
-                '<option value="">None</option>' + truststore_options + '</select>'
-                '<div class="form-text text-muted">'
-                '  Certificates in this truststore are added to the desired TrustList in both modes.'
-                '</div>'
-                '<h6 class="mt-3">Trust-list limits</h6>'
-                '<label for="maxTrustlistEntries" class="form-label">Maximum entries (0 = no limit)</label>'
+                f'<option value="">{_non_lazy("None")}</option>' + truststore_options + '</select>'
+                f'<div class="form-text text-muted">  {additional_note}</div>'
+                f'<h6 class="mt-3">{_non_lazy("Trust-list limits")}</h6>'
+                '<label for="maxTrustlistEntries" class="form-label">'
+                f'{_non_lazy("Maximum entries (0 = no limit)")}</label>'
                 '<input type="number" class="form-control tp-credential-number" id="maxTrustlistEntries" '
                 '       name="opc_gds_push_max_trustlist_entries" min="0" '
                 f'       value="{max_trustlist_entries}">'
                 '<label for="maxTrustlistElementSize" class="form-label mt-2">'
-                'Maximum element size in bytes (0 = no limit)</label>'
+                f'{_non_lazy("Maximum element size in bytes (0 = no limit)")}</label>'
                 '<input type="number" class="form-control tp-credential-number" id="maxTrustlistElementSize" '
                 '       name="opc_gds_push_max_trustlist_element_size" min="0" '
                 f'       value="{max_trustlist_element_size}">'
-                '<div class="form-text text-muted">'
-                '  Counts unique certificates and CRLs. Example: S7-1500 devices may allow 62 entries '
-                'and 4,096 bytes per element; verify against the device documentation.'
-                '</div>'
+                f'<div class="form-text text-muted">  {limits_note}</div>'
                 '<div class="form-check form-switch mt-3">'
                 '  <input class="form-check-input" type="checkbox" role="switch" '
                 '         id="requireCrls" name="opc_gds_push_require_crls" '
                 f'         {"checked" if require_crls else ""}>'
-                '  <label class="form-check-label" for="requireCrls">Require CRLs in pushed trust lists</label>'
+                '<label class="form-check-label" for="requireCrls">'
+                f'{_non_lazy("Require CRLs in pushed trust lists")}</label>'
                 '</div>'
-                '<div class="form-text text-muted mt-3">'
-                '  Issued certificate key sizes, curves, signature algorithms and OPC UA security '
-                'policies are controlled centrally by the Security Configuration.'
-                '</div>'
+                f'<div class="form-text text-muted mt-3">  {security_note}</div>'
             )
 
-        form_html = (
-            f'<form method="post" action="{renewal_url}">'
-            'CSRF_TOKEN_PLACEHOLDER'
-            '<div class="mb-3">'
-            '<div class="form-check form-switch mb-2">'
-            f'  <input class="form-check-input" type="checkbox" role="switch" '
-            f'         id="{switch_id}" name="{enabled_field}" {checked_attr}>'
-            f'  <label class="form-check-label" for="{switch_id}">'
-            f'    Enable {escaped_title}'
-            f'  </label>'
-            '</div>'
-            f'<label for="{interval_id}" class="form-label mt-2">Renewal Interval (hours)</label>'
-            f'<input type="number" class="form-control tp-credential-number" id="{interval_id}" '
-            f'       name="{interval_field}" min="1" value="{interval}" '
-            '       >'
-            '<div class="form-text text-muted">'
-            f'  {description}'
-            '</div>'
-            f'<label for="renewalThresholdDays" class="form-label mt-2">Certificate renewal threshold (days)</label>'
-            f'<input type="number" class="form-control tp-credential-number" id="renewalThresholdDays" '
-            f'       name="opc_gds_push_renewal_threshold_days" min="0" value="{renewal_threshold_days}">'
-            '<div class="form-text text-muted">'
-            '  Replace the certificate only when it expires within this many days; the trust list is refreshed '
-            'every cycle.'
-            '</div>'
-            f'{regenerate_html}'
-            f'{limits_html}'
-            '</div>'
-            '<button type="submit" class="btn btn-primary">Save Renewal Settings</button>'
-            '</form>'
-        )
+        threshold_html = ''
+        if not domain_credential:
+            threshold_note = _non_lazy(
+                'Replace the certificate only when it expires within this many days; '
+                'the trust list is refreshed every cycle.'
+            )
+            threshold_html = (
+                f'<label for="renewalThresholdDays" class="form-label mt-2">'
+                f'{_non_lazy("Certificate renewal threshold (days)")}</label>'
+                '<input type="number" class="form-control tp-credential-number" id="renewalThresholdDays" '
+                '       name="opc_gds_push_renewal_threshold_days" min="0" '
+                f'       value="{renewal_threshold_days}">'
+                f'<div class="form-text text-muted">  {threshold_note}</div>'
+            )
+
+        if can_manage:
+            form_html = (
+                f'<form method="post" action="{renewal_url}" id="{form_id}">'
+                'CSRF_TOKEN_PLACEHOLDER'
+                '<div class="mb-3">'
+                '<div class="form-check form-switch mb-2">'
+                f'  <input class="form-check-input" type="checkbox" role="switch" '
+                f'         id="{switch_id}" name="{enabled_field}" {checked_attr}>'
+                f'  <label class="form-check-label" for="{switch_id}">'
+                f'    {_non_lazy("Enable")} {escaped_title}'
+                f'  </label>'
+                '</div>'
+                f'<label for="{interval_id}" class="form-label mt-2">{_non_lazy("Renewal Interval (hours)")}</label>'
+                f'<input type="number" class="form-control tp-credential-number" id="{interval_id}" '
+                f'       name="{interval_field}" min="1" value="{interval}" '
+                '       >'
+                '<div class="form-text text-muted">'
+                f'  {description}'
+                '</div>'
+                f'{threshold_html}'
+                f'{regenerate_html}'
+                f'{limits_html}'
+                '</div>'
+                f'<button type="submit" class="btn btn-primary">{_non_lazy("Save Renewal Settings")}</button>'
+                '</form>'
+            )
+        else:
+            form_html = (
+                f'<p class="text-muted">{_non_lazy("You do not have permission to change renewal settings.")}</p>'
+            )
 
         return HelpSection(
-            _non_lazy(title),
+            title,
             [
                 HelpRow(
                     _non_lazy('Next Scheduled Update'),
@@ -2386,18 +2602,29 @@ class OpcUaGdsPushApplicationCertificateStrategy(OpcUaGdsPushOnboardingStrategy)
     def build_sections(self, help_context: HelpContext) -> tuple[list[HelpSection], str]:
         sections, heading = super().build_sections(help_context=help_context)
         device = help_context.get_device_or_http_404()
-        sections.append(self._build_renewal_settings_section(device))
+        sections.append(self._build_renewal_settings_section(device, user=self._user(help_context)))
         return sections, heading
 
 
-class OpcUaGdsPushApplicationCertificateHelpView(BaseHelpView):
+class GdsPushHelpViewMixin:
+    """Return 404 when a GDS Push help URL is opened for another device type."""
+
+    def get_object(self, queryset: Any = None) -> DeviceModel:
+        """Fetch the device and check its type."""
+        device = super().get_object(queryset)  # type: ignore[misc]
+        if device.device_type != DeviceModel.DeviceType.OPC_UA_GDS_PUSH:
+            raise Http404(_('Device is not configured for OPC UA GDS Push.'))
+        return cast('DeviceModel', device)
+
+
+class OpcUaGdsPushApplicationCertificateHelpView(GdsPushHelpViewMixin, BaseHelpView):
     """Help view for OPC UA GDS Push application certificates."""
 
     page_name = DEVICES_PAGE_DEVICES_SUBCATEGORY
     strategy = OpcUaGdsPushApplicationCertificateStrategy()
 
 
-class OpcUaGdsPushOnboardingHelpView(BaseHelpView):
+class OpcUaGdsPushOnboardingHelpView(GdsPushHelpViewMixin, BaseHelpView):
     """Help view for OPC UA GDS Push onboarding."""
 
     page_name = DEVICES_PAGE_DEVICES_SUBCATEGORY

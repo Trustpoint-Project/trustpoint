@@ -552,10 +552,10 @@ class OpcUaGdsPushOnboardingStrategyTests(TestCase):
         assert len(sections) == 7  # Includes trust-list mode, inventory and renewal settings.
         assert sections[0].heading == 'Summary'
         assert sections[1].heading == 'CA Certificates'  # No CA configured
-        assert sections[2].heading == 'Download Trust Bundle'
+        assert sections[2].heading == 'Trust-List Management'
         assert sections[3].heading == 'Available Actions'
-        assert sections[4].heading == 'Trust-List Management'
-        assert sections[5].heading == 'Certificate Inventory'
+        assert sections[4].heading == 'Certificate Inventory'
+        assert sections[5].heading == 'Download Trust Bundle'
         assert sections[6].heading == 'Periodic Domain Credential Renewal'
         assert 'OPC UA GDS Push' in sections[0].rows[0].value
         assert heading == 'Help - OPC UA GDS Push Certificate Management'
@@ -586,9 +586,10 @@ class OpcUaGdsPushOnboardingStrategyTests(TestCase):
         sections, heading = self.strategy.build_sections(help_context)
 
         assert len(sections) == 7
+        assert sections[2].heading == 'Trust-List Management'
         assert sections[3].heading == 'Available Actions'
-        assert sections[4].heading == 'Trust-List Management'
-        assert sections[5].heading == 'Certificate Inventory'
+        assert sections[4].heading == 'Certificate Inventory'
+        assert sections[5].heading == 'Download Trust Bundle'
         assert sections[6].heading == 'Periodic Domain Credential Renewal'
         # Should have domain credential required message
         assert 'Domain Credential Required' in sections[3].rows[1].key
@@ -691,7 +692,7 @@ class OpcUaGdsPushOnboardingStrategyTests(TestCase):
         assert section.heading == 'CA Hierarchy'
         assert len(section.rows) == 2  # Certificate chain + warning
         assert 'Warning' in section.rows[1].key
-        assert 'CRL Missing' in section.rows[1].value
+        assert 'CRL problem' in section.rows[1].value
 
     def test_build_ca_hierarchy_section_no_ca(self) -> None:
         """Test _build_ca_hierarchy_section when no CA is configured."""
@@ -717,7 +718,7 @@ class OpcUaGdsPushOnboardingStrategyTests(TestCase):
 
         assert section.heading == 'Download Trust Bundle'
         assert 'Trust Bundle Download' in section.rows[0].key
-        assert 'btn btn-primary' in section.rows[0].value
+        assert 'btn btn-secondary' in section.rows[0].value
 
     def test_build_download_section_no_ca(self) -> None:
         """Test _build_download_section when no CA is configured."""

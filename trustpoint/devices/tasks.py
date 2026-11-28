@@ -173,6 +173,12 @@ def update_gds_push_trustlist(device_id: int, initiated_by_id: int | None = None
         logger.warning(
             'GDS Push operation already running for device %s; skipping trustlist update', device.common_name
         )
+        _record_gds_push_audit(
+            device,
+            initiated_by_id,
+            'skipped',
+            'Another GDS Push operation was already running; the trustlist update was not started.',
+        )
         return
     try:
         try:
@@ -200,6 +206,12 @@ def update_gds_push_server_certificate(device_id: int, initiated_by_id: int | No
     if not _acquire_device_lock(device_id):
         logger.warning(
             'GDS Push operation already running for device %s; skipping server certificate update', device.common_name
+        )
+        _record_gds_push_audit(
+            device,
+            initiated_by_id,
+            'skipped',
+            'Another GDS Push operation was already running; the server certificate update was not started.',
         )
         return
 
@@ -233,6 +245,12 @@ def refresh_gds_push_certificate_inventory(device_id: int, initiated_by_id: int 
     if not _acquire_device_lock(device_id):
         logger.warning(
             'GDS Push operation already running for device %s; skipping certificate inventory', device.common_name
+        )
+        _record_gds_push_audit(
+            device,
+            initiated_by_id,
+            'skipped',
+            'Another GDS Push operation was already running; the certificate inventory read was not started.',
         )
         return
     try:

@@ -5,6 +5,7 @@
 
 import asyncio
 import io
+import time
 import zipfile
 from typing import Any, cast
 
@@ -14,7 +15,7 @@ from django.contrib import messages
 from django.db import transaction
 from django.http import FileResponse, Http404, HttpResponse, HttpResponseRedirect
 from django.http.request import HttpRequest
-from django.urls import reverse_lazy
+from django.urls import reverse
 from django.utils.translation import gettext_lazy
 from django.views.generic.detail import DetailView
 from django_q.tasks import async_task
@@ -47,6 +48,42 @@ ActiveTrustpointTlsServerCredentialModelMissingErrorMsg = gettext_lazy(
 PublicKeyInfoMissingErrorMsg = DeviceWithoutDomainErrorMsg
 
 
+PREVIEW_VALIDITY_SECONDS = 15 * 60
+
+
+class GdsPushDeviceMixin:
+    """Restrict a GDS Push view to OPC UA GDS Push devices."""
+
+    def get_object(self, queryset: Any = None) -> DeviceModel:
+        """Return the device or raise 404 when it is not an OPC UA GDS Push device."""
+        device = super().get_object(queryset)  # type: ignore[misc]
+        if device.device_type != DeviceModel.DeviceType.OPC_UA_GDS_PUSH:
+            raise Http404(gettext_lazy('Device is not configured for OPC UA GDS Push.'))
+        return cast('DeviceModel', device)
+
+
+def _help_page_url(device_pk: int, *, app_certificate: bool) -> str:
+    """Return the URL of the GDS Push help page selected by the caller."""
+    name = (
+        'devices:devices_onboarding_clm_issue_application_credential_opc_ua_gds_push_domain_credential'
+        if app_certificate
+        else 'devices:devices_onboarding_truststore_associated_help'
+    )
+    return reverse(name, kwargs={'pk': device_pk})
+
+
+def _help_page_redirect(
+    request: HttpRequest,
+    device_pk: int,
+    *,
+    app_certificate: bool | None = None,
+) -> HttpResponseRedirect:
+    """Return to the help page the action was started from."""
+    if app_certificate is None:
+        app_certificate = 'issue-application-credential' in request.META.get('HTTP_REFERER', '')
+    return HttpResponseRedirect(_help_page_url(device_pk, app_certificate=app_certificate))
+
+
 class GdsPushOperationMixin(UserPermissionRequiredMixin):
     """Require the dedicated GDS Push permission in addition to the view permission."""
 
@@ -55,7 +92,9 @@ class GdsPushOperationMixin(UserPermissionRequiredMixin):
         return super().has_permission() and bool(self.request.user.has_perm(AppPermissions.MANAGE_GDS_PUSH))
 
 
-class OpcUaGdsPushUpdateTrustlistView(GdsPushOperationMixin, PageContextMixin, DetailView[DeviceModel]):
+class OpcUaGdsPushUpdateTrustlistView(
+    GdsPushDeviceMixin, GdsPushOperationMixin, PageContextMixin, DetailView[DeviceModel]
+):
     """View to update the trustlist on an OPC UA GDS Push device."""
 
     http_method_names = ('post',)
@@ -77,25 +116,18 @@ class OpcUaGdsPushUpdateTrustlistView(GdsPushOperationMixin, PageContextMixin, D
         """
         self.object = self.get_object()
         async_task('devices.tasks.update_gds_push_trustlist', self.object.pk, request.user.pk)
-        messages.info(request, 'Trustlist update queued.')
+        messages.info(request, gettext_lazy('Trustlist update queued.'))
 
         return self._redirect_to_help_page()
 
     def _redirect_to_help_page(self) -> HttpResponseRedirect:
-        """Redirect back to the help page.
-
-        Returns:
-            HttpResponseRedirect to the help page.
-        """
-        return HttpResponseRedirect(
-            reverse_lazy(
-                f'{self.page_category}:{self.page_name}_onboarding_truststore_associated_help',
-                kwargs={'pk': self.object.pk},
-            )
-        )
+        """Redirect back to the help page the action was started from."""
+        return _help_page_redirect(self.request, self.object.pk)
 
 
-class OpcUaGdsPushRefreshInventoryView(GdsPushOperationMixin, PageContextMixin, DetailView[DeviceModel]):
+class OpcUaGdsPushRefreshInventoryView(
+    GdsPushDeviceMixin, GdsPushOperationMixin, PageContextMixin, DetailView[DeviceModel]
+):
     """Queue a read of the certificate inventory from an OPC UA GDS Push device."""
 
     http_method_names = ('post',)
@@ -108,16 +140,13 @@ class OpcUaGdsPushRefreshInventoryView(GdsPushOperationMixin, PageContextMixin, 
         """Queue the inventory read and return to the help page."""
         self.object = self.get_object()
         async_task('devices.tasks.refresh_gds_push_certificate_inventory', self.object.pk, request.user.pk)
-        messages.info(request, 'Certificate inventory refresh queued.')
-        return HttpResponseRedirect(
-            reverse_lazy(
-                f'{self.page_category}:{self.page_name}_onboarding_truststore_associated_help',
-                kwargs={'pk': self.object.pk},
-            )
-        )
+        messages.info(request, gettext_lazy('Certificate inventory refresh queued.'))
+        return _help_page_redirect(request, self.object.pk)
 
 
-class OpcUaGdsPushUpdateServerCertificateView(GdsPushOperationMixin, PageContextMixin, DetailView[DeviceModel]):
+class OpcUaGdsPushUpdateServerCertificateView(
+    GdsPushDeviceMixin, GdsPushOperationMixin, PageContextMixin, DetailView[DeviceModel]
+):
     """View to update the server certificate on an OPC UA GDS Push device."""
 
     http_method_names = ('post',)
@@ -139,33 +168,32 @@ class OpcUaGdsPushUpdateServerCertificateView(GdsPushOperationMixin, PageContext
         """
         self.object = self.get_object()
         async_task('devices.tasks.update_gds_push_server_certificate', self.object.pk, request.user.pk)
-        messages.info(request, 'Server certificate update queued.')
+        messages.info(request, gettext_lazy('Server certificate update queued.'))
 
         return self._redirect_to_help_page()
 
     def _redirect_to_help_page(self) -> HttpResponseRedirect:
-        """Redirect back to the help page.
-
-        Returns:
-            HttpResponseRedirect to the help page.
-        """
-        referer = self.request.META.get('HTTP_REFERER', '')
-        if referer and 'issue-application-credential' in referer:
-            return HttpResponseRedirect(
-                reverse_lazy(
-                    f'{self.page_category}:{self.page_name}_onboarding_clm_issue_application_credential_opc_ua_gds_push_domain_credential',
-                    kwargs={'pk': self.object.pk},
-                )
-            )
-        return HttpResponseRedirect(
-            reverse_lazy(
-                f'{self.page_category}:{self.page_name}_onboarding_truststore_associated_help',
-                kwargs={'pk': self.object.pk},
-            )
-        )
+        """Redirect to the help page after confirming or directly submitting the update."""
+        app_certificate = True if self.request.POST.get('return_to') == 'app_certificate' else None
+        return _help_page_redirect(self.request, self.object.pk, app_certificate=app_certificate)
 
 
-class OpcUaGdsPushCertRenewalSettingsView(GdsPushOperationMixin, PageContextMixin, DetailView[DeviceModel]):
+class OpcUaGdsPushUpdateServerCertificateConfirmView(
+    GdsPushDeviceMixin, GdsPushOperationMixin, PageContextMixin, DetailView[DeviceModel]
+):
+    """Confirm replacing the active OPC UA server certificate."""
+
+    http_method_names = ('get',)
+    permission_required = AppPermissions.ISSUE_CERTIFICATES
+    model = DeviceModel
+    page_name = DEVICES_PAGE_DEVICES_SUBCATEGORY
+    page_category = DEVICES_PAGE_CATEGORY
+    template_name = 'devices/gds_push_update_certificate_confirm.html'
+
+
+class OpcUaGdsPushCertRenewalSettingsView(
+    GdsPushDeviceMixin, GdsPushOperationMixin, PageContextMixin, DetailView[DeviceModel]
+):
     """View to save the periodic server certificate and trustlist renewal settings for an OPC UA GDS Push device."""
 
     http_method_names = ('post',)
@@ -174,7 +202,7 @@ class OpcUaGdsPushCertRenewalSettingsView(GdsPushOperationMixin, PageContextMixi
     page_name = DEVICES_PAGE_DEVICES_SUBCATEGORY
     page_category = DEVICES_PAGE_CATEGORY
 
-    def post(self, request: HttpRequest, *_args: Any, **_kwargs: Any) -> HttpResponse:
+    def post(self, request: HttpRequest, *_args: Any, **_kwargs: Any) -> HttpResponse:  # noqa: C901
         """Handle the POST request to update the renewal settings.
 
         Args:
@@ -210,6 +238,13 @@ class OpcUaGdsPushCertRenewalSettingsView(GdsPushOperationMixin, PageContextMixi
             additional_trust_store = (
                 TruststoreModel.objects.get(pk=int(additional_trust_store_raw)) if additional_trust_store_raw else None
             )
+            if additional_trust_store is not None:
+                if additional_trust_store.intended_usage != TruststoreModel.IntendedUsage.OPC_UA_GDS_PUSH:
+                    err_msg = 'Additional trust material must be an OPC UA GDS Push truststore.'
+                    raise ValueError(err_msg)  # noqa: TRY301
+                if additional_trust_store.pk == self.object.opc_ua_gds_push_config.opc_trust_store_id:
+                    err_msg = 'Additional trust material must differ from the server authentication truststore.'
+                    raise ValueError(err_msg)  # noqa: TRY301
         except (ValueError, TypeError, TruststoreModel.DoesNotExist):
             messages.error(
                 request,
@@ -217,33 +252,33 @@ class OpcUaGdsPushCertRenewalSettingsView(GdsPushOperationMixin, PageContextMixi
             )
             return self._redirect_to_help_page()
 
-        self.object.opc_ua_gds_push_config.opc_gds_push_enable_periodic_update = enable
-        self.object.opc_ua_gds_push_config.opc_gds_push_renewal_interval = interval
-        self.object.opc_ua_gds_push_config.opc_gds_push_regenerate_server_key = regenerate_server_key
-        self.object.opc_ua_gds_push_config.opc_gds_push_require_crls = require_crls
-        self.object.opc_ua_gds_push_config.opc_gds_push_max_trustlist_entries = max_entries
-        self.object.opc_ua_gds_push_config.opc_gds_push_max_trustlist_element_size = max_element_size
-        self.object.opc_ua_gds_push_config.opc_gds_push_renewal_threshold_days = threshold_days
-        self.object.opc_ua_gds_push_config.opc_gds_push_server_validation = server_validation
-        self.object.opc_ua_gds_push_config.opc_gds_push_additional_trust_store = additional_trust_store
-        self.object.opc_ua_gds_push_config.save(
-            update_fields=[
-                'opc_gds_push_enable_periodic_update',
-                'opc_gds_push_renewal_interval',
-                'opc_gds_push_renewal_threshold_days',
-                'opc_gds_push_server_validation',
-                'opc_gds_push_additional_trust_store',
-                'opc_gds_push_regenerate_server_key',
-                'opc_gds_push_require_crls',
-                'opc_gds_push_max_trustlist_entries',
-                'opc_gds_push_max_trustlist_element_size',
-            ]
-        )
+        config = self.object.opc_ua_gds_push_config
+        updates: dict[str, Any] = {
+            'opc_gds_push_enable_periodic_update': enable,
+            'opc_gds_push_renewal_interval': interval,
+            'opc_gds_push_regenerate_server_key': regenerate_server_key,
+            'opc_gds_push_require_crls': require_crls,
+            'opc_gds_push_max_trustlist_entries': max_entries,
+            'opc_gds_push_max_trustlist_element_size': max_element_size,
+            'opc_gds_push_renewal_threshold_days': threshold_days,
+            'opc_gds_push_server_validation': server_validation,
+        }
+        changed = [name for name, value in updates.items() if getattr(config, name) != value]
+        for name, value in updates.items():
+            setattr(config, name, value)
+        if config.opc_gds_push_additional_trust_store_id != (
+            additional_trust_store.pk if additional_trust_store else None
+        ):
+            config.opc_gds_push_additional_trust_store = additional_trust_store
+            changed.append('opc_gds_push_additional_trust_store')
+        if changed:
+            config.save(update_fields=changed)
 
         if enable:
             messages.success(
                 request,
-                gettext_lazy(f'Periodic server certificate and trustlist renewal enabled (every {interval} hour(s)).'),
+                gettext_lazy('Periodic server certificate and trustlist renewal enabled (every %(interval)s hour(s)).')
+                % {'interval': interval},
             )
         else:
             messages.success(request, gettext_lazy('Periodic server certificate and trustlist renewal disabled.'))
@@ -251,20 +286,12 @@ class OpcUaGdsPushCertRenewalSettingsView(GdsPushOperationMixin, PageContextMixi
         return self._redirect_to_help_page()
 
     def _redirect_to_help_page(self) -> HttpResponseRedirect:
-        """Redirect back to the application certificate help page.
-
-        Returns:
-            HttpResponseRedirect to the help page.
-        """
-        return HttpResponseRedirect(
-            reverse_lazy(
-                f'{self.page_category}:{self.page_name}_onboarding_clm_issue_application_credential_opc_ua_gds_push_domain_credential',
-                kwargs={'pk': self.object.pk},
-            )
-        )
+        """Redirect back to the help page the settings were saved from."""
+        return _help_page_redirect(self.request, self.object.pk)
 
 
 class OpcUaGdsPushDomainCredentialRenewalSettingsView(
+    GdsPushDeviceMixin,
     GdsPushOperationMixin,
     PageContextMixin,
     DetailView[DeviceModel],
@@ -288,12 +315,7 @@ class OpcUaGdsPushDomainCredentialRenewalSettingsView(
             or self.object.onboarding_config.onboarding_protocol != OnboardingProtocol.OPC_GDS_PUSH
         ):
             raise Http404(gettext_lazy('Device is not configured for OPC UA GDS Push onboarding.'))
-        redirect = HttpResponseRedirect(
-            reverse_lazy(
-                f'{self.page_category}:{self.page_name}_onboarding_truststore_associated_help',
-                kwargs={'pk': self.object.pk},
-            )
-        )
+        redirect = _help_page_redirect(request, self.object.pk)
         enabled = request.POST.get('opc_gds_push_enable_domain_credential_renewal') == 'on'
         try:
             interval = int(request.POST.get('opc_gds_push_domain_credential_renewal_interval', ''))
@@ -316,14 +338,16 @@ class OpcUaGdsPushDomainCredentialRenewalSettingsView(
                 request, gettext_lazy('Issue an initial domain credential before enabling periodic renewal.')
             )
             return redirect
-        self.object.opc_ua_gds_push_config.opc_gds_push_enable_domain_credential_renewal = enabled
-        self.object.opc_ua_gds_push_config.opc_gds_push_domain_credential_renewal_interval = interval
-        self.object.opc_ua_gds_push_config.save(
-            update_fields=[
-                'opc_gds_push_enable_domain_credential_renewal',
-                'opc_gds_push_domain_credential_renewal_interval',
-            ]
-        )
+        config = self.object.opc_ua_gds_push_config
+        updates = {
+            'opc_gds_push_enable_domain_credential_renewal': enabled,
+            'opc_gds_push_domain_credential_renewal_interval': interval,
+        }
+        changed = [name for name, value in updates.items() if getattr(config, name) != value]
+        for name, value in updates.items():
+            setattr(config, name, value)
+        if changed:
+            config.save(update_fields=changed)
         if enabled:
             messages.success(
                 request,
@@ -335,7 +359,9 @@ class OpcUaGdsPushDomainCredentialRenewalSettingsView(
         return redirect
 
 
-class OpcUaGdsPushTrustlistModeView(GdsPushOperationMixin, PageContextMixin, DetailView[DeviceModel]):
+class OpcUaGdsPushTrustlistModeView(
+    GdsPushDeviceMixin, GdsPushOperationMixin, PageContextMixin, DetailView[DeviceModel]
+):
     """Switch between managed and authoritative TrustList modes."""
 
     http_method_names = ('post',)
@@ -349,23 +375,21 @@ class OpcUaGdsPushTrustlistModeView(GdsPushOperationMixin, PageContextMixin, Det
         self.object = self.get_object()
         mode = request.POST.get('mode')
         if mode == 'authoritative':
-            return HttpResponseRedirect(
-                reverse_lazy('devices:devices_trustlist_authoritative_preview', kwargs={'pk': self.object.pk})
-            )
+            preview_url = reverse('devices:devices_trustlist_authoritative_preview', kwargs={'pk': self.object.pk})
+            if 'issue-application-credential' in request.META.get('HTTP_REFERER', ''):
+                preview_url += '?page=app_certificate'
+            return HttpResponseRedirect(preview_url)
         if mode == 'managed':
             config = self.object.opc_ua_gds_push_config
             config.opc_gds_push_trustlist_mode = 'managed'
             config.save(update_fields=['opc_gds_push_trustlist_mode'])
             messages.success(request, gettext_lazy('Trust-list management switched to managed mode.'))
-        return HttpResponseRedirect(
-            reverse_lazy(
-                f'{self.page_category}:{self.page_name}_onboarding_truststore_associated_help',
-                kwargs={'pk': self.object.pk},
-            )
-        )
+        return _help_page_redirect(request, self.object.pk)
 
 
-class OpcUaGdsPushTrustlistAuthoritativePreviewView(GdsPushOperationMixin, PageContextMixin, DetailView[DeviceModel]):
+class OpcUaGdsPushTrustlistAuthoritativePreviewView(
+    GdsPushDeviceMixin, GdsPushOperationMixin, PageContextMixin, DetailView[DeviceModel]
+):
     """Preview and confirm switching a device to authoritative TrustList mode."""
 
     http_method_names = ('get', 'post')
@@ -378,21 +402,23 @@ class OpcUaGdsPushTrustlistAuthoritativePreviewView(GdsPushOperationMixin, PageC
     def get(self, request: HttpRequest, *_args: Any, **_kwargs: Any) -> HttpResponse:
         """Render the entries that authoritative mode would remove."""
         self.object = self.get_object()
+        app_certificate = request.GET.get('page') == 'app_certificate' or (
+            'issue-application-credential' in request.META.get('HTTP_REFERER', '')
+        )
+        request.session[f'gds_push_preview_page_{self.object.pk}'] = (
+            'app_certificate' if app_certificate else 'onboarding'
+        )
         success, message, removals = asyncio.run(GdsPushService(device=self.object).preview_authoritative_trustlist())
         if not success:
             messages.error(request, message)
-            return HttpResponseRedirect(
-                reverse_lazy(
-                    f'{self.page_category}:{self.page_name}_onboarding_truststore_associated_help',
-                    kwargs={'pk': self.object.pk},
-                )
-            )
-        request.session[f'gds_push_authoritative_preview_{self.object.pk}'] = True
+            return HttpResponseRedirect(_help_page_url(self.object.pk, app_certificate=app_certificate))
+        request.session[f'gds_push_authoritative_preview_{self.object.pk}'] = time.time()
         return self.render_to_response(
             self.get_context_data(
                 message=message,
                 removals=removals,
                 is_authoritative=self.object.opc_ua_gds_push_config.opc_gds_push_trustlist_mode == 'authoritative',
+                cancel_url=_help_page_url(self.object.pk, app_certificate=app_certificate),
             )
         )
 
@@ -400,9 +426,12 @@ class OpcUaGdsPushTrustlistAuthoritativePreviewView(GdsPushOperationMixin, PageC
         """Confirm authoritative mode after the preview."""
         self.object = self.get_object()
         preview_key = f'gds_push_authoritative_preview_{self.object.pk}'
-        if request.POST.get('confirm') != 'yes' or not request.session.get(preview_key):
+        preview_at = request.session.get(preview_key)
+        preview_valid = isinstance(preview_at, (int, float)) and time.time() - preview_at < PREVIEW_VALIDITY_SECONDS
+        if request.POST.get('confirm') != 'yes' or not preview_valid:
             return self.get(request)
         request.session.pop(preview_key, None)
+        page = request.session.pop(f'gds_push_preview_page_{self.object.pk}', 'onboarding')
         config = self.object.opc_ua_gds_push_config
         config.opc_gds_push_trustlist_mode = 'authoritative'
         config.save(update_fields=['opc_gds_push_trustlist_mode'])
@@ -410,19 +439,15 @@ class OpcUaGdsPushTrustlistAuthoritativePreviewView(GdsPushOperationMixin, PageC
             request,
             gettext_lazy('Trust-list management switched to authoritative mode; the next update replaces the lists.'),
         )
-        return HttpResponseRedirect(
-            reverse_lazy(
-                f'{self.page_category}:{self.page_name}_onboarding_truststore_associated_help',
-                kwargs={'pk': self.object.pk},
-            )
-        )
+        return HttpResponseRedirect(_help_page_url(self.object.pk, app_certificate=page == 'app_certificate'))
 
 
-class TrustBundleDownloadView(PageContextMixin, DetailView[CaModel]):
+class TrustBundleDownloadView(UserPermissionRequiredMixin, PageContextMixin, DetailView[CaModel]):
     """View to download the trust bundle (CA certificates and CRLs) for a given Issuing CA."""
 
     http_method_names = ('get',)
     model = CaModel
+    permission_required = AppPermissions.VIEW_HELP_PAGES
 
     def _collect_ca_chain_data(self, ca_chain: list[CaModel]) -> dict[str, bytes]:
         """Collect certificate and CRL data from CA chain.

@@ -94,6 +94,43 @@ def test_authoritative_preview_lists_removals_and_confirms(admin_client, gds_dev
     assert gds_device.opc_ua_gds_push_config.opc_gds_push_trustlist_mode == 'authoritative'
 
 
+def test_server_settings_save_without_schedule_change_keeps_next_run(admin_client, gds_device):
+    """Saving only non-scheduling settings must not postpone the next renewal."""
+    config = gds_device.opc_ua_gds_push_config
+    config.opc_gds_push_enable_periodic_update = True
+    config.opc_gds_push_renewal_interval = 12
+    config.save(update_fields=['opc_gds_push_enable_periodic_update', 'opc_gds_push_renewal_interval'])
+    task_name = f'gds_push_update_{gds_device.pk}'
+    first = Schedule.objects.get(name=task_name)
+
+    response = admin_client.post(
+        reverse('devices:devices_cert_renewal_settings', kwargs={'pk': gds_device.pk}),
+        {
+            'opc_gds_push_enable_periodic_update': 'on',
+            'opc_gds_push_renewal_interval': '12',
+            'opc_gds_push_max_trustlist_entries': '10',
+            'opc_gds_push_max_trustlist_element_size': '1024',
+            'opc_gds_push_renewal_threshold_days': '30',
+            'opc_gds_push_server_validation': 'pinned',
+        },
+    )
+
+    assert response.status_code == 302
+    config.refresh_from_db()
+    assert config.opc_gds_push_max_trustlist_entries == 10
+    assert Schedule.objects.get(name=task_name).pk == first.pk
+
+
+def test_server_certificate_update_requires_confirmation(admin_client, gds_device):
+    """The certificate replacement is only queued from the confirmation page."""
+    url = reverse('devices:devices_update_server_certificate_confirm', kwargs={'pk': gds_device.pk})
+
+    response = admin_client.get(url)
+
+    assert response.status_code == 200
+    assert b'The active server certificate will be replaced' in response.content
+
+
 def test_saving_settings_replaces_legacy_schedules_and_disable_cancels(gds_device):
     config = gds_device.opc_ua_gds_push_config
     task_name = f'gds_push_update_{gds_device.pk}'

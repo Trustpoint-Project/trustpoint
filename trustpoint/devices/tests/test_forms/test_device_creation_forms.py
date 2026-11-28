@@ -433,7 +433,7 @@ class TestOpcUaGdsPushCreateForm:
 
         assert form.fields['common_name'].required is True
         assert form.fields['serial_number'].required is False
-        assert form.fields['domain'].required is False
+        assert form.fields['domain'].required is True
         assert form.fields['ip_address'].required is True
         assert form.fields['opc_server_port'].required is True
         assert form.fields['opc_user'].required is False

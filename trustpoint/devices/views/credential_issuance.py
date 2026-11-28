@@ -10,6 +10,7 @@ import uuid
 from typing import Any, cast
 
 from cryptography import x509
+from cryptography.hazmat.primitives import hashes
 from django import forms
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
@@ -41,7 +42,7 @@ from pki.forms.csr import CsrIssuanceForm
 from pki.models import IssuedCredentialModel
 from pki.models.cert_profile import CertificateProfileModel
 from pki.models.domain import DomainAllowedCertificateProfileModel
-from pki.models.truststore import TruststoreModel
+from pki.models.truststore import TruststoreModel, TruststoreOrderModel
 from pki.services.csr import csr_to_request
 from request.authorization import ManualAuthorization
 from request.gds_push import GdsPushService
@@ -565,7 +566,9 @@ class AbstractIssueCredentialView[FormClass: forms.Form](
         return self.render_to_response(self.get_context_data(form=form))
 
 
-class OpcUaGdsPushDiscoverServerView(UserPermissionRequiredMixin, PageContextMixin, DetailView[DeviceModel]):
+class OpcUaGdsPushDiscoverServerView(
+    UserPermissionRequiredMixin, PageContextMixin, LoggerMixin, DetailView[DeviceModel]
+):
     """View to discover OPC UA server information without server-side authentication."""
 
     http_method_names = ('post',)
@@ -600,8 +603,12 @@ class OpcUaGdsPushDiscoverServerView(UserPermissionRequiredMixin, PageContextMix
 
         except TimeoutError:
             messages.error(request, 'Failed to discover server: the request timed out.')
-        except Exception as e:  # noqa: BLE001
-            messages.error(request, f'Unexpected error during discovery: {e}')
+        except Exception:
+            self.logger.exception('Unexpected error during OPC UA discovery')
+            messages.error(
+                request,
+                'Unexpected error during discovery. Check the server address, port and network connection.',
+            )
 
         return HttpResponseRedirect(
             reverse_lazy(
@@ -668,20 +675,37 @@ class OpcUaGdsPushTruststoreAssociationView(
         """Get the device from the URL parameters."""
         pk = self.kwargs.get('pk')
         try:
-            return DeviceModel.objects.get(pk=pk)
+            device = DeviceModel.objects.get(pk=pk)
         except DeviceModel.DoesNotExist as e:
             exc_msg = f'Device with pk {pk} does not exist.'
             raise Http404(exc_msg) from e
+        if device.device_type != DeviceModel.DeviceType.OPC_UA_GDS_PUSH:
+            raise Http404(gettext_lazy('Device is not configured for OPC UA GDS Push.'))
+        return device
 
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         """Add the device and import form to the context."""
         context = super().get_context_data(**kwargs)
         context['device'] = self.get_device()
         context['import_form'] = TruststoreAddForm()
+        context['can_manage_truststores'] = self.request.user.has_perm(AppPermissions.MANAGE_TRUSTSTORES)
         server_info = self.request.session.get('opc_ua_server_info') or {}
         context['discovered_certificate_available'] = bool(
             server_info.get('server_certificate') and server_info.get('device_id') == self.get_device().pk
         )
+        details = None
+        encoded = server_info.get('server_certificate')
+        if encoded and server_info.get('device_id') == self.get_device().pk:
+            try:
+                certificate = x509.load_der_x509_certificate(base64.b64decode(encoded, validate=True))
+            except (TypeError, ValueError):
+                details = None
+            else:
+                details = {
+                    'subject': certificate.subject.rfc4514_string(),
+                    'sha256': certificate.fingerprint(hashes.SHA256()).hex().upper(),
+                }
+        context['discovered_certificate_details'] = details
         return context
 
     def post(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
@@ -714,6 +738,29 @@ class OpcUaGdsPushTruststoreAssociationView(
             certificate = x509.load_der_x509_certificate(
                 base64.b64decode(server_info['server_certificate'], validate=True)
             )
+            fingerprint = certificate.fingerprint(hashes.SHA256()).hex().upper()
+            existing_order = (
+                TruststoreOrderModel.objects.filter(
+                    certificate__sha256_fingerprint=fingerprint,
+                    trust_store__intended_usage=TruststoreModel.IntendedUsage.OPC_UA_GDS_PUSH,
+                )
+                .select_related('trust_store')
+                .order_by('order')
+                .first()
+            )
+            existing = None
+            if existing_order is not None and existing_order.order == 0:
+                candidate = existing_order.trust_store
+                if candidate.truststoreordermodel_set.count() == 1:
+                    existing = candidate
+            if existing is not None:
+                server_info['device_id'] = device.pk
+                request.session['opc_ua_server_info'] = server_info
+                messages.success(
+                    request,
+                    f'Using the existing truststore {existing.unique_name}. Review it and associate it below.',
+                )
+                return HttpResponseRedirect(f'{association_url}?truststore_id={existing.pk}')
             with transaction.atomic():
                 truststore = TruststoreAddForm.save_trust_store(
                     unique_name=f'opc-ua-server-{device.pk}-{uuid.uuid4().hex}',
@@ -722,9 +769,12 @@ class OpcUaGdsPushTruststoreAssociationView(
                 )
         except TimeoutError:
             messages.error(request, 'Failed to retrieve server certificate: the request timed out.')
-        except Exception as e:
+        except Exception:
             self.logger.exception('Failed to create truststore from remote server certificate')
-            messages.error(request, f'Failed to retrieve server certificate: {e}')
+            messages.error(
+                request,
+                'Failed to retrieve server certificate. Check the server address, port and certificate.',
+            )
         else:
             server_info['device_id'] = device.pk
             request.session['opc_ua_server_info'] = server_info

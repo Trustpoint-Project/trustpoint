@@ -61,6 +61,7 @@ class HelpContext:
     issued_credential: object | None = None
     owner_credential: object | None = None
     ca: object | None = None
+    request: object | None = None
 
     def get_device_or_http_404(self) -> DeviceModel:
         """Gets the device or throws an HTTP404 error.

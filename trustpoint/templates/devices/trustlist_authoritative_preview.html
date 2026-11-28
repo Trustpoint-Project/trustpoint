@@ -23,12 +23,12 @@
                 {% for attribute, entries in attributes.items %}
                     <h3 class="h6">{{ attribute }}</h3>
                     <div class="table-responsive">
-                        <table class="table table-sm">
+                        <table class="table table-hover align-middle">
                             <thead>
                                 <tr>
-                                    <th>{% trans 'Subject / Issuer' %}</th>
-                                    <th>{% trans 'Not after / Next update' %}</th>
-                                    <th>SHA-256</th>
+                                    <th scope="col">{% trans 'Subject / Issuer' %}</th>
+                                    <th scope="col">{% trans 'Not after / Next update' %}</th>
+                                    <th scope="col">SHA-256</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -36,7 +36,7 @@
                                     <tr>
                                         <td>{% firstof entry.subject entry.issuer %}</td>
                                         <td>{% firstof entry.not_after entry.next_update %}</td>
-                                        <td><code>{{ entry.sha256|slice:':16' }}…</code></td>
+                                        <td><code class="text-break">{{ entry.sha256 }}</code></td>
                                     </tr>
                                 {% endfor %}
                             </tbody>
@@ -48,17 +48,18 @@
             {% endfor %}
         </div>
         <div class="card-footer d-flex justify-content-between">
-            <a class="btn btn-secondary"
-               href="{% url 'devices:devices_onboarding_truststore_associated_help' pk=object.pk %}">
+            <a class="btn btn-secondary" href="{{ cancel_url }}">
                 {% trans 'Cancel' %}
             </a>
-            <form method="post">
-                {% csrf_token %}
-                <input type="hidden" name="confirm" value="yes">
-                <button type="submit" class="btn btn-danger">
-                    {% trans 'Enable Authoritative Mode' %}
-                </button>
-            </form>
+            {% if not is_authoritative %}
+                <form method="post" id="gds-push-authoritative-confirm-form">
+                    {% csrf_token %}
+                    <input type="hidden" name="confirm" value="yes">
+                    <button type="submit" class="btn btn-danger">
+                        {% trans 'Enable Authoritative Mode' %}
+                    </button>
+                </form>
+            {% endif %}
         </div>
     </div>
 {% endblock content %}

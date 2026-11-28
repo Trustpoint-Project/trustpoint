@@ -878,8 +878,18 @@ class OpcUaGdsPushCreateForm(forms.Form):
     common_name = forms.CharField(max_length=100, validators=[UniqueNameValidator()])
     serial_number = forms.CharField(max_length=100, required=False)
     domain_queryset: QuerySet[DomainModel] = DomainModel.objects.filter(is_active=True)
-    domain = forms.ModelChoiceField(queryset=domain_queryset, empty_label='----------', required=False)
-    ip_address = forms.GenericIPAddressField(protocol='both', required=True, label=_('IP Address'))
+    domain = forms.ModelChoiceField(
+        queryset=domain_queryset,
+        empty_label='----------',
+        required=True,
+        help_text=_('The domain provides the issuing CA and certificate profile used by GDS Push.'),
+    )
+    ip_address = forms.GenericIPAddressField(
+        protocol='both',
+        required=True,
+        label=_('IP Address'),
+        help_text=_('The device IP is also used as the OPC UA server address unless an OPC Server URL is set.'),
+    )
     opc_server_port = forms.IntegerField(min_value=1, max_value=65535, required=True, label=_('OPC Server Port'))
     opc_server_url = forms.CharField(
         max_length=255,
@@ -1135,8 +1145,18 @@ class ClmDeviceModelOpcUaGdsPushOnboardingForm(forms.Form):
     common_name = forms.CharField(max_length=100, validators=[UniqueNameValidator()])
     serial_number = forms.CharField(max_length=100, required=False)
     domain_queryset: QuerySet[DomainModel] = DomainModel.objects.filter(is_active=True)
-    domain = forms.ModelChoiceField(queryset=domain_queryset, empty_label='----------', required=False)
-    ip_address = forms.GenericIPAddressField(protocol='both', required=True, label=_('IP Address'))
+    domain = forms.ModelChoiceField(
+        queryset=domain_queryset,
+        empty_label='----------',
+        required=True,
+        help_text=_('The domain provides the issuing CA and certificate profile used by GDS Push.'),
+    )
+    ip_address = forms.GenericIPAddressField(
+        protocol='both',
+        required=True,
+        label=_('IP Address'),
+        help_text=_('The device IP is also used as the OPC UA server address unless an OPC Server URL is set.'),
+    )
     opc_server_port = forms.IntegerField(min_value=1, max_value=65535, required=True, label=_('OPC Server Port'))
     opc_server_url = forms.CharField(
         max_length=255,

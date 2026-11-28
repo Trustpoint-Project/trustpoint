@@ -210,6 +210,7 @@ def test_onboarding_page_shows_domain_renewal_form(admin_client, renewal_device)
     assert response.status_code == 200
     assert b'Periodic Domain Credential Renewal' in response.content
     assert b'name="opc_gds_push_domain_credential_renewal_interval"' in response.content
+    assert b'name="opc_gds_push_renewal_threshold_days"' not in response.content
     assert settings_url(renewal_device).encode() in response.content
 
 
