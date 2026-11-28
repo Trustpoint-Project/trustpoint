@@ -217,6 +217,15 @@ def _make_ca_chain() -> tuple[x509.Certificate, x509.Certificate]:
         .serial_number(x509.random_serial_number())
         .not_valid_before(now)
         .not_valid_after(now + datetime.timedelta(days=365))
+        .add_extension(
+            x509.SubjectAlternativeName(
+                [
+                    x509.UniformResourceIdentifier('urn:test:opc-server'),
+                    x509.DNSName('opc-server'),
+                ]
+            ),
+            critical=False,
+        )
         .sign(root_key, hashes.SHA256())
     )
     return root, leaf
@@ -1545,13 +1554,30 @@ class TestGdsPushServiceAdditionalCoverage:
         validate.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_apply_and_cancel_skip_when_transactions_unsupported(self, mock_opc_device):
-        """Do not call ApplyChanges/CancelChanges when the server applies updates immediately."""
+    async def test_apply_changes_runs_even_without_transaction_support(self, mock_opc_device):
+        """Honor ApplyChangesRequired on a server without the transaction lifecycle."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        service._capabilities = {'SupportsTransactions': False}
+        client = Mock()
+        server_config = Mock()
+        server_config.get_child = AsyncMock(return_value=Mock(nodeid=ua.NodeId(1, 1)))
+        server_config.call_method = AsyncMock()
+        server_node = Mock()
+        server_node.get_child = AsyncMock(return_value=server_config)
+        client.get_node = Mock(return_value=server_node)
+
+        await service._apply_changes(client)
+
+        server_config.call_method.assert_awaited_once()
+        assert service._apply_changes_attempted is True
+
+    @pytest.mark.asyncio
+    async def test_cancel_skips_when_transactions_are_unsupported(self, mock_opc_device):
+        """Do not call CancelChanges when the server has no transaction to cancel."""
         service = GdsPushService(mock_opc_device, insecure=True)
         service._capabilities = {'SupportsTransactions': False}
         client = Mock()
 
-        await service._apply_changes(client)
         await service._cancel_changes(client)
 
         client.get_node.assert_not_called()
@@ -1581,9 +1607,10 @@ class TestGdsPushServiceAdditionalCoverage:
             'certificate_type_id': type_id,
             'current_certificates': {type_id: leaf.public_bytes(serialization.Encoding.DER)},
         }
+        now = datetime.datetime.now(datetime.UTC)
 
-        assert service._certificate_group_due(group, 30, datetime.datetime.now(datetime.UTC)) is False
-        assert service._certificate_group_due(group, 1000, datetime.datetime.now(datetime.UTC)) is True
+        assert service._due_certificate_slots(group, 30, now) == []
+        assert service._due_certificate_slots(group, 1000, now)
 
     def test_effective_trustlist_prunes_only_stale_managed_entries(self, mock_opc_device):
         """Remove previously managed entries that disappeared; keep external entries."""
@@ -2019,6 +2046,7 @@ class TestGdsPushServiceAdditionalCoverage:
         discovery.disconnect = AsyncMock()
         mock_opc_device.opc_ua_gds_push_config.opc_gds_push_server_validation = 'ca'
         service.server_truststore = mock_opc_device.opc_ua_gds_push_config.opc_trust_store
+        service.server_url = 'opc.tcp://opc-server:4840'
 
         with (
             patch.object(service, '_create_insecure_client', return_value=discovery),
@@ -3523,3 +3551,575 @@ class TestGdsPushServiceAdditionalCoverage:
         assert (success, certificate) == (True, b'new-cert')
         assert 'Successfully updated 1/1' in message
         update.assert_awaited_once_with(b'new-cert', [b'issuer'])
+
+
+class TestGdsPushHardeningRegressions:
+    """Regression tests for the 2026-11-28 production-hardening findings."""
+
+    @staticmethod
+    def _certificate_valid_for(days: int) -> x509.Certificate:
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        now = datetime.datetime.now(datetime.UTC)
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f'cert-{days}')])
+        return (
+            x509.CertificateBuilder()
+            .subject_name(name)
+            .issuer_name(name)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(days=1))
+            .not_valid_after(now + datetime.timedelta(days=days))
+            .sign(key, hashes.SHA256())
+        )
+
+    @staticmethod
+    def _crl(
+        issuer: x509.Name,
+        key: rsa.RSAPrivateKey,
+        *,
+        aki: bytes | None,
+        number: int | None,
+        last_update: datetime.datetime | None = None,
+        next_update: datetime.datetime | None = None,
+        delta: bool = False,
+        indirect: bool = False,
+    ) -> x509.CertificateRevocationList:
+        now = datetime.datetime.now(datetime.UTC)
+        builder = (
+            x509.CertificateRevocationListBuilder()
+            .issuer_name(issuer)
+            .last_update(last_update or now - datetime.timedelta(hours=1))
+            .next_update(next_update or now + datetime.timedelta(days=1))
+        )
+        if aki is not None:
+            builder = builder.add_extension(
+                x509.AuthorityKeyIdentifier(
+                    key_identifier=aki,
+                    authority_cert_issuer=None,
+                    authority_cert_serial_number=None,
+                ),
+                critical=False,
+            )
+        if number is not None:
+            builder = builder.add_extension(x509.CRLNumber(number), critical=False)
+        if delta:
+            builder = builder.add_extension(x509.DeltaCRLIndicator(number or 1), critical=True)
+        if indirect:
+            builder = builder.add_extension(
+                x509.IssuingDistributionPoint(
+                    full_name=None,
+                    relative_name=None,
+                    only_contains_user_certs=False,
+                    only_contains_ca_certs=False,
+                    only_some_reasons=None,
+                    indirect_crl=True,
+                    only_contains_attribute_certs=False,
+                ),
+                critical=True,
+            )
+        return builder.sign(key, hashes.SHA256())
+
+    def test_transactions_are_absent_not_assumed(self, mock_opc_device):
+        """A server that does not advertise SupportsTransactions is not treated as transactional."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        service._capabilities = {}
+        assert service._supports_transactions() is False
+
+    @pytest.mark.asyncio
+    async def test_apply_changes_required_without_transactions_is_honored(self, mock_opc_device, mock_domain_credential):
+        """A deferred change on a non-transactional server must still be activated."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        service.domain_credential = mock_domain_credential
+        service._capabilities = {'SupportsTransactions': False}
+        client = AsyncMock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=None)
+        group = {'name': 'Application', 'node_id': ua.NodeId(1, 1)}
+
+        async def write_trustlist(*_args, **_kwargs):
+            service._apply_changes_required = True
+            return True
+
+        with (
+            patch.object(service, '_create_secure_client', new_callable=AsyncMock, return_value=client),
+            patch.object(service, '_read_server_capabilities', new_callable=AsyncMock),
+            patch.object(
+                service,
+                '_discover_trustlist_nodes',
+                new_callable=AsyncMock,
+                return_value=[{'group_name': 'Application', 'trustlist_node': Mock()}],
+            ),
+            patch.object(service, '_discover_certificate_groups', new_callable=AsyncMock, return_value=[group]),
+            patch.object(service, '_build_trustlist_for_server', new_callable=AsyncMock, return_value=ua.TrustListDataType()),
+            patch.object(service, '_read_rejected_certificates', new_callable=AsyncMock, return_value=[]),
+            patch.object(service, '_read_trustlist', new_callable=AsyncMock, return_value=None),
+            patch.object(service, '_write_trustlist', side_effect=write_trustlist),
+            patch.object(service, '_update_single_certificate', new_callable=AsyncMock, return_value=(True, b'cert', [b'ca'])),
+            patch.object(service, '_apply_changes', new_callable=AsyncMock) as apply_changes,
+            patch.object(service, '_update_truststore_with_new_certificate', new_callable=AsyncMock),
+            patch.object(service, '_verify_server_connection', new_callable=AsyncMock, return_value=(True, '')),
+            patch.object(service, '_verify_trustlist_deployment', new_callable=AsyncMock, return_value=(True, '')),
+            patch.object(service, '_record_managed_trustlist_state', new_callable=AsyncMock),
+        ):
+            success, message, _certificate = await service.update_trustlist_and_certificate()
+
+        assert success, message
+        apply_changes.assert_awaited_once_with(client)
+
+    def test_due_slots_ignore_healthy_and_empty_slots(self, mock_opc_device):
+        """Renew only an expiring installed slot, not a healthy or an empty one."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        now = datetime.datetime.now(datetime.UTC)
+        group = {
+            'name': 'Server',
+            'certificate_slots': [
+                {
+                    'certificate_type_id': ua.NodeId(12560),
+                    'certificate': self._certificate_valid_for(365).public_bytes(serialization.Encoding.DER),
+                    'inventory_known': True,
+                },
+                {
+                    'certificate_type_id': ua.NodeId(23538),
+                    'certificate': self._certificate_valid_for(1).public_bytes(serialization.Encoding.DER),
+                    'inventory_known': True,
+                },
+                {
+                    'certificate_type_id': ua.NodeId(23539),
+                    'certificate': None,
+                    'inventory_known': True,
+                },
+            ],
+        }
+
+        due = service._due_certificate_slots(group, 30, now)
+
+        assert [slot['certificate_type_id'] for slot in due] == [ua.NodeId(23538)]
+
+    def test_unknown_inventory_is_not_inferred_as_due(self, mock_opc_device):
+        """An unavailable certificate inventory is reported, not repeatedly renewed as if it were due."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        group = {
+            'name': 'Server',
+            'certificate_slots': [
+                {'certificate_type_id': ua.NodeId(12560), 'certificate': None, 'inventory_known': False}
+            ],
+        }
+
+        assert service._due_certificate_slots(group, 30, datetime.datetime.now(datetime.UTC)) == []
+        assert service._unknown_inventory_groups([group]) == ['Server']
+
+    @pytest.mark.asyncio
+    async def test_read_group_certificates_distinguishes_unknown_from_empty(self, mock_opc_device):
+        """Return None when GetCertificates is unavailable and {} when the group is empty."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        client = Mock()
+        client.get_node.side_effect = RuntimeError('no ServerConfiguration')
+        assert await service._read_group_certificates(client, ua.NodeId(1, 1)) is None
+
+        server_node = Mock()
+        server_config = Mock()
+        method = Mock()
+        client = Mock()
+        client.get_node.return_value = server_node
+        server_node.get_child = AsyncMock(return_value=server_config)
+        server_config.get_child = AsyncMock(return_value=method)
+        server_config.call_method = AsyncMock(return_value=[[], []])
+        assert await service._read_group_certificates(client, ua.NodeId(1, 1)) == {}
+
+    @pytest.mark.asyncio
+    async def test_legacy_single_group_uses_authenticated_endpoint_certificate(self, mock_opc_device):
+        """Without GetCertificates, a single group falls back to the authenticated endpoint leaf."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        leaf = _make_ca_chain()[1]
+        leaf_der = leaf.public_bytes(serialization.Encoding.DER)
+        purpose_node = Mock()
+        purpose_node.read_value = AsyncMock(return_value=ua.NodeId(12557))
+        types_node = Mock()
+        types_node.read_value = AsyncMock(return_value=[ua.NodeId(12560)])
+        group = Mock()
+        group.nodeid = ua.NodeId(1, 2)
+        group.read_browse_name = AsyncMock(return_value=Mock(Name='Application'))
+        group.get_child = AsyncMock(
+            side_effect=lambda name: {'Purpose': purpose_node, 'CertificateTypes': types_node}[name]
+        )
+        groups_node = Mock()
+        groups_node.get_children = AsyncMock(return_value=[group])
+        server_config = Mock()
+        server_config.get_child = AsyncMock(return_value=groups_node)
+        server_node = Mock()
+        server_node.get_child = AsyncMock(return_value=server_config)
+        client = Mock()
+        client.get_node.return_value = server_node
+        client.uaclient.security_policy.peer_certificate = leaf_der
+
+        with patch.object(service, '_read_group_certificates', new_callable=AsyncMock, return_value=None):
+            groups = await service._discover_certificate_groups(client)
+
+        assert groups[0]['certificate_slots'][0]['certificate'] == leaf_der
+
+    @pytest.mark.asyncio
+    async def test_standalone_certificate_update_requires_existing_trust_material(self, mock_opc_device):
+        """A targeted certificate update does not proceed when required issuer/CRL material is absent."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        service.server_truststore = Mock()
+        client = AsyncMock()
+        groups = [{'name': 'Application', 'node_id': ua.NodeId(1, 1), 'certificate_type_id': ua.NodeId(12560)}]
+
+        with (
+            patch.object(service, '_create_secure_client', new_callable=AsyncMock, return_value=client),
+            patch.object(service, '_read_server_capabilities', new_callable=AsyncMock),
+            patch.object(service, '_discover_certificate_groups', new_callable=AsyncMock, return_value=groups),
+            patch.object(service, '_discover_trustlist_nodes', new_callable=AsyncMock, return_value=[]),
+            patch.object(service, '_build_trustlist_for_server', new_callable=AsyncMock, return_value=ua.TrustListDataType()),
+            patch.object(service, '_update_single_certificate', new_callable=AsyncMock) as update_certificate,
+        ):
+            success, message, certificate = await service.update_server_certificate()
+
+        assert (success, certificate) == (False, None)
+        assert 'TrustList update' in message
+        update_certificate.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_unverified_certificate_is_not_persisted_to_truststore(self, mock_opc_device):
+        """Do not replace the pinned certificate or record rollover completion before verification."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        client = AsyncMock()
+        client.get_node = Mock(side_effect=RuntimeError('no capabilities'))
+        groups = [{'name': 'Application', 'node_id': ua.NodeId(1, 1), 'certificate_type_id': ua.NodeId(12560)}]
+
+        with (
+            patch.object(service, '_create_secure_client', new_callable=AsyncMock, return_value=client),
+            patch.object(service, '_discover_certificate_groups', new_callable=AsyncMock, return_value=groups),
+            patch.object(
+                service,
+                '_update_single_certificate',
+                new_callable=AsyncMock,
+                return_value=(True, b'new-cert', [b'issuer']),
+            ),
+            patch.object(service, '_update_truststore_with_new_certificate', new_callable=AsyncMock) as update_store,
+            patch.object(
+                service,
+                '_verify_server_connection',
+                new_callable=AsyncMock,
+                return_value=(False, 'Server certificate mismatch'),
+            ),
+        ):
+            success, message, certificate = await service.update_server_certificate()
+
+        assert success is False
+        assert certificate is None
+        assert 'could not be verified' in message
+        update_store.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_trustlist_reconnect_failure_does_not_commit_managed_state(self, mock_opc_device):
+        """A read-back that cannot authenticate the device must not advance ownership state."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        client = AsyncMock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=None)
+        with (
+            patch.object(service, '_create_secure_client', new_callable=AsyncMock, return_value=client),
+            patch.object(service, '_read_server_capabilities', new_callable=AsyncMock),
+            patch.object(
+                service,
+                '_discover_trustlist_nodes',
+                new_callable=AsyncMock,
+                return_value=[{'group_name': 'Application', 'trustlist_node': Mock()}],
+            ),
+            patch.object(service, '_build_trustlist_for_server', new_callable=AsyncMock, return_value=ua.TrustListDataType()),
+            patch.object(service, '_read_rejected_certificates', new_callable=AsyncMock, return_value=[]),
+            patch.object(service, '_read_trustlist', new_callable=AsyncMock, return_value=None),
+            patch.object(service, '_write_trustlist', new_callable=AsyncMock, return_value=True),
+            patch.object(service, '_apply_changes', new_callable=AsyncMock),
+            patch.object(service, '_verify_server_connection', new_callable=AsyncMock, return_value=(False, 'no session')),
+            patch.object(service, '_verify_trustlist_deployment', new_callable=AsyncMock, return_value=(True, '')),
+            patch.object(service, '_record_managed_trustlist_state', new_callable=AsyncMock) as record_state,
+        ):
+            success, message = await service.update_trustlist()
+
+        assert success is True
+        record_state.assert_not_awaited()
+        assert 'reconnect verification failed' in message
+
+    def test_ca_mode_rejects_certificate_for_another_application(self, mock_opc_device):
+        """A certificate from the trusted CA for a different ApplicationUri is not the intended device."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        root, leaf = _make_ca_chain()
+        endpoint = Mock(
+            EndpointUrl='opc.tcp://opc-server:4840',
+            Server=Mock(ApplicationUri='urn:other:application'),
+        )
+
+        with pytest.raises(GdsPushError, match='ApplicationUri'):
+            service._validate_discovered_server_identity(leaf, endpoint, [root])
+
+    def test_ca_mode_rejects_wrong_hostname(self, mock_opc_device):
+        """A trusted CA certificate without the advertised endpoint host is rejected."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        root, leaf = _make_ca_chain()
+        endpoint = Mock(
+            EndpointUrl='opc.tcp://wrong-host:4840',
+            Server=Mock(ApplicationUri='urn:test:opc-server'),
+        )
+
+        with pytest.raises(GdsPushError, match='endpoint host'):
+            service._validate_discovered_server_identity(leaf, endpoint, [root])
+
+    def test_ca_mode_preserves_previous_leaf_identity(self, mock_opc_device):
+        """An existing truststore leaf acts as the independently established identity."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        root, leaf = _make_ca_chain()
+        endpoint = Mock(EndpointUrl=None, Server=None)
+
+        service._validate_discovered_server_identity(leaf, endpoint, [root, leaf])
+
+    @pytest.mark.asyncio
+    async def test_validate_csr_identity_rejects_extra_application_uri(self, mock_opc_device):
+        """Do not silently authorize an extra SAN requested by the server CSR."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        cert, csr = TestGdsPushServiceAdditionalCoverage._identity_material(csr_ips=['10.0.0.99'])
+        service.server_truststore = Mock()
+        service._get_server_certificate = AsyncMock(return_value=cert.public_bytes(serialization.Encoding.DER))
+
+        with pytest.raises(GdsPushError, match='not present in the current'):
+            await service._validate_csr_identity(csr)
+
+    def test_crl_merge_keeps_same_subject_different_keys(self, mock_opc_device):
+        """Two rollover CAs with one subject DN but different keys both keep their CRL."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'Rollover CA')])
+        old_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        new_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        old_crl = self._crl(name, old_key, aki=b'old-key', number=1)
+        new_crl = self._crl(name, new_key, aki=b'new-key', number=1)
+        old_der = old_crl.public_bytes(serialization.Encoding.DER)
+        new_der = new_crl.public_bytes(serialization.Encoding.DER)
+
+        merged = service._merge_crls([old_der], [new_der])
+
+        assert old_der in merged
+        assert new_der in merged
+
+    def test_crl_merge_does_not_replace_newer_information(self, mock_opc_device):
+        """An older CRL must not replace a newer CRL from the same issuing key."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'Issuer')])
+        newer = self._crl(name, key, aki=b'key', number=5)
+        older = self._crl(name, key, aki=b'key', number=4)
+        newer_der = newer.public_bytes(serialization.Encoding.DER)
+        older_der = older.public_bytes(serialization.Encoding.DER)
+
+        merged = service._merge_crls([newer_der], [older_der])
+
+        assert newer_der in merged
+        assert older_der not in merged
+
+    def test_crl_validation_rejects_wrong_signature(self, mock_opc_device):
+        """A CRL that is not signed by the CA it is deployed for is rejected."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        root, _leaf = _make_ca_chain()
+        other_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        crl = self._crl(root.subject, other_key, aki=b'wrong', number=1)
+
+        with pytest.raises(GdsPushError, match='not signed by that CA'):
+            service._validate_crl(crl, root, 'Test CA')
+
+    def test_crl_validation_rejects_future_and_delta_crls(self, mock_opc_device):
+        """Reject future thisUpdate and incomplete delta CRLs instead of deploying them."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        root_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'Test CA')])
+        now = datetime.datetime.now(datetime.UTC)
+        root = (
+            x509.CertificateBuilder()
+            .subject_name(name)
+            .issuer_name(name)
+            .public_key(root_key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(days=1))
+            .not_valid_after(now + datetime.timedelta(days=365))
+            .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+            .sign(root_key, hashes.SHA256())
+        )
+        future = self._crl(
+            name,
+            root_key,
+            aki=b'key',
+            number=1,
+            last_update=now + datetime.timedelta(days=1),
+            next_update=now + datetime.timedelta(days=2),
+        )
+        with pytest.raises(GdsPushError, match='thisUpdate in the future'):
+            service._validate_crl(future, root, 'Test CA')
+
+        delta = self._crl(name, root_key, aki=b'key', number=2, delta=True)
+        with pytest.raises(GdsPushError, match='delta CRL'):
+            service._validate_crl(delta, root, 'Test CA')
+
+    @pytest.mark.asyncio
+    async def test_secure_element_blocks_external_key_fallback(self, mock_opc_device):
+        """Never replace a hardware-backed key with an imported key."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        service._capabilities = {'SupportedPrivateKeyFormats': ['PEM'], 'HasSecureElement': True}
+        client = Mock()
+        server_node = Mock()
+        server_config = Mock()
+        client.get_node.return_value = server_node
+        server_node.get_child = AsyncMock(return_value=server_config)
+        server_config.get_child = AsyncMock(return_value=Mock())
+        server_config.call_method = AsyncMock(side_effect=[UaStatusCodeError(StatusCodes.BadNotSupported)])
+
+        with patch.object(service, '_generate_server_key_and_csr', new_callable=AsyncMock) as generate:
+            success, cert_data, chain = await service._update_single_certificate(
+                client, ua.NodeId(1, 2), regenerate_private_key=True
+            )
+
+        assert (success, cert_data, chain) == (False, None, None)
+        generate.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_transient_invalid_state_does_not_trigger_external_key(self, mock_opc_device):
+        """Treat BadInvalidState as transient instead of proof that device-side keys are unsupported."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        service._capabilities = {'SupportedPrivateKeyFormats': ['PEM']}
+        client = Mock()
+        server_node = Mock()
+        server_config = Mock()
+        client.get_node.return_value = server_node
+        server_node.get_child = AsyncMock(return_value=server_config)
+        server_config.get_child = AsyncMock(return_value=Mock())
+        server_config.call_method = AsyncMock(side_effect=[UaStatusCodeError(StatusCodes.BadInvalidState)])
+
+        with patch.object(service, '_generate_server_key_and_csr', new_callable=AsyncMock) as generate:
+            success, cert_data, chain = await service._update_single_certificate(
+                client, ua.NodeId(1, 2), regenerate_private_key=True
+            )
+
+        assert (success, cert_data, chain) == (False, None, None)
+        generate.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_sign_csr_rejects_issued_certificate_with_different_key(self, mock_opc_device):
+        """The issued certificate must contain the public key from the validated CSR."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        _certificate, csr = TestGdsPushServiceAdditionalCoverage._identity_material()
+        other_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        now = datetime.datetime.now(datetime.UTC)
+        other_certificate = (
+            x509.CertificateBuilder()
+            .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'server')]))
+            .issuer_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'server')]))
+            .public_key(other_key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(days=1))
+            .not_valid_after(now + datetime.timedelta(days=30))
+            .sign(other_key, hashes.SHA256())
+        )
+        mock_opc_device.domain.get_allowed_cert_profile = Mock(return_value=Mock())
+        processor = Mock()
+
+        def process_operation(context: Any) -> None:
+            context.issued_certificate = other_certificate
+
+        processor.process_operation = Mock(side_effect=process_operation)
+
+        with (
+            patch.object(service, '_validate_csr_identity', new_callable=AsyncMock),
+            patch.object(
+                service,
+                '_get_cryptographic_policy',
+                new_callable=AsyncMock,
+                return_value=(Mock(), CryptographicPolicy()),
+            ),
+            patch.object(service, '_build_ca_chain', new_callable=AsyncMock, return_value=[]),
+            patch('request.gds_push.gds_push_service.ProfileValidator.validate'),
+            patch('request.gds_push.gds_push_service.CertificateIssueProcessor', return_value=processor),
+        ):
+            with pytest.raises(GdsPushError, match='public key from the validated CSR'):
+                await service._sign_csr(csr.public_bytes(serialization.Encoding.DER))
+
+    def test_renewal_selects_one_slot_per_group(self, mock_opc_device):
+        """The pinned truststore supports one active server leaf, so renew one managed slot per group."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        now = datetime.datetime.now(datetime.UTC)
+        selected = ua.NodeId(23538)
+        group = {
+            'name': 'Server',
+            'certificate_type_id': selected,
+            'certificate_slots': [
+                {
+                    'certificate_type_id': ua.NodeId(12560),
+                    'certificate': self._certificate_valid_for(1).public_bytes(serialization.Encoding.DER),
+                    'inventory_known': True,
+                },
+                {
+                    'certificate_type_id': selected,
+                    'certificate': self._certificate_valid_for(1).public_bytes(serialization.Encoding.DER),
+                    'inventory_known': True,
+                },
+            ],
+        }
+
+        slots = service._renewal_slots(
+            group,
+            due_only=True,
+            threshold_days=30,
+            now=now,
+            allow_empty=False,
+        )
+
+        assert len(slots) == 1
+        assert slots[0]['certificate_type_id'] == selected
+
+    @pytest.mark.asyncio
+    async def test_get_certificates_access_denied_is_not_treated_as_legacy(self, mock_opc_device):
+        """Surface an authorization failure instead of silently using the endpoint fallback."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        client = Mock()
+        server_node = Mock()
+        server_config = Mock()
+        method = Mock()
+        client.get_node.return_value = server_node
+        server_node.get_child = AsyncMock(return_value=server_config)
+        server_config.get_child = AsyncMock(return_value=method)
+        server_config.call_method = AsyncMock(side_effect=UaStatusCodeError(StatusCodes.BadUserAccessDenied))
+
+        with pytest.raises(GdsPushError, match='BadUserAccessDenied'):
+            await service._read_group_certificates(client, ua.NodeId(1, 1))
+
+    def test_ca_mode_without_previous_leaf_checks_configured_host(self, mock_opc_device):
+        """Do not accept a CA-signed certificate only because the server advertises a matching identity."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        service.server_url = 'opc.tcp://configured-host:4840'
+        root, leaf = _make_ca_chain()
+        endpoint = Mock(
+            EndpointUrl='opc.tcp://opc-server:4840',
+            Server=Mock(ApplicationUri='urn:test:opc-server'),
+        )
+
+        with pytest.raises(GdsPushError, match='configured endpoint host'):
+            service._validate_discovered_server_identity(leaf, endpoint, [root])
+
+    def test_host_wildcard_requires_a_multi_label_parent(self, mock_opc_device):
+        """A bare *.com certificate must not match every .com host."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+
+        assert service._host_matches_certificate('plc.com', {'*.com'}, set()) is False
+        assert service._host_matches_certificate('plc.example.com', {'*.example.com'}, set()) is True
+
+    def test_crl_merge_keeps_numbered_crl_over_unnumbered_incoming(self, mock_opc_device):
+        """An incoming CRL without a number must not replace a newer numbered CRL."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'Issuer')])
+        newer = self._crl(name, key, aki=b'key', number=5)
+        unnumbered = self._crl(name, key, aki=b'key', number=None)
+        newer_der = newer.public_bytes(serialization.Encoding.DER)
+        unnumbered_der = unnumbered.public_bytes(serialization.Encoding.DER)
+
+        merged = service._merge_crls([newer_der], [unnumbered_der])
+
+        assert newer_der in merged
+        assert unnumbered_der not in merged

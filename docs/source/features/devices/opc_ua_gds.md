@@ -86,14 +86,22 @@ certificate is then issued by the new Issuing CA. Rollover completion is blocked
 until every GDS Push device in the old CA's domains has received both TrustLists
 and has replaced its server certificate with one issued by the new CA.
 
+This gate covers the GDS Push management connection only. It does not prove that
+SCADA clients, engineering tools or other communication peers already trust the
+new issuer. Before retiring the old CA, confirm the external peers' trust
+readiness and keep both chains and CRLs available for the review period.
+
 Before signing the server's CSR, Trustpoint verifies that it keeps the current
-Common Name, ApplicationUri and DNS/IP SANs, and that a requested key rollover
+Common Name, ApplicationUri and DNS/IP SANs, rejects any additional SAN the
+current certificate did not contain, and checks that a requested key rollover
 actually produced a new key. A server that changes these values is rejected with
 an explanatory error. If the server cannot generate a key, or ignores a requested
 rollover, Trustpoint generates one and uploads it in a format the server
-advertises (PFX, PEM or PKCS#8). After `ApplyChanges`, Trustpoint reconnects and
-reports whether the new certificate/trustlist is usable; a reconnect failure does
-not mark an already-applied update as failed.
+advertises (PFX, PEM or PKCS#8). It does not replace a key protected by a secure
+element, and a transient `BadInvalidState` does not trigger key import. After
+`ApplyChanges`, Trustpoint reconnects and verifies the expected new certificate
+before replacing the pinned truststore entry. An applied but unverified change is
+reported as unverified and does not complete a rollover gate.
 
 For devices with fixed trustlist capacity, configure **Maximum entries** and
 **Maximum element size** in the renewal settings. Limits count unique
@@ -128,10 +136,17 @@ truststore order 0. Select **CA chain validation** when the server certificate
 rotates: Trustpoint then reads the current certificate from the server's
 discovery endpoint and accepts it only when it chains to a CA in the associated
 truststore. Pinning fails closed on any change; CA validation still rejects
-certificates that are expired, untrusted or not issued by the configured CAs.
+certificates that are expired, untrusted, issued for another ApplicationUri or
+advertised endpoint host, or that do not preserve the identity of a previous
+leaf stored in the truststore. Without a previous leaf, the certificate must
+also contain the configured endpoint host; store the current leaf in the
+truststore to authorize a planned identity or NAT hostname change.
 
 Generate CRLs for the CAs included in the trustlist before performing a trustlist
-update. Trustpoint requires CRLs for GDS Push trustlist operations.
+update. Trustpoint requires CRLs for GDS Push trustlist operations, verifies each
+CRL signature, rejects future-dated, expired, delta and indirect CRLs, and keeps
+CRLs from two rollover CAs with the same subject DN separate by Authority Key
+Identifier. A newer CRL is never replaced by an older CRL number.
 
 ## Certificate Inventory
 
@@ -159,9 +174,15 @@ state; it does not force a certificate renewal.
 
 Each cycle evaluates the two sides independently:
 
-- **Certificate groups** are checked against the device's actual inventory.
-  A group is renewed only when its current certificate expires within the
-  configured **Certificate renewal threshold (days)** (default 30).
+- **Certificate groups** are checked slot by slot against the device's actual
+  inventory. Only installed slots whose certificate expires within the
+  configured **Certificate renewal threshold (days)** (default 30) are
+  considered; a healthy slot and an empty slot in the same group are left alone.
+  Because the pinned truststore holds one active server leaf, Trustpoint renews
+  one managed slot per group per run and logs any additional candidate slots.
+  Servers without the optional `GetCertificates` method use the authenticated
+  endpoint certificate when there is a single application group; otherwise the
+  slot state is reported as unknown and automatic renewal is not inferred.
 - **Trust lists** are compared with the desired contents. Unchanged lists are
   skipped and no `ApplyChanges` is sent. Changes to CA certificates, CRLs or
   managed trust relationships trigger a synchronisation.
@@ -175,8 +196,8 @@ The periodic run is also the fallback for missed events, offline devices and
 configuration drift. To renew a certificate immediately, use **Update Server
 Certificate**; that action remains an explicit forced renewal independent of the
 expiry threshold. Device operations are serialised by a database-backed
-per-device lock, so multiple task workers do not push to the same device
-concurrently.
+per-device lock with an owner token, so multiple task workers do not push to
+the same device concurrently and a late worker cannot release a newer lock.
 
 By default the server's existing private key is reused for each renewal. Enable
 **Generate a new server private key on renewal** to roll the key; this is

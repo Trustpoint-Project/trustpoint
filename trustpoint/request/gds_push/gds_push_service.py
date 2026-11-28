@@ -16,6 +16,7 @@ import ipaddress
 import os
 import tempfile
 from typing import TYPE_CHECKING, Any, ClassVar, NoReturn
+from urllib.parse import urlparse
 
 from asgiref.sync import sync_to_async
 from asyncua import ua
@@ -179,6 +180,7 @@ class GdsPushService(LoggerMixin):
         self._capabilities: dict[str, Any] = {}
         self._apply_changes_required = False
         self._apply_changes_attempted = False
+        self._certificate_mutation_started = False
         self._security_config: SecurityConfig | None = None
         self._validate_device_config()
 
@@ -248,6 +250,16 @@ class GdsPushService(LoggerMixin):
             lambda: CaRolloverTrustlistDeployment.objects.filter(
                 rollover=rollover,
                 device=self.device,
+            ).exists()
+        )()
+
+    async def _device_has_rollover_certificate_replacement(self, rollover: CaRolloverModel) -> bool:
+        """Return whether this device's replacement certificate was already verified."""
+        return await sync_to_async(
+            lambda: CaRolloverTrustlistDeployment.objects.filter(
+                rollover=rollover,
+                device=self.device,
+                certificate_replaced_at__isnull=False,
             ).exists()
         )()
 
@@ -482,6 +494,46 @@ class GdsPushService(LoggerMixin):
                 issuers.append(certificate_der)
         return trusted, issuers
 
+    @staticmethod
+    def _validate_crl(
+        crl: x509.CertificateRevocationList,
+        ca_certificate: x509.Certificate,
+        ca_name: str,
+    ) -> None:
+        """Reject invalid, future-dated and non-complete CRLs before deployment."""
+        try:
+            crl.extensions.get_extension_for_class(x509.DeltaCRLIndicator)
+        except x509.ExtensionNotFound:
+            pass
+        else:
+            msg = f'CA "{ca_name}" provides a delta CRL; a complete CRL is required for OPC UA.'
+            raise GdsPushError(msg)
+
+        try:
+            issuing_distribution_point = crl.extensions.get_extension_for_class(x509.IssuingDistributionPoint).value
+            indirect = bool(issuing_distribution_point.indirect_crl)
+        except x509.ExtensionNotFound:
+            indirect = False
+        if indirect:
+            msg = f'CA "{ca_name}" provides an indirect CRL; it cannot be treated as a complete issuer CRL.'
+            raise GdsPushError(msg)
+
+        if not crl.is_signature_valid(ca_certificate.public_key()):
+            msg = f'CRL for CA "{ca_name}" is not signed by that CA.'
+            raise GdsPushError(msg)
+
+        now = dt.datetime.now(dt.UTC)
+        if crl.last_update_utc and crl.last_update_utc > now + dt.timedelta(minutes=5):
+            msg = f'CRL for CA "{ca_name}" has a thisUpdate in the future: {crl.last_update_utc.isoformat()}'
+            raise GdsPushError(msg)
+        if crl.next_update_utc and crl.next_update_utc < now:
+            msg = (
+                f'CRL for CA "{ca_name}" has expired. '
+                f'Next update was: {crl.next_update_utc.isoformat()}, '
+                f'Current time: {now.isoformat()}'
+            )
+            raise GdsPushError(msg)
+
     async def _build_trustlist_for_server(self) -> ua.TrustListDataType:  # noqa: C901, PLR0915
         """Build OPC UA TrustList to push to server.
 
@@ -535,14 +587,9 @@ class GdsPushService(LoggerMixin):
                 msg = f'Failed to load CRL for CA "{ca.unique_name}": {e}'
                 raise GdsPushError(msg) from e
 
-            now = dt.datetime.now(tz=dt.UTC)
-            if crl_crypto.next_update_utc and crl_crypto.next_update_utc < now:
-                msg = (
-                    f'CRL for CA "{ca.unique_name}" has expired. '
-                    f'Next update was: {crl_crypto.next_update_utc.isoformat()}, '
-                    f'Current time: {now.isoformat()}'
-                )
-                raise GdsPushError(msg)
+            if not crl_crypto.next_update_utc:
+                self.logger.warning('CRL for CA "%s" has no nextUpdate; freshness cannot be bounded', ca.unique_name)
+            self._validate_crl(crl_crypto, ca_cert_crypto, ca.unique_name)
 
             self._validate_ca_material(ca_cert_crypto, ca.unique_name, has_crl=True)
             crl_der = crl_crypto.public_bytes(encoding=serialization.Encoding.DER)
@@ -795,7 +842,7 @@ class GdsPushService(LoggerMixin):
             msg = f'Issued certificate violates the active security policy: {e}'
             self._raise_gds_push_error(msg)
 
-    async def _validate_csr_identity(  # noqa: C901
+    async def _validate_csr_identity(  # noqa: C901, PLR0912, PLR0915
         self,
         csr: x509.CertificateSigningRequest,
         *,
@@ -861,6 +908,18 @@ class GdsPushService(LoggerMixin):
                 f'missing DNS {sorted(missing_dns)}, IP {sorted(missing_ips)}.'
             )
             self._raise_gds_push_error(msg)
+
+        if current_uris or current_dns or current_ips:
+            extra_uris = uris - current_uris
+            extra_dns = dns_names - current_dns
+            extra_ips = ip_addresses - current_ips
+            if extra_uris or extra_dns or extra_ips:
+                msg = (
+                    'CSR requests identities that are not present in the current server certificate: '
+                    f'URI {sorted(extra_uris)}, DNS {sorted(extra_dns)}, IP {sorted(extra_ips)}. '
+                    'An identity change must be authorized explicitly.'
+                )
+                self._raise_gds_push_error(msg)
 
         if expect_new_key:
             csr_key = csr.public_key().public_bytes(
@@ -1023,6 +1082,97 @@ class GdsPushService(LoggerMixin):
         msg = 'Server certificate does not chain to a certificate in the configured truststore.'
         raise GdsPushError(msg)
 
+    @staticmethod
+    def _is_ca_certificate(certificate: x509.Certificate) -> bool:
+        """Return whether the certificate is a CA certificate."""
+        try:
+            return bool(certificate.extensions.get_extension_for_class(x509.BasicConstraints).value.ca)
+        except x509.ExtensionNotFound:
+            return False
+
+    @staticmethod
+    def _host_matches_certificate(host: str, dns_names: set[str], ip_addresses: set[str]) -> bool:
+        """Match a connection host against certificate DNS/IP SANs, including a single-label wildcard."""
+        host = host.casefold().strip('[]')
+        try:
+            if str(ipaddress.ip_address(host)) in ip_addresses:
+                return True
+        except ValueError:
+            pass
+        if host in dns_names:
+            return True
+        if '.' in host:
+            parent = host.split('.', 1)[1]
+            if '.' in parent:
+                return f'*.{parent}' in dns_names
+        return False
+
+    def _validate_discovered_server_identity(
+        self,
+        leaf: x509.Certificate,
+        endpoint: Any,
+        trusted: list[x509.Certificate],
+    ) -> None:
+        """Bind a CA-validated leaf to the expected application identity.
+
+        The truststore's previous non-CA leaf (when present) is the independently
+        established identity. Otherwise the endpoint's own advertised identity and
+        host are checked, so a certificate issued by the trusted CA for another
+        application or host is still rejected.
+        """
+        uris, dns_names, ip_addresses = self._san_values(leaf)
+        if len(uris) != 1:
+            msg = 'Discovered server certificate must contain exactly one ApplicationUri SAN.'
+            raise GdsPushError(msg)
+
+        endpoint_server = getattr(endpoint, 'Server', None)
+        endpoint_uri = getattr(endpoint_server, 'ApplicationUri', None)
+        if not isinstance(endpoint_uri, str):
+            endpoint_uri = None
+        if endpoint_uri and endpoint_uri not in uris:
+            msg = (
+                f'Discovered server certificate ApplicationUri {sorted(uris)} does not match the '
+                f'advertised application URI "{endpoint_uri}".'
+            )
+            raise GdsPushError(msg)
+
+        expected_identities = [cert for cert in trusted if not self._is_ca_certificate(cert)]
+        if expected_identities:
+            for expected in expected_identities:
+                expected_uris, expected_dns, expected_ips = self._san_values(expected)
+                expected_cn = expected.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
+                leaf_cn = leaf.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
+                cn_matches = (
+                    not expected_cn
+                    or not leaf_cn
+                    or self._name_value(leaf_cn[0].value).casefold()
+                    == self._name_value(expected_cn[0].value).casefold()
+                )
+                if (
+                    (not expected_uris or expected_uris == uris)
+                    and cn_matches
+                    and expected_dns.issubset(dns_names)
+                    and expected_ips.issubset(ip_addresses)
+                ):
+                    return
+            msg = 'Discovered server certificate does not preserve the identity in the configured truststore.'
+            raise GdsPushError(msg)
+
+        configured_host = urlparse(self.server_url).hostname
+        if configured_host and not self._host_matches_certificate(configured_host, dns_names, ip_addresses):
+            msg = (
+                f'Discovered server certificate does not contain the configured endpoint host '
+                f'"{configured_host}". Store the current leaf in the truststore to authorize a planned identity change.'
+            )
+            raise GdsPushError(msg)
+
+        endpoint_url = getattr(endpoint, 'EndpointUrl', None)
+        if isinstance(endpoint_url, str) and endpoint_url:
+            host = urlparse(endpoint_url).hostname
+            if host and not self._host_matches_certificate(host, dns_names, ip_addresses):
+                msg = f'Discovered server certificate does not contain the endpoint host "{host}".'
+                raise GdsPushError(msg)
+
     async def _get_server_certificate_via_ca(self) -> bytes:
         """Fetch the current server certificate and validate it against the truststore CA chain."""
         trusted = await self._load_server_truststore_certificates()
@@ -1045,6 +1195,7 @@ class GdsPushService(LoggerMixin):
                 leaf_der = self._first_der_certificate(blob)
                 leaf = x509.load_der_x509_certificate(leaf_der)
                 self._validate_server_certificate_chain(leaf, trusted)
+                self._validate_discovered_server_identity(leaf, endpoint, trusted)
             except Exception as e:  # noqa: BLE001
                 errors.append(str(e))
                 continue
@@ -1171,11 +1322,20 @@ class GdsPushService(LoggerMixin):
         )
         raise GdsPushError(msg)
 
-    async def _create_secure_client(self) -> Client:
+    async def _create_secure_client(
+        self,
+        *,
+        expected_server_certificate: bytes | None = None,
+    ) -> Client:
         """Create OPC UA client with secure connection.
 
         Certificate credentials are always used for the secure channel. Optional
         OPC username/password credentials are sent only when a username is configured.
+
+        Args:
+            expected_server_certificate: Exact DER leaf that the secure channel must
+                present. Used after a planned rotation to verify the new identity
+                before the local pinned truststore is changed.
 
         Returns:
             Configured OPC UA client ready to connect.
@@ -1185,7 +1345,11 @@ class GdsPushService(LoggerMixin):
         """
         try:
             client_cert_crypto, client_key_pem = await self._get_client_credentials()
-            server_cert_der = await self._get_server_certificate()
+            server_cert_der = (
+                expected_server_certificate
+                if expected_server_certificate is not None
+                else await self._get_server_certificate()
+            )
 
             application_uri = self._extract_application_uri(client_cert_crypto)
 
@@ -1473,6 +1637,20 @@ class GdsPushService(LoggerMixin):
     # Public API - Update TrustList
     # ========================================================================
 
+    def _required_trust_material_present(
+        self,
+        current_by_group: Mapping[str, ua.TrustListDataType | None],
+        desired: ua.TrustListDataType,
+    ) -> bool:
+        """Return whether every targeted list already contains the required CA/CRL material."""
+        if not current_by_group:
+            return False
+        required = self._trustlist_fingerprints(desired)
+        return all(
+            current is not None and required.issubset(self._trustlist_fingerprints(current))
+            for current in current_by_group.values()
+        )
+
     async def update_trustlist(self) -> tuple[bool, str]:  # noqa: C901, PLR0912, PLR0915
         """Update server trustlist with CA chain and CRLs.
 
@@ -1482,6 +1660,7 @@ class GdsPushService(LoggerMixin):
             Tuple of (success: bool, message: str).
         """
         self._apply_changes_attempted = False
+        self._certificate_mutation_started = False
         rollover = await self._get_active_rollover()
         client = None
         try:
@@ -1565,7 +1744,7 @@ class GdsPushService(LoggerMixin):
                 )
                 trustlist_verified, trustlist_error = await self._verify_trustlist_deployment(effective_by_group)
                 state_note = ''
-                if trustlist_verified:
+                if verified and trustlist_verified:
                     if rollover is not None:
                         await self._record_rollover_trustlist_deployment(rollover, effective_by_group)
                     state_by_group = self._compute_managed_state(
@@ -1576,7 +1755,7 @@ class GdsPushService(LoggerMixin):
                     await self._record_managed_trustlist_state(state_by_group)
                     state_note = '; trust lists verified'
                 else:
-                    state_note = f'; trust list verification failed: {trustlist_error}'
+                    state_note = f'; trust list verification failed: {trustlist_error or verification_error}'
                     self.logger.warning(
                         'Trust list verification failed for device %s: %s', self.device.pk, trustlist_error
                     )
@@ -1786,18 +1965,79 @@ class GdsPushService(LoggerMixin):
         return merged
 
     @staticmethod
-    def _crl_issuer_key(crl_der: bytes) -> bytes | None:
-        """Return the DER-encoded issuer name of a CRL, or None when it cannot be parsed."""
+    def _crl_issuer_key(crl_der: bytes) -> tuple[bytes, bytes] | None:
+        """Identify the issuing key of a CRL, using AKI when present.
+
+        Two CAs can share a subject DN during rollover. Including the Authority
+        Key Identifier keeps their CRLs distinct instead of collapsing them by
+        name alone.
+        """
         try:
-            return x509.load_der_x509_crl(crl_der).issuer.public_bytes()
+            crl = x509.load_der_x509_crl(crl_der)
+            issuer = crl.issuer.public_bytes()
+            try:
+                aki = crl.extensions.get_extension_for_class(x509.AuthorityKeyIdentifier).value
+                key_identifier = aki.key_identifier or b''
+            except x509.ExtensionNotFound:
+                key_identifier = b''
+            return issuer, key_identifier  # noqa: TRY300
+        except Exception:  # noqa: BLE001
+            return None
+
+    @staticmethod
+    def _crl_number(crl_der: bytes) -> int | None:
+        """Return a CRL number when it is present."""
+        try:
+            crl = x509.load_der_x509_crl(crl_der)
+            return crl.extensions.get_extension_for_class(x509.CRLNumber).value.crl_number
         except Exception:  # noqa: BLE001
             return None
 
     def _merge_crls(self, existing: list[bytes], incoming: list[bytes]) -> list[bytes]:
-        """Keep CRLs for other issuers and replace CRLs from the incoming issuers."""
-        replaced = {issuer for crl in incoming if (issuer := self._crl_issuer_key(crl)) is not None}
-        kept = [crl for crl in existing if self._crl_issuer_key(crl) not in replaced]
-        return self._merge_byte_lists(kept, incoming)
+        """Merge CRLs by issuing key and never replace a newer CRL with an older one."""
+        incoming_keys = {
+            key for crl in incoming if (key := self._crl_issuer_key(crl)) is not None
+        }
+        incoming_numbers: dict[tuple[bytes, bytes], int | None] = {}
+        for crl in incoming:
+            key = self._crl_issuer_key(crl)
+            if key is None:
+                continue
+            number = self._crl_number(crl)
+            previous = incoming_numbers.get(key)
+            if previous is None or (number is not None and number > previous):
+                incoming_numbers[key] = number
+
+        kept = []
+        for crl in existing:
+            key = self._crl_issuer_key(crl)
+            if key not in incoming_keys:
+                kept.append(crl)
+                continue
+            existing_number = self._crl_number(crl)
+            incoming_number = incoming_numbers.get(key)
+            if existing_number is not None and (
+                incoming_number is None or existing_number > incoming_number
+            ):
+                kept.append(crl)
+
+        filtered_incoming = []
+        for crl in incoming:
+            key = self._crl_issuer_key(crl)
+            number = self._crl_number(crl)
+            newer_existing = next(
+                (
+                    existing_number
+                    for existing_crl in existing
+                    if self._crl_issuer_key(existing_crl) == key
+                    and (existing_number := self._crl_number(existing_crl)) is not None
+                    and (number is None or existing_number > number)
+                ),
+                None,
+            )
+            if newer_existing is None:
+                filtered_incoming.append(crl)
+        return self._merge_byte_lists(kept, filtered_incoming)
 
     def _merge_trustlists(
         self,
@@ -1879,11 +2119,12 @@ class GdsPushService(LoggerMixin):
 
                 read_method = await trustlist_node.get_child('Read')
                 chunks = []
+                read_size = self._effective_chunk_size(8192)
                 while True:
                     chunk = await trustlist_node.call_method(
                         read_method.nodeid,
                         ua.Variant(file_handle, ua.VariantType.UInt32),
-                        ua.Variant(8192, ua.VariantType.Int32),
+                        ua.Variant(read_size, ua.VariantType.Int32),
                     )
                     if not chunk:
                         break
@@ -1913,10 +2154,15 @@ class GdsPushService(LoggerMixin):
         """Public reconnect check used to validate a replacement client identity."""
         return await self._verify_server_connection()
 
-    async def _verify_server_connection(self) -> tuple[bool, str]:
-        """Reconnect with the current truststore to verify the applied identity."""
+    async def _verify_server_connection(
+        self,
+        expected_server_certificate: bytes | None = None,
+    ) -> tuple[bool, str]:
+        """Reconnect and verify the presented identity, optionally against an exact leaf."""
         try:
-            client = await self._create_secure_client()
+            client = await self._create_secure_client(
+                expected_server_certificate=expected_server_certificate,
+            )
             async with client:
                 pass
         except Exception as e:  # noqa: BLE001
@@ -1965,27 +2211,50 @@ class GdsPushService(LoggerMixin):
             self.logger.info('Server uses a secure element or hardware-backed private keys')
         return capabilities
 
-    async def _read_group_certificates(self, client: Client, certificate_group_id: ua.NodeId) -> dict[ua.NodeId, bytes]:
-        """Return the currently assigned certificates of a group (type -> DER)."""
+    async def _read_group_certificates(
+        self, client: Client, certificate_group_id: ua.NodeId
+    ) -> dict[ua.NodeId, bytes] | None:
+        """Return the currently assigned certificates of a group (type -> DER).
+
+        ``None`` means the inventory is unknown (for example an older server
+        without the optional ``GetCertificates`` Method); an empty mapping means
+        the group is known to have no assigned certificate.
+        """
         try:
             server_node = client.get_node('ns=0;i=2253')
             server_config = await server_node.get_child('ServerConfiguration')
             method = await server_config.get_child('GetCertificates')
             result = await server_config.call_method(method.nodeid, certificate_group_id)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
+            code = getattr(e, 'code', None)
+            if code in (
+                StatusCodes.BadUserAccessDenied,
+                StatusCodes.BadSecurityModeInsufficient,
+                StatusCodes.BadSecurityChecksFailed,
+            ):
+                raise GdsPushError(self._status_error(e, 'GetCertificates')) from e
             self.logger.debug('GetCertificates unavailable for %s: %s', certificate_group_id, e)
-            return {}
+            return None
 
         if not isinstance(result, (list, tuple)) or len(result) < 2:  # noqa: PLR2004
-            return {}
+            return None
         type_ids, certificates = result[0], result[1]
         if not isinstance(type_ids, (list, tuple)) or not isinstance(certificates, (list, tuple)):
-            return {}
+            return None
         return {
             type_id: bytes(certificate)
             for type_id, certificate in zip(type_ids, certificates, strict=False)
             if isinstance(type_id, ua.NodeId) and isinstance(certificate, (bytes, bytearray))
         }
+
+    @staticmethod
+    def _client_peer_certificate(client: Client) -> bytes | None:
+        """Return the authenticated endpoint certificate of a connected client, if exposed."""
+        policy = getattr(getattr(client, 'uaclient', None), 'security_policy', None)
+        certificate = getattr(policy, 'peer_certificate', None)
+        if isinstance(certificate, (bytes, bytearray)) and certificate:
+            return bytes(certificate)
+        return None
 
     async def _read_rejected_certificates(self, client: Client) -> list[bytes]:
         """Read the server's rejected-certificate list, if available."""
@@ -2002,13 +2271,21 @@ class GdsPushService(LoggerMixin):
         return [bytes(cert) for cert in result if isinstance(cert, (bytes, bytearray))]
 
     def _supports_transactions(self) -> bool:
-        """Return whether the server applies updates through an explicit transaction."""
-        return bool((getattr(self, '_capabilities', {}) or {}).get('SupportsTransactions', True))
+        """Return whether the server supports the Part 12 §7.10.2 transaction lifecycle.
+
+        Part 12 §7.10.3: when ``SupportsTransactions`` is FALSE or absent the server
+        does not provide rollback, but it may still defer modifications until
+        ``ApplyChanges``. Transaction support therefore never decides whether
+        ``ApplyChanges`` must be called.
+        """
+        return bool((getattr(self, '_capabilities', {}) or {}).get('SupportsTransactions', False))
 
     async def _cancel_changes(self, client: Client) -> None:
-        """Discard any pending transaction changes."""
+        """Discard pending changes when the server supports rollback."""
         if not self._supports_transactions():
-            self.logger.info('Server does not support transactions; no pending changes to cancel')
+            self.logger.info(
+                'Server does not support transactions; earlier writes cannot be rolled back by CancelChanges'
+            )
             return
         try:
             server_node = client.get_node('ns=0;i=2253')
@@ -2045,10 +2322,12 @@ class GdsPushService(LoggerMixin):
             return ''
 
     async def _apply_changes(self, client: Client) -> None:
-        """Apply the pending transaction once for the current workflow."""
-        if not self._supports_transactions():
-            self.logger.info('Server does not support transactions; updates apply immediately')
-            return
+        """Apply the pending changes once for the current workflow.
+
+        ``ApplyChanges`` is required whenever a modifying method returned
+        ``ApplyChangesRequired=TRUE``, including on servers that do not support
+        the full transaction lifecycle (Part 12 §7.7.2 and §7.10.3).
+        """
         server_node = client.get_node('ns=0;i=2253')
         server_config = await server_node.get_child('ServerConfiguration')
         method = await server_config.get_child('ApplyChanges')
@@ -2359,7 +2638,7 @@ class GdsPushService(LoggerMixin):
     # Public API - Update Server Certificate
     # ========================================================================
 
-    async def update_server_certificate(self) -> tuple[bool, str, bytes | None]:  # noqa: C901, PLR0912, PLR0915
+    async def update_server_certificate(self) -> tuple[bool, str, bytes | None]:  # noqa: C901, PLR0911, PLR0912, PLR0915
         """Update server certificate using CSR-based workflow.
 
         Implements OPC UA Part 12 Section 7.7.4 UpdateCertificate workflow.
@@ -2368,6 +2647,7 @@ class GdsPushService(LoggerMixin):
             Tuple of (success: bool, message: str, certificate: bytes | None).
         """
         self._apply_changes_attempted = False
+        self._certificate_mutation_started = False
         rollover = await self._get_active_rollover()
         if rollover is not None and not await self._device_has_rollover_trustlists(rollover):
             return (
@@ -2390,36 +2670,64 @@ class GdsPushService(LoggerMixin):
                     if not cert_groups:
                         return False, 'No certificate groups found on server', None
 
+                    if self.server_truststore is not None:
+                        trustlist_nodes = await self._discover_trustlist_nodes(client)
+                        desired_trustlist = await self._build_trustlist_for_server()
+                        current_by_group = {
+                            node_info['group_name']: await self._read_trustlist(node_info['trustlist_node'])
+                            for node_info in trustlist_nodes
+                        }
+                        if not self._required_trust_material_present(current_by_group, desired_trustlist):
+                            return (
+                                False,
+                                (
+                                    'Required issuer certificates or CRLs are not present in the server TrustList; '
+                                    'run the TrustList update before replacing the certificate.'
+                                ),
+                                None,
+                            )
+
                     success_count = 0
+                    target_count = 0
                     messages = []
                     issued_cert = None
                     issuer_chain = None
                     config = getattr(self.device, 'opc_ua_gds_push_config', None)
                     regenerate_private_key = bool(getattr(config, 'opc_gds_push_regenerate_server_key', False))
+                    now = dt.datetime.now(dt.UTC)
 
                     for group in cert_groups:
                         group_name = group['name']
-
-                        success, cert_bytes, chain_bytes = await self._update_single_certificate(
-                            client=client,
-                            certificate_group_id=group['node_id'],
-                            certificate_type_id=group.get('certificate_type_id'),
-                            regenerate_private_key=regenerate_private_key,
-                            defer_apply=True,
+                        targets = self._renewal_slots(
+                            group,
+                            due_only=False,
+                            threshold_days=0,
+                            now=now,
+                            allow_empty=True,
                         )
+                        target_count += len(targets)
 
-                        if success:
-                            success_count += 1
-                            messages.append(f'✓ {group_name}')
-                            if not issued_cert:
-                                issued_cert = cert_bytes
-                                issuer_chain = chain_bytes
-                        else:
-                            messages.append(f'✗ {group_name}')
+                        for slot in targets:
+                            success, cert_bytes, chain_bytes = await self._update_single_certificate(
+                                client=client,
+                                certificate_group_id=group['node_id'],
+                                certificate_type_id=slot.get('certificate_type_id'),
+                                regenerate_private_key=regenerate_private_key,
+                                defer_apply=True,
+                            )
 
-                    if success_count == len(cert_groups) and self._apply_changes_required:
+                            if success:
+                                success_count += 1
+                                messages.append(f'✓ {group_name}')
+                                if not issued_cert:
+                                    issued_cert = cert_bytes
+                                    issuer_chain = chain_bytes
+                            else:
+                                messages.append(f'✗ {group_name}')
+
+                    if success_count == target_count and self._apply_changes_required:
                         await self._apply_changes(client)
-                    elif success_count != len(cert_groups):
+                    elif success_count != target_count:
                         await self._cancel_changes(client)
 
             except Exception as connect_error:
@@ -2428,24 +2736,45 @@ class GdsPushService(LoggerMixin):
                     self.logger.exception('Certificate mismatch detected - server truststore may need updating')
                 raise
 
-            if success_count == len(cert_groups):
-                if issued_cert and issuer_chain:
-                    await self._update_truststore_with_new_certificate(issued_cert, issuer_chain)
-
-                verified, verification_error = await self._verify_server_connection()
+            if success_count == target_count:
+                if issued_cert:
+                    verified, verification_error = await self._verify_server_connection(issued_cert)
+                    if not verified:
+                        return (
+                            False,
+                            (
+                                'Certificate update was applied but the expected certificate could not be verified: '
+                                f'{verification_error}'
+                            ),
+                            None,
+                        )
+                else:
+                    verified, verification_error = await self._verify_server_connection()
                 verification_note = (
                     '; reconnect verified' if verified else f'; reconnect verification failed: {verification_error}'
                 )
-                if rollover is not None and issued_cert is not None:
-                    await self._record_rollover_certificate_replacement(rollover)
+                if issued_cert and issuer_chain:
+                    try:
+                        await self._update_truststore_with_new_certificate(issued_cert, issuer_chain)
+                    except Exception as e:  # noqa: BLE001
+                        return (
+                            False,
+                            (
+                                'Certificate was activated remotely but the local server truststore could not be '
+                                f'updated: {e}'
+                            ),
+                            None,
+                        )
+                    if rollover is not None:
+                        await self._record_rollover_certificate_replacement(rollover)
                 msg = (
-                    f'Successfully updated {success_count}/{len(cert_groups)} certificate(s): '
+                    f'Successfully updated {success_count}/{target_count} certificate(s): '
                     f'{", ".join(messages)}{verification_note}'
                 )
                 return True, msg, issued_cert
 
             if success_count:
-                msg = f'Updated only {success_count}/{len(cert_groups)} certificate(s): {", ".join(messages)}'
+                msg = f'Updated only {success_count}/{target_count} certificate(s): {", ".join(messages)}'
                 return False, msg, None
 
         except Exception as e:
@@ -2454,12 +2783,13 @@ class GdsPushService(LoggerMixin):
         else:
             return False, 'Failed to update any certificate', None
 
-    async def update_trustlist_and_certificate(self) -> tuple[bool, str, bytes | None]:  # noqa: C901, PLR0912, PLR0915
+    async def update_trustlist_and_certificate(self) -> tuple[bool, str, bytes | None]:  # noqa: C901, PLR0911, PLR0912, PLR0915
         """Apply the trust list and server certificate in one transaction (Section 7.7.2)."""
         issued_cert: bytes | None = None
         issuer_chain: list[bytes] | None = None
         messages: list[str] = []
         self._apply_changes_attempted = False
+        self._certificate_mutation_started = False
         rollover = await self._get_active_rollover()
         rollover_ready = rollover is None or await self._device_has_rollover_trustlists(rollover)
         deferred_certificate = False
@@ -2505,23 +2835,33 @@ class GdsPushService(LoggerMixin):
                     messages.append('certificate replacement deferred until both TrustLists are verified')
                 else:
                     certificate_success = 0
+                    certificate_targets = 0
+                    now = dt.datetime.now(dt.UTC)
                     for group in cert_groups:
                         group_name = group['name']
-                        success, cert_bytes, chain_bytes = await self._update_single_certificate(
-                            client=client,
-                            certificate_group_id=group['node_id'],
-                            certificate_type_id=group.get('certificate_type_id'),
-                            regenerate_private_key=regenerate_private_key,
-                            defer_apply=True,
-                        )
-                        certificate_success += int(success)
-                        messages.append(f'{"✓" if success else "✗"} certificate {group_name}')
-                        if success and issued_cert is None:
-                            issued_cert = cert_bytes
-                            issuer_chain = chain_bytes
-                    if certificate_success != len(cert_groups):
-                        await self._cancel_changes(client)
-                        return False, f'Certificate update failed: {", ".join(messages)}', None
+                        for slot in self._renewal_slots(
+                            group,
+                            due_only=False,
+                            threshold_days=0,
+                            now=now,
+                            allow_empty=True,
+                        ):
+                            certificate_targets += 1
+                            success, cert_bytes, chain_bytes = await self._update_single_certificate(
+                                client=client,
+                                certificate_group_id=group['node_id'],
+                                certificate_type_id=slot.get('certificate_type_id'),
+                                regenerate_private_key=regenerate_private_key,
+                                defer_apply=True,
+                            )
+                            certificate_success += int(success)
+                            messages.append(f'{"✓" if success else "✗"} certificate {group_name}')
+                            if success and issued_cert is None:
+                                issued_cert = cert_bytes
+                                issuer_chain = chain_bytes
+                        if certificate_success != certificate_targets:
+                            await self._cancel_changes(client)
+                            return False, f'Certificate update failed: {", ".join(messages)}', None
 
                 if self._apply_changes_required:
                     await self._apply_changes(client)
@@ -2529,16 +2869,37 @@ class GdsPushService(LoggerMixin):
             self.logger.exception('Failed to update trustlist and certificate')
             return False, self._status_error(e, 'Combined GDS Push update'), None
 
-        if issued_cert and issuer_chain:
-            await self._update_truststore_with_new_certificate(issued_cert, issuer_chain)
-
-        verified, verification_error = await self._verify_server_connection()
+        if issued_cert:
+            verified, verification_error = await self._verify_server_connection(issued_cert)
+            if not verified:
+                return (
+                    False,
+                    (
+                        'TrustList and certificate update was applied but the expected certificate could not be '
+                        f'verified: {verification_error}'
+                    ),
+                    None,
+                )
+        else:
+            verified, verification_error = await self._verify_server_connection()
         verification_note = (
             '; reconnect verified' if verified else f'; reconnect verification failed: {verification_error}'
         )
+        if issued_cert and issuer_chain:
+            try:
+                await self._update_truststore_with_new_certificate(issued_cert, issuer_chain)
+            except Exception as e:  # noqa: BLE001
+                return (
+                    False,
+                    (
+                        'Certificate was activated remotely but the local server truststore could not be '
+                        f'updated: {e}'
+                    ),
+                    None,
+                )
         trustlist_verified, trustlist_error = await self._verify_trustlist_deployment(effective_by_group)
         state_note = ''
-        if trustlist_verified:
+        if verified and trustlist_verified:
             if rollover is not None:
                 await self._record_rollover_trustlist_deployment(rollover, effective_by_group)
                 if issued_cert is not None:
@@ -2604,58 +2965,131 @@ class GdsPushService(LoggerMixin):
         total = sum(len(entries) for groups in removals.values() for entries in groups.values())
         return True, f'{total} trust-list entr{"y" if total == 1 else "ies"} would be removed', removals
 
-    async def _certificate_group_issued_by_new_ca(
-        self,
-        group: dict[str, Any],
-        rollover: CaRolloverModel,
-    ) -> bool:
-        """Return whether the group's current certificate was issued by the replacement CA."""
-        current = group.get('current_certificates') or {}
-        if not current:
-            return True
-        type_id = group.get('certificate_type_id')
-        certificate_der = current.get(type_id) if type_id is not None else None
-        if certificate_der is None:
-            certificate_der = next(iter(current.values()))
-        new_ca = await sync_to_async(lambda: rollover.new_issuing_ca)()
-        if new_ca is None:
-            return True
-        new_ca_model = await sync_to_async(lambda: new_ca.ca_certificate_model)()
-        if new_ca_model is None:
-            return True
-        new_ca_certificate = await sync_to_async(new_ca_model.get_certificate_serializer().as_crypto)()
-        try:
-            current_certificate = x509.load_der_x509_certificate(bytes(certificate_der))
-        except Exception:  # noqa: BLE001
-            return False
-        try:
-            current_certificate.verify_directly_issued_by(new_ca_certificate)
-        except (InvalidSignature, ValueError, TypeError):
-            return False
-        return True
+    @staticmethod
+    def _group_slots(group: dict[str, Any]) -> list[dict[str, Any]]:
+        """Return the certificate slots modelled for a group.
 
-    def _certificate_group_due(
+        ``certificate_slots`` is populated by discovery from ``GetCertificates``.
+        The fallback keeps older callers/tests that only provide a single
+        ``certificate_type_id`` and ``current_certificates`` mapping working.
+        """
+        slots = group.get('certificate_slots')
+        if slots is not None:
+            return list(slots)
+        type_id = group.get('certificate_type_id') or CertificateTypes.APPLICATION_CERTIFICATE
+        current = group.get('current_certificates') or {}
+        certificate_der = current.get(type_id)
+        if certificate_der is None and current:
+            certificate_der = next(iter(current.values()))
+        return [
+            {
+                'certificate_type_id': type_id,
+                'certificate': certificate_der,
+                'inventory_known': 'current_certificates' in group,
+            }
+        ]
+
+    def _certificate_slot_due(
         self,
-        group: dict[str, Any],
+        slot: dict[str, Any],
         threshold_days: int,
         now: dt.datetime,
     ) -> bool:
-        """Decide from the device's actual certificate whether this group needs renewal."""
-        current = group.get('current_certificates') or {}
-        if not current:
-            return False
-        type_id = group.get('certificate_type_id')
-        certificate_der = current.get(type_id) if type_id is not None else None
+        """Return whether an installed slot is due for renewal."""
+        certificate_der = slot.get('certificate')
         if certificate_der is None:
-            certificate_der = next(iter(current.values()))
+            return False
         try:
             certificate = x509.load_der_x509_certificate(bytes(certificate_der))
         except Exception as e:  # noqa: BLE001
-            self.logger.warning('Could not parse the current certificate for group %s: %s', group.get('name'), e)
+            self.logger.warning('Could not parse a current certificate slot: %s', e)
             return True
         if threshold_days <= 0:
             return True
         return certificate.not_valid_after_utc <= now + dt.timedelta(days=threshold_days)
+
+    def _due_certificate_slots(
+        self,
+        group: dict[str, Any],
+        threshold_days: int,
+        now: dt.datetime,
+    ) -> list[dict[str, Any]]:
+        """Return installed slots that need renewal; unknown or empty slots are not inferred as due."""
+        return [slot for slot in self._group_slots(group) if self._certificate_slot_due(slot, threshold_days, now)]
+
+    def _unknown_inventory_groups(self, groups: list[dict[str, Any]]) -> list[str]:
+        """Return groups whose certificate inventory cannot be established."""
+        return [
+            group['name']
+            for group in groups
+            if any(
+                slot.get('certificate') is None and slot.get('inventory_known') is False
+                for slot in self._group_slots(group)
+            )
+        ]
+
+    def _renewal_slots(
+        self,
+        group: dict[str, Any],
+        *,
+        due_only: bool,
+        threshold_days: int,
+        now: dt.datetime,
+        allow_empty: bool,
+    ) -> list[dict[str, Any]]:
+        """Select at most one slot per group; the pinned truststore supports one active server leaf."""
+        slots = self._group_slots(group)
+        if due_only:
+            slots = [slot for slot in slots if self._certificate_slot_due(slot, threshold_days, now)]
+            if not slots:
+                return []
+        if not slots:
+            if not allow_empty:
+                return []
+            return [
+                {
+                    'certificate_type_id': group.get('certificate_type_id')
+                    or CertificateTypes.APPLICATION_CERTIFICATE,
+                    'certificate': None,
+                    'inventory_known': True,
+                }
+            ]
+
+        if len(slots) > 1:
+            self.logger.warning(
+                'Certificate group %s has %d candidate slots; only one managed slot is renewed per run',
+                group.get('name'),
+                len(slots),
+            )
+
+        selected_type = group.get('certificate_type_id')
+        selected = next(
+            (slot for slot in slots if slot.get('certificate_type_id') == selected_type),
+            None,
+        )
+        return [selected or slots[0]]
+
+    async def _new_ca_certificate(self, rollover: CaRolloverModel) -> x509.Certificate | None:
+        """Return the replacement CA certificate, if the rollover has one."""
+        new_ca = await sync_to_async(lambda: rollover.new_issuing_ca)()
+        if new_ca is None:
+            return None
+        new_ca_model = await sync_to_async(lambda: new_ca.ca_certificate_model)()
+        if new_ca_model is None:
+            return None
+        return await sync_to_async(new_ca_model.get_certificate_serializer().as_crypto)()
+
+    @staticmethod
+    def _slot_issued_by(certificate_der: bytes | None, ca_certificate: x509.Certificate | None) -> bool:
+        """Return whether a slot is already issued by the given CA."""
+        if certificate_der is None or ca_certificate is None:
+            return True
+        try:
+            current_certificate = x509.load_der_x509_certificate(bytes(certificate_der))
+            current_certificate.verify_directly_issued_by(ca_certificate)
+        except (InvalidSignature, ValueError, TypeError):
+            return False
+        return True
 
     async def reconcile(self) -> tuple[bool, str, bytes | None]:  # noqa: C901, PLR0911, PLR0912, PLR0915
         """Reconcile the device trust lists and certificate groups with the desired state.
@@ -2666,6 +3100,7 @@ class GdsPushService(LoggerMixin):
         when neither side needs an update.
         """
         self._apply_changes_attempted = False
+        self._certificate_mutation_started = False
         config = getattr(self.device, 'opc_ua_gds_push_config', None)
         threshold_days = getattr(config, 'opc_gds_push_renewal_threshold_days', 30) or 0
         now = dt.datetime.now(dt.UTC)
@@ -2704,24 +3139,77 @@ class GdsPushService(LoggerMixin):
                 if rollover is not None and not rollover_ready:
                     rollover_ready = await self._record_rollover_trustlist_deployment(rollover, current_by_group)
 
+                due_targets: list[tuple[dict[str, Any], dict[str, Any]]] = []
                 if rollover is not None:
-                    if not rollover_ready:
-                        due_groups = []
-                    else:
-                        due_groups = [
-                            group
-                            for group in cert_groups
-                            if not await self._certificate_group_issued_by_new_ca(group, rollover)
-                        ]
+                    if rollover_ready:
+                        new_ca_certificate = await self._new_ca_certificate(rollover)
+                        for group in cert_groups:
+                            candidates = [
+                                slot
+                                for slot in self._group_slots(group)
+                                if not self._slot_issued_by(slot.get('certificate'), new_ca_certificate)
+                            ]
+                            if candidates:
+                                selected_type = group.get('certificate_type_id')
+                                selected = next(
+                                    (
+                                        slot
+                                        for slot in candidates
+                                        if slot.get('certificate_type_id') == selected_type
+                                    ),
+                                    candidates[0],
+                                )
+                                due_targets.append((group, selected))
                 else:
-                    due_groups = [
-                        group for group in cert_groups if self._certificate_group_due(group, threshold_days, now)
-                    ]
+                    for group in cert_groups:
+                        candidates = self._due_certificate_slots(group, threshold_days, now)
+                        if candidates:
+                            selected_type = group.get('certificate_type_id')
+                            selected = next(
+                                (slot for slot in candidates if slot.get('certificate_type_id') == selected_type),
+                                candidates[0],
+                            )
+                            due_targets.append((group, selected))
 
-                if not trustlist_writes and not due_groups:
+                unknown_groups = self._unknown_inventory_groups(cert_groups)
+                rollover_certificate_recovered = False
+                if (
+                    rollover is not None
+                    and isinstance(rollover, CaRolloverModel)
+                    and not due_targets
+                    and not await self._device_has_rollover_certificate_replacement(rollover)
+                ):
+                    new_ca_certificate = await self._new_ca_certificate(rollover)
+                    all_slots = [slot for group in cert_groups for slot in self._group_slots(group)]
+                    if bool(all_slots) and all(
+                        slot.get('certificate') is not None
+                        and self._slot_issued_by(slot.get('certificate'), new_ca_certificate)
+                        for slot in all_slots
+                    ):
+                        rollover_ready = rollover_ready or await self._record_rollover_trustlist_deployment(
+                            rollover, current_by_group
+                        )
+                        if rollover_ready:
+                            verified_rollover, _error = await self._verify_server_connection()
+                            if verified_rollover:
+                                await self._record_rollover_certificate_replacement(rollover)
+                                rollover_certificate_recovered = True
+
+                if not trustlist_writes and not due_targets:
+                    if rollover_certificate_recovered:
+                        return True, 'Rollover certificate replacement was already active and is now verified', None
+                    if unknown_groups:
+                        return (
+                            False,
+                            (
+                                'Certificate inventory is unknown for group(s) '
+                                f'{", ".join(unknown_groups)}; renewal was not inferred.'
+                            ),
+                            None,
+                        )
                     return True, 'No certificate or trust list update required', None
 
-                if due_groups and not trustlist_nodes:
+                if due_targets and not trustlist_nodes:
                     return (
                         False,
                         'No TrustList nodes found; cannot ensure issuer certificates and CRLs before renewal',
@@ -2739,12 +3227,12 @@ class GdsPushService(LoggerMixin):
                         return False, f'Trust list update failed: {", ".join(messages)}', None
 
                 regenerate_private_key = bool(getattr(config, 'opc_gds_push_regenerate_server_key', False))
-                for group in due_groups:
+                for group, slot in due_targets:
                     group_name = group['name']
                     success, cert_bytes, chain_bytes = await self._update_single_certificate(
                         client=client,
                         certificate_group_id=group['node_id'],
-                        certificate_type_id=group.get('certificate_type_id'),
+                        certificate_type_id=slot.get('certificate_type_id'),
                         regenerate_private_key=regenerate_private_key,
                         defer_apply=True,
                     )
@@ -2762,21 +3250,41 @@ class GdsPushService(LoggerMixin):
             self.logger.exception('GDS Push reconciliation failed')
             return False, self._status_error(e, 'GDS Push reconciliation'), None
 
-        if issued_cert and issuer_chain:
-            await self._update_truststore_with_new_certificate(issued_cert, issuer_chain)
-
-        verified, verification_error = await self._verify_server_connection()
+        if issued_cert:
+            verified, verification_error = await self._verify_server_connection(issued_cert)
+            if not verified:
+                return (
+                    False,
+                    (
+                        'Certificate renewal was applied but the expected certificate could not be verified: '
+                        f'{verification_error}'
+                    ),
+                    None,
+                )
+        else:
+            verified, verification_error = await self._verify_server_connection()
         verification_note = (
             '; reconnect verified' if verified else f'; reconnect verification failed: {verification_error}'
         )
+        if issued_cert and issuer_chain:
+            try:
+                await self._update_truststore_with_new_certificate(issued_cert, issuer_chain)
+            except Exception as e:  # noqa: BLE001
+                return (
+                    False,
+                    (
+                        'Certificate was activated remotely but the local server truststore could not be '
+                        f'updated: {e}'
+                    ),
+                    None,
+                )
         state_note = ''
+        trustlist_verified = True
         if effective_by_group:
             trustlist_verified, trustlist_error = await self._verify_trustlist_deployment(effective_by_group)
-            if trustlist_verified and desired is not None:
+            if verified and trustlist_verified and desired is not None:
                 if rollover is not None:
                     await self._record_rollover_trustlist_deployment(rollover, effective_by_group)
-                    if issued_cert is not None:
-                        await self._record_rollover_certificate_replacement(rollover)
                 state_by_group = self._compute_managed_state(
                     current_by_group,
                     dict.fromkeys(effective_by_group, desired),
@@ -2787,10 +3295,24 @@ class GdsPushService(LoggerMixin):
             else:
                 state_note = f'; trust list verification failed: {trustlist_error}'
                 self.logger.warning('Trust list verification failed for device %s: %s', self.device.pk, trustlist_error)
+        if rollover is not None and verified and trustlist_verified:
+            certificate_replaced = issued_cert is not None
+            if not certificate_replaced:
+                new_ca_certificate = await self._new_ca_certificate(rollover)
+                all_slots = [slot for group in cert_groups for slot in self._group_slots(group)]
+                certificate_replaced = bool(all_slots) and all(
+                    slot.get('certificate') is not None
+                    and self._slot_issued_by(slot.get('certificate'), new_ca_certificate)
+                    for slot in all_slots
+                )
+            if certificate_replaced:
+                await self._record_rollover_certificate_replacement(rollover)
+        if unknown_groups:
+            state_note += f'; certificate inventory unknown for {", ".join(unknown_groups)}'
         summary = ', '.join(messages) if messages else 'trust lists and certificates already current'
         return True, f'Reconciliation complete: {summary}{verification_note}{state_note}', issued_cert
 
-    async def _discover_certificate_groups(self, client: Client) -> list[dict[str, Any]]:
+    async def _discover_certificate_groups(self, client: Client) -> list[dict[str, Any]]:  # noqa: C901, PLR0912, PLR0915
         """Discover application certificate groups and the permitted certificate type.
 
         Only groups whose Purpose/CertificateTypes identify application certificates are
@@ -2826,6 +3348,8 @@ class GdsPushService(LoggerMixin):
                         continue
 
                     current_certificates = await self._read_group_certificates(client, group_node.nodeid)
+                    inventory_known = current_certificates is not None
+                    current_certificates = current_certificates or {}
                     current_type = next(
                         (type_id for type_id in certificate_types if type_id in current_certificates),
                         None,
@@ -2838,20 +3362,78 @@ class GdsPushService(LoggerMixin):
                     ):
                         certificate_type_id = current_type
 
+                    certificate_slots = []
+                    unpermitted_certificate_types = []
+                    for type_id, certificate_der in current_certificates.items():
+                        type_identifier = self._node_id_int(type_id)
+                        if type_identifier is None or not self._is_certificate_type_permitted(
+                            type_identifier, security_config
+                        ):
+                            self.logger.warning(
+                                'Certificate group %s has an active type %s not permitted by SecurityConfig',
+                                group_name,
+                                type_id,
+                            )
+                            unpermitted_certificate_types.append(type_id)
+                            continue
+                        certificate_slots.append(
+                            {
+                                'certificate_type_id': type_id,
+                                'certificate': certificate_der,
+                                'inventory_known': True,
+                            }
+                        )
+                    if not inventory_known:
+                        certificate_slots = [
+                            {
+                                'certificate_type_id': certificate_type_id,
+                                'certificate': None,
+                                'inventory_known': False,
+                            }
+                        ]
+
                     groups.append(
                         {
                             'name': group_name,
                             'node_id': group_node.nodeid,
                             'group_node': group_node,
                             'certificate_type_id': certificate_type_id,
+                            'certificate_types': certificate_types,
+                            'certificate_inventory_known': inventory_known,
                             'current_certificates': current_certificates,
+                            'certificate_slots': certificate_slots,
+                            'unpermitted_certificate_types': unpermitted_certificate_types,
                         }
                     )
 
+                except GdsPushError:
+                    raise
                 except Exception as e:  # noqa: BLE001
                     self.logger.warning('Failed to process group: %s', e)
                     continue
 
+            # Older servers without GetCertificates still expose the certificate they use
+            # for the authenticated endpoint. Only use it when there is exactly one
+            # application group; it is not evidence for any other slot.
+            if len(groups) == 1 and not groups[0]['certificate_inventory_known']:
+                endpoint_certificate = self._client_peer_certificate(client)
+                if endpoint_certificate is not None:
+                    selected_type = groups[0]['certificate_type_id']
+                    groups[0]['certificate_slots'] = [
+                        {
+                            'certificate_type_id': selected_type,
+                            'certificate': endpoint_certificate,
+                            'inventory_known': False,
+                        }
+                    ]
+                    groups[0]['current_certificates'] = {selected_type: endpoint_certificate}
+                    self.logger.info(
+                        'GetCertificates unavailable; using the authenticated endpoint certificate for group %s',
+                        groups[0]['name'],
+                    )
+
+        except GdsPushError:
+            raise
         except Exception:
             self.logger.exception('Failed to discover certificate groups')
 
@@ -2894,6 +3476,10 @@ class GdsPushService(LoggerMixin):
                         {
                             'name': group['name'],
                             'certificate_type': str(group.get('certificate_type_id') or ''),
+                            'inventory_known': group.get('certificate_inventory_known', True),
+                            'unpermitted_certificate_types': [
+                                str(type_id) for type_id in (group.get('unpermitted_certificate_types') or [])
+                            ],
                             'certificates': [
                                 {'type': str(type_id), **self._describe_certificate(der)}
                                 for type_id, der in (group.get('current_certificates') or {}).items()
@@ -3025,7 +3611,7 @@ class GdsPushService(LoggerMixin):
         msg = 'Server advertises no supported private key format (PEM, PFX or PKCS8).'
         raise GdsPushError(msg)
 
-    async def _update_single_certificate(  # noqa: C901, PLR0912
+    async def _update_single_certificate(  # noqa: C901, PLR0912, PLR0915
         self,
         client: Client,
         certificate_group_id: ua.NodeId,
@@ -3053,6 +3639,10 @@ class GdsPushService(LoggerMixin):
             server_node = client.get_node('ns=0;i=2253')
             server_config = await server_node.get_child('ServerConfiguration')
 
+            # A repeated CreateSigningRequest discards a pending server-generated key
+            # (Part 12 §7.10.10), so the task retry wrapper must not restart this stage.
+            self._certificate_mutation_started = True
+
             # Step 1: CreateSigningRequest
             create_signing_request = await server_config.get_child('CreateSigningRequest')
 
@@ -3069,11 +3659,21 @@ class GdsPushService(LoggerMixin):
                     nonce,
                 )
             except Exception as e:
-                if getattr(e, 'code', None) not in (
-                    StatusCodes.BadNotSupported,
-                    StatusCodes.BadInvalidState,
-                ):
+                code = getattr(e, 'code', None)
+                if code == StatusCodes.BadInvalidState:
+                    msg = (
+                        'The server reported a transient invalid state while creating the CSR. '
+                        'No external key was generated; retry after the server leaves that state.'
+                    )
+                    raise GdsPushError(msg) from e
+                if code != StatusCodes.BadNotSupported:
                     raise
+                if self._capabilities.get('HasSecureElement'):
+                    msg = (
+                        'The server uses a secure element and did not create the CSR. '
+                        'Trustpoint will not replace a hardware-backed key with an imported key.'
+                    )
+                    raise GdsPushError(msg) from e
                 if not (self._capabilities.get('SupportedPrivateKeyFormats') or []):
                     raise
                 self.logger.warning(
@@ -3093,6 +3693,7 @@ class GdsPushService(LoggerMixin):
                     generated_key is not None
                     or not regenerate_private_key
                     or 'ignored RegeneratePrivateKey' not in str(e)
+                    or self._capabilities.get('HasSecureElement')
                     or not (self._capabilities.get('SupportedPrivateKeyFormats') or [])
                 ):
                     raise
@@ -3209,6 +3810,15 @@ class GdsPushService(LoggerMixin):
                 self._raise_gds_push_error(msg)
 
             issued_cert = context.issued_certificate
+            csr_public_key = csr.public_key().public_bytes(
+                serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+            )
+            issued_public_key = issued_cert.public_key().public_bytes(
+                serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+            )
+            if csr_public_key != issued_public_key:
+                msg = 'Issued certificate does not contain the public key from the validated CSR.'
+                self._raise_gds_push_error(msg)
             _, policy = await self._get_cryptographic_policy()
             self._validate_issued_certificate_policy(issued_cert, policy)
 

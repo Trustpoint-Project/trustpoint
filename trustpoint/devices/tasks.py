@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -25,8 +25,8 @@ logger = logging.getLogger(__name__)
 GDS_PUSH_LOCK_TIMEOUT_SECONDS = 900
 
 
-def _acquire_device_lock(device_id: int) -> bool:
-    """Reserve the per-device GDS Push operation lock in the database."""
+def _acquire_device_lock(device_id: int) -> datetime | None:
+    """Reserve the per-device GDS Push operation lock and return its owner token."""
     now = timezone.now()
     expires_at = now + timedelta(seconds=GDS_PUSH_LOCK_TIMEOUT_SECONDS)
     with transaction.atomic():
@@ -35,18 +35,21 @@ def _acquire_device_lock(device_id: int) -> bool:
             defaults={'acquired_at': now, 'expires_at': expires_at},
         )
         if created:
-            return True
+            return now
         if lock.expires_at > now:
-            return False
+            return None
         lock.acquired_at = now
         lock.expires_at = expires_at
         lock.save(update_fields=['acquired_at', 'expires_at'])
-        return True
+        return now
 
 
-def _release_device_lock(device_id: int) -> None:
-    """Release the per-device GDS Push operation lock."""
-    GdsPushOperationLock.objects.filter(device_id=device_id).delete()
+def _release_device_lock(device_id: int, owner_token: datetime | None = None) -> None:
+    """Release a lock only when the caller still owns it."""
+    locks = GdsPushOperationLock.objects.filter(device_id=device_id)
+    if owner_token is not None:
+        locks = locks.filter(acquired_at=owner_token)
+    locks.delete()
 
 
 def _record_gds_push_audit(
@@ -86,6 +89,9 @@ def _run_combined_update(service: GdsPushService, attempts: int = 2) -> tuple[bo
         )
         if getattr(service, '_apply_changes_attempted', False) is True:
             logger.warning('ApplyChanges may already have been applied; not retrying the whole workflow')
+            break
+        if getattr(service, '_certificate_mutation_started', False) is True:
+            logger.warning('Certificate key/issuance stage already started; not restarting it automatically')
             break
         if success or not any(name in message for name in retryable):
             break
@@ -131,7 +137,7 @@ def perform_gds_push_update(device_id: int) -> None:
         # Reserve the next cycle before external I/O so stale or duplicate jobs cannot run it again.
         config.schedule_next_gds_push_update()
 
-    if not _acquire_device_lock(device_id):
+    if not (owner_token := _acquire_device_lock(device_id)):
         logger.warning('GDS Push operation already running for device %s; skipping this cycle', device.common_name)
         return
 
@@ -160,7 +166,7 @@ def perform_gds_push_update(device_id: int) -> None:
             ).update(opc_gds_push_last_update_scheduled_at=next_run)
             raise
     finally:
-        _release_device_lock(device_id)
+        _release_device_lock(device_id, owner_token)
 
 
 def update_gds_push_trustlist(device_id: int, initiated_by_id: int | None = None) -> None:
@@ -169,7 +175,8 @@ def update_gds_push_trustlist(device_id: int, initiated_by_id: int | None = None
     if device is None:
         logger.info('Device %s was deleted; skipping trustlist update', device_id)
         return
-    if not _acquire_device_lock(device_id):
+    owner_token = _acquire_device_lock(device_id)
+    if owner_token is None:
         logger.warning(
             'GDS Push operation already running for device %s; skipping trustlist update', device.common_name
         )
@@ -194,7 +201,7 @@ def update_gds_push_trustlist(device_id: int, initiated_by_id: int | None = None
             logger.warning('Trustlist update rejected for device %s: %s', device.common_name, message)
             _record_gds_push_audit(device, initiated_by_id, 'failed', message)
     finally:
-        _release_device_lock(device_id)
+        _release_device_lock(device_id, owner_token)
 
 
 def update_gds_push_server_certificate(device_id: int, initiated_by_id: int | None = None) -> None:
@@ -203,7 +210,8 @@ def update_gds_push_server_certificate(device_id: int, initiated_by_id: int | No
     if device is None:
         logger.info('Device %s was deleted; skipping server certificate update', device_id)
         return
-    if not _acquire_device_lock(device_id):
+    owner_token = _acquire_device_lock(device_id)
+    if owner_token is None:
         logger.warning(
             'GDS Push operation already running for device %s; skipping server certificate update', device.common_name
         )
@@ -233,7 +241,7 @@ def update_gds_push_server_certificate(device_id: int, initiated_by_id: int | No
             device.onboarding_config.onboarding_status = OnboardingStatus.ONBOARDED
             device.onboarding_config.save(update_fields=['onboarding_status'])
     finally:
-        _release_device_lock(device_id)
+        _release_device_lock(device_id, owner_token)
 
 
 def refresh_gds_push_certificate_inventory(device_id: int, initiated_by_id: int | None = None) -> None:
@@ -242,7 +250,8 @@ def refresh_gds_push_certificate_inventory(device_id: int, initiated_by_id: int 
     if device is None:
         logger.info('Device %s was deleted; skipping certificate inventory', device_id)
         return
-    if not _acquire_device_lock(device_id):
+    owner_token = _acquire_device_lock(device_id)
+    if owner_token is None:
         logger.warning(
             'GDS Push operation already running for device %s; skipping certificate inventory', device.common_name
         )
@@ -277,7 +286,7 @@ def refresh_gds_push_certificate_inventory(device_id: int, initiated_by_id: int 
             logger.warning('Certificate inventory rejected for device %s: %s', device.common_name, message)
             _record_gds_push_audit(device, initiated_by_id, 'failed', message)
     finally:
-        _release_device_lock(device_id)
+        _release_device_lock(device_id, owner_token)
 
 
 def perform_gds_push_domain_credential_renewal(device_id: int) -> None:
@@ -304,7 +313,8 @@ def perform_gds_push_domain_credential_renewal(device_id: int) -> None:
         )
         config.save(update_fields=['opc_gds_push_domain_credential_next_renewal_at'])
 
-    if not _acquire_device_lock(device_id):
+    owner_token = _acquire_device_lock(device_id)
+    if owner_token is None:
         logger.warning('GDS Push operation already running for device %s; skipping credential renewal', device_id)
         return
 
@@ -322,4 +332,4 @@ def perform_gds_push_domain_credential_renewal(device_id: int) -> None:
             logger.exception('Domain credential renewal failed for device %s; retaining previous identity', device_id)
         config.schedule_next_gds_push_domain_credential_renewal()
     finally:
-        _release_device_lock(device_id)
+        _release_device_lock(device_id, owner_token)

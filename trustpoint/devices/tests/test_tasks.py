@@ -399,13 +399,32 @@ class TestGdsPushOperationLock:
         """A live lock blocks a second worker; an expired lock can be taken over."""
         device = mock_models['device']
 
-        assert _acquire_device_lock(device.pk) is True
+        token = _acquire_device_lock(device.pk)
         try:
-            assert _acquire_device_lock(device.pk) is False
+            assert token is not None
+            assert _acquire_device_lock(device.pk) is None
             GdsPushOperationLock.objects.filter(device=device).update(expires_at=timezone.now() - timedelta(seconds=1))
-            assert _acquire_device_lock(device.pk) is True
+            new_token = _acquire_device_lock(device.pk)
+            assert new_token is not None
+            assert new_token != token
         finally:
+            _release_device_lock(device.pk, token or timezone.now())
             _release_device_lock(device.pk)
+
+    def test_expired_owner_cannot_release_a_newer_lock(self, mock_models):
+        """A late worker must not delete the lock acquired after its lease expired."""
+        device = mock_models['device']
+        stale_token = _acquire_device_lock(device.pk)
+        assert stale_token is not None
+        GdsPushOperationLock.objects.filter(device=device).update(expires_at=timezone.now() - timedelta(seconds=1))
+        new_token = _acquire_device_lock(device.pk)
+        assert new_token is not None and new_token != stale_token
+
+        _release_device_lock(device.pk, stale_token)
+
+        assert GdsPushOperationLock.objects.filter(device=device).exists()
+        _release_device_lock(device.pk, new_token)
+        assert not GdsPushOperationLock.objects.filter(device=device).exists()
 
 
 class TestManualGdsPushTasks:
@@ -493,6 +512,24 @@ class TestManualGdsPushTasks:
         service._apply_changes_attempted = True
         service.update_trustlist_and_certificate = AsyncMock(
             return_value=(False, 'ApplyChanges failed: BadTimeout', None)
+        )
+
+        with (
+            patch('devices.tasks.GdsPushService', return_value=service),
+            patch('devices.tasks.time.sleep') as sleep,
+        ):
+            update_gds_push_server_certificate(device.pk)
+
+        assert service.update_trustlist_and_certificate.await_count == 1
+        sleep.assert_not_called()
+
+    def test_manual_certificate_update_stops_after_certificate_mutation(self, mock_models):
+        """Do not restart CSR/key generation after that stage has begun."""
+        device = mock_models['device']
+        service = Mock()
+        service._certificate_mutation_started = True
+        service.update_trustlist_and_certificate = AsyncMock(
+            return_value=(False, 'Certificate update failed: BadTimeout', None)
         )
 
         with (
