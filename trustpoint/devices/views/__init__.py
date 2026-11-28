@@ -54,8 +54,10 @@ from .download import (
     DeviceManualCredentialDownloadView,
 )
 from .gds_push import (
+    OpcUaGdsPushApplicationCredentialMappingsView,
     OpcUaGdsPushCertRenewalSettingsView,
     OpcUaGdsPushDomainCredentialRenewalSettingsView,
+    OpcUaGdsPushMappedCredentialsUpdateView,
     OpcUaGdsPushRefreshInventoryView,
     OpcUaGdsPushTrustlistAuthoritativePreviewView,
     OpcUaGdsPushTrustlistModeView,
@@ -104,6 +106,7 @@ __all__ = [
     'DeviceTableView',
     'DeviceViewSet',
     'NamedCurveMissingForEccErrorMsg',
+    'OpcUaGdsPushApplicationCredentialMappingsView',
     'OpcUaGdsPushBulkDeleteView',
     'OpcUaGdsPushBulkRevokeView',
     'OpcUaGdsPushCertRenewalSettingsView',
@@ -115,6 +118,7 @@ __all__ = [
     'OpcUaGdsPushDomainCredentialRenewalSettingsView',
     'OpcUaGdsPushIssueDomainCredentialView',
     'OpcUaGdsPushIssuedCredentialRevocationView',
+    'OpcUaGdsPushMappedCredentialsUpdateView',
     'OpcUaGdsPushOnboardingIssueNewApplicationCredentialView',
     'OpcUaGdsPushRefreshInventoryView',
     'OpcUaGdsPushTrustlistAuthoritativePreviewView',

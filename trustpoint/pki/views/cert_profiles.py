@@ -129,9 +129,19 @@ class CertProfileConfigView(
         return context
 
     def get_initial(self) -> dict[str, Any]:
-        """Initialize the form with default values."""
+        """Initialize the form with default values or a cloned profile."""
         initial = super().get_initial()
-        initial['unique_name'] = self.object.unique_name if self.object else ''
+        if self.object:
+            initial['unique_name'] = self.object.unique_name
+            return initial
+        clone_id = self.request.GET.get('clone')
+        if clone_id:
+            clone = get_object_or_404(CertificateProfileModel, pk=clone_id)
+            initial['unique_name'] = f'{clone.unique_name}-copy'
+            initial['profile_json'] = clone.profile_json
+            initial['is_default'] = False
+            return initial
+        initial['unique_name'] = ''
         return initial
 
     def form_valid(self, form: CertProfileConfigForm) -> HttpResponse:

@@ -100,7 +100,7 @@ def _run_combined_update(service: GdsPushService, attempts: int = 2) -> tuple[bo
     return success, message, certificate
 
 
-def perform_gds_push_update(device_id: int) -> None:
+def perform_gds_push_update(device_id: int) -> None:  # noqa: C901
     """Perform a periodic GDS Push server certificate and trustlist update for a device.
 
     This function is executed by Django-Q2 as a background task.
@@ -146,6 +146,11 @@ def perform_gds_push_update(device_id: int) -> None:
             service = GdsPushService(device=device)
             try:
                 success, message, certificate_bytes = asyncio.run(service.reconcile())
+                if device.gds_push_certificate_mappings.filter(enabled=True).exists():
+                    mapped_success, mapped_message = asyncio.run(service.update_mapped_credentials())
+                    if mapped_message and mapped_message != 'No enabled Application Credential mappings':
+                        message = f'{message}; {mapped_message}'
+                        success = success and mapped_success
                 if success:
                     logger.info('GDS Push reconciliation succeeded for device %s: %s', device.common_name, message)
                     _record_gds_push_audit(device, None, 'success', message)
@@ -240,6 +245,65 @@ def update_gds_push_server_certificate(device_id: int, initiated_by_id: int | No
         if certificate_bytes and device.onboarding_config is not None:
             device.onboarding_config.onboarding_status = OnboardingStatus.ONBOARDED
             device.onboarding_config.save(update_fields=['onboarding_status'])
+    finally:
+        _release_device_lock(device_id, owner_token)
+
+
+def update_gds_push_mapped_credentials(device_id: int, initiated_by_id: int | None = None) -> None:
+    """Issue, renew and verify mapped Application Credentials for one GDS Push device."""
+    device = DeviceModel.objects.filter(pk=device_id).first()
+    if device is None:
+        logger.info('Device %s was deleted; skipping mapped credential update', device_id)
+        return
+    owner_token = _acquire_device_lock(device_id)
+    if owner_token is None:
+        logger.warning(
+            'GDS Push operation already running for device %s; skipping mapped credential update',
+            device.common_name,
+        )
+        _record_gds_push_audit(
+            device,
+            initiated_by_id,
+            'skipped',
+            'Another GDS Push operation was already running; mapped credentials were not updated.',
+        )
+        return
+    try:
+        try:
+            success, message = asyncio.run(GdsPushService(device=device).update_mapped_credentials())
+        except Exception as e:
+            logger.exception('Mapped credential update failed for device %s', device.common_name)
+            _record_gds_push_audit(device, initiated_by_id, 'error', str(e))
+            return
+        if success:
+            logger.info('Mapped credentials updated for device %s: %s', device.common_name, message)
+            _record_gds_push_audit(device, initiated_by_id, 'success', message)
+        else:
+            logger.warning('Mapped credential update rejected for device %s: %s', device.common_name, message)
+            _record_gds_push_audit(device, initiated_by_id, 'failed', message)
+    finally:
+        _release_device_lock(device_id, owner_token)
+
+
+def refresh_gds_push_certificate_groups(device_id: int, initiated_by_id: int | None = None) -> None:
+    """Discover certificate groups and persist them for mapping configuration."""
+    device = DeviceModel.objects.filter(pk=device_id).first()
+    if device is None:
+        return
+    owner_token = _acquire_device_lock(device_id)
+    if owner_token is None:
+        _record_gds_push_audit(device, initiated_by_id, 'skipped', 'Another GDS Push operation was running.')
+        return
+    try:
+        try:
+            success, message, _groups = asyncio.run(
+                GdsPushService(device=device).refresh_certificate_groups()
+            )
+        except Exception as e:
+            logger.exception('Certificate group discovery failed for device %s', device.common_name)
+            _record_gds_push_audit(device, initiated_by_id, 'error', str(e))
+            return
+        _record_gds_push_audit(device, initiated_by_id, 'success' if success else 'failed', message)
     finally:
         _release_device_lock(device_id, owner_token)
 

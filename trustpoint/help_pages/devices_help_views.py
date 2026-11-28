@@ -2014,6 +2014,18 @@ class OpcUaGdsPushOnboardingStrategy(HelpPageStrategy):
                     f'<p class="text-muted mt-2">{cert_note}</p>'
                 )
                 rows.append(HelpRow(_non_lazy('Update Server Certificate'), cert_html, ValueRenderType.HTML))
+            if can_issue or can_manage:
+                mappings_url = reverse(
+                    'devices:devices_gds_push_certificate_mappings', kwargs={'pk': device.pk}
+                )
+                mappings_html = (
+                    f'<a class="btn btn-secondary" href="{mappings_url}">'
+                    f'{_non_lazy("Application Credential Mappings")}</a>'
+                    '<p class="text-muted mt-2">'
+                    f'{_non_lazy("Map Application Credentials to certificate groups and types, including HTTPS and TLS certificates.")}'
+                    '</p>'
+                )
+                rows.append(HelpRow(_non_lazy('Application Credentials'), mappings_html, ValueRenderType.HTML))
 
         if not rows:
             rows.append(

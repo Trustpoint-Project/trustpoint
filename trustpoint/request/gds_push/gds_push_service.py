@@ -14,6 +14,8 @@ import hashlib
 import io
 import ipaddress
 import os
+import socket
+import ssl
 import tempfile
 from typing import TYPE_CHECKING, Any, ClassVar, NoReturn
 from urllib.parse import urlparse
@@ -95,6 +97,9 @@ class CertificateTypes:
     HTTPS_CERTIFICATE = ua.NodeId.from_string('ns=0;i=12558')
     RSA_MIN_APPLICATION_CERTIFICATE = ua.NodeId.from_string('ns=0;i=12559')
     RSA_SHA256_APPLICATION_CERTIFICATE = ua.NodeId.from_string('ns=0;i=12560')
+    USER_CERTIFICATE = ua.NodeId.from_string('ns=0;i=19323')
+    TLS_SERVER_CERTIFICATE = ua.NodeId.from_string('ns=0;i=19325')
+    TLS_CLIENT_CERTIFICATE = ua.NodeId.from_string('ns=0;i=19326')
     ECC_NIST_P256_APPLICATION_CERTIFICATE = ua.NodeId.from_string('ns=0;i=23538')
     ECC_NIST_P384_APPLICATION_CERTIFICATE = ua.NodeId.from_string('ns=0;i=23539')
     ECC_BRAINPOOL_P256R1_APPLICATION_CERTIFICATE = ua.NodeId.from_string('ns=0;i=23540')
@@ -117,6 +122,38 @@ class CertificateTypes:
     )
     # CertificateGroupType.Purpose values that are not application certificates.
     NON_APPLICATION_PURPOSE_IDS = frozenset({12558, 19323, 19324, 19325, 19326})
+    TYPE_NAMES: ClassVar[dict[int, str]] = {
+        12557: 'ApplicationCertificateType',
+        12558: 'HttpsCertificateType',
+        12559: 'RsaMinApplicationCertificateType',
+        12560: 'RsaSha256ApplicationCertificateType',
+        19323: 'UserCertificateType',
+        19325: 'TlsServerCertificateType',
+        19326: 'TlsClientCertificateType',
+        23537: 'EccApplicationCertificateType',
+        23538: 'EccNistP256ApplicationCertificateType',
+        23539: 'EccNistP384ApplicationCertificateType',
+        23540: 'EccBrainpoolP256r1ApplicationCertificateType',
+        23541: 'EccBrainpoolP384r1ApplicationCertificateType',
+        23542: 'EccCurve25519ApplicationCertificateType',
+        23543: 'EccCurve448ApplicationCertificateType',
+    }
+    DEFAULT_PROFILE_BY_TYPE_ID: ClassVar[dict[int, str]] = {
+        12557: 'opc_ua',
+        12559: 'opc_ua',
+        12560: 'opc_ua',
+        23537: 'opc_ua',
+        23538: 'opc_ua',
+        23539: 'opc_ua',
+        23540: 'opc_ua',
+        23541: 'opc_ua',
+        12558: 'tls_server',
+        19325: 'tls_server',
+        19326: 'tls_client',
+        19323: 'user_client',
+    }
+    TLS_SERVER_TYPE_IDS = frozenset({12558, 19324, 19325})
+    TLS_CLIENT_TYPE_IDS = frozenset({19326})
     ECC_TYPE_CURVES: ClassVar[dict[int, NamedCurve]] = {
         23538: NamedCurve.SECP256R1,
         23539: NamedCurve.SECP384R1,
@@ -847,6 +884,7 @@ class GdsPushService(LoggerMixin):
         csr: x509.CertificateSigningRequest,
         *,
         expect_new_key: bool = False,
+        current_certificate_der: bytes | None = None,
     ) -> None:
         """Validate that the CSR preserves the server's identity and SANs."""
         uris, dns_names, ip_addresses = self._san_values(csr)
@@ -874,7 +912,13 @@ class GdsPushService(LoggerMixin):
             self._raise_gds_push_error(msg)
 
         current: x509.Certificate | None = None
-        if self.server_truststore is not None:
+        if current_certificate_der is not None:
+            try:
+                current = x509.load_der_x509_certificate(current_certificate_der)
+            except ValueError:
+                msg = 'The mapped Application Credential certificate could not be parsed.'
+                self._raise_gds_push_error(msg)
+        elif self.server_truststore is not None:
             try:
                 current = x509.load_der_x509_certificate(await self._get_server_certificate())
             except GdsPushError:
@@ -1808,6 +1852,8 @@ class GdsPushService(LoggerMixin):
 
     def _is_certificate_type_permitted(self, type_id: int, security_config: SecurityConfig) -> bool:
         """Return whether SecurityConfig permits a certificate type's key family and curve."""
+        if type_id in CertificateTypes.NON_APPLICATION_PURPOSE_IDS:
+            return True
         rsa_permitted = security_config.rsa_minimum_key_size is not None
         if type_id in {
             CertificateTypes.RSA_MIN_APPLICATION_CERTIFICATE.Identifier,
@@ -1862,6 +1908,66 @@ class GdsPushService(LoggerMixin):
             ):
                 return ua.NodeId.from_string(f'ns=0;i={preferred_type_id}')
         return None
+
+    @classmethod
+    def certificate_type_name(cls, type_id: int) -> str:
+        """Return a readable name for a certificate type identifier."""
+        return CertificateTypes.TYPE_NAMES.get(type_id, f'CertificateType {type_id}')
+
+    @classmethod
+    def default_profile_for_type_id(cls, type_id: int) -> str | None:
+        """Return the default Trustpoint profile name for an OPC UA certificate type."""
+        return CertificateTypes.DEFAULT_PROFILE_BY_TYPE_ID.get(type_id)
+
+    @staticmethod
+    def is_opcua_application_type(type_id: int) -> bool:
+        """Return whether the certificate type belongs to the OPC UA application identity slot."""
+        return type_id in CertificateTypes.APPLICATION_TYPE_IDS
+
+    @staticmethod
+    def _profile_eku_usages(profile: Any) -> set[str]:
+        """Extract extended-key-usage names from a certificate profile."""
+        try:
+            profile_json = profile.profile if hasattr(profile, 'profile') else profile
+            extensions = profile_json.get('ext', profile_json.get('extensions', {})) or {}
+            extended = extensions.get('extended_key_usage', {}) or {}
+            usages = extended.get('usages', []) if isinstance(extended, dict) else []
+            if isinstance(usages, dict):
+                usages = usages.get('value', [])
+            return {str(usage).lower() for usage in usages or []}
+        except (AttributeError, TypeError, ValueError):
+            return set()
+
+    def validate_profile_for_certificate_type(self, profile: Any, type_id: int) -> None:
+        """Reject a profile that is clearly incompatible with the selected OPC UA certificate type."""
+        usages = self._profile_eku_usages(profile)
+        required: set[str] = set()
+        if type_id in CertificateTypes.TLS_SERVER_TYPE_IDS:
+            required = {'server_auth'}
+        elif type_id in CertificateTypes.TLS_CLIENT_TYPE_IDS:
+            required = {'client_auth'}
+        elif type_id in CertificateTypes.APPLICATION_TYPE_IDS:
+            required = {'server_auth'}
+        if required and not required.issubset(usages):
+            name = getattr(profile, 'unique_name', str(profile))
+            msg = (
+                f'Certificate profile "{name}" is not compatible with certificate type '
+                f'"{self.certificate_type_name(type_id)}": missing {", ".join(sorted(required))}.'
+            )
+            raise GdsPushError(msg)
+
+    def validate_csr_key_for_certificate_type(self, csr: x509.CertificateSigningRequest, type_id: int) -> None:
+        """Reject a CSR key family that cannot satisfy the selected certificate type."""
+        public_key = csr.public_key()
+        if type_id in {
+            CertificateTypes.RSA_MIN_APPLICATION_CERTIFICATE.Identifier,
+            CertificateTypes.RSA_SHA256_APPLICATION_CERTIFICATE.Identifier,
+        } and not isinstance(public_key, rsa.RSAPublicKey):
+            msg = f'Certificate type {self.certificate_type_name(type_id)} requires an RSA key.'
+            self._raise_gds_push_error(msg)
+        if type_id in CertificateTypes.ECC_TYPE_CURVES and not isinstance(public_key, ec.EllipticCurvePublicKey):
+            msg = f'Certificate type {self.certificate_type_name(type_id)} requires an ECC key.'
+            self._raise_gds_push_error(msg)
 
     async def _read_group_properties(self, group_node: Node) -> tuple[ua.NodeId | None, list[ua.NodeId]]:
         """Read the optional Purpose and the mandatory CertificateTypes properties."""
@@ -2512,24 +2618,40 @@ class GdsPushService(LoggerMixin):
     async def _verify_trustlist_deployment(
         self,
         expected_by_group: dict[str, ua.TrustListDataType],
+        *,
+        client: Client | None = None,
     ) -> tuple[bool, str]:
-        """Reconnect and verify the deployed TrustLists match the expected normalized state."""
+        """Reconnect (or reuse a client) and verify deployed TrustLists match the expected state."""
         if not expected_by_group:
             return True, ''
         try:
-            client = await self._create_secure_client()
-            async with client:
-                nodes = await self._discover_trustlist_nodes(client)
-                by_name = {node['group_name']: node for node in nodes}
-                for group_name, expected in expected_by_group.items():
-                    node = by_name.get(group_name)
-                    if node is None:
-                        return False, f'TrustList group "{group_name}" is missing after deployment'
-                    actual = await self._read_trustlist(node['trustlist_node'])
-                    if not self._trustlists_equal(actual, expected):
-                        return False, f'TrustList group "{group_name}" does not match the deployed state'
+            if client is None:
+                verify_client = await self._create_secure_client()
+            else:
+                verify_client = client
+            if client is None:
+                async with verify_client:
+                    nodes = await self._discover_trustlist_nodes(verify_client)
+                    return await self._compare_deployed_trustlists(nodes, expected_by_group)
+            nodes = await self._discover_trustlist_nodes(verify_client)
+            return await self._compare_deployed_trustlists(nodes, expected_by_group)
         except Exception as e:  # noqa: BLE001
             return False, str(e)
+
+    async def _compare_deployed_trustlists(
+        self,
+        nodes: list[dict[str, Any]],
+        expected_by_group: dict[str, ua.TrustListDataType],
+    ) -> tuple[bool, str]:
+        """Compare discovered TrustLists with the expected normalized state."""
+        by_name = {node['group_name']: node for node in nodes}
+        for group_name, expected in expected_by_group.items():
+            node = by_name.get(group_name)
+            if node is None:
+                return False, f'TrustList group "{group_name}" is missing after deployment'
+            actual = await self._read_trustlist(node['trustlist_node'])
+            if not self._trustlists_equal(actual, expected):
+                return False, f'TrustList group "{group_name}" does not match the deployed state'
         return True, ''
 
     async def _update_single_trustlist(
@@ -3312,12 +3434,14 @@ class GdsPushService(LoggerMixin):
         summary = ', '.join(messages) if messages else 'trust lists and certificates already current'
         return True, f'Reconciliation complete: {summary}{verification_note}{state_note}', issued_cert
 
-    async def _discover_certificate_groups(self, client: Client) -> list[dict[str, Any]]:  # noqa: C901, PLR0912, PLR0915
-        """Discover application certificate groups and the permitted certificate type.
+    async def _discover_certificate_groups(  # noqa: C901, PLR0912, PLR0915
+        self, client: Client, *, application_only: bool = True
+    ) -> list[dict[str, Any]]:
+        """Discover certificate groups and their certificate types.
 
-        Only groups whose Purpose/CertificateTypes identify application certificates are
-        returned (Section 7.7.2). HTTPS and UserToken groups are excluded so their trust
-        lists and certificate slots are not overwritten.
+        With ``application_only`` only groups whose Purpose/CertificateTypes identify
+        application certificates are returned. Mapping-based management also discovers
+        HTTPS/TLS and user-certificate groups.
         """
         groups = []
         security_config = await self._get_security_config()
@@ -3334,15 +3458,29 @@ class GdsPushService(LoggerMixin):
                     name = await group_node.read_browse_name()
                     group_name = name.Name
                     purpose, certificate_types = await self._read_group_properties(group_node)
+                    is_application = self._is_application_group(group_name, purpose, certificate_types)
 
-                    if not self._is_application_group(group_name, purpose, certificate_types):
+                    if application_only and not is_application:
                         self.logger.info('Skipping non-application certificate group: %s', group_name)
                         continue
 
-                    certificate_type_id = self._select_application_certificate_type(certificate_types, security_config)
+                    if is_application:
+                        certificate_type_id = self._select_application_certificate_type(
+                            certificate_types, security_config
+                        )
+                    else:
+                        certificate_type_id = next(
+                            (
+                                type_id
+                                for type_id in certificate_types
+                                if (type_identifier := self._node_id_int(type_id)) is not None
+                                and self._is_certificate_type_permitted(type_identifier, security_config)
+                            ),
+                            None,
+                        )
                     if certificate_type_id is None:
                         self.logger.warning(
-                            'Certificate group %s permits no application certificate type allowed by SecurityConfig',
+                            'Certificate group %s permits no certificate type allowed by SecurityConfig',
                             group_name,
                         )
                         continue
@@ -3397,6 +3535,8 @@ class GdsPushService(LoggerMixin):
                             'name': group_name,
                             'node_id': group_node.nodeid,
                             'group_node': group_node,
+                            'purpose': purpose,
+                            'is_application': is_application,
                             'certificate_type_id': certificate_type_id,
                             'certificate_types': certificate_types,
                             'certificate_inventory_known': inventory_known,
@@ -3456,6 +3596,492 @@ class GdsPushService(LoggerMixin):
             }
         )
         return summary
+
+    async def _mapping_profile(self, mapping: Any) -> Any:
+        """Resolve the credential override, group override, default or credential profile."""
+        from devices.models import GdsPushCertificateMapping  # noqa: PLC0415
+
+        if not isinstance(mapping, GdsPushCertificateMapping):
+            return None
+        if mapping.profile_override_id is not None:
+            return mapping.profile_override
+        config = getattr(self.device, 'opc_ua_gds_push_config', None)
+        group_overrides = getattr(config, 'opc_gds_push_group_profile_overrides', {}) or {}
+        selected = group_overrides.get(str(mapping.certificate_group_id))
+        domain = await sync_to_async(lambda: self.device.domain)()
+        if selected and domain is not None:
+            try:
+                return await sync_to_async(domain.get_allowed_cert_profile)(str(selected))
+            except ValueError:
+                pass
+        type_identifier = self._node_id_int_from_string(mapping.certificate_type_id) or -1
+        default_name = self.default_profile_for_type_id(type_identifier)
+        if default_name and domain is not None:
+            try:
+                return await sync_to_async(domain.get_allowed_cert_profile)(default_name)
+            except ValueError:
+                pass
+        credential = await sync_to_async(lambda: mapping.issued_credential)()
+        return await sync_to_async(lambda: credential.certificate_profile)()
+
+    @staticmethod
+    def _node_id_int_from_string(node_id: str) -> int | None:
+        """Return the numeric identifier of a stored ns=0 NodeId string."""
+        try:
+            parsed = ua.NodeId.from_string(node_id)
+        except (ValueError, TypeError):
+            return None
+        return parsed.Identifier if parsed.NamespaceIndex == 0 and isinstance(parsed.Identifier, int) else None
+
+    @staticmethod
+    def _node_id_string(node_id: ua.NodeId) -> str:
+        """Return a stable stored representation of a NodeId."""
+        return node_id.to_string()
+
+    @staticmethod
+    def _stored_node_id(value: str) -> ua.NodeId | None:
+        """Parse a stored NodeId string, returning None when it is invalid."""
+        try:
+            return ua.NodeId.from_string(str(value))
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _mapping_group(mapping: Any, groups: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """Match a stored mapping to a discovered group by stable NodeId or browse name."""
+        stored = GdsPushService._stored_node_id(mapping.certificate_group_id)
+        for group in groups:
+            if stored is not None and group['node_id'] == stored:
+                return group
+            if str(group['node_id']) == str(mapping.certificate_group_id):
+                return group
+        for group in groups:
+            if mapping.certificate_group_name and group['name'] == mapping.certificate_group_name:
+                return group
+        return None
+
+    @staticmethod
+    def _mapping_type(mapping: Any, group: dict[str, Any]) -> ua.NodeId | None:
+        """Match a stored mapping to a certificate type advertised by the group."""
+        stored = GdsPushService._stored_node_id(mapping.certificate_type_id)
+        for type_id in group.get('certificate_types') or []:
+            if stored is not None and type_id == stored:
+                return type_id
+            if str(type_id) == str(mapping.certificate_type_id):
+                return type_id
+        for type_id in group.get('certificate_types') or []:
+            type_identifier = GdsPushService._node_id_int(type_id)
+            if type_identifier is not None and str(type_identifier) == str(mapping.certificate_type_id):
+                return type_id
+        return None
+
+    async def _record_mapping_status(
+        self,
+        mapping: Any,
+        status: str,
+        message: str,
+        fingerprint: str = '',
+    ) -> None:
+        """Persist one mapping result without touching its certificate state."""
+        from devices.models import GdsPushCertificateMapping  # noqa: PLC0415
+
+        if not isinstance(mapping, GdsPushCertificateMapping):
+            return
+        now = dt.datetime.now(dt.UTC)
+        values: dict[str, Any] = {
+            'deployment_status': status,
+            'last_message': message[:2000],
+            'last_certificate_fingerprint': fingerprint,
+        }
+        if status in (
+            GdsPushCertificateMapping.DeploymentStatus.PENDING,
+            GdsPushCertificateMapping.DeploymentStatus.DEPLOYED,
+        ):
+            values['last_deployed_at'] = now
+        if status == GdsPushCertificateMapping.DeploymentStatus.DEPLOYED:
+            values['last_verified_at'] = now
+        await sync_to_async(
+            lambda: GdsPushCertificateMapping.objects.filter(pk=mapping.pk).update(**values)
+        )()
+
+    @staticmethod
+    def _verify_https_endpoint(url: str, expected_der: bytes) -> tuple[bool, str]:
+        """Read the configured HTTPS endpoint certificate and compare it to the deployed leaf."""
+        parsed = urlparse(url)
+        if parsed.scheme not in ('https', 'opc.https') or not parsed.hostname:
+            return False, 'The configured HTTPS endpoint URL is not valid.'
+        port = parsed.port or 443
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        try:
+            with (
+                socket.create_connection((parsed.hostname, port), timeout=10) as raw_socket,
+                context.wrap_socket(raw_socket, server_hostname=parsed.hostname) as tls_socket,
+            ):
+                presented = tls_socket.getpeercert(binary_form=True)
+        except OSError as e:
+            return False, f'HTTPS endpoint could not be reached: {e}'
+        if not presented:
+            return False, 'HTTPS endpoint did not present a certificate.'
+        expected_fingerprint = hashlib.sha256(expected_der).hexdigest()
+        presented_fingerprint = hashlib.sha256(presented).hexdigest()
+        if expected_fingerprint != presented_fingerprint:
+            return False, 'HTTPS endpoint presented a different certificate.'
+        return True, ''
+
+    async def update_mapped_credentials(self) -> tuple[bool, str]:  # noqa: C901, PLR0912, PLR0915
+        """Issue/renew enabled mapped Application Credentials and verify each slot independently."""
+        from devices.models import GdsPushCertificateMapping  # noqa: PLC0415
+
+        mappings = await sync_to_async(
+            lambda: list(
+                GdsPushCertificateMapping.objects.filter(device=self.device, enabled=True)
+                .select_related('issued_credential__credential__certificate', 'profile_override')
+                .order_by('certificate_group_name', 'certificate_type_name')
+            )
+        )()
+        if not mappings:
+            return True, 'No enabled Application Credential mappings'
+
+        config = getattr(self.device, 'opc_ua_gds_push_config', None)
+        threshold_days = getattr(config, 'opc_gds_push_renewal_threshold_days', 30) or 0
+        renewal_interval_hours = getattr(config, 'opc_gds_push_renewal_interval', 168) or 168
+        now = dt.datetime.now(dt.UTC)
+        pending: list[tuple[Any, ua.NodeId, bytes]] = []
+        messages: list[str] = []
+        had_failure = False
+        client = await self._create_secure_client()
+
+        async with client:
+            await self._read_server_capabilities(client)
+            self._apply_changes_required = False
+            groups = await self._discover_certificate_groups(client, application_only=False)
+            group_cache: dict[ua.NodeId, dict[ua.NodeId, bytes] | None] = {}
+            group_trustlist_ok: dict[str, bool] = {}
+            mapped_current_by_group: dict[str, ua.TrustListDataType | None] = {}
+            mapped_effective_by_group: dict[str, ua.TrustListDataType] = {}
+            desired = await self._build_trustlist_for_server()
+            written_groups: set[str] = set()
+
+            for mapping in mappings:
+                group = self._mapping_group(mapping, groups)
+                if group is None:
+                    had_failure = True
+                    await self._record_mapping_status(
+                        mapping,
+                        GdsPushCertificateMapping.DeploymentStatus.FAILED,
+                        'The mapped certificate group was not discovered.',
+                    )
+                    messages.append(f'✗ {mapping.certificate_group_name}')
+                    continue
+                certificate_type = self._mapping_type(mapping, group)
+                if certificate_type is None:
+                    had_failure = True
+                    await self._record_mapping_status(
+                        mapping,
+                        GdsPushCertificateMapping.DeploymentStatus.FAILED,
+                        'The mapped certificate type is not advertised by the certificate group.',
+                    )
+                    messages.append(f'✗ {mapping.certificate_type_name}')
+                    continue
+                if group.get('is_application') and certificate_type == group.get('certificate_type_id'):
+                    had_failure = True
+                    await self._record_mapping_status(
+                        mapping,
+                        GdsPushCertificateMapping.DeploymentStatus.FAILED,
+                        'The management certificate slot is handled by the existing GDS Push workflow.',
+                    )
+                    messages.append(f'✗ {mapping.certificate_type_name}')
+                    continue
+
+                group_key = str(group['node_id'])
+                if group_key not in written_groups:
+                    written_groups.add(group_key)
+                    group_trustlist_ok[group_key] = True
+                    try:
+                        trustlist_node = await group['group_node'].get_child('TrustList')
+                    except Exception:  # noqa: BLE001
+                        self.logger.debug('No TrustList for mapped group %s', group['name'])
+                    else:
+                        current_list = await self._read_trustlist(trustlist_node)
+                        effective = self._effective_trustlist(current_list, desired, group['name'])
+                        mapped_current_by_group[group['name']] = current_list
+                        mapped_effective_by_group[group['name']] = effective
+                        if not self._trustlists_equal(current_list, effective):
+                            group_trustlist_ok[group_key] = await self._write_trustlist(
+                                trustlist_node, effective, defer_apply=True
+                            )
+                if not group_trustlist_ok.get(group_key, True):
+                    had_failure = True
+                    await self._record_mapping_status(
+                        mapping,
+                        GdsPushCertificateMapping.DeploymentStatus.FAILED,
+                        'The mapped certificate group TrustList could not be updated.',
+                    )
+                    messages.append(f'✗ {mapping.certificate_group_name}')
+                    continue
+
+                if group['node_id'] not in group_cache:
+                    group_cache[group['node_id']] = await self._read_group_certificates(client, group['node_id'])
+                current_certificates = group_cache[group['node_id']]
+                if current_certificates is None:
+                    last_deployed = mapping.last_deployed_at
+                    if last_deployed is not None and now - last_deployed < dt.timedelta(
+                        hours=renewal_interval_hours
+                    ):
+                        await self._record_mapping_status(
+                            mapping,
+                            GdsPushCertificateMapping.DeploymentStatus.UNVERIFIED,
+                            'Certificate inventory is unavailable; the recent deployment was not reissued.',
+                            mapping.last_certificate_fingerprint,
+                        )
+                        continue
+                    due = True
+                else:
+                    current_der = current_certificates.get(certificate_type)
+                    due = True
+                    if current_der is not None and threshold_days > 0:
+                        try:
+                            current_cert = x509.load_der_x509_certificate(bytes(current_der))
+                            due = current_cert.not_valid_after_utc <= now + dt.timedelta(days=threshold_days)
+                        except ValueError:
+                            due = True
+                    if not due:
+                        await self._record_mapping_status(
+                            mapping,
+                            GdsPushCertificateMapping.DeploymentStatus.DEPLOYED,
+                            'Current mapped certificate is within its renewal threshold.',
+                            hashlib.sha256(bytes(current_der)).hexdigest() if current_der is not None else '',
+                        )
+                        continue
+
+                profile = await self._mapping_profile(mapping)
+                type_identifier = self._node_id_int(certificate_type)
+                if profile is None or type_identifier is None:
+                    had_failure = True
+                    await self._record_mapping_status(
+                        mapping,
+                        GdsPushCertificateMapping.DeploymentStatus.FAILED,
+                        'No usable certificate profile or certificate type.',
+                    )
+                    continue
+                domain = await sync_to_async(lambda: self.device.domain)()
+                allowed = (
+                    await sync_to_async(domain.get_allowed_cert_profile_names)()
+                    if domain is not None
+                    else set()
+                )
+                if profile.unique_name not in allowed:
+                    had_failure = True
+                    await self._record_mapping_status(
+                        mapping,
+                        GdsPushCertificateMapping.DeploymentStatus.FAILED,
+                        f'Certificate profile "{profile.unique_name}" is not enabled for the domain.',
+                    )
+                    continue
+                try:
+                    self.validate_profile_for_certificate_type(profile, type_identifier)
+                except GdsPushError as e:
+                    had_failure = True
+                    await self._record_mapping_status(
+                        mapping,
+                        GdsPushCertificateMapping.DeploymentStatus.FAILED,
+                        str(e),
+                    )
+                    continue
+
+                identity_der = None
+                require_identity = self.is_opcua_application_type(type_identifier)
+                if require_identity:
+                    credential = await sync_to_async(lambda m=mapping: m.issued_credential)()
+                    certificate_model = await sync_to_async(
+                        lambda c=credential: c.credential.certificate
+                    )()
+                    if certificate_model is not None:
+                        identity_cert = await sync_to_async(certificate_model.get_certificate_serializer().as_crypto)()
+                        identity_der = identity_cert.public_bytes(serialization.Encoding.DER)
+
+                success, cert_bytes, _chain = await self._update_single_certificate(
+                    client,
+                    group['node_id'],
+                    certificate_type,
+                    regenerate_private_key=False,
+                    defer_apply=True,
+                    profile_name=profile.unique_name,
+                    require_opcua_identity=require_identity,
+                    identity_certificate_der=identity_der,
+                )
+                if not success or cert_bytes is None:
+                    had_failure = True
+                    await self._record_mapping_status(
+                        mapping,
+                        GdsPushCertificateMapping.DeploymentStatus.FAILED,
+                        'Certificate issuance or upload failed for the mapped slot.',
+                    )
+                    messages.append(f'✗ {mapping.certificate_group_name}')
+                    continue
+                fingerprint = hashlib.sha256(cert_bytes).hexdigest()
+                pending.append((mapping, certificate_type, cert_bytes))
+                await self._record_mapping_status(
+                    mapping,
+                    GdsPushCertificateMapping.DeploymentStatus.PENDING,
+                    'Certificate staged; waiting for ApplyChanges.',
+                    fingerprint,
+                )
+                from pki.models import CertificateModel, IssuedCredentialModel  # noqa: PLC0415
+
+                certificate_model = await sync_to_async(CertificateModel.get_cert_by_sha256_fingerprint)(
+                    fingerprint
+                )
+                if certificate_model is not None:
+                    issued_credential = await sync_to_async(
+                        lambda cm=certificate_model: IssuedCredentialModel.objects.filter(
+                            credential__certificate=cm
+                        ).order_by('-created_at').first()
+                    )()
+                    if issued_credential is not None:
+                        await sync_to_async(
+                            lambda cid=issued_credential.pk, mid=mapping.pk: GdsPushCertificateMapping.objects.filter(
+                                pk=mid
+                            ).update(last_issued_credential_id=cid)
+                        )()
+                messages.append(f'✓ {mapping.certificate_group_name}')
+
+            if self._apply_changes_required:
+                await self._apply_changes(client)
+                if mapped_effective_by_group:
+                    trustlists_verified, trustlist_error = await self._verify_trustlist_deployment(
+                        mapped_effective_by_group,
+                        client=client,
+                    )
+                    if trustlists_verified:
+                        state_by_group = self._compute_managed_state(
+                            mapped_current_by_group,
+                            dict.fromkeys(mapped_effective_by_group, desired),
+                            adopt_all=self._trustlist_mode() == 'authoritative',
+                        )
+                        existing_state = dict(
+                            getattr(config, 'opc_gds_push_managed_trustlist_state', {}) or {}
+                        )
+                        existing_state.update(state_by_group)
+                        await self._record_managed_trustlist_state(existing_state)
+                    else:
+                        had_failure = True
+                        self.logger.warning(
+                            'Mapped TrustList verification failed for device %s: %s',
+                            self.device.pk,
+                            trustlist_error,
+                        )
+
+        if not pending:
+            return (
+                not had_failure,
+                f'Mapped credentials: {", ".join(messages) if messages else "nothing to do"}',
+            )
+
+        verify_client = await self._create_secure_client()
+        async with verify_client:
+            verify_groups = await self._discover_certificate_groups(verify_client, application_only=False)
+            for mapping, certificate_type, expected_der in pending:
+                group = self._mapping_group(mapping, verify_groups)
+                if group is None:
+                    had_failure = True
+                    await self._record_mapping_status(
+                        mapping,
+                        GdsPushCertificateMapping.DeploymentStatus.UNVERIFIED,
+                        'Certificate was applied but the group is missing after reconnect.',
+                        hashlib.sha256(expected_der).hexdigest(),
+                    )
+                    continue
+                current_certificates = await self._read_group_certificates(verify_client, group['node_id'])
+                actual_der = (
+                    current_certificates.get(certificate_type) if current_certificates is not None else None
+                )
+                if actual_der is None or hashlib.sha256(bytes(actual_der)).digest() != hashlib.sha256(
+                    expected_der
+                ).digest():
+                    had_failure = True
+                    await self._record_mapping_status(
+                        mapping,
+                        GdsPushCertificateMapping.DeploymentStatus.UNVERIFIED,
+                        'Certificate was applied but the mapped slot does not match the expected fingerprint.',
+                        hashlib.sha256(expected_der).hexdigest(),
+                    )
+                    continue
+                https_url = getattr(config, 'opc_gds_push_https_endpoint_url', '') or ''
+                type_identifier = self._node_id_int(certificate_type)
+                if https_url and type_identifier in CertificateTypes.TLS_SERVER_TYPE_IDS:
+                    ok, error = await asyncio.to_thread(
+                        self._verify_https_endpoint, https_url, expected_der
+                    )
+                    if not ok:
+                        had_failure = True
+                        await self._record_mapping_status(
+                            mapping,
+                            GdsPushCertificateMapping.DeploymentStatus.UNVERIFIED,
+                            error,
+                            hashlib.sha256(expected_der).hexdigest(),
+                        )
+                        continue
+                await self._record_mapping_status(
+                    mapping,
+                    GdsPushCertificateMapping.DeploymentStatus.DEPLOYED,
+                    'Certificate deployed and verified.',
+                    hashlib.sha256(expected_der).hexdigest(),
+                )
+
+        return not had_failure, f'Mapped credentials: {", ".join(messages)}'
+
+    async def refresh_certificate_groups(self) -> tuple[bool, str, list[dict[str, Any]]]:
+        """Discover all certificate groups and persist a JSON-safe description for mappings."""
+        groups: list[dict[str, Any]] = []
+        try:
+            client = await self._create_secure_client()
+            async with client:
+                await self._read_server_capabilities(client)
+                discovered = await self._discover_certificate_groups(client, application_only=False)
+        except Exception as e:
+            self.logger.exception('Failed to discover certificate groups')
+            return False, self._status_error(e, 'Certificate group discovery'), []
+
+        for group in discovered:
+            group_types = []
+            for type_id in group.get('certificate_types') or []:
+                type_identifier = self._node_id_int(type_id)
+                if type_identifier is None:
+                    continue
+                group_types.append(
+                    {
+                        'id': type_id.to_string(),
+                        'identifier': type_identifier,
+                        'name': self.certificate_type_name(type_identifier),
+                        'default_profile': self.default_profile_for_type_id(type_identifier),
+                    }
+                )
+            groups.append(
+                {
+                    'node_id': group['node_id'].to_string(),
+                    'name': group['name'],
+                    'purpose': str(group.get('purpose') or ''),
+                    'is_application': bool(group.get('is_application')),
+                    'managed_type_id': (
+                        group['certificate_type_id'].to_string()
+                        if group.get('certificate_type_id') is not None
+                        else ''
+                    ),
+                    'certificate_types': group_types,
+                }
+            )
+
+        config = getattr(self.device, 'opc_ua_gds_push_config', None)
+        if config is not None:
+            await sync_to_async(
+                lambda: type(config).objects.filter(pk=config.pk).update(
+                    opc_gds_push_certificate_groups=groups
+                )
+            )()
+        return True, f'Discovered {len(groups)} certificate group(s)', groups
 
     async def refresh_certificate_inventory(self) -> tuple[bool, str, dict[str, Any]]:
         """Read the server's certificate groups, trust lists and rejected certificates."""
@@ -3611,7 +4237,7 @@ class GdsPushService(LoggerMixin):
         msg = 'Server advertises no supported private key format (PEM, PFX or PKCS8).'
         raise GdsPushError(msg)
 
-    async def _update_single_certificate(  # noqa: C901, PLR0912, PLR0915
+    async def _update_single_certificate(  # noqa: C901, PLR0912, PLR0913, PLR0915
         self,
         client: Client,
         certificate_group_id: ua.NodeId,
@@ -3619,6 +4245,9 @@ class GdsPushService(LoggerMixin):
         *,
         regenerate_private_key: bool = False,
         defer_apply: bool = False,
+        profile_name: str = 'opc_ua',
+        require_opcua_identity: bool = True,
+        identity_certificate_der: bytes | None = None,
     ) -> tuple[bool, bytes | None, list[bytes] | None]:
         """Update certificate for a single certificate group.
 
@@ -3628,6 +4257,9 @@ class GdsPushService(LoggerMixin):
             certificate_type_id: NodeId of certificate type.
             regenerate_private_key: Ask the server for a new key pair instead of reusing its key.
             defer_apply: Mark the transaction for a single ApplyChanges by the caller.
+            profile_name: Certificate profile used for issuance.
+            require_opcua_identity: Enforce OPC UA identity continuity for application certificates.
+            identity_certificate_der: Identity certificate to compare the CSR against.
 
         Returns:
             Tuple of (success: bool, certificate: bytes | None, issuer_chain: list[bytes] | None).
@@ -3686,7 +4318,12 @@ class GdsPushService(LoggerMixin):
             self.logger.info('Signing CSR with domain issuing CA')
             try:
                 signed_cert, issuer_chain, _ = await self._sign_csr(
-                    csr, expect_new_key=regenerate_private_key or generated_key is not None
+                    csr,
+                    expect_new_key=regenerate_private_key or generated_key is not None,
+                    profile_name=profile_name,
+                    require_opcua_identity=require_opcua_identity,
+                    identity_certificate_der=identity_certificate_der,
+                    certificate_type_id=certificate_type_id,
                 )
             except GdsPushError as e:
                 if (
@@ -3699,7 +4336,14 @@ class GdsPushService(LoggerMixin):
                     raise
                 self.logger.warning('Server ignored rollover; generating and uploading a new key')
                 csr, generated_key = await self._generate_server_key_and_csr(certificate_type_id)
-                signed_cert, issuer_chain, _ = await self._sign_csr(csr, expect_new_key=True)
+                signed_cert, issuer_chain, _ = await self._sign_csr(
+                    csr,
+                    expect_new_key=True,
+                    profile_name=profile_name,
+                    require_opcua_identity=require_opcua_identity,
+                    identity_certificate_der=identity_certificate_der,
+                    certificate_type_id=certificate_type_id,
+                )
 
             # Step 3: UpdateCertificate
             self.logger.info('Uploading signed certificate via UpdateCertificate')
@@ -3744,8 +4388,15 @@ class GdsPushService(LoggerMixin):
         """Raise a GdsPushError with the given message."""
         raise GdsPushError(msg)
 
-    async def _sign_csr(
-        self, csr_der: bytes, *, expect_new_key: bool = False
+    async def _sign_csr(  # noqa: C901, PLR0912, PLR0913, PLR0915
+        self,
+        csr_der: bytes,
+        *,
+        expect_new_key: bool = False,
+        profile_name: str = 'opc_ua',
+        require_opcua_identity: bool = True,
+        identity_certificate_der: bytes | None = None,
+        certificate_type_id: ua.NodeId | None = None,
     ) -> tuple[bytes, list[bytes], CertificateModel]:
         """Sign a Certificate Signing Request using the standardized certificate issuance workflow.
 
@@ -3755,6 +4406,10 @@ class GdsPushService(LoggerMixin):
         Args:
             csr_der: DER-encoded CSR from OPC UA server.
             expect_new_key: Require the CSR to use a key different from the current certificate.
+            profile_name: Trustpoint certificate profile to issue with.
+            require_opcua_identity: Enforce OPC UA ApplicationUri/SAN continuity.
+            identity_certificate_der: Certificate whose identity the CSR must preserve.
+            certificate_type_id: OPC UA certificate type used for compatibility checks.
 
         Returns:
             Tuple of (signed certificate DER, issuer chain as list of DER certs, issued certificate model).
@@ -3764,6 +4419,10 @@ class GdsPushService(LoggerMixin):
         """
         try:
             csr = parse_csr(csr_der, encoding='der')
+            if certificate_type_id is not None:
+                type_identifier = self._node_id_int(certificate_type_id)
+                if type_identifier is not None:
+                    self.validate_csr_key_for_certificate_type(csr, type_identifier)
 
             self.logger.info('Signing CSR from OPC UA server: %s', csr.subject.rfc4514_string())
 
@@ -3780,7 +4439,7 @@ class GdsPushService(LoggerMixin):
                 device=device,
                 domain=issuance_domain,
                 cert_requested=csr,
-                cert_profile_str='opc_ua',
+                cert_profile_str=profile_name,
                 protocol='opc_gds_push',
                 operation='update_certificate',
             )
@@ -3791,14 +4450,23 @@ class GdsPushService(LoggerMixin):
 
             domain = context.domain
 
-            certificate_profile_model = await sync_to_async(domain.get_allowed_cert_profile)('opc_ua')
+            certificate_profile_model = await sync_to_async(domain.get_allowed_cert_profile)(profile_name)
             if not certificate_profile_model:
-                msg = f'Certificate profile "opc_ua" not found or not allowed for domain "{domain.unique_name}"'
+                msg = f'Certificate profile "{profile_name}" not found or not allowed for domain "{domain.unique_name}"'
                 self._raise_gds_push_error(msg)
 
             context.certificate_profile_model = certificate_profile_model
+            if certificate_type_id is not None:
+                type_identifier = self._node_id_int(certificate_type_id)
+                if type_identifier is not None:
+                    self.validate_profile_for_certificate_type(certificate_profile_model, type_identifier)
 
-            await self._validate_csr_identity(csr, expect_new_key=expect_new_key)
+            if require_opcua_identity:
+                await self._validate_csr_identity(
+                    csr,
+                    expect_new_key=expect_new_key,
+                    current_certificate_der=identity_certificate_der,
+                )
 
             await sync_to_async(ProfileValidator.validate)(context)
 

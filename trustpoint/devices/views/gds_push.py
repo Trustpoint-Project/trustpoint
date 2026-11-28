@@ -21,8 +21,13 @@ from django.views.generic.detail import DetailView
 from django_q.tasks import async_task
 
 # noinspection PyUnresolvedReferences
+from devices.forms import (
+    GdsPushCertificateMappingForm,
+    GdsPushGroupProfileOverrideForm,
+)
 from devices.models import (
     DeviceModel,
+    GdsPushCertificateMapping,
 )
 from onboarding.models import (
     OnboardingProtocol,
@@ -142,6 +147,121 @@ class OpcUaGdsPushRefreshInventoryView(
         async_task('devices.tasks.refresh_gds_push_certificate_inventory', self.object.pk, request.user.pk)
         messages.info(request, gettext_lazy('Certificate inventory refresh queued.'))
         return _help_page_redirect(request, self.object.pk)
+
+
+class OpcUaGdsPushApplicationCredentialMappingsView(
+    GdsPushDeviceMixin, GdsPushOperationMixin, PageContextMixin, DetailView[DeviceModel]
+):
+    """Configure Application Credential mappings to OPC UA certificate groups and types."""
+
+    http_method_names = ('get', 'post')
+    permission_required = AppPermissions.MANAGE_DEVICES
+    model = DeviceModel
+    page_name = DEVICES_PAGE_DEVICES_SUBCATEGORY
+    page_category = DEVICES_PAGE_CATEGORY
+    template_name = 'devices/gds_push_certificate_mappings.html'
+
+    def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
+        """Add mappings, forms and discovery state."""
+        context = super().get_context_data(**kwargs)
+        device = self.object
+        context['mappings'] = device.gds_push_certificate_mappings.select_related(
+            'issued_credential', 'profile_override', 'last_issued_credential'
+        ).order_by('certificate_group_name', 'certificate_type_name')
+        context['mapping_form'] = GdsPushCertificateMappingForm(device=device)
+        context['group_profile_form'] = GdsPushGroupProfileOverrideForm(device=device)
+        context['discovered_groups'] = getattr(
+            device.opc_ua_gds_push_config, 'opc_gds_push_certificate_groups', []
+        ) or []
+        context['profile_clone_url'] = reverse('pki:cert_profiles-add')
+        return context
+
+    def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:  # noqa: ARG002
+        """Render the mapping configuration page."""
+        self.object = self.get_object()
+        return self.render_to_response(self.get_context_data(object=self.object))
+
+    def post(self, request: HttpRequest, *_args: Any, **_kwargs: Any) -> HttpResponse:  # noqa: C901, PLR0912
+        """Discover groups, save/delete a mapping, or save a group profile default."""
+        self.object = self.get_object()
+        redirect_url = reverse('devices:devices_gds_push_certificate_mappings', kwargs={'pk': self.object.pk})
+        action = request.POST.get('action', '')
+
+        if action == 'discover_groups':
+            async_task('devices.tasks.refresh_gds_push_certificate_groups', self.object.pk, request.user.pk)
+            messages.info(request, gettext_lazy('Certificate group discovery queued.'))
+            return HttpResponseRedirect(redirect_url)
+
+        if action == 'delete_mapping':
+            GdsPushCertificateMapping.objects.filter(
+                pk=request.POST.get('mapping_id'), device=self.object
+            ).delete()
+            messages.success(request, gettext_lazy('Application Credential mapping removed.'))
+            return HttpResponseRedirect(redirect_url)
+
+        if action == 'save_group_profile':
+            form = GdsPushGroupProfileOverrideForm(request.POST, device=self.object)
+            if form.is_valid():
+                config = self.object.opc_ua_gds_push_config
+                overrides = dict(config.opc_gds_push_group_profile_overrides or {})
+                group_id = str(form.cleaned_data['certificate_group'])
+                profile = form.cleaned_data.get('profile')
+                if profile is None:
+                    overrides.pop(group_id, None)
+                else:
+                    overrides[group_id] = profile.unique_name
+                config.opc_gds_push_group_profile_overrides = overrides
+                config.save(update_fields=['opc_gds_push_group_profile_overrides'])
+                messages.success(request, gettext_lazy('Group certificate profile default saved.'))
+            else:
+                messages.error(request, gettext_lazy('The group profile selection is invalid.'))
+            return HttpResponseRedirect(redirect_url)
+
+        mapping_id = request.POST.get('mapping_id')
+        instance = (
+            GdsPushCertificateMapping.objects.filter(pk=mapping_id, device=self.object).first()
+            if mapping_id
+            else None
+        )
+        form = GdsPushCertificateMappingForm(
+            request.POST,
+            instance=instance,
+            device=self.object,
+        )
+        if form.is_valid():
+            try:
+                form.save()
+            except Exception as e:  # noqa: BLE001
+                messages.error(request, str(e))
+            else:
+                messages.success(request, gettext_lazy('Application Credential mapping saved.'))
+        else:
+            messages.error(request, gettext_lazy('The Application Credential mapping is invalid.'))
+            for errors in form.errors.values():
+                for error in errors:
+                    messages.error(request, error)
+        return HttpResponseRedirect(redirect_url)
+
+
+class OpcUaGdsPushMappedCredentialsUpdateView(
+    GdsPushDeviceMixin, GdsPushOperationMixin, PageContextMixin, DetailView[DeviceModel]
+):
+    """Queue issuance, renewal and verification of mapped Application Credentials."""
+
+    http_method_names = ('post',)
+    permission_required = AppPermissions.ISSUE_CERTIFICATES
+    model = DeviceModel
+    page_name = DEVICES_PAGE_DEVICES_SUBCATEGORY
+    page_category = DEVICES_PAGE_CATEGORY
+
+    def post(self, request: HttpRequest, *_args: Any, **_kwargs: Any) -> HttpResponse:
+        """Queue the mapped credential update and return to the mapping page."""
+        self.object = self.get_object()
+        async_task('devices.tasks.update_gds_push_mapped_credentials', self.object.pk, request.user.pk)
+        messages.info(request, gettext_lazy('Mapped Application Credential update queued.'))
+        return HttpResponseRedirect(
+            reverse('devices:devices_gds_push_certificate_mappings', kwargs={'pk': self.object.pk})
+        )
 
 
 class OpcUaGdsPushUpdateServerCertificateView(

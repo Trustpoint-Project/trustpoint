@@ -18,6 +18,7 @@ from django.utils.translation import gettext_lazy as _
 
 from devices.models import (
     DeviceModel,
+    GdsPushCertificateMapping,
     OpcUaGdsPushConfig,
     RemoteDeviceCredentialDownloadModel,
 )
@@ -42,6 +43,7 @@ from onboarding.models import (
 )
 from pki.forms.san import clean_dns_sans, clean_ipv4_sans, clean_ipv6_sans
 from pki.models import IssuedCredentialModel
+from pki.models.cert_profile import CertificateProfileModel
 from pki.models.certificate import RevokedCertificateModel
 from pki.models.domain import DomainModel
 from pki.models.truststore import TruststoreModel
@@ -1518,3 +1520,119 @@ class ClmAgentDeviceForm(ClmDeviceNameValidationMixin):
                     agent.capabilities = []
                 agent.full_clean()
                 agent.save()
+
+
+class GdsPushCertificateMappingForm(forms.ModelForm):
+    """Configure one Application Credential's OPC UA certificate slot."""
+
+    certificate_slot = forms.ChoiceField(label=_('Certificate Group / Type'), required=True)
+    profile_override = forms.ModelChoiceField(
+        label=_('Certificate Profile Override'),
+        required=False,
+        queryset=CertificateProfileModel.objects.none(),
+        help_text=_('Leave empty to use the group override, the OPC UA type default, or the credential profile.'),
+    )
+
+    class Meta:
+        """Form metadata."""
+        model = GdsPushCertificateMapping
+        fields = ('issued_credential', 'certificate_slot', 'profile_override', 'enabled')
+
+    def __init__(self, *args: Any, device: DeviceModel, **kwargs: Any) -> None:
+        """Build choices from the device's credentials, discovered groups and domain profiles."""
+        super().__init__(*args, **kwargs)
+        self.device = device
+        self.fields['issued_credential'].queryset = IssuedCredentialModel.objects.filter(
+            device=device,
+            issued_credential_type=IssuedCredentialModel.IssuedCredentialType.APPLICATION_CREDENTIAL,
+        ).select_related('credential__certificate')
+        allowed = device.domain.get_allowed_cert_profiles(
+            credential_type=CertificateProfileModel.ProfileCredentialType.APPLICATION
+        ) if device.domain else []
+        self.fields['profile_override'].queryset = CertificateProfileModel.objects.filter(
+            pk__in=[entry.certificate_profile_id for entry in allowed]
+        ).order_by('unique_name')
+
+        choices = []
+        groups = getattr(device.opc_ua_gds_push_config, 'opc_gds_push_certificate_groups', []) or []
+        for group in groups:
+            for cert_type in group.get('certificate_types', []):
+                value = f'{group.get("node_id")}|{cert_type.get("id")}'
+                label = f'{group.get("name")} / {cert_type.get("name")}'
+                choices.append((value, label))
+        self.fields['certificate_slot'].choices = choices
+        if self.instance.pk:
+            self.initial['certificate_slot'] = (
+                f'{self.instance.certificate_group_id}|{self.instance.certificate_type_id}'
+            )
+
+    def clean(self) -> dict[str, Any]:
+        """Validate the slot and selected profile against the domain."""
+        cleaned = super().clean()
+        slot = cleaned.get('certificate_slot', '')
+        try:
+            group_id, type_id = str(slot).split('|', 1)
+        except ValueError as exc:
+            raise forms.ValidationError(_('Select a certificate group and type.')) from exc
+        groups = getattr(self.device.opc_ua_gds_push_config, 'opc_gds_push_certificate_groups', []) or []
+        group = next((item for item in groups if str(item.get('node_id')) == group_id), None)
+        cert_type = next(
+            (item for item in (group or {}).get('certificate_types', []) if str(item.get('id')) == type_id),
+            None,
+        )
+        if group is None or cert_type is None:
+            raise forms.ValidationError(_('The selected certificate group or type is not available.'))
+        if group.get('is_application') and str(group.get('managed_type_id', '')) == type_id:
+            raise forms.ValidationError(
+                _('The management certificate slot is handled by the existing GDS Push workflow.')
+            )
+        self.instance.certificate_group_id = group_id
+        self.instance.certificate_group_name = str(group.get('name', ''))
+        self.instance.certificate_type_id = type_id
+        self.instance.certificate_type_name = str(cert_type.get('name', ''))
+        self.instance.device = self.device
+        profile = cleaned.get('profile_override')
+        type_identifier = cert_type.get('identifier')
+        if profile is not None and type_identifier is not None:
+            from request.gds_push import GdsPushError, GdsPushService  # noqa: PLC0415
+
+            try:
+                GdsPushService.validate_profile_for_certificate_type(None, profile, int(type_identifier))  # type: ignore[arg-type]
+            except GdsPushError as exc:
+                raise forms.ValidationError(str(exc)) from exc
+        return cleaned
+
+    def save(self, *, commit: bool = True) -> GdsPushCertificateMapping:
+        """Persist the mapping after resolving the slot."""
+        mapping = super().save(commit=False)
+        mapping.device = self.device
+        if commit:
+            mapping.full_clean()
+            mapping.save()
+        return mapping
+
+
+class GdsPushGroupProfileOverrideForm(forms.Form):
+    """Set the default profile for all credentials mapped to one certificate group."""
+
+    certificate_group = forms.ChoiceField(label=_('Certificate Group'), required=True)
+    profile = forms.ModelChoiceField(
+        label=_('Default Certificate Profile'),
+        required=False,
+        queryset=CertificateProfileModel.objects.none(),
+    )
+
+    def __init__(self, *args: Any, device: DeviceModel, **kwargs: Any) -> None:
+        """Build group and profile choices."""
+        super().__init__(*args, **kwargs)
+        self.device = device
+        groups = getattr(device.opc_ua_gds_push_config, 'opc_gds_push_certificate_groups', []) or []
+        self.fields['certificate_group'].choices = [
+            (str(group.get('node_id')), str(group.get('name'))) for group in groups
+        ]
+        allowed = device.domain.get_allowed_cert_profiles(
+            credential_type=CertificateProfileModel.ProfileCredentialType.APPLICATION
+        ) if device.domain else []
+        self.fields['profile'].queryset = CertificateProfileModel.objects.filter(
+            pk__in=[entry.certificate_profile_id for entry in allowed]
+        ).order_by('unique_name')

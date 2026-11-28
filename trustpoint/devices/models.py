@@ -9,7 +9,7 @@ import datetime as dt
 import secrets
 import uuid
 from datetime import timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
@@ -364,6 +364,25 @@ class OpcUaGdsPushConfig(models.Model):
             'that were successfully deployed.'
         ),
     )
+    opc_gds_push_certificate_groups = models.JSONField(
+        _('Discovered Certificate Groups'),
+        default=list,
+        blank=True,
+        help_text=_('Certificate groups and certificate types last discovered from the OPC UA server.'),
+    )
+    opc_gds_push_group_profile_overrides = models.JSONField(
+        _('Group Certificate Profile Overrides'),
+        default=dict,
+        blank=True,
+        help_text=_('Optional default certificate profile per certificate group.'),
+    )
+    opc_gds_push_https_endpoint_url = models.CharField(
+        _('HTTPS Endpoint URL'),
+        max_length=255,
+        blank=True,
+        default='',
+        help_text=_('Optional HTTPS URL used to verify an activated HTTPS server certificate.'),
+    )
 
     def __str__(self) -> str:
         """Identify the device owning this configuration."""
@@ -443,6 +462,92 @@ class OpcUaGdsPushConfig(models.Model):
             )
         self.opc_gds_push_domain_credential_next_renewal_at = next_run
         type(self).objects.filter(pk=self.pk).update(opc_gds_push_domain_credential_next_renewal_at=next_run)
+
+
+class GdsPushCertificateMapping(models.Model):
+    """Map one Application Credential to one OPC UA certificate slot."""
+
+    class DeploymentStatus(models.TextChoices):
+        """Deployment state of the mapped certificate."""
+
+        UNKNOWN = 'unknown', _('Unknown')
+        PENDING = 'pending', _('Pending activation')
+        DEPLOYED = 'deployed', _('Deployed and verified')
+        UNVERIFIED = 'unverified', _('Applied but not verified')
+        FAILED = 'failed', _('Failed')
+
+    device = models.ForeignKey(
+        DeviceModel,
+        on_delete=models.CASCADE,
+        related_name='gds_push_certificate_mappings',
+    )
+    issued_credential = models.OneToOneField(
+        'pki.IssuedCredentialModel',
+        on_delete=models.CASCADE,
+        related_name='gds_push_certificate_mapping',
+    )
+    last_issued_credential = models.ForeignKey(
+        'pki.IssuedCredentialModel',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='+',
+        help_text=_('Most recent Application Credential created by a mapped GDS Push renewal.'),
+    )
+    certificate_group_id = models.CharField(_('Certificate Group NodeId'), max_length=255)
+    certificate_group_name = models.CharField(_('Certificate Group'), max_length=255, default='')
+    certificate_type_id = models.CharField(_('Certificate Type NodeId'), max_length=255)
+    certificate_type_name = models.CharField(_('Certificate Type'), max_length=255, blank=True, default='')
+    profile_override = models.ForeignKey(
+        'pki.CertificateProfileModel',
+        verbose_name=_('Certificate Profile Override'),
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='+',
+    )
+    enabled = models.BooleanField(_('Enabled'), default=True)
+    deployment_status = models.CharField(
+        _('Deployment Status'),
+        max_length=16,
+        choices=DeploymentStatus.choices,
+        default=DeploymentStatus.UNKNOWN,
+    )
+    last_message = models.TextField(_('Last Message'), blank=True, default='')
+    last_certificate_fingerprint = models.CharField(
+        _('Last Certificate SHA-256'), max_length=64, blank=True, default=''
+    )
+    last_deployed_at = models.DateTimeField(_('Last Deployed'), null=True, blank=True)
+    last_verified_at = models.DateTimeField(_('Last Verified'), null=True, blank=True)
+
+    class Meta(TypedModelMeta):
+        """Meta class configuration."""
+
+        constraints: ClassVar = [
+            models.UniqueConstraint(
+                fields=['device', 'certificate_group_id', 'certificate_type_id'],
+                name='unique_gds_push_certificate_slot_mapping',
+            ),
+        ]
+
+    def __str__(self) -> str:
+        """Identify the mapping by its certificate slot."""
+        return f'GdsPushCertificateMapping({self.certificate_group_name}:{self.certificate_type_name})'
+
+    def clean(self) -> None:
+        """Validate credential ownership and profile selection."""
+        if self.issued_credential_id is not None:
+            if self.issued_credential.device_id != self.device_id:
+                raise ValidationError(_('The Application Credential belongs to another device.'))
+            if (
+                self.issued_credential.issued_credential_type
+                != self.issued_credential.IssuedCredentialType.APPLICATION_CREDENTIAL
+            ):
+                raise ValidationError(_('Only Application Credentials can be mapped to GDS Push slots.'))
+        if self.profile_override_id is not None and self.device.domain_id is not None:
+            allowed = self.device.domain.get_allowed_cert_profile_names()
+            if self.profile_override.unique_name not in allowed:
+                raise ValidationError(_('The selected profile is not enabled for the device domain.'))
 
 
 class GdsPushOperationLock(models.Model):

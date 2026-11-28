@@ -760,3 +760,80 @@ These are mocked/unit tests. The open62541 workflow was not executed in this pas
 4. **Legacy multiple-group inventory (HARD-02):** without `GetCertificates`, only a single application group can be inferred from the authenticated endpoint. Multiple groups remain unknown and may be reported as due rather than silently skipped.
 5. **Hardware and independent-stack evidence:** no new Siemens S7-1500, Beckhoff TwinCAT, .NET GDS or CTT result was produced. Existing vendor limits remain configuration inputs, not protocol constants.
 6. **Multiple active certificate slots per group (HARD-03/WF-02):** due detection is per slot, but renewal is limited to one managed slot per group because the pinned truststore holds one active server leaf. A multi-pin or per-slot endpoint mapping is required to renew several active slots safely in one run.
+
+## 11. Application Credential mapping extension (2026-11-28)
+
+This extension adds multi-credential management on top of the existing GDS Push
+workflow. It reuses `IssuedCredentialModel`, the certificate profile editor,
+domain profile allow-lists, `SecurityConfig`, issuance processors, audit records
+and renewal scheduling. It does not add ManagedApplications or a GDS server.
+
+### 11.1 Backlog and implementation
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| AC-01 | Discover all certificate groups, purposes and certificate types, including HTTPS/TLS | Implemented | `GdsPushService._discover_certificate_groups(application_only=False)` and `refresh_certificate_groups()` store `opc_gds_push_certificate_groups` on the device. |
+| AC-02 | Configure group/type per Application Credential | Implemented | `GdsPushCertificateMapping` (one-to-one with `IssuedCredentialModel`) plus the mapping page and form. |
+| AC-03 | Default profile mapping for OPC UA types | Implemented | `CertificateTypes.DEFAULT_PROFILE_BY_TYPE_ID`: application types → `opc_ua`, HTTPS/TLS server → `tls_server`, TLS client → `tls_client`, user → `user_client`. |
+| AC-04 | Group-specific and credential-specific profile overrides | Implemented | `OpcUaGdsPushConfig.opc_gds_push_group_profile_overrides` and `GdsPushCertificateMapping.profile_override`; resolution order documented in §11.2. |
+| AC-05 | Select/clone/adapt profiles in the existing editor | Implemented | Mapping page links to the certificate profile editor; `CertProfileConfigView` supports `?clone=<id>` to prefill a copy. |
+| AC-06 | Restrict to domain-enabled profiles | Implemented | Mapping form and model `clean()` use `DomainModel.get_allowed_cert_profile_names()`; deployment re-checks. |
+| AC-07 | Validate type/security compatibility | Implemented | `validate_profile_for_certificate_type` checks EKU compatibility; CSR key family is checked against RSA/ECC certificate types; `SecurityConfig` still validates key/signature policy. |
+| AC-08 | Independent issuance, renewal, deployment status and verification | Implemented | `update_mapped_credentials()` evaluates each mapping against its actual slot, applies once, verifies via `GetCertificates`, stores per-mapping status/message/fingerprint and links the latest issued credential. Aggregate success is false if any mapping fails. Unknown inventory is not reissued again within the configured renewal interval. |
+| AC-09 | TrustList ownership and synchronization per certificate group | Implemented | Mapped groups reuse `_read_trustlist`, `_effective_trustlist`, `_write_trustlist`; after deployment and verification the per-group managed state is recorded using the existing helpers. |
+| AC-10 | Prevent conflicting slot mappings | Implemented | DB unique constraint `unique_gds_push_certificate_slot_mapping` plus form validation. The management certificate slot is rejected because it remains owned by the existing pinned server-certificate workflow. |
+| AC-11 | Preserve unmapped groups/certificates | Implemented | Only explicitly mapped groups/types are updated; discovery does not auto-enable groups. Migration only adds nullable/default-empty configuration. |
+| AC-12 | HTTPS without OPC UA identity rules, verified through configured endpoint | Implemented | Mappings for HTTPS/TLS types pass `require_opcua_identity=False`; optional `opc_gds_push_https_endpoint_url` is compared to the deployed leaf fingerprint. |
+| AC-13 | Preserve existing GDS Push configurations through migration | Implemented | `devices/0004_gds_push_application_credentials.py` adds empty mapping/config fields and the mapping table only. |
+| AC-14 | Common Name uniqueness retained | Implemented | Existing credential issuance keeps its Common Name uniqueness rules. Mapping an already-issued credential does not recheck historical duplicate CNs created by earlier renewals. |
+| AC-15 | Initial scope: OPC UA application, HTTPS, TLS server/client, vendor-specific types | Implemented for configured mappings | Default items AC-03; vendor-specific types use the credential profile or an explicit override. |
+| AC-16 | Full simultaneous multi-slot renewal per group | Partial | The management/server certificate path remains bounded by the single pinned truststore; mapped services can have distinct slots, but the OPC UA management identity still follows the existing single-pin model. |
+
+### 11.2 Profile resolution
+
+1. `GdsPushCertificateMapping.profile_override`
+2. `OpcUaGdsPushConfig.opc_gds_push_group_profile_overrides[group_node_id]`
+3. `CertificateTypes.DEFAULT_PROFILE_BY_TYPE_ID[type_id]`
+4. `IssuedCredentialModel.certificate_profile`
+
+Only profiles enabled for the device's domain are accepted. The profile's EKU
+must match the slot kind, and the issued key/signature is checked by
+`SecurityConfig`.
+
+### 11.3 Tests
+
+Added in `trustpoint/request/tests/test_gds_push_service.py`:
+
+- all-group discovery includes HTTPS and the TLS profile default;
+- default OPC UA/HTTPS/TLS profile mapping;
+- profile/type EKU incompatibility;
+- credential override precedence;
+- conflicting slot mapping rejection;
+- HTTPS mapping skips OPC UA identity and uses the TLS profile;
+- duplicate Common Name rejection;
+- profile not enabled for the domain;
+- two credentials on one device renew independently;
+- mapping an existing credential after normal renewals created duplicate CNs;
+- rejection of the management certificate slot;
+- aggregate failure and unknown-inventory no-reissue behaviour.
+
+Observed:
+
+- Combined GDS/task/config/audit/help/CA-rollover suite:
+  `.venv/bin/python -m pytest trustpoint/request/tests/test_gds_push_service.py trustpoint/devices/tests/test_tasks.py trustpoint/devices/tests/test_opc_ua_gds_push_config.py trustpoint/devices/tests/test_gds_push_audit_regressions.py trustpoint/devices/tests/test_gds_push_domain_renewal.py trustpoint/devices/tests/test_forms/test_base_credential_forms.py trustpoint/help_pages/tests/test_devices_help_views.py trustpoint/pki/tests/test_ca_rollover_model.py trustpoint/pki/tests/test_ca_rollover_service.py trustpoint/pki/tests/test_rollover_tasks.py trustpoint/pki/tests/test_views_ca_rollover.py -q --no-header --disable-warnings`
+  → 400 passed.
+
+### 11.4 Remaining limits
+
+- The OPC UA management certificate still uses the existing single-pinned-leaf
+  model; simultaneous renewal of multiple active OPC UA application slots in one
+  group is not claimed.
+- Mapped issuance uses the device `CreateSigningRequest` flow. A credential
+  whose private key cannot be generated by the target server still depends on the
+  server's supported key import formats and secure-element policy. The original
+  mapping credential remains the identity/profile template; the latest renewal
+  credential is linked through `last_issued_credential`.
+- HTTPS endpoint verification is a fingerprint comparison against the configured
+  URL; it is not a full application-level health check.
+- No real HTTPS/TLS target, Siemens/Beckhoff hardware or CTT run was performed
+  in this pass.

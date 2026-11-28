@@ -315,6 +315,16 @@ urlpatterns = [
         name=f'{DEVICES_PAGE_DEVICES_SUBCATEGORY}_update_server_certificate_confirm',
     ),
     path(
+        'opc-ua-gds-push/<int:pk>/application-credential-mappings/',
+        views.OpcUaGdsPushApplicationCredentialMappingsView.as_view(),
+        name=f'{DEVICES_PAGE_DEVICES_SUBCATEGORY}_gds_push_certificate_mappings',
+    ),
+    path(
+        'opc-ua-gds-push/<int:pk>/application-credential-mappings/update/',
+        views.OpcUaGdsPushMappedCredentialsUpdateView.as_view(),
+        name=f'{DEVICES_PAGE_DEVICES_SUBCATEGORY}_gds_push_update_mapped_credentials',
+    ),
+    path(
         'opc-ua-gds-push/<int:pk>/refresh-inventory/',
         views.OpcUaGdsPushRefreshInventoryView.as_view(),
         name=f'{DEVICES_PAGE_DEVICES_SUBCATEGORY}_refresh_inventory',

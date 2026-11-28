@@ -74,7 +74,8 @@ Two TrustList management modes are available per device:
 The desired list includes certificates from the optional **Additional trust
 material** truststore in both modes. After deployment Trustpoint reconnects,
 verifies the resulting lists and only then records the per-group managed-state
-snapshot. Untargeted certificate groups (HTTPS, UserToken) are never modified.
+snapshot. Untargeted certificate groups (HTTPS, UserToken) are never modified
+unless an Application Credential mapping explicitly targets them.
 
 ### CA Rollover
 
@@ -156,6 +157,61 @@ device, together with trust-list entry counts and the server's rejected-
 certificate list. The snapshot is stored on the device and shown on the help
 page. Use it to confirm what the device actually holds rather than relying on the
 last successful deployment.
+
+## Application Credential Mappings
+
+A device can manage more than one Application Credential. Open
+**Application Credential Mappings** from the GDS Push help page, discover the
+server's certificate groups, then map each existing Application Credential to
+one certificate group and certificate type. Unmapped groups and certificates are
+left untouched, so upgrading an existing installation does not enable management
+of previously unmanaged groups.
+
+The mapping page supports:
+
+- all advertised certificate groups and types, including HTTPS, TLS server,
+  TLS client, user certificates and vendor-specific types;
+- one certificate per group/type slot; a second mapping to the same slot is
+  rejected;
+- the OPC UA management certificate slot remains owned by the normal GDS Push
+  server-certificate workflow and is not available for mapping;
+- a credential-specific certificate profile override;
+- a group-specific default profile;
+- selecting an existing Application Credential; Common Name uniqueness stays
+  enforced when credentials are issued, not when an existing credential is
+  mapped;
+- cloning an existing profile into the standard certificate profile editor.
+
+Profile resolution is: credential override, then group override, then the
+default for the OPC UA certificate type, then the credential's own profile. Only
+profiles enabled for the device domain are selectable. The selected profile must
+also be compatible with the certificate type (for example a TLS-server type
+requires `server_auth`), and its key/signature policy is still checked by
+`SecurityConfig`.
+
+Default type-to-profile mappings:
+
+| OPC UA certificate type | Default profile |
+|---|---|
+| Application, RSA, ECC application types | `opc_ua` |
+| HTTPS server, TLS server | `tls_server` |
+| TLS client | `tls_client` |
+| User certificate | `user_client` |
+| Vendor-specific type | credential profile or explicit override |
+
+Mapped credentials are evaluated and verified independently. Deployment status
+is stored per mapping, and the latest Application Credential created by a mapped
+renewal is linked from the mapping. The client certificate slot is verified
+through `GetCertificates`; when **HTTPS Endpoint URL** is configured, an
+activated HTTPS server certificate is also compared with the certificate
+presented by that endpoint. If `GetCertificates` is unavailable, a recent mapped
+deployment is not reissued again until the configured renewal interval has
+passed. HTTPS and TLS mappings do not apply OPC UA ApplicationUri/SAN continuity
+rules. TrustList ownership is recorded per mapped certificate group after
+verification.
+
+Use **Update mapped credentials** to run the mapped slots immediately, or leave
+periodic reconciliation enabled to renew them with the device's threshold.
 
 ## Permissions
 

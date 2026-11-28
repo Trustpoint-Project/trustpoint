@@ -26,7 +26,8 @@ from django.db import IntegrityError
 from django.test import override_settings
 from trustpoint_core.oid import HashAlgorithm, NamedCurve
 
-from devices.models import DeviceModel
+from devices.forms import GdsPushCertificateMappingForm
+from devices.models import DeviceModel, GdsPushCertificateMapping
 from management.models import SecurityConfig
 from onboarding.models import OnboardingConfigModel, OnboardingPkiProtocol, OnboardingProtocol
 from pki.models import CaModel, CertificateModel, TruststoreModel
@@ -4123,3 +4124,396 @@ class TestGdsPushHardeningRegressions:
 
         assert newer_der in merged
         assert unnumbered_der not in merged
+
+
+class TestGdsPushApplicationCredentialMappings:
+    """Application Credential mapping, profile override and HTTPS deployment tests."""
+
+    @staticmethod
+    def _async_client():
+        client = Mock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=None)
+        return client
+
+    @pytest.mark.django_db(transaction=True)
+    def test_refresh_certificate_groups_includes_https_default_profile(self, mock_opc_device):
+        """Discovery exposes HTTPS groups and the default TLS profile mapping."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        client = self._async_client()
+        discovered = [
+            {
+                'name': 'DefaultHttpsGroup',
+                'node_id': ua.NodeId.from_string('ns=0;i=12556'),
+                'purpose': ua.NodeId.from_string('ns=0;i=12558'),
+                'is_application': False,
+                'certificate_types': [ua.NodeId.from_string('ns=0;i=12558')],
+                'certificate_slots': [],
+                'current_certificates': {},
+            }
+        ]
+        with (
+            patch.object(service, '_create_secure_client', new_callable=AsyncMock, return_value=client),
+            patch.object(service, '_read_server_capabilities', new_callable=AsyncMock),
+            patch.object(service, '_discover_certificate_groups', new_callable=AsyncMock, return_value=discovered),
+        ):
+            success, message, groups = async_to_sync(service.refresh_certificate_groups)()
+
+        assert success, message
+        assert groups[0]['name'] == 'DefaultHttpsGroup'
+        assert groups[0]['certificate_types'][0]['default_profile'] == 'tls_server'
+
+    def test_default_profile_mapping_for_opcua_and_tls_types(self, mock_opc_device):
+        """Default profile mapping follows OPC UA, HTTPS and TLS certificate types."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        assert service.default_profile_for_type_id(12560) == 'opc_ua'
+        assert service.default_profile_for_type_id(12558) == 'tls_server'
+        assert service.default_profile_for_type_id(19325) == 'tls_server'
+        assert service.default_profile_for_type_id(19326) == 'tls_client'
+
+    def test_profile_type_compatibility_rejects_wrong_eku(self, mock_opc_device):
+        """A TLS-server slot rejects a client-only profile."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        profile = Mock(unique_name='tls_client')
+        profile.profile = {'ext': {'extended_key_usage': {'usages': ['client_auth']}}}
+        with pytest.raises(GdsPushError, match='server_auth'):
+            service.validate_profile_for_certificate_type(profile, 12558)
+
+    def test_mapping_profile_precedence(self, mock_opc_device):
+        """Credential override wins over group override and type default."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        credential = issue_test_credential(mock_opc_device, 'opc_ua', common_name='mapped-service')
+        profile = credential.certificate_profile
+        mapping = GdsPushCertificateMapping(
+            device=mock_opc_device,
+            issued_credential=credential,
+            certificate_group_id='ns=0;i=12556',
+            certificate_group_name='DefaultHttpsGroup',
+            certificate_type_id='ns=0;i=12558',
+            certificate_type_name='HttpsCertificateType',
+            profile_override=profile,
+        )
+        assert async_to_sync(service._mapping_profile)(mapping) == profile
+
+    def test_conflicting_slot_mapping_is_rejected(self, mock_opc_device):
+        """Two credentials cannot own the same certificate group and type."""
+        from django.db import IntegrityError, transaction
+        first = issue_test_credential(mock_opc_device, 'opc_ua', common_name='service-one')
+        second = issue_test_credential(mock_opc_device, 'opc_ua', common_name='service-two')
+        GdsPushCertificateMapping.objects.create(
+            device=mock_opc_device,
+            issued_credential=first,
+            certificate_group_id='ns=0;i=12555',
+            certificate_group_name='DefaultApplicationGroup',
+            certificate_type_id='ns=0;i=12560',
+            certificate_type_name='RsaSha256ApplicationCertificateType',
+        )
+        with pytest.raises(IntegrityError), transaction.atomic():
+            GdsPushCertificateMapping.objects.create(
+                device=mock_opc_device,
+                issued_credential=second,
+                certificate_group_id='ns=0;i=12555',
+                certificate_group_name='DefaultApplicationGroup',
+                certificate_type_id='ns=0;i=12560',
+                certificate_type_name='RsaSha256ApplicationCertificateType',
+            )
+
+    @pytest.mark.django_db(transaction=True)
+    def test_https_mapping_skips_opcua_identity_and_uses_tls_profile(self, mock_opc_device):
+        """HTTPS mapping uses the TLS profile and does not require an OPC UA ApplicationUri."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        credential = issue_test_credential(mock_opc_device, 'opc_ua', common_name='https-service')
+        profile = credential.certificate_profile
+        profile.unique_name = 'gds_tls_server_test'
+        profile.profile_json = {
+            'type': 'cert_profile',
+            'credential_type': 'application',
+            'ext': {'extended_key_usage': {'usages': ['server_auth']}},
+        }
+        profile.save(update_fields=['unique_name', 'profile_json'])
+        mock_opc_device.domain.get_allowed_cert_profile_names = Mock(return_value={'gds_tls_server_test'})
+        mapping = GdsPushCertificateMapping.objects.create(
+            device=mock_opc_device,
+            issued_credential=credential,
+            certificate_group_id='ns=0;i=12556',
+            certificate_group_name='DefaultHttpsGroup',
+            certificate_type_id='ns=0;i=12558',
+            certificate_type_name='HttpsCertificateType',
+            profile_override=profile,
+        )
+        certificate = self._expiring_certificate()
+        cert_der = certificate.public_bytes(serialization.Encoding.DER)
+        client = self._async_client()
+        verify_client = self._async_client()
+        group = {
+            'name': 'DefaultHttpsGroup',
+            'node_id': ua.NodeId.from_string('ns=0;i=12556'),
+            'group_node': Mock(),
+            'is_application': False,
+            'certificate_types': [ua.NodeId.from_string('ns=0;i=12558')],
+            'certificate_slots': [],
+            'current_certificates': {},
+        }
+        captured: dict[str, Any] = {}
+
+        async def update_certificate(*_args, **kwargs):
+            captured.update(kwargs)
+            service._apply_changes_required = True
+            return True, cert_der, [b'issuer']
+
+        with (
+            patch.object(service, '_create_secure_client', new_callable=AsyncMock, side_effect=[client, verify_client]),
+            patch.object(service, '_read_server_capabilities', new_callable=AsyncMock),
+            patch.object(service, '_discover_certificate_groups', new_callable=AsyncMock, return_value=[group]),
+            patch.object(service, '_build_trustlist_for_server', new_callable=AsyncMock, return_value=ua.TrustListDataType()),
+            patch.object(service, '_read_trustlist', new_callable=AsyncMock, return_value=None),
+            patch.object(service, '_write_trustlist', new_callable=AsyncMock, return_value=True),
+            patch.object(service, '_read_group_certificates', new_callable=AsyncMock, side_effect=[{}, {ua.NodeId.from_string('ns=0;i=12558'): cert_der}]),
+            patch.object(service, '_update_single_certificate', side_effect=update_certificate),
+            patch.object(service, '_apply_changes', new_callable=AsyncMock),
+        ):
+            success, message = async_to_sync(service.update_mapped_credentials)()
+
+        assert success, message
+        assert captured['profile_name'] == 'gds_tls_server_test'
+        assert captured['require_opcua_identity'] is False
+        mapping.refresh_from_db()
+        assert mapping.deployment_status == GdsPushCertificateMapping.DeploymentStatus.DEPLOYED
+
+    @staticmethod
+    def _expiring_certificate() -> x509.Certificate:
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        now = datetime.datetime.now(datetime.UTC)
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'https-service')])
+        return (
+            x509.CertificateBuilder()
+            .subject_name(name)
+            .issuer_name(name)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(days=1))
+            .not_valid_after(now + datetime.timedelta(days=5))
+            .sign(key, hashes.SHA256())
+        )
+
+    def test_mapping_form_allows_credentials_with_renewed_common_name(self, mock_opc_device):
+        """A credential is mappable even when earlier GDS renewals created the same CN."""
+        first = issue_test_credential(mock_opc_device, 'opc_ua', common_name='duplicate-service')
+        issue_test_credential(mock_opc_device, 'opc_ua', common_name='duplicate-service')
+        config = mock_opc_device.opc_ua_gds_push_config
+        config.opc_gds_push_certificate_groups = [
+            {
+                'node_id': 'i=12555',
+                'name': 'DefaultApplicationGroup',
+                'is_application': True,
+                'managed_type_id': 'i=12560',
+                'certificate_types': [
+                    {'id': 'i=12559', 'name': 'RsaMinApplicationCertificateType'}
+                ],
+            }
+        ]
+        config.save(update_fields=['opc_gds_push_certificate_groups'])
+
+        form = GdsPushCertificateMappingForm(
+            data={
+                'issued_credential': first.pk,
+                'certificate_slot': 'i=12555|i=12559',
+                'enabled': 'on',
+            },
+            device=mock_opc_device,
+        )
+
+        assert form.is_valid(), form.errors
+
+    def test_mapping_form_rejects_management_certificate_slot(self, mock_opc_device):
+        """The pinned management identity stays owned by the normal GDS Push workflow."""
+        credential = issue_test_credential(mock_opc_device, 'opc_ua', common_name='management-service')
+        config = mock_opc_device.opc_ua_gds_push_config
+        config.opc_gds_push_certificate_groups = [
+            {
+                'node_id': 'i=12555',
+                'name': 'DefaultApplicationGroup',
+                'is_application': True,
+                'managed_type_id': 'i=12560',
+                'certificate_types': [
+                    {'id': 'i=12560', 'name': 'RsaSha256ApplicationCertificateType'}
+                ],
+            }
+        ]
+        config.save(update_fields=['opc_gds_push_certificate_groups'])
+        form = GdsPushCertificateMappingForm(
+            data={
+                'issued_credential': credential.pk,
+                'certificate_slot': 'i=12555|i=12560',
+                'enabled': 'on',
+            },
+            device=mock_opc_device,
+        )
+
+        assert form.is_valid() is False
+        assert 'management certificate slot' in str(form.errors)
+
+    def test_mapping_model_rejects_profile_not_enabled_for_domain(self, mock_opc_device):
+        """The credential override must be enabled for the device domain."""
+        from django.core.exceptions import ValidationError
+        credential = issue_test_credential(mock_opc_device, 'opc_ua', common_name='profile-service')
+        profile = credential.certificate_profile
+        profile.unique_name = 'not-domain-enabled'
+        profile.save(update_fields=['unique_name'])
+        mapping = GdsPushCertificateMapping(
+            device=mock_opc_device,
+            issued_credential=credential,
+            certificate_group_id='i=12555',
+            certificate_group_name='DefaultApplicationGroup',
+            certificate_type_id='i=12560',
+            certificate_type_name='RsaSha256ApplicationCertificateType',
+            profile_override=profile,
+        )
+
+        with pytest.raises(ValidationError, match='not enabled'):
+            mapping.clean()
+
+    @pytest.mark.django_db(transaction=True)
+    def test_mapped_credentials_renew_independently(self, mock_opc_device):
+        """Two credentials on one device are evaluated separately; only the due slot is renewed."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        first = issue_test_credential(mock_opc_device, 'opc_ua', common_name='service-fresh')
+        second = issue_test_credential(mock_opc_device, 'opc_ua', common_name='service-due')
+        profile = second.certificate_profile
+        profile.unique_name = 'gds_mapped_test'
+        profile.profile_json = {
+            'type': 'cert_profile',
+            'credential_type': 'application',
+            'ext': {
+                'extended_key_usage': {'usages': ['server_auth']},
+                'basic_constraints': {'ca': False},
+            },
+        }
+        profile.save(update_fields=['unique_name', 'profile_json'])
+        mock_opc_device.domain.get_allowed_cert_profile_names = Mock(return_value={'gds_mapped_test'})
+        for credential, type_id in ((first, 'i=12560'), (second, 'i=12559')):
+            GdsPushCertificateMapping.objects.create(
+                device=mock_opc_device,
+                issued_credential=credential,
+                certificate_group_id='i=12555',
+                certificate_group_name='DefaultApplicationGroup',
+                certificate_type_id=type_id,
+                certificate_type_name='ApplicationCertificateType',
+                profile_override=profile,
+            )
+        fresh = TestGdsPushHardeningRegressions._certificate_valid_for(365)
+        expiring = self._expiring_certificate()
+        fresh_der = fresh.public_bytes(serialization.Encoding.DER)
+        expiring_der = expiring.public_bytes(serialization.Encoding.DER)
+        client = self._async_client()
+        verify_client = self._async_client()
+        group = {
+            'name': 'DefaultApplicationGroup',
+            'node_id': ua.NodeId.from_string('ns=0;i=12555'),
+            'group_node': Mock(),
+            'is_application': True,
+            'certificate_types': [ua.NodeId.from_string('ns=0;i=12560'), ua.NodeId.from_string('ns=0;i=12559')],
+            'certificate_slots': [],
+            'current_certificates': {},
+        }
+        current = {
+            ua.NodeId.from_string('ns=0;i=12560'): fresh_der,
+            ua.NodeId.from_string('ns=0;i=12559'): expiring_der,
+        }
+        verify_current = dict(current)
+        verify_current[ua.NodeId.from_string('ns=0;i=12559')] = expiring_der
+
+        with (
+            patch.object(service, '_create_secure_client', new_callable=AsyncMock, side_effect=[client, verify_client]),
+            patch.object(service, '_read_server_capabilities', new_callable=AsyncMock),
+            patch.object(service, '_discover_certificate_groups', new_callable=AsyncMock, return_value=[group]),
+            patch.object(service, '_build_trustlist_for_server', new_callable=AsyncMock, return_value=ua.TrustListDataType()),
+            patch.object(service, '_read_trustlist', new_callable=AsyncMock, return_value=None),
+            patch.object(service, '_write_trustlist', new_callable=AsyncMock, return_value=True),
+            patch.object(
+                service,
+                '_read_group_certificates',
+                new_callable=AsyncMock,
+                side_effect=[current, verify_current],
+            ),
+            patch.object(
+                service,
+                '_update_single_certificate',
+                new_callable=AsyncMock,
+                return_value=(True, expiring_der, [b'issuer']),
+            ) as update_certificate,
+            patch.object(service, '_apply_changes', new_callable=AsyncMock),
+        ):
+            success, message = async_to_sync(service.update_mapped_credentials)()
+
+        assert success, message
+        assert update_certificate.await_count == 1
+        assert update_certificate.await_args.kwargs['profile_name'] == 'gds_mapped_test'
+
+    @pytest.mark.django_db(transaction=True)
+    def test_missing_mapped_group_returns_failure(self, mock_opc_device):
+        """One failed mapping must not make the aggregate operation report success."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        credential = issue_test_credential(mock_opc_device, 'opc_ua', common_name='missing-group-service')
+        mapping = GdsPushCertificateMapping.objects.create(
+            device=mock_opc_device,
+            issued_credential=credential,
+            certificate_group_id='i=99999',
+            certificate_group_name='MissingGroup',
+            certificate_type_id='i=12560',
+            certificate_type_name='RsaSha256ApplicationCertificateType',
+        )
+        client = self._async_client()
+        with (
+            patch.object(service, '_create_secure_client', new_callable=AsyncMock, return_value=client),
+            patch.object(service, '_read_server_capabilities', new_callable=AsyncMock),
+            patch.object(service, '_discover_certificate_groups', new_callable=AsyncMock, return_value=[]),
+            patch.object(service, '_build_trustlist_for_server', new_callable=AsyncMock, return_value=ua.TrustListDataType()),
+        ):
+            success, _message = async_to_sync(service.update_mapped_credentials)()
+
+        assert success is False
+        mapping.refresh_from_db()
+        assert mapping.deployment_status == GdsPushCertificateMapping.DeploymentStatus.FAILED
+
+    @pytest.mark.django_db(transaction=True)
+    def test_unknown_mapped_inventory_does_not_reissue_within_interval(self, mock_opc_device):
+        """An unavailable GetCertificates inventory does not cause mapped renewal on every cycle."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        credential = issue_test_credential(mock_opc_device, 'opc_ua', common_name='legacy-service')
+        mapping = GdsPushCertificateMapping.objects.create(
+            device=mock_opc_device,
+            issued_credential=credential,
+            certificate_group_id='i=12555',
+            certificate_group_name='DefaultApplicationGroup',
+            certificate_type_id='i=12559',
+            certificate_type_name='RsaMinApplicationCertificateType',
+            last_deployed_at=datetime.datetime.now(datetime.UTC),
+        )
+        client = self._async_client()
+        group = {
+            'name': 'DefaultApplicationGroup',
+            'node_id': ua.NodeId.from_string('ns=0;i=12555'),
+            'group_node': Mock(),
+            'is_application': True,
+            'certificate_type_id': ua.NodeId.from_string('ns=0;i=12560'),
+            'certificate_types': [ua.NodeId.from_string('ns=0;i=12559')],
+            'certificate_slots': [],
+            'current_certificates': {},
+        }
+        with (
+            patch.object(service, '_create_secure_client', new_callable=AsyncMock, return_value=client),
+            patch.object(service, '_read_server_capabilities', new_callable=AsyncMock),
+            patch.object(service, '_discover_certificate_groups', new_callable=AsyncMock, return_value=[group]),
+            patch.object(service, '_build_trustlist_for_server', new_callable=AsyncMock, return_value=ua.TrustListDataType()),
+            patch.object(service, '_read_trustlist', new_callable=AsyncMock, return_value=None),
+            patch.object(service, '_write_trustlist', new_callable=AsyncMock, return_value=True),
+            patch.object(service, '_read_group_certificates', new_callable=AsyncMock, return_value=None),
+            patch.object(service, '_update_single_certificate', new_callable=AsyncMock) as update_certificate,
+        ):
+            success, _message = async_to_sync(service.update_mapped_credentials)()
+
+        assert success is True
+        update_certificate.assert_not_awaited()
+        mapping.refresh_from_db()
+        assert mapping.deployment_status == GdsPushCertificateMapping.DeploymentStatus.UNVERIFIED
