@@ -8,7 +8,10 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from asyncua import ua
+from asyncua.common.utils import Buffer
 from asyncua.crypto.permission_rules import User, UserRole
+from asyncua.ua.ua_binary import struct_from_binary, struct_to_binary
 from asyncua.ua.uaerrors import UaStatusCodeError
 
 from devices.forms import ClmDeviceModelOpcUaGdsPushOnboardingForm, OpcUaGdsPushCreateForm
@@ -137,6 +140,68 @@ async def test_discovery_of_encrypted_server_without_a_session(tmp_path):
     assert all(endpoint['security_policy'].endswith('#Basic256Sha256') for endpoint in info['endpoints'])
     assert all(endpoint['has_server_cert'] for endpoint in info['endpoints'])
     users.get_user.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_test_server_reads_and_closes_a_staged_trustlist(tmp_path):
+    """The development target must implement TrustList.Read/Close for managed-mode tests."""
+    script = Path(__file__).resolve().parents[1] / 'gds_push' / 'asyncua-gds-push-test' / 'server.py'
+    namespace = runpy.run_path(str(script))
+    state = namespace['PushState'](tmp_path)
+    await state.setup()
+    payload = struct_to_binary(ua.TrustListDataType(SpecifiedLists=int(ua.TrustListMasks.All)))
+    (state.pki / 'trustlist-staged.bin').write_bytes(payload)
+
+    handle = (
+        await state.open_trustlist(Mock(), ua.Variant(int(ua.OpenFileMode.Read), ua.VariantType.Byte))
+    )[0].Value
+    chunks = []
+    while True:
+        chunk = (
+            await state.read_trustlist(
+                Mock(),
+                ua.Variant(handle, ua.VariantType.UInt32),
+                ua.Variant(7, ua.VariantType.Int32),
+            )
+        )[0].Value
+        if not chunk:
+            break
+        chunks.append(chunk)
+
+    assert b''.join(chunks) == payload
+    await state.close_trustlist(Mock(), ua.Variant(handle, ua.VariantType.UInt32))
+    assert handle not in state.reads
+
+
+@pytest.mark.asyncio
+async def test_test_server_reads_installed_trust_entries(tmp_path):
+    """The development target must expose material already installed in its PKI directories."""
+    script = Path(__file__).resolve().parents[1] / 'gds_push' / 'asyncua-gds-push-test' / 'server.py'
+    namespace = runpy.run_path(str(script))
+    state = namespace['PushState'](tmp_path)
+    await state.setup()
+    external = state.cert.read_bytes()
+    (state.trust / 'external.der').write_bytes(external)
+
+    handle = (
+        await state.open_trustlist(Mock(), ua.Variant(int(ua.OpenFileMode.Read), ua.VariantType.Byte))
+    )[0].Value
+    chunks = []
+    while True:
+        chunk = (
+            await state.read_trustlist(
+                Mock(),
+                ua.Variant(handle, ua.VariantType.UInt32),
+                ua.Variant(16, ua.VariantType.Int32),
+            )
+        )[0].Value
+        if not chunk:
+            break
+        chunks.append(chunk)
+    await state.close_trustlist(Mock(), ua.Variant(handle, ua.VariantType.UInt32))
+
+    trustlist = struct_from_binary(ua.TrustListDataType, Buffer(b''.join(chunks)))
+    assert external in trustlist.TrustedCertificates
 
 
 @pytest.mark.asyncio

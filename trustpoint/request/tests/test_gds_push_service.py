@@ -20,8 +20,8 @@ from asyncua.ua.ua_binary import struct_to_binary
 from asyncua.ua.uaerrors import UaStatusCodeError
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
-from cryptography.x509.oid import NameOID, ObjectIdentifier, SignatureAlgorithmOID
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID, ObjectIdentifier, SignatureAlgorithmOID
 from django.db import IntegrityError
 from django.test import override_settings
 from trustpoint_core.oid import HashAlgorithm, NamedCurve
@@ -1283,9 +1283,8 @@ class TestGdsPushService:
         trustlist_data.TrustedCrls = []
         trustlist_data.IssuerCrls = []
 
-        success = await service._update_single_trustlist(mock_trustlist_node, trustlist_data)
-
-        assert success is False
+        with pytest.raises(GdsPushError, match='Could not read the current TrustList'):
+            await service._update_single_trustlist(mock_trustlist_node, trustlist_data)
 
     @pytest.mark.asyncio
     async def test_analyze_endpoints_with_secure_policy(self, mock_opc_device):
@@ -2244,7 +2243,7 @@ class TestGdsPushServiceAdditionalCoverage:
         config_node.call_method = AsyncMock()
 
         with patch('request.gds_push.gds_push_service.struct_to_binary', return_value=b'abcdef'):
-            assert await service._update_single_trustlist(node, Mock(), max_chunk_size=2) is True
+            assert await service._update_single_trustlist(node, ua.TrustListDataType(), max_chunk_size=2) is True
 
         assert node.call_method.await_args_list[4].args[2].Value == b'ab'
         assert node.call_method.await_args_list[5].args[2].Value == b'cd'
@@ -2656,7 +2655,8 @@ class TestGdsPushServiceAdditionalCoverage:
                 service, '_build_trustlist_for_server', new_callable=AsyncMock, return_value=ua.TrustListDataType()
             ),
             patch.object(service, '_read_rejected_certificates', new_callable=AsyncMock, return_value=[]),
-            patch.object(service, '_update_single_trustlist', new_callable=AsyncMock, return_value=False),
+            patch.object(service, '_read_trustlist', new_callable=AsyncMock, return_value=ua.TrustListDataType()),
+            patch.object(service, '_write_trustlist', new_callable=AsyncMock, return_value=False),
             patch.object(service, '_update_single_certificate', new_callable=AsyncMock) as update_cert,
             patch.object(service, '_apply_changes', new_callable=AsyncMock) as apply_changes,
         ):
@@ -3101,6 +3101,7 @@ class TestGdsPushServiceAdditionalCoverage:
                 'group_name': 'Application',
                 'group_node': good_group,
                 'trustlist_node': good_trustlist,
+                'is_application': True,
             }
         ]
 
@@ -3656,7 +3657,7 @@ class TestGdsPushHardeningRegressions:
             patch.object(service, '_discover_certificate_groups', new_callable=AsyncMock, return_value=[group]),
             patch.object(service, '_build_trustlist_for_server', new_callable=AsyncMock, return_value=ua.TrustListDataType()),
             patch.object(service, '_read_rejected_certificates', new_callable=AsyncMock, return_value=[]),
-            patch.object(service, '_read_trustlist', new_callable=AsyncMock, return_value=None),
+            patch.object(service, '_read_trustlist', new_callable=AsyncMock, return_value=ua.TrustListDataType()),
             patch.object(service, '_write_trustlist', side_effect=write_trustlist),
             patch.object(service, '_update_single_certificate', new_callable=AsyncMock, return_value=(True, b'cert', [b'ca'])),
             patch.object(service, '_apply_changes', new_callable=AsyncMock) as apply_changes,
@@ -3833,7 +3834,7 @@ class TestGdsPushHardeningRegressions:
             ),
             patch.object(service, '_build_trustlist_for_server', new_callable=AsyncMock, return_value=ua.TrustListDataType()),
             patch.object(service, '_read_rejected_certificates', new_callable=AsyncMock, return_value=[]),
-            patch.object(service, '_read_trustlist', new_callable=AsyncMock, return_value=None),
+            patch.object(service, '_read_trustlist', new_callable=AsyncMock, return_value=ua.TrustListDataType()),
             patch.object(service, '_write_trustlist', new_callable=AsyncMock, return_value=True),
             patch.object(service, '_apply_changes', new_callable=AsyncMock),
             patch.object(service, '_verify_server_connection', new_callable=AsyncMock, return_value=(False, 'no session')),
@@ -3961,6 +3962,301 @@ class TestGdsPushHardeningRegressions:
         delta = self._crl(name, root_key, aki=b'key', number=2, delta=True)
         with pytest.raises(GdsPushError, match='delta CRL'):
             service._validate_crl(delta, root, 'Test CA')
+
+    @pytest.mark.asyncio
+    async def test_read_trustlist_raises_when_it_cannot_read(self, mock_opc_device):
+        """A failed read must abort instead of returning an empty list that callers overwrite."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        node = Mock(get_child=AsyncMock(return_value=Mock()))
+        node.call_method = AsyncMock(side_effect=RuntimeError('offline'))
+
+        with pytest.raises(GdsPushError, match='Could not read the current TrustList'):
+            await service._read_trustlist(node)
+
+    @pytest.mark.asyncio
+    async def test_read_trustlist_rejects_oversized_payload(self, mock_opc_device):
+        """Stop a server that streams more data than the configured TrustList limit."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        service._capabilities = {'MaxTrustListSize': 4}
+        node = Mock()
+        methods = {'Open': Mock(), 'Read': Mock(), 'Close': Mock()}
+
+        async def get_child(name: str) -> Mock:
+            return methods[name]
+
+        node.get_child = AsyncMock(side_effect=get_child)
+        node.call_method = AsyncMock(side_effect=[42, b'12345', None])
+
+        with pytest.raises(GdsPushError, match='limit'):
+            await service._read_trustlist(node)
+
+    def test_effective_trustlist_refuses_unknown_current_in_managed_mode(self, mock_opc_device):
+        """Managed mode must not replace a list whose current content is unknown."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+
+        with pytest.raises(GdsPushError, match='managed mode'):
+            service._effective_trustlist(None, ua.TrustListDataType(), 'Server')
+
+    def test_client_certificate_accepts_ecc_key_usage_and_requires_client_auth(self, mock_opc_device):
+        """ECC certs need only digitalSignature/contentCommitment, and CLIENT_AUTH is mandatory."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        now = datetime.datetime.now(datetime.UTC)
+        key = ec.generate_private_key(ec.SECP256R1())
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'ecc-client')])
+
+        def certificate(eku: list[Any]) -> x509.Certificate:
+            return (
+                x509.CertificateBuilder()
+                .subject_name(name)
+                .issuer_name(name)
+                .public_key(key.public_key())
+                .serial_number(x509.random_serial_number())
+                .not_valid_before(now - datetime.timedelta(days=1))
+                .not_valid_after(now + datetime.timedelta(days=30))
+                .add_extension(
+                    x509.KeyUsage(
+                        digital_signature=True,
+                        content_commitment=True,
+                        key_encipherment=False,
+                        data_encipherment=False,
+                        key_cert_sign=False,
+                        crl_sign=False,
+                        key_agreement=False,
+                        encipher_only=False,
+                        decipher_only=False,
+                    ),
+                    critical=True,
+                )
+                .add_extension(x509.ExtendedKeyUsage(eku), critical=False)
+                .add_extension(
+                    x509.SubjectAlternativeName([x509.UniformResourceIdentifier('urn:test:ecc-client')]),
+                    critical=False,
+                )
+                .sign(key, hashes.SHA256())
+            )
+
+        service._validate_client_certificate(certificate([ExtendedKeyUsageOID.CLIENT_AUTH]))
+        with pytest.raises(GdsPushError, match='CLIENT_AUTH'):
+            service._validate_client_certificate(certificate([ExtendedKeyUsageOID.SERVER_AUTH]))
+
+    def test_pkcs8_private_key_is_raw_der(self, mock_opc_device):
+        """The PKCS8 upload format is DER, not base64 text."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        service._capabilities = {'SupportedPrivateKeyFormats': ['PKCS8']}
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+        key_format, encoded = service._encode_private_key(key, b'')
+
+        assert key_format == 'PKCS8'
+        assert serialization.load_der_private_key(encoded, password=None).key_size == 2048  # type: ignore[union-attr]
+
+    @pytest.mark.asyncio
+    async def test_rollover_requires_both_cas_in_every_group(self, mock_opc_device):
+        """A split trust state must not complete the rollover gate."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        required = {hashlib.sha256(b'old').hexdigest(), hashlib.sha256(b'new').hexdigest()}
+        trustlists = {
+            'A': ua.TrustListDataType(
+                SpecifiedLists=int(ua.TrustListMasks.All),
+                TrustedCertificates=[b'old', b'new'],
+            ),
+            'B': ua.TrustListDataType(
+                SpecifiedLists=int(ua.TrustListMasks.All),
+                TrustedCertificates=[b'old'],
+            ),
+        }
+        with patch.object(
+            service,
+            '_rollover_required_fingerprints',
+            new_callable=AsyncMock,
+            return_value=required,
+        ):
+            assert await service._record_rollover_trustlist_deployment(Mock(), trustlists) is False
+
+    @pytest.mark.asyncio
+    async def test_write_trustlist_closes_handle_when_write_fails(self, mock_opc_device):
+        """A failed write must release the server-side file handle."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        node = Mock()
+        methods = {'Open': Mock(), 'Write': Mock(), 'Close': Mock()}
+
+        async def get_child(name: str) -> Mock:
+            return methods[name]
+
+        node.get_child = AsyncMock(side_effect=get_child)
+        node.call_method = AsyncMock(side_effect=[7, RuntimeError('write failed'), None])
+
+        with patch('request.gds_push.gds_push_service.struct_to_binary', return_value=b'data'):
+            assert await service._write_trustlist(node, ua.TrustListDataType()) is False
+
+        close_calls = [call for call in node.call_method.await_args_list if call.args[0] is methods['Close'].nodeid]
+        assert close_calls
+        assert close_calls[0].args[1].Value == 7
+
+    @pytest.mark.django_db(transaction=True)
+    def test_managed_state_merge_keeps_other_groups(self, mock_opc_device):
+        """Recording one group must not erase ownership recorded for another group."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        config = mock_opc_device.opc_ua_gds_push_config
+        config.opc_gds_push_managed_trustlist_state = {
+            'A': {'TrustedCertificates': ['a']},
+        }
+        config.save(update_fields=['opc_gds_push_managed_trustlist_state'])
+
+        async_to_sync(service._record_managed_trustlist_state)(
+            {'B': {'TrustedCertificates': ['b']}}
+        )
+
+        config.refresh_from_db()
+        assert config.opc_gds_push_managed_trustlist_state['A'] == {'TrustedCertificates': ['a']}
+        assert config.opc_gds_push_managed_trustlist_state['B'] == {'TrustedCertificates': ['b']}
+
+    @pytest.mark.django_db(transaction=True)
+    def test_refresh_managed_state_reads_database(self, mock_opc_device):
+        """A cached config must not hide ownership saved by an earlier task."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        config = mock_opc_device.opc_ua_gds_push_config
+        saved = {'A': {'TrustedCertificates': ['a']}}
+        type(config).objects.filter(pk=config.pk).update(opc_gds_push_managed_trustlist_state=saved)
+        config.opc_gds_push_managed_trustlist_state = {}
+
+        async_to_sync(service._refresh_managed_state)()
+
+        assert config.opc_gds_push_managed_trustlist_state == saved
+
+    @pytest.mark.asyncio
+    async def test_update_trustlist_reads_all_groups_before_writing(self, mock_opc_device):
+        """A later read failure must stop before any group is written."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        client = Mock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=None)
+        nodes = [
+            {'group_name': 'A', 'trustlist_node': Mock()},
+            {'group_name': 'B', 'trustlist_node': Mock()},
+        ]
+        with (
+            patch.object(service, '_create_secure_client', new_callable=AsyncMock, return_value=client),
+            patch.object(service, '_read_server_capabilities', new_callable=AsyncMock),
+            patch.object(service, '_discover_trustlist_nodes', new_callable=AsyncMock, return_value=nodes),
+            patch.object(
+                service, '_build_trustlist_for_server', new_callable=AsyncMock, return_value=ua.TrustListDataType()
+            ),
+            patch.object(service, '_read_rejected_certificates', new_callable=AsyncMock, return_value=[]),
+            patch.object(
+                service,
+                '_read_trustlist',
+                new_callable=AsyncMock,
+                side_effect=[ua.TrustListDataType(), GdsPushError('read failed')],
+            ),
+            patch.object(service, '_write_trustlist', new_callable=AsyncMock) as write_trustlist,
+        ):
+            success, _message = await service.update_trustlist()
+
+        assert success is False
+        write_trustlist.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_preview_skips_unreadable_unmapped_non_application_group(self, mock_opc_device):
+        """The preview must not fail because an unrelated HTTPS group cannot be read."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        client = Mock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=None)
+        app_node = {
+            'group_name': 'Application',
+            'trustlist_node': Mock(),
+            'group_node': Mock(nodeid=ua.NodeId(1, 1)),
+            'is_application': True,
+        }
+        https_node = {
+            'group_name': 'UnmappedHttps',
+            'trustlist_node': Mock(),
+            'group_node': Mock(nodeid=ua.NodeId(1, 2)),
+            'is_application': False,
+        }
+        read_trustlist = AsyncMock(return_value=ua.TrustListDataType())
+        with (
+            patch.object(service, '_create_secure_client', new_callable=AsyncMock, return_value=client),
+            patch.object(
+                service, '_discover_trustlist_nodes', new_callable=AsyncMock, return_value=[app_node, https_node]
+            ),
+            patch.object(
+                service, '_build_trustlist_for_server', new_callable=AsyncMock, return_value=ua.TrustListDataType()
+            ),
+            patch.object(service, '_read_trustlist', read_trustlist),
+        ):
+            success, message, _removals = await service.preview_authoritative_trustlist()
+
+        assert success, message
+        read_trustlist.assert_awaited_once_with(app_node['trustlist_node'])
+
+    @pytest.mark.asyncio
+    async def test_inventory_keeps_other_data_when_one_trustlist_fails(self, mock_opc_device):
+        """A single unreadable TrustList must not discard the whole inventory."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        client = Mock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=None)
+        nodes = [
+            {'group_name': 'A', 'trustlist_node': Mock()},
+            {'group_name': 'B', 'trustlist_node': Mock()},
+        ]
+        with (
+            patch.object(service, '_create_secure_client', new_callable=AsyncMock, return_value=client),
+            patch.object(service, '_read_server_capabilities', new_callable=AsyncMock, return_value={}),
+            patch.object(service, '_discover_certificate_groups', new_callable=AsyncMock, return_value=[]),
+            patch.object(service, '_discover_trustlist_nodes', new_callable=AsyncMock, return_value=nodes),
+            patch.object(
+                service,
+                '_read_trustlist',
+                new_callable=AsyncMock,
+                side_effect=[ua.TrustListDataType(), GdsPushError('read failed')],
+            ),
+            patch.object(service, '_read_rejected_certificates', new_callable=AsyncMock, return_value=[]),
+        ):
+            success, message, inventory = await service.refresh_certificate_inventory()
+
+        assert success, message
+        assert [entry['group'] for entry in inventory['trust_lists']] == ['A', 'B']
+        assert inventory['trust_lists'][1]['error'] == 'read failed'
+
+    def test_analyze_endpoints_reports_aes_policy(self, mock_opc_device):
+        """Aes-only servers are named in discovery output."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+
+        analysis = service._analyze_endpoints(
+            [{'security_policy': 'http://opcfoundation.org/UA/SecurityPolicy#Aes256Sha256RsaPss'}]
+        )
+
+        assert analysis['policy_names'] == ['Aes256Sha256RsaPss']
+        assert analysis['security_policies'] == {'Aes256Sha256RsaPss'}
+
+    @pytest.mark.asyncio
+    async def test_generated_base_application_key_uses_ecc_when_rsa_forbidden(self, mock_opc_device):
+        """The generic ApplicationCertificateType may use ECC when RSA is forbidden."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        _set_service_security_config(service, rsa_minimum_key_size=None, not_permitted_ecc_curve_oids=[])
+
+        _csr_der, key = await service._generate_server_key_and_csr(
+            ua.NodeId.from_string(f'ns=0;i={CertificateTypes.APPLICATION_CERTIFICATE.Identifier}')
+        )
+
+        assert isinstance(key, ec.EllipticCurvePrivateKey)
+
+    def test_crl_without_next_update_is_rejected(self, mock_opc_device):
+        """A CRL with no nextUpdate cannot prove freshness and must not be deployed."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        crl = Mock()
+        crl.extensions.get_extension_for_class.side_effect = x509.ExtensionNotFound(
+            'missing', ObjectIdentifier('1.2.3')
+        )
+        crl.is_signature_valid.return_value = True
+        crl.next_update_utc = None
+        crl.last_update_utc = datetime.datetime.now(datetime.UTC)
+
+        with pytest.raises(GdsPushError, match='no nextUpdate'):
+            service._validate_crl(crl, Mock(), 'Test CA')
 
     @pytest.mark.asyncio
     async def test_secure_element_blocks_external_key_fallback(self, mock_opc_device):
@@ -4248,10 +4544,18 @@ class TestGdsPushApplicationCredentialMappings:
         cert_der = certificate.public_bytes(serialization.Encoding.DER)
         client = self._async_client()
         verify_client = self._async_client()
+        verify_closed = {'value': False}
+        original_exit = verify_client.__aexit__
+
+        async def close_verify_client(*args: Any, **kwargs: Any) -> None:
+            verify_closed['value'] = True
+            await original_exit(*args, **kwargs)
+
+        verify_client.__aexit__ = AsyncMock(side_effect=close_verify_client)
         group = {
             'name': 'DefaultHttpsGroup',
             'node_id': ua.NodeId.from_string('ns=0;i=12556'),
-            'group_node': Mock(),
+            'group_node': Mock(get_child=AsyncMock(return_value=Mock())),
             'is_application': False,
             'certificate_types': [ua.NodeId.from_string('ns=0;i=12558')],
             'certificate_slots': [],
@@ -4264,16 +4568,22 @@ class TestGdsPushApplicationCredentialMappings:
             service._apply_changes_required = True
             return True, cert_der, [b'issuer']
 
+        async def verify_trustlist(*_args: Any, client: Any = None, **_kwargs: Any) -> tuple[bool, str]:
+            assert client is verify_client
+            assert verify_closed['value'] is False
+            return True, ''
+
         with (
             patch.object(service, '_create_secure_client', new_callable=AsyncMock, side_effect=[client, verify_client]),
             patch.object(service, '_read_server_capabilities', new_callable=AsyncMock),
             patch.object(service, '_discover_certificate_groups', new_callable=AsyncMock, return_value=[group]),
             patch.object(service, '_build_trustlist_for_server', new_callable=AsyncMock, return_value=ua.TrustListDataType()),
-            patch.object(service, '_read_trustlist', new_callable=AsyncMock, return_value=None),
+            patch.object(service, '_read_trustlist', new_callable=AsyncMock, return_value=ua.TrustListDataType()),
             patch.object(service, '_write_trustlist', new_callable=AsyncMock, return_value=True),
             patch.object(service, '_read_group_certificates', new_callable=AsyncMock, side_effect=[{}, {ua.NodeId.from_string('ns=0;i=12558'): cert_der}]),
             patch.object(service, '_update_single_certificate', side_effect=update_certificate),
             patch.object(service, '_apply_changes', new_callable=AsyncMock),
+            patch.object(service, '_verify_trustlist_deployment', side_effect=verify_trustlist),
         ):
             success, message = async_to_sync(service.update_mapped_credentials)()
 
@@ -4431,7 +4741,7 @@ class TestGdsPushApplicationCredentialMappings:
             patch.object(service, '_read_server_capabilities', new_callable=AsyncMock),
             patch.object(service, '_discover_certificate_groups', new_callable=AsyncMock, return_value=[group]),
             patch.object(service, '_build_trustlist_for_server', new_callable=AsyncMock, return_value=ua.TrustListDataType()),
-            patch.object(service, '_read_trustlist', new_callable=AsyncMock, return_value=None),
+            patch.object(service, '_read_trustlist', new_callable=AsyncMock, return_value=ua.TrustListDataType()),
             patch.object(service, '_write_trustlist', new_callable=AsyncMock, return_value=True),
             patch.object(
                 service,
@@ -4509,7 +4819,7 @@ class TestGdsPushApplicationCredentialMappings:
             patch.object(service, '_read_server_capabilities', new_callable=AsyncMock),
             patch.object(service, '_discover_certificate_groups', new_callable=AsyncMock, return_value=[group]),
             patch.object(service, '_build_trustlist_for_server', new_callable=AsyncMock, return_value=ua.TrustListDataType()),
-            patch.object(service, '_read_trustlist', new_callable=AsyncMock, return_value=None),
+            patch.object(service, '_read_trustlist', new_callable=AsyncMock, return_value=ua.TrustListDataType()),
             patch.object(service, '_write_trustlist', new_callable=AsyncMock, return_value=True),
             patch.object(service, '_read_group_certificates', new_callable=AsyncMock, return_value=None),
             patch.object(service, '_update_single_certificate', new_callable=AsyncMock) as update_certificate,
