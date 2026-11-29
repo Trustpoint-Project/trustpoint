@@ -2285,8 +2285,6 @@ class GdsPushService(LoggerMixin):
                         self._raise_gds_push_error(msg)
                     chunks.append(data)
 
-                if not chunks:
-                    return ua.TrustListDataType()
                 return struct_from_binary(ua.TrustListDataType, io.BytesIO(b''.join(chunks)))
             except GdsPushError:
                 raise

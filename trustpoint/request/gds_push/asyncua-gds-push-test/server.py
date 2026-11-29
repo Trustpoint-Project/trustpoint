@@ -266,8 +266,7 @@ class PushState:
         handle = self.next_handle
         self.next_handle += 1
         if mode_value == int(ua.OpenFileMode.Read):
-            staged = self.pki / 'trustlist-staged.bin'
-            self.reads[handle] = staged.read_bytes() if staged.exists() else self.current_trustlist()
+            self.reads[handle] = self.current_trustlist()
             self.read_positions[handle] = 0
             return [result(handle, ua.VariantType.UInt32)]
         if mode_value != int(ua.OpenFileMode.Write | ua.OpenFileMode.EraseExisting):

@@ -1123,7 +1123,8 @@ class TestGdsPushService:
         mock_trustlist_node.call_method = AsyncMock(
             side_effect=[
                 mock_read_handle,  # Open (read)
-                b'',  # Read -> end of file, nothing to merge
+                struct_to_binary(ua.TrustListDataType()),  # Read -> valid empty list
+                b'',  # Read -> end of file
                 None,  # Close (read)
                 mock_write_handle,  # Open (write)
                 None,  # Write
@@ -1352,6 +1353,7 @@ class TestGdsPushService:
         mock_trustlist_node.call_method = AsyncMock(
             side_effect=[
                 1,  # Open (read)
+                struct_to_binary(ua.TrustListDataType()),  # Read -> valid empty list
                 b'',  # Read -> end of file
                 None,  # Close (read)
                 mock_file_handle,  # Open (write)
@@ -2232,7 +2234,8 @@ class TestGdsPushServiceAdditionalCoverage:
             return methods[name]
 
         node.get_child = AsyncMock(side_effect=get_child)
-        node.call_method = AsyncMock(side_effect=[1, b'', None, 7, None, None, None, True, None])
+        payload = struct_to_binary(ua.TrustListDataType())
+        node.call_method = AsyncMock(side_effect=[1, payload, b'', None, 7, None, None, None, True, None])
         group_node = Mock()
         groups_node = Mock()
         config_node = Mock()
@@ -2245,9 +2248,9 @@ class TestGdsPushServiceAdditionalCoverage:
         with patch('request.gds_push.gds_push_service.struct_to_binary', return_value=b'abcdef'):
             assert await service._update_single_trustlist(node, ua.TrustListDataType(), max_chunk_size=2) is True
 
-        assert node.call_method.await_args_list[4].args[2].Value == b'ab'
-        assert node.call_method.await_args_list[5].args[2].Value == b'cd'
-        assert node.call_method.await_args_list[6].args[2].Value == b'ef'
+        assert node.call_method.await_args_list[5].args[2].Value == b'ab'
+        assert node.call_method.await_args_list[6].args[2].Value == b'cd'
+        assert node.call_method.await_args_list[7].args[2].Value == b'ef'
         config_node.call_method.assert_awaited_once_with(apply_method.nodeid)
 
     @pytest.mark.asyncio
@@ -3972,6 +3975,31 @@ class TestGdsPushHardeningRegressions:
 
         with pytest.raises(GdsPushError, match='Could not read the current TrustList'):
             await service._read_trustlist(node)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('payload', [b'', struct_to_binary(ua.TrustListDataType())])
+    async def test_read_trustlist_distinguishes_empty_stream_from_empty_list(
+        self, mock_opc_device: DeviceModel, payload: bytes
+    ) -> None:
+        """Only a decoded TrustList may be used as the current state for managed updates."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        methods = {name: Mock() for name in ('Open', 'Read', 'Close')}
+        node = Mock(get_child=AsyncMock(side_effect=methods.__getitem__))
+        file_handle = 42
+        node.call_method = AsyncMock(
+            side_effect=[file_handle, payload, b'', None] if payload else [file_handle, b'', None]
+        )
+
+        if payload:
+            result = await service._read_trustlist(node)  # noqa: SLF001
+            assert result.TrustedCertificates == []
+        else:
+            with pytest.raises(GdsPushError, match='Could not read the current TrustList'):
+                await service._update_single_trustlist(node, ua.TrustListDataType())  # noqa: SLF001
+            assert 'Write' not in [call.args[0] for call in node.get_child.await_args_list]
+
+        assert node.call_method.await_args.args[0] is methods['Close'].nodeid
+        assert node.call_method.await_args.args[1].Value == file_handle
 
     @pytest.mark.asyncio
     async def test_read_trustlist_rejects_oversized_payload(self, mock_opc_device):
