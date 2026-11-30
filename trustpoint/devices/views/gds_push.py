@@ -225,7 +225,16 @@ class OpcUaGdsPushApplicationCredentialMappingsView(
             ).order_by('certificate_group_name', 'certificate_type_name')
         )
         context['mappings'] = mappings
-        mapped_slots = {(str(mapping.certificate_group_id), str(mapping.certificate_type_id)) for mapping in mappings}
+        mapped_slots = {
+            (str(mapping.certificate_group_id), str(mapping.certificate_type_id))
+            for mapping in mappings
+            if mapping.enabled
+        }
+        disabled_slots = {
+            (str(mapping.certificate_group_id), str(mapping.certificate_type_id))
+            for mapping in mappings
+            if not mapping.enabled
+        }
         context['mapping_form'] = GdsPushCertificateMappingForm(device=device)
         context['group_profile_form'] = GdsPushGroupProfileOverrideForm(device=device)
         discovered_groups = getattr(device.opc_ua_gds_push_config, 'opc_gds_push_certificate_groups', []) or []
@@ -239,14 +248,13 @@ class OpcUaGdsPushApplicationCredentialMappingsView(
                 group_rows.append(
                     {
                         'group_name': str(group.get('name', '')),
-                        'group_id': group_id,
                         'type_name': str(cert_type.get('name', '')),
-                        'type_id': type_id,
                         'identifier': cert_type.get('identifier'),
                         'default_profile': str(cert_type.get('default_profile') or ''),
                         'is_application': bool(group.get('is_application')),
-                        'is_managed': type_id == managed_type_id,
+                        'is_managed': bool(group.get('is_application')) and type_id == managed_type_id,
                         'is_mapped': (group_id, type_id) in mapped_slots,
+                        'is_mapping_disabled': (group_id, type_id) in disabled_slots,
                     }
                 )
         context['discovered_group_rows'] = group_rows

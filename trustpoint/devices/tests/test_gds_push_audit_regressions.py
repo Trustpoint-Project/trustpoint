@@ -12,8 +12,9 @@ from django.urls import reverse
 from django.utils import timezone
 from django_q.models import Schedule
 
-from devices.models import DeviceModel
+from devices.models import DeviceModel, GdsPushCertificateMapping
 from devices.tasks import perform_gds_push_update
+from pki.tests.credential_helpers import issue_test_credential
 
 
 @pytest.mark.parametrize(
@@ -116,19 +117,58 @@ def test_mappings_page_shows_discovered_groups_and_management_slot(admin_client,
                     'default_profile': None,
                 },
             ],
-        }
+        },
+        {
+            'node_id': 'ns=0;i=14157',
+            'name': 'DefaultHttpsGroup',
+            'purpose': '',
+            'is_application': False,
+            'managed_type_id': 'ns=0;i=12558',
+            'certificate_types': [
+                {
+                    'id': 'ns=0;i=12558',
+                    'identifier': 12558,
+                    'name': 'HttpsCertificateType',
+                    'default_profile': None,
+                },
+            ],
+        },
     ]
     config.save(update_fields=['opc_gds_push_certificate_groups'])
+
+    for mapping_args in (
+        {
+            'certificate_group_id': 'ns=0;i=14156',
+            'certificate_group_name': 'DefaultApplicationGroup',
+            'certificate_type_id': 'ns=0;i=12557',
+            'certificate_type_name': 'ApplicationCertificateType',
+        },
+        {
+            'certificate_group_id': 'ns=0;i=14157',
+            'certificate_group_name': 'DefaultHttpsGroup',
+            'certificate_type_id': 'ns=0;i=12558',
+            'certificate_type_name': 'HttpsCertificateType',
+            'enabled': False,
+        },
+    ):
+        common_name = f'mapped-{mapping_args["certificate_type_id"]}'
+        credential = issue_test_credential(gds_device, 'opc_ua', common_name=common_name)
+        GdsPushCertificateMapping.objects.create(device=gds_device, issued_credential=credential, **mapping_args)
+
     url = reverse('devices:devices_gds_push_certificate_mappings', kwargs={'pk': gds_device.pk})
 
     response = admin_client.get(url)
 
     assert response.status_code == 200
-    assert response.context['discovered_group_rows'][0]['is_managed'] is True
+    rows_by_type = {row['type_name']: row for row in response.context['discovered_group_rows']}
+    assert rows_by_type['RsaSha256ApplicationCertificateType']['is_managed'] is True
+    assert rows_by_type['ApplicationCertificateType']['is_mapped'] is True
+    assert rows_by_type['HttpsCertificateType']['is_managed'] is False
+    assert rows_by_type['HttpsCertificateType']['is_mapping_disabled'] is True
     assert b'DefaultApplicationGroup' in response.content
     assert b'RsaSha256ApplicationCertificateType' in response.content
     assert b'Server management' in response.content
-    assert b'No Application Credential mappings are configured' in response.content
+    assert b'Mapped (disabled)' in response.content
 
 
 def test_discover_certificate_groups_runs_immediately(client, django_user_model, gds_device):

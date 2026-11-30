@@ -77,6 +77,8 @@
                                         <span class="badge text-bg-info">{% trans "Server management" %}</span>
                                     {% elif row.is_mapped %}
                                         <span class="badge text-bg-success">{% trans "Mapped" %}</span>
+                                    {% elif row.is_mapping_disabled %}
+                                        <span class="badge text-bg-secondary">{% trans "Mapped (disabled)" %}</span>
                                     {% else %}
                                         <span class="text-muted">—</span>
                                     {% endif %}
