@@ -23,12 +23,15 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'trustpoint'))
@@ -183,14 +186,30 @@ class _CertificateModel:
         return _Serializer(self._certificate)
 
 
+class _TruststoreOrder:
+    order = 0
+
+    def __init__(self, certificate_model: _CertificateModel) -> None:
+        self.certificate = certificate_model
+
+
 class _TruststoreOrderSet:
     def __init__(self, certificate_model: _CertificateModel) -> None:
-        self._certificate_model = certificate_model
+        self._orders = [_TruststoreOrder(certificate_model)]
 
-    def get(self, *, order: int) -> Any:
+    def get(self, *, order: int) -> _TruststoreOrder:
         if order != 0:
             raise _CertificateModelError
-        return type('Order', (), {'certificate': self._certificate_model})()
+        return self._orders[0]
+
+    def order_by(self, *_fields: str) -> _TruststoreOrderSet:
+        return self
+
+    def select_related(self, *_fields: str) -> _TruststoreOrderSet:
+        return self
+
+    def __iter__(self) -> Iterator[_TruststoreOrder]:
+        return iter(self._orders)
 
 
 class _CertificateModelError(Exception):

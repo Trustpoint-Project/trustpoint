@@ -550,7 +550,9 @@ class GdsPushService(LoggerMixin):
             msg = f'CA "{ca_name}" provides an indirect CRL; it cannot be treated as a complete issuer CRL.'
             raise GdsPushError(msg)
 
-        if not crl.is_signature_valid(ca_certificate.public_key()):
+        if not crl.is_signature_valid(
+            ca_certificate.public_key()  # type: ignore[arg-type]  # excludes key-agreement keys
+        ):
             msg = f'CRL for CA "{ca_name}" is not signed by that CA.'
             raise GdsPushError(msg)
 
@@ -3821,17 +3823,18 @@ class GdsPushService(LoggerMixin):
     def _mapping_type(mapping: Any, group: dict[str, Any]) -> ua.NodeId | None:
         """Match a stored mapping to a certificate type advertised by the group."""
         stored = GdsPushService._stored_node_id(mapping.certificate_type_id)
-        for type_id in group.get('certificate_types') or []:
+        certificate_types: list[ua.NodeId] = group.get('certificate_types') or []
+        for type_id in certificate_types:
             if stored is not None and type_id == stored:
                 return type_id
             if str(type_id) == str(mapping.certificate_type_id):
                 return type_id
-        for type_id in group.get('certificate_types') or []:
+        for type_id in certificate_types:
             type_identifier = GdsPushService._node_id_int(type_id)
             if type_identifier is not None and str(type_identifier) == str(mapping.certificate_type_id):
                 return type_id
         if mapping.certificate_type_name:
-            for type_id in group.get('certificate_types') or []:
+            for type_id in certificate_types:
                 type_identifier = GdsPushService._node_id_int(type_id)
                 if (
                     type_identifier is not None

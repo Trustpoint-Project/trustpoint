@@ -192,17 +192,19 @@ class OpcUaGdsPushApplicationCredentialMappingsView(
             return HttpResponseRedirect(redirect_url)
 
         if action == 'delete_mapping':
-            GdsPushCertificateMapping.objects.filter(pk=request.POST.get('mapping_id'), device=self.object).delete()
+            mapping_id = request.POST.get('mapping_id')
+            if mapping_id:
+                GdsPushCertificateMapping.objects.filter(pk=mapping_id, device=self.object).delete()
             messages.success(request, gettext_lazy('Application Credential mapping removed.'))
             return HttpResponseRedirect(redirect_url)
 
         if action == 'save_group_profile':
-            form = GdsPushGroupProfileOverrideForm(request.POST, device=self.object)
-            if form.is_valid():
+            group_form = GdsPushGroupProfileOverrideForm(request.POST, device=self.object)
+            if group_form.is_valid():
                 config = self.object.opc_ua_gds_push_config
                 overrides = dict(config.opc_gds_push_group_profile_overrides or {})
-                group_id = str(form.cleaned_data['certificate_group'])
-                profile = form.cleaned_data.get('profile')
+                group_id = str(group_form.cleaned_data['certificate_group'])
+                profile = group_form.cleaned_data.get('profile')
                 if profile is None:
                     overrides.pop(group_id, None)
                 else:
@@ -218,23 +220,23 @@ class OpcUaGdsPushApplicationCredentialMappingsView(
         instance = (
             GdsPushCertificateMapping.objects.filter(pk=mapping_id, device=self.object).first() if mapping_id else None
         )
-        form = GdsPushCertificateMappingForm(
+        mapping_form = GdsPushCertificateMappingForm(
             request.POST,
             instance=instance,
             device=self.object,
         )
-        if form.is_valid():
+        if mapping_form.is_valid():
             try:
-                form.save()
+                mapping_form.save()
             except Exception as e:  # noqa: BLE001
                 messages.error(request, str(e))
             else:
                 messages.success(request, gettext_lazy('Application Credential mapping saved.'))
         else:
             messages.error(request, gettext_lazy('The Application Credential mapping is invalid.'))
-            for errors in form.errors.values():
+            for errors in mapping_form.errors.values():
                 for error in errors:
-                    messages.error(request, error)
+                    messages.error(request, str(error))
         return HttpResponseRedirect(redirect_url)
 
 

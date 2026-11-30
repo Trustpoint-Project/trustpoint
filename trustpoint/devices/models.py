@@ -545,9 +545,12 @@ class GdsPushCertificateMapping(models.Model):
             ):
                 raise ValidationError(_('Only Application Credentials can be mapped to GDS Push slots.'))
         if self.profile_override_id is not None and self.device.domain_id is not None:
-            allowed = self.device.domain.get_allowed_cert_profile_names()
-            if self.profile_override.unique_name not in allowed:
-                raise ValidationError(_('The selected profile is not enabled for the device domain.'))
+            profile = self.profile_override
+            domain = self.device.domain
+            if profile is not None and domain is not None:
+                allowed = domain.get_allowed_cert_profile_names()
+                if profile.unique_name not in allowed:
+                    raise ValidationError(_('The selected profile is not enabled for the device domain.'))
 
 
 class GdsPushOperationLock(models.Model):

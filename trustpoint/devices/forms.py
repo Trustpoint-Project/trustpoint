@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import secrets
 import string
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, override
 
 from crispy_bootstrap5.bootstrap5 import Field
 from crispy_forms.helper import FormHelper
@@ -1522,7 +1522,7 @@ class ClmAgentDeviceForm(ClmDeviceNameValidationMixin):
                 agent.save()
 
 
-class GdsPushCertificateMappingForm(forms.ModelForm):
+class GdsPushCertificateMappingForm(forms.ModelForm[GdsPushCertificateMapping]):
     """Configure one Application Credential's OPC UA certificate slot."""
 
     certificate_slot = forms.ChoiceField(label=_('Certificate Group / Type'), required=True)
@@ -1543,10 +1543,12 @@ class GdsPushCertificateMappingForm(forms.ModelForm):
         """Build choices from the device's credentials, discovered groups and domain profiles."""
         super().__init__(*args, **kwargs)
         self.device = device
-        self.fields['issued_credential'].queryset = IssuedCredentialModel.objects.filter(
-            device=device,
-            issued_credential_type=IssuedCredentialModel.IssuedCredentialType.APPLICATION_CREDENTIAL,
-        ).select_related('credential__certificate')
+        cast('forms.ModelChoiceField[IssuedCredentialModel]', self.fields['issued_credential']).queryset = (
+            IssuedCredentialModel.objects.filter(
+                device=device,
+                issued_credential_type=IssuedCredentialModel.IssuedCredentialType.APPLICATION_CREDENTIAL,
+            ).select_related('credential__certificate')
+        )
         allowed = (
             device.domain.get_allowed_cert_profiles(
                 credential_type=CertificateProfileModel.ProfileCredentialType.APPLICATION
@@ -1554,9 +1556,11 @@ class GdsPushCertificateMappingForm(forms.ModelForm):
             if device.domain
             else []
         )
-        self.fields['profile_override'].queryset = CertificateProfileModel.objects.filter(
-            pk__in=[entry.certificate_profile_id for entry in allowed]
-        ).order_by('unique_name')
+        cast('forms.ModelChoiceField[CertificateProfileModel]', self.fields['profile_override']).queryset = (
+            CertificateProfileModel.objects.filter(
+                pk__in=[entry.certificate_profile_id for entry in allowed]
+            ).order_by('unique_name')
+        )
 
         choices = []
         groups = getattr(device.opc_ua_gds_push_config, 'opc_gds_push_certificate_groups', []) or []
@@ -1565,7 +1569,7 @@ class GdsPushCertificateMappingForm(forms.ModelForm):
                 value = f'{group.get("node_id")}|{cert_type.get("id")}'
                 label = f'{group.get("name")} / {cert_type.get("name")}'
                 choices.append((value, label))
-        self.fields['certificate_slot'].choices = choices
+        cast('forms.ChoiceField', self.fields['certificate_slot']).choices = choices
         if self.instance.pk:
             self.initial['certificate_slot'] = (
                 f'{self.instance.certificate_group_id}|{self.instance.certificate_type_id}'
@@ -1573,7 +1577,7 @@ class GdsPushCertificateMappingForm(forms.ModelForm):
 
     def clean(self) -> dict[str, Any]:
         """Validate the slot and selected profile against the domain."""
-        cleaned = super().clean()
+        cleaned = super().clean() or {}
         slot = cleaned.get('certificate_slot', '')
         try:
             group_id, type_id = str(slot).split('|', 1)
@@ -1607,7 +1611,8 @@ class GdsPushCertificateMappingForm(forms.ModelForm):
                 raise forms.ValidationError(str(exc)) from exc
         return cleaned
 
-    def save(self, *, commit: bool = True) -> GdsPushCertificateMapping:
+    @override
+    def save(self, commit: bool = True) -> GdsPushCertificateMapping:
         """Persist the mapping after resolving the slot."""
         mapping = super().save(commit=False)
         mapping.device = self.device
@@ -1632,7 +1637,7 @@ class GdsPushGroupProfileOverrideForm(forms.Form):
         super().__init__(*args, **kwargs)
         self.device = device
         groups = getattr(device.opc_ua_gds_push_config, 'opc_gds_push_certificate_groups', []) or []
-        self.fields['certificate_group'].choices = [
+        cast('forms.ChoiceField', self.fields['certificate_group']).choices = [
             (str(group.get('node_id')), str(group.get('name'))) for group in groups
         ]
         allowed = (
@@ -1642,6 +1647,8 @@ class GdsPushGroupProfileOverrideForm(forms.Form):
             if device.domain
             else []
         )
-        self.fields['profile'].queryset = CertificateProfileModel.objects.filter(
-            pk__in=[entry.certificate_profile_id for entry in allowed]
-        ).order_by('unique_name')
+        cast('forms.ModelChoiceField[CertificateProfileModel]', self.fields['profile']).queryset = (
+            CertificateProfileModel.objects.filter(
+                pk__in=[entry.certificate_profile_id for entry in allowed]
+            ).order_by('unique_name')
+        )

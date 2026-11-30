@@ -71,12 +71,17 @@ def test_device_creation_rolls_back_when_policy_is_unavailable(ambiguous):
         ('devices_create_opc_ua_gds_push', {'ip_address': '192.0.2.1', 'opc_server_port': 4840}),
     ],
 )
-def test_creation_pages_show_policy_errors_without_creating_records(admin_client, ambiguous, route, values):
+def test_creation_pages_show_policy_errors_without_creating_records(
+    admin_client, domain_instance, ambiguous, route, values
+):
     if ambiguous:
         policy = SecurityConfig.objects.create()
         policy.apply_security_settings()
         SecurityConfig.objects.create(pk=2)
-    response = admin_client.post(reverse(f'devices:{route}'), {'common_name': 'no-policy-device', **values})
+    response = admin_client.post(
+        reverse(f'devices:{route}'),
+        {'common_name': 'no-policy-device', 'domain': domain_instance['domain'].pk, **values},
+    )
     assert response.status_code == 200
     assert 'Exactly one security policy' in str(response.context['form'].non_field_errors())
     assert not DeviceModel.objects.exists()
