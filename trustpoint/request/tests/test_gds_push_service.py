@@ -995,7 +995,8 @@ class TestGdsPushService:
             assert success is True
             assert cert_data == signed_cert
             assert chain_data == issuer_chain
-            regenerate, nonce = mock_server_config.call_method.await_args_list[0].args[4:6]
+            subject_name, regenerate, nonce = mock_server_config.call_method.await_args_list[0].args[3:6]
+            assert subject_name == ''
             assert regenerate is False
             assert nonce == b''
 

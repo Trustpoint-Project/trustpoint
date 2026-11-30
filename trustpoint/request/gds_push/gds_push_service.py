@@ -4660,7 +4660,7 @@ class GdsPushService(LoggerMixin):
                     create_signing_request.nodeid,
                     certificate_group_id,
                     certificate_type_id,
-                    None,  # subjectName
+                    '',  # subjectName must be an encoded String; None is rejected by some servers
                     regenerate_private_key,
                     nonce,
                 )

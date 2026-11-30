@@ -48,12 +48,66 @@ def test_gds_action_requires_permission(client, django_user_model, gds_device, a
         enqueue.assert_called_once_with(task, gds_device.pk, user.pk)
 
 
+@pytest.mark.parametrize(
+    ('action', 'permission', 'task_name'),
+    [
+        ('devices_update_trustlist', 'manage_devices', 'update_gds_push_trustlist'),
+        ('devices_update_server_certificate', 'issue_certificates', 'update_gds_push_server_certificate'),
+        ('devices_refresh_inventory', 'manage_devices', 'refresh_gds_push_certificate_inventory'),
+    ],
+)
+def test_gds_run_now_executes_immediately(client, django_user_model, gds_device, action, permission, task_name):
+    """Run Now executes the operation in the request instead of queuing it."""
+    user = django_user_model.objects.create_user(username='gds-run-now', password='test-password')
+    user.role.permissions.set(Permission.objects.filter(codename__in=[permission, 'manage_gds_push']))
+    client.force_login(user)
+    url = reverse(f'devices:{action}', kwargs={'pk': gds_device.pk})
+
+    with (
+        patch('devices.views.gds_push.async_task') as enqueue,
+        patch(f'devices.tasks.{task_name}', return_value=(True, 'updated')) as run_now,
+    ):
+        response = client.post(url, {'run_now': '1'})
+
+    assert response.status_code == 302
+    enqueue.assert_not_called()
+    run_now.assert_called_once_with(gds_device.pk, user.pk)
+
+
 @pytest.fixture
 def gds_device(mock_models):
     device = mock_models['device']
     device.device_type = DeviceModel.DeviceType.OPC_UA_GDS_PUSH
     device.save(update_fields=['device_type'])
     return device
+
+
+def test_application_credential_mappings_page_renders(admin_client, gds_device):
+    """The mappings page must render from the shared Trustpoint base template."""
+    url = reverse('devices:devices_gds_push_certificate_mappings', kwargs={'pk': gds_device.pk})
+
+    response = admin_client.get(url)
+
+    assert response.status_code == 200
+    assert 'devices/gds_push_certificate_mappings.html' in [t.name for t in response.templates]
+
+
+def test_discover_certificate_groups_runs_immediately(client, django_user_model, gds_device):
+    """Discovering certificate groups is a foreground action on the mappings page."""
+    user = django_user_model.objects.create_user(username='gds-discover', password='test-password')
+    user.role.permissions.set(Permission.objects.filter(codename__in=['manage_devices', 'manage_gds_push']))
+    client.force_login(user)
+    url = reverse('devices:devices_gds_push_certificate_mappings', kwargs={'pk': gds_device.pk})
+
+    with (
+        patch('devices.views.gds_push.async_task') as enqueue,
+        patch('devices.tasks.refresh_gds_push_certificate_groups', return_value=(True, 'discovered')) as discover,
+    ):
+        response = client.post(url, {'action': 'discover_groups'})
+
+    assert response.status_code == 302
+    enqueue.assert_not_called()
+    discover.assert_called_once_with(gds_device.pk, user.pk)
 
 
 def test_switching_to_authoritative_requires_preview(client, django_user_model, gds_device):
@@ -129,6 +183,8 @@ def test_server_certificate_update_requires_confirmation(admin_client, gds_devic
 
     assert response.status_code == 200
     assert b'The active server certificate will be replaced' in response.content
+    assert b'Queue Update' in response.content
+    assert b'Run Now' in response.content
 
 
 def test_saving_settings_replaces_legacy_schedules_and_disable_cancels(gds_device):

@@ -57,16 +57,20 @@ def _record_gds_push_audit(
     initiated_by_id: int | None,
     result: str,
     message: str,
+    duration_seconds: float | None = None,
 ) -> None:
-    """Record a GDS Push operation with optional user attribution."""
+    """Record a GDS Push operation with optional user attribution and duration."""
     try:
         actor = get_user_model().objects.filter(pk=initiated_by_id).first() if initiated_by_id else None
+        details: dict[str, object] = {'protocol': 'OPC UA GDS Push', 'result': result, 'message': message[:1000]}
+        if duration_seconds is not None:
+            details['duration_seconds'] = round(duration_seconds, 1)
         AuditLog.create_entry(
             operation_type=AuditLog.OperationType.GDS_PUSH_UPDATE,
             target=device,
             target_display=f'Device: {device.common_name}',
             actor=actor,
-            details={'protocol': 'OPC UA GDS Push', 'result': result, 'message': message[:1000]},
+            details=details,
         )
     except Exception:
         logger.exception('Failed to record GDS Push audit entry for device %s', device.pk)
@@ -174,14 +178,17 @@ def perform_gds_push_update(device_id: int) -> None:  # noqa: C901
         _release_device_lock(device_id, owner_token)
 
 
-def update_gds_push_trustlist(device_id: int, initiated_by_id: int | None = None) -> None:
-    """Push the current trustlist to one OPC UA GDS Push device from a background job."""
+def update_gds_push_trustlist(device_id: int, initiated_by_id: int | None = None) -> tuple[bool, str]:
+    """Push the current trustlist to one OPC UA GDS Push device and return the result."""
+    started = time.monotonic()
     device = DeviceModel.objects.filter(pk=device_id).first()
     if device is None:
-        logger.info('Device %s was deleted; skipping trustlist update', device_id)
-        return
+        message = f'Device {device_id} was deleted; the trustlist update was not started.'
+        logger.info(message)
+        return False, message
     owner_token = _acquire_device_lock(device_id)
     if owner_token is None:
+        message = 'Another GDS Push operation is already running; the trustlist update was not started.'
         logger.warning(
             'GDS Push operation already running for device %s; skipping trustlist update', device.common_name
         )
@@ -189,34 +196,58 @@ def update_gds_push_trustlist(device_id: int, initiated_by_id: int | None = None
             device,
             initiated_by_id,
             'skipped',
-            'Another GDS Push operation was already running; the trustlist update was not started.',
+            message,
+            duration_seconds=time.monotonic() - started,
         )
-        return
+        return False, message
     try:
         try:
             success, message = asyncio.run(GdsPushService(device=device).update_trustlist())
         except Exception as e:
             logger.exception('Trustlist update failed for device %s', device.common_name)
-            _record_gds_push_audit(device, initiated_by_id, 'error', str(e))
-            return
+            message = str(e)
+            _record_gds_push_audit(
+                device,
+                initiated_by_id,
+                'error',
+                message,
+                duration_seconds=time.monotonic() - started,
+            )
+            return False, message
         if success:
             logger.info('Trustlist updated for device %s: %s', device.common_name, message)
-            _record_gds_push_audit(device, initiated_by_id, 'success', message)
+            _record_gds_push_audit(
+                device,
+                initiated_by_id,
+                'success',
+                message,
+                duration_seconds=time.monotonic() - started,
+            )
         else:
             logger.warning('Trustlist update rejected for device %s: %s', device.common_name, message)
-            _record_gds_push_audit(device, initiated_by_id, 'failed', message)
+            _record_gds_push_audit(
+                device,
+                initiated_by_id,
+                'failed',
+                message,
+                duration_seconds=time.monotonic() - started,
+            )
+        return success, message
     finally:
         _release_device_lock(device_id, owner_token)
 
 
-def update_gds_push_server_certificate(device_id: int, initiated_by_id: int | None = None) -> None:
-    """Push a server certificate to one OPC UA GDS Push device from a background job."""
+def update_gds_push_server_certificate(device_id: int, initiated_by_id: int | None = None) -> tuple[bool, str]:
+    """Push a server certificate to one OPC UA GDS Push device and return the result."""
+    started = time.monotonic()
     device = DeviceModel.objects.filter(pk=device_id).first()
     if device is None:
-        logger.info('Device %s was deleted; skipping server certificate update', device_id)
-        return
+        message = f'Device {device_id} was deleted; the server certificate update was not started.'
+        logger.info(message)
+        return False, message
     owner_token = _acquire_device_lock(device_id)
     if owner_token is None:
+        message = 'Another GDS Push operation is already running; the server certificate update was not started.'
         logger.warning(
             'GDS Push operation already running for device %s; skipping server certificate update', device.common_name
         )
@@ -224,9 +255,10 @@ def update_gds_push_server_certificate(device_id: int, initiated_by_id: int | No
             device,
             initiated_by_id,
             'skipped',
-            'Another GDS Push operation was already running; the server certificate update was not started.',
+            message,
+            duration_seconds=time.monotonic() - started,
         )
-        return
+        return False, message
 
     try:
         service = GdsPushService(device=device)
@@ -234,17 +266,37 @@ def update_gds_push_server_certificate(device_id: int, initiated_by_id: int | No
             success, message, certificate_bytes = _run_combined_update(service)
         except Exception as e:
             logger.exception('Combined GDS Push update failed for device %s', device.common_name)
-            _record_gds_push_audit(device, initiated_by_id, 'error', str(e))
-            return
+            message = str(e)
+            _record_gds_push_audit(
+                device,
+                initiated_by_id,
+                'error',
+                message,
+                duration_seconds=time.monotonic() - started,
+            )
+            return False, message
         if not success:
             logger.warning('GDS Push update rejected for device %s: %s', device.common_name, message)
-            _record_gds_push_audit(device, initiated_by_id, 'failed', message)
-            return
+            _record_gds_push_audit(
+                device,
+                initiated_by_id,
+                'failed',
+                message,
+                duration_seconds=time.monotonic() - started,
+            )
+            return False, message
         logger.info('GDS Push update succeeded for device %s: %s', device.common_name, message)
-        _record_gds_push_audit(device, initiated_by_id, 'success', message)
+        _record_gds_push_audit(
+            device,
+            initiated_by_id,
+            'success',
+            message,
+            duration_seconds=time.monotonic() - started,
+        )
         if certificate_bytes and device.onboarding_config is not None:
             device.onboarding_config.onboarding_status = OnboardingStatus.ONBOARDED
             device.onboarding_config.save(update_fields=['onboarding_status'])
+        return True, message
     finally:
         _release_device_lock(device_id, owner_token)
 
@@ -285,35 +337,62 @@ def update_gds_push_mapped_credentials(device_id: int, initiated_by_id: int | No
         _release_device_lock(device_id, owner_token)
 
 
-def refresh_gds_push_certificate_groups(device_id: int, initiated_by_id: int | None = None) -> None:
+def refresh_gds_push_certificate_groups(device_id: int, initiated_by_id: int | None = None) -> tuple[bool, str]:
     """Discover certificate groups and persist them for mapping configuration."""
+    started = time.monotonic()
     device = DeviceModel.objects.filter(pk=device_id).first()
     if device is None:
-        return
+        message = f'Device {device_id} was deleted; certificate group discovery was not started.'
+        logger.info(message)
+        return False, message
     owner_token = _acquire_device_lock(device_id)
     if owner_token is None:
-        _record_gds_push_audit(device, initiated_by_id, 'skipped', 'Another GDS Push operation was running.')
-        return
+        message = 'Another GDS Push operation is already running; certificate group discovery was not started.'
+        _record_gds_push_audit(
+            device,
+            initiated_by_id,
+            'skipped',
+            message,
+            duration_seconds=time.monotonic() - started,
+        )
+        return False, message
     try:
         try:
             success, message, _groups = asyncio.run(GdsPushService(device=device).refresh_certificate_groups())
         except Exception as e:
             logger.exception('Certificate group discovery failed for device %s', device.common_name)
-            _record_gds_push_audit(device, initiated_by_id, 'error', str(e))
-            return
-        _record_gds_push_audit(device, initiated_by_id, 'success' if success else 'failed', message)
+            message = str(e)
+            _record_gds_push_audit(
+                device,
+                initiated_by_id,
+                'error',
+                message,
+                duration_seconds=time.monotonic() - started,
+            )
+            return False, message
+        _record_gds_push_audit(
+            device,
+            initiated_by_id,
+            'success' if success else 'failed',
+            message,
+            duration_seconds=time.monotonic() - started,
+        )
+        return success, message
     finally:
         _release_device_lock(device_id, owner_token)
 
 
-def refresh_gds_push_certificate_inventory(device_id: int, initiated_by_id: int | None = None) -> None:
-    """Read the current certificate inventory from one OPC UA GDS Push device."""
+def refresh_gds_push_certificate_inventory(device_id: int, initiated_by_id: int | None = None) -> tuple[bool, str]:
+    """Read the current certificate inventory from one OPC UA GDS Push device and return the result."""
+    started = time.monotonic()
     device = DeviceModel.objects.filter(pk=device_id).first()
     if device is None:
-        logger.info('Device %s was deleted; skipping certificate inventory', device_id)
-        return
+        message = f'Device {device_id} was deleted; the certificate inventory read was not started.'
+        logger.info(message)
+        return False, message
     owner_token = _acquire_device_lock(device_id)
     if owner_token is None:
+        message = 'Another GDS Push operation is already running; the certificate inventory read was not started.'
         logger.warning(
             'GDS Push operation already running for device %s; skipping certificate inventory', device.common_name
         )
@@ -321,16 +400,24 @@ def refresh_gds_push_certificate_inventory(device_id: int, initiated_by_id: int 
             device,
             initiated_by_id,
             'skipped',
-            'Another GDS Push operation was already running; the certificate inventory read was not started.',
+            message,
+            duration_seconds=time.monotonic() - started,
         )
-        return
+        return False, message
     try:
         try:
             success, message, inventory = asyncio.run(GdsPushService(device=device).refresh_certificate_inventory())
         except Exception as e:
             logger.exception('Certificate inventory failed for device %s', device.common_name)
-            _record_gds_push_audit(device, initiated_by_id, 'error', str(e))
-            return
+            message = str(e)
+            _record_gds_push_audit(
+                device,
+                initiated_by_id,
+                'error',
+                message,
+                duration_seconds=time.monotonic() - started,
+            )
+            return False, message
         if success:
             config = OpcUaGdsPushConfig.objects.filter(device=device).first()
             if config is not None:
@@ -343,10 +430,23 @@ def refresh_gds_push_certificate_inventory(device_id: int, initiated_by_id: int 
                     ]
                 )
             logger.info('Certificate inventory read for device %s: %s', device.common_name, message)
-            _record_gds_push_audit(device, initiated_by_id, 'success', message)
+            _record_gds_push_audit(
+                device,
+                initiated_by_id,
+                'success',
+                message,
+                duration_seconds=time.monotonic() - started,
+            )
         else:
             logger.warning('Certificate inventory rejected for device %s: %s', device.common_name, message)
-            _record_gds_push_audit(device, initiated_by_id, 'failed', message)
+            _record_gds_push_audit(
+                device,
+                initiated_by_id,
+                'failed',
+                message,
+                duration_seconds=time.monotonic() - started,
+            )
+        return success, message
     finally:
         _release_device_lock(device_id, owner_token)
 

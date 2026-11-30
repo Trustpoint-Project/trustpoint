@@ -5,6 +5,7 @@
 
 import asyncio
 import io
+import logging
 import time
 import zipfile
 from typing import Any, cast
@@ -16,7 +17,7 @@ from django.db import transaction
 from django.http import FileResponse, Http404, HttpResponse, HttpResponseRedirect
 from django.http.request import HttpRequest
 from django.urls import reverse
-from django.utils.translation import gettext_lazy
+from django.utils.translation import gettext, gettext_lazy
 from django.views.generic.detail import DetailView
 from django_q.tasks import async_task
 
@@ -42,6 +43,8 @@ from trustpoint.page_context import (
 )
 from trustpoint.views.base import UserPermissionRequiredMixin
 from users.permissions import AppPermissions
+
+logger = logging.getLogger(__name__)
 
 DeviceWithoutDomainErrorMsg = gettext_lazy('Device does not have an associated domain.')
 NamedCurveMissingForEccErrorMsg = gettext_lazy('Failed to retrieve named curve for ECC algorithm.')
@@ -97,6 +100,44 @@ class GdsPushOperationMixin(UserPermissionRequiredMixin):
         return super().has_permission() and bool(self.request.user.has_perm(AppPermissions.MANAGE_GDS_PUSH))
 
 
+def _run_task_now(request: HttpRequest, task: Any, device_id: int, *, action: str) -> None:
+    """Run a GDS Push task in the request and report its result and duration."""
+    started = time.monotonic()
+    try:
+        success, message = task(device_id, request.user.pk)
+    except Exception:
+        logger.exception('Unexpected error during an immediate GDS Push action')
+        messages.error(request, gettext('%(action)s failed because of an unexpected error.') % {'action': action})
+        return
+
+    duration = time.monotonic() - started
+    if success:
+        messages.success(
+            request,
+            gettext('%(action)s completed in %(seconds).1f seconds. %(message)s')
+            % {'action': action, 'seconds': duration, 'message': message},
+        )
+    else:
+        messages.error(
+            request,
+            gettext('%(action)s failed after %(seconds).1f seconds. %(message)s')
+            % {'action': action, 'seconds': duration, 'message': message},
+        )
+
+
+def _queue_task(request: HttpRequest, task_path: str, device_id: int, *, action: str) -> None:
+    """Queue a GDS Push task and explain how to run it immediately."""
+    async_task(task_path, device_id, request.user.pk)
+    messages.info(
+        request,
+        gettext(
+            '%(action)s queued. It runs in the background; use Run Now to execute immediately. '
+            'Refresh this page to see the result and duration in the Last Operation section.'
+        )
+        % {'action': action},
+    )
+
+
 class OpcUaGdsPushUpdateTrustlistView(
     GdsPushDeviceMixin, GdsPushOperationMixin, PageContextMixin, DetailView[DeviceModel]
 ):
@@ -120,9 +161,15 @@ class OpcUaGdsPushUpdateTrustlistView(
             HttpResponse redirecting back to the help page.
         """
         self.object = self.get_object()
-        async_task('devices.tasks.update_gds_push_trustlist', self.object.pk, request.user.pk)
-        messages.info(request, gettext_lazy('Trustlist update queued.'))
+        action = gettext('Trustlist update')
 
+        if request.POST.get('run_now') == '1':
+            from devices.tasks import update_gds_push_trustlist  # noqa: PLC0415
+
+            _run_task_now(request, update_gds_push_trustlist, self.object.pk, action=action)
+            return self._redirect_to_help_page()
+
+        _queue_task(request, 'devices.tasks.update_gds_push_trustlist', self.object.pk, action=action)
         return self._redirect_to_help_page()
 
     def _redirect_to_help_page(self) -> HttpResponseRedirect:
@@ -142,10 +189,17 @@ class OpcUaGdsPushRefreshInventoryView(
     page_category = DEVICES_PAGE_CATEGORY
 
     def post(self, request: HttpRequest, *_args: Any, **_kwargs: Any) -> HttpResponse:
-        """Queue the inventory read and return to the help page."""
+        """Read the inventory now or queue it, then return to the help page."""
         self.object = self.get_object()
-        async_task('devices.tasks.refresh_gds_push_certificate_inventory', self.object.pk, request.user.pk)
-        messages.info(request, gettext_lazy('Certificate inventory refresh queued.'))
+        action = gettext('Certificate inventory refresh')
+
+        if request.POST.get('run_now') == '1':
+            from devices.tasks import refresh_gds_push_certificate_inventory  # noqa: PLC0415
+
+            _run_task_now(request, refresh_gds_push_certificate_inventory, self.object.pk, action=action)
+            return _help_page_redirect(request, self.object.pk)
+
+        _queue_task(request, 'devices.tasks.refresh_gds_push_certificate_inventory', self.object.pk, action=action)
         return _help_page_redirect(request, self.object.pk)
 
 
@@ -187,8 +241,14 @@ class OpcUaGdsPushApplicationCredentialMappingsView(
         action = request.POST.get('action', '')
 
         if action == 'discover_groups':
-            async_task('devices.tasks.refresh_gds_push_certificate_groups', self.object.pk, request.user.pk)
-            messages.info(request, gettext_lazy('Certificate group discovery queued.'))
+            from devices.tasks import refresh_gds_push_certificate_groups  # noqa: PLC0415
+
+            _run_task_now(
+                request,
+                refresh_gds_push_certificate_groups,
+                self.object.pk,
+                action=gettext('Certificate group discovery'),
+            )
             return HttpResponseRedirect(redirect_url)
 
         if action == 'delete_mapping':
@@ -284,9 +344,15 @@ class OpcUaGdsPushUpdateServerCertificateView(
             HttpResponse redirecting back to the help page.
         """
         self.object = self.get_object()
-        async_task('devices.tasks.update_gds_push_server_certificate', self.object.pk, request.user.pk)
-        messages.info(request, gettext_lazy('Server certificate update queued.'))
+        action = gettext('Server certificate update')
 
+        if request.POST.get('run_now') == '1':
+            from devices.tasks import update_gds_push_server_certificate  # noqa: PLC0415
+
+            _run_task_now(request, update_gds_push_server_certificate, self.object.pk, action=action)
+            return self._redirect_to_help_page()
+
+        _queue_task(request, 'devices.tasks.update_gds_push_server_certificate', self.object.pk, action=action)
         return self._redirect_to_help_page()
 
     def _redirect_to_help_page(self) -> HttpResponseRedirect:

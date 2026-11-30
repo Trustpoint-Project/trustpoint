@@ -17,6 +17,7 @@ from devices.tasks import (
     _acquire_device_lock,
     _release_device_lock,
     perform_gds_push_update,
+    refresh_gds_push_certificate_groups,
     refresh_gds_push_certificate_inventory,
     update_gds_push_server_certificate,
     update_gds_push_trustlist,
@@ -437,8 +438,9 @@ class TestManualGdsPushTasks:
         service.update_trustlist = AsyncMock(return_value=(True, 'ok'))
 
         with patch('devices.tasks.GdsPushService', return_value=service):
-            update_gds_push_trustlist(device.pk)
+            result = update_gds_push_trustlist(device.pk)
 
+        assert result == (True, 'ok')
         service.update_trustlist.assert_called_once()
 
     def test_update_server_certificate_uses_combined_update(self, mock_models):
@@ -448,8 +450,9 @@ class TestManualGdsPushTasks:
         service.update_trustlist_and_certificate = AsyncMock(return_value=(True, 'ok', b'certificate'))
 
         with patch('devices.tasks.GdsPushService', return_value=service):
-            update_gds_push_server_certificate(device.pk)
+            result = update_gds_push_server_certificate(device.pk)
 
+        assert result == (True, 'ok')
         service.update_trustlist_and_certificate.assert_called_once()
 
     def test_manual_update_records_actor_audit(self, mock_models, django_user_model):
@@ -471,6 +474,7 @@ class TestManualGdsPushTasks:
         assert kwargs['target'] == device
         assert kwargs['operation_type'] == 'GDS_PUSH_UPDATE'
         assert kwargs['details']['result'] == 'success'
+        assert isinstance(kwargs['details']['duration_seconds'], float)
 
     def test_manual_update_skips_when_device_locked(self, mock_models):
         """Do not run a manual GDS Push operation while another one holds the lock."""
@@ -482,8 +486,10 @@ class TestManualGdsPushTasks:
             expires_at=now + timedelta(minutes=1),
         )
         with patch('devices.tasks.GdsPushService') as service:
-            update_gds_push_trustlist(device.pk)
+            success, message = update_gds_push_trustlist(device.pk)
             service.assert_not_called()
+        assert success is False
+        assert 'already running' in message
 
     def test_manual_certificate_update_retries_transaction_pending(self, mock_models):
         """Retry the manual combined workflow once after BadTransactionPending."""
@@ -541,6 +547,18 @@ class TestManualGdsPushTasks:
         assert service.update_trustlist_and_certificate.await_count == 1
         sleep.assert_not_called()
 
+    def test_certificate_group_discovery_returns_result(self, mock_models):
+        """Discover certificate groups from the server and return the result."""
+        device = mock_models['device']
+        service = Mock(spec=GdsPushService)
+        service.refresh_certificate_groups = AsyncMock(return_value=(True, 'ok', []))
+
+        with patch('devices.tasks.GdsPushService', return_value=service):
+            result = refresh_gds_push_certificate_groups(device.pk)
+
+        assert result == (True, 'ok')
+        service.refresh_certificate_groups.assert_called_once()
+
     def test_inventory_refresh_stores_snapshot(self, mock_models):
         """Persist the inventory read from the device."""
         device = mock_models['device']
@@ -550,8 +568,9 @@ class TestManualGdsPushTasks:
         )
 
         with patch('devices.tasks.GdsPushService', return_value=service):
-            refresh_gds_push_certificate_inventory(device.pk)
+            result = refresh_gds_push_certificate_inventory(device.pk)
 
+        assert result == (True, 'ok')
         device.opc_ua_gds_push_config.refresh_from_db()
         assert device.opc_ua_gds_push_config.opc_gds_push_certificate_inventory['certificate_groups'] == []
         assert device.opc_ua_gds_push_config.opc_gds_push_certificate_inventory_updated_at is not None

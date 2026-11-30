@@ -1830,9 +1830,9 @@ class OpcUaGdsPushOnboardingStrategy(HelpPageStrategy):
             self._build_summary_section(help_context),
             self._build_ca_hierarchy_section(device),
             self._build_trustlist_mode_section(device, user=self._user(help_context)),
+            self._build_download_section(device),
             self._build_actions_section(device, user=self._user(help_context)),
             self._build_inventory_section(device, user=self._user(help_context)),
-            self._build_download_section(device),
             self._build_renewal_settings_section(device, user=self._user(help_context), domain_credential=True),
         ]
 
@@ -1915,6 +1915,9 @@ class OpcUaGdsPushOnboardingStrategy(HelpPageStrategy):
             f'<span class="badge {css}">{escape(result)}</span> '
             f'<span class="text-muted">{escape(entry.timestamp.strftime("%Y-%m-%d %H:%M UTC"))}</span>'
         )
+        duration = details.get('duration_seconds')
+        if isinstance(duration, (int, float)):
+            html += f' <span class="text-muted">({float(duration):.1f}s)</span>'
         if message:
             html += f'<div class="text-break mt-1">{escape(message)}</div>'
         return HelpRow(_non_lazy('Last Operation'), html, ValueRenderType.HTML)
@@ -1995,13 +1998,16 @@ class OpcUaGdsPushOnboardingStrategy(HelpPageStrategy):
                 update_trustlist_url = reverse('devices:devices_update_trustlist', kwargs={'pk': device.pk})
                 trustlist_note = _non_lazy(
                     'Updates the device trust list with the domain CA chain and CRLs, plus any '
-                    'additional trust material.'
+                    'additional trust material. Queue runs it in the background; Run Now waits for '
+                    'the result and reports the elapsed time.'
                 )
                 trustlist_html = (
                     f'<form method="post" action="{update_trustlist_url}" class="d-inline" '
                     'id="gds-push-update-trustlist-form">'
                     'CSRF_TOKEN_PLACEHOLDER'
-                    f'<button type="submit" class="btn btn-secondary">{_non_lazy("Update Trustlist")}</button>'
+                    f'<button type="submit" class="btn btn-secondary">{_non_lazy("Queue Update")}</button>'
+                    '<button type="submit" name="run_now" value="1" class="btn btn-primary ms-2">'
+                    f'{_non_lazy("Run Now")}</button>'
                     '</form>'
                     f'<p class="text-muted mt-2">{trustlist_note}</p>'
                 )
@@ -2175,7 +2181,9 @@ class OpcUaGdsPushOnboardingStrategy(HelpPageStrategy):
         if device.domain and device.domain.issuing_ca:
             download_url = reverse('devices:trust_bundle_download', kwargs={'pk': device.domain.issuing_ca.pk})
             download_note = _non_lazy(
-                'Download a ZIP file containing all CA certificates and CRLs in DER format for use with OPC UA servers.'
+                'Download a ZIP file containing all CA certificates and CRLs in DER format for use with OPC UA '
+                'servers. Provision the server with this bundle before running Update Trustlist or Update Server '
+                'Certificate.'
             )
             download_html = (
                 f'<a href="{download_url}" class="btn btn-secondary">'
@@ -2285,8 +2293,13 @@ class OpcUaGdsPushOnboardingStrategy(HelpPageStrategy):
             refresh_html = (
                 f'<form method="post" action="{refresh_url}" class="d-inline" id="gds-push-refresh-inventory-form">'
                 'CSRF_TOKEN_PLACEHOLDER'
-                f'<button type="submit" class="btn btn-secondary">{_non_lazy("Refresh Certificate Inventory")}</button>'
+                f'<button type="submit" class="btn btn-secondary">{_non_lazy("Queue Refresh")}</button>'
+                '<button type="submit" name="run_now" value="1" class="btn btn-primary ms-2">'
+                f'{_non_lazy("Refresh Now")}</button>'
                 '</form>'
+                '<p class="text-muted mt-2">'
+                f'{_non_lazy("Queue refreshes in the background; Refresh Now waits for the result.")}'
+                '</p>'
             )
         else:
             refresh_html = _non_lazy('You do not have permission to refresh the inventory.')

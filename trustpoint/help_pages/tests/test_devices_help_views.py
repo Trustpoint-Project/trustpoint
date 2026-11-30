@@ -553,11 +553,13 @@ class OpcUaGdsPushOnboardingStrategyTests(TestCase):
         assert sections[0].heading == 'Summary'
         assert sections[1].heading == 'CA Certificates'  # No CA configured
         assert sections[2].heading == 'Trust-List Management'
-        assert sections[3].heading == 'Available Actions'
-        assert sections[4].heading == 'Certificate Inventory'
-        assert sections[5].heading == 'Download Trust Bundle'
+        assert sections[3].heading == 'Download Trust Bundle'
+        assert sections[4].heading == 'Available Actions'
+        assert sections[5].heading == 'Certificate Inventory'
         assert sections[6].heading == 'Periodic Domain Credential Renewal'
         assert 'OPC UA GDS Push' in sections[0].rows[0].value
+        assert 'Queue Update' in str(sections[4].rows)
+        assert 'Run Now' in str(sections[4].rows)
         assert heading == 'Help - OPC UA GDS Push Certificate Management'
 
     @patch('help_pages.devices_help_views.IssuedCredentialModel.objects.filter')
@@ -587,12 +589,12 @@ class OpcUaGdsPushOnboardingStrategyTests(TestCase):
 
         assert len(sections) == 7
         assert sections[2].heading == 'Trust-List Management'
-        assert sections[3].heading == 'Available Actions'
-        assert sections[4].heading == 'Certificate Inventory'
-        assert sections[5].heading == 'Download Trust Bundle'
+        assert sections[3].heading == 'Download Trust Bundle'
+        assert sections[4].heading == 'Available Actions'
+        assert sections[5].heading == 'Certificate Inventory'
         assert sections[6].heading == 'Periodic Domain Credential Renewal'
         # Should have domain credential required message
-        assert 'Domain Credential Required' in sections[3].rows[1].key
+        assert 'Domain Credential Required' in sections[4].rows[1].key
 
     def test_build_sections_no_onboarding_config(self) -> None:
         """Test build_sections raises Http404 when onboarding_config is missing."""
@@ -1131,7 +1133,8 @@ class DeviceStrategyGeneratedContentTests(TestCase):
 
         section = strategy._build_inventory_section(device)
 
-        assert 'Refresh Certificate Inventory' in section.rows[0].value
+        assert 'Queue Refresh' in section.rows[0].value
+        assert 'Refresh Now' in section.rows[0].value
         assert 'opc.example' in section.rows[1].value
         assert 'abcdef0123456789'[:16] in section.rows[1].value
         assert 'Trust lists: 1' in section.rows[1].value

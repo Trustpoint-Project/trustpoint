@@ -59,6 +59,13 @@ is installed as the trust anchor; issuing and intermediate CAs are installed as
 issuers. The server's rejected certificates are read and logged; they are not
 trusted automatically. A certificate renewal applies the trustlist first.
 
+The GDS Push help page offers **Queue Update** and **Run Now** for trustlist
+changes and certificate inventory refreshes. The server certificate
+confirmation page offers the same choice. Queue Update runs through the
+background worker; Run Now waits for the result and reports the elapsed time.
+The **Last Operation** section shows the latest result and duration after a
+queued operation completes.
+
 Two TrustList management modes are available per device:
 
 - **Managed (default)** preserves entries Trustpoint does not own, adds or
