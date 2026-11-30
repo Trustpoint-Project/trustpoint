@@ -2020,7 +2020,12 @@ class OpcUaGdsPushOnboardingStrategy(HelpPageStrategy):
                     f'<a class="btn btn-secondary" href="{mappings_url}">'
                     f'{_non_lazy("Application Credential Mappings")}</a>'
                     '<p class="text-muted mt-2">'
-                    f'{_non_lazy("Map Application Credentials to certificate groups and types, including HTTPS and TLS certificates.")}'
+                    f'{
+                        _non_lazy(
+                            "Map Application Credentials to certificate groups and types, "
+                            "including HTTPS and TLS certificates."
+                        )
+                    }'
                     '</p>'
                 )
                 rows.append(HelpRow(_non_lazy('Application Credentials'), mappings_html, ValueRenderType.HTML))
