@@ -6,7 +6,46 @@
 import pytest
 from django import forms
 
-from devices.utils import validate_application_uri, validate_common_name_characters
+from devices.utils import (
+    format_opc_server_url,
+    parse_opc_server_url,
+    validate_application_uri,
+    validate_common_name_characters,
+)
+
+
+class TestOpcServerUrl:
+    """Test OPC UA endpoint URL parsing and formatting."""
+
+    @pytest.mark.parametrize(
+        ('url', 'expected'),
+        [
+            ('opc.tcp://192.168.1.10:4840', ('192.168.1.10', 4840)),
+            ('opc.tcp://gds.example/plant', ('gds.example', 4840)),
+            ('opc.tcp://[::1]:4841', ('::1', 4841)),
+            ('https://gds.example', ('gds.example', 443)),
+        ],
+    )
+    def test_parse_opc_server_url(self, url, expected):
+        assert parse_opc_server_url(url) == expected
+
+    @pytest.mark.parametrize(
+        'url',
+        [
+            'http://gds.example',
+            'opc.tcp://',
+            'opc.tcp://user:secret@gds.example:4840',
+            'opc.tcp://gds.example:0',
+            'opc.tcp://gds.example:70000',
+        ],
+    )
+    def test_invalid_opc_server_url(self, url):
+        with pytest.raises(forms.ValidationError):
+            parse_opc_server_url(url)
+
+    def test_format_opc_server_url_brackets_ipv6(self):
+        assert format_opc_server_url('::1', 4840) == 'opc.tcp://[::1]:4840'
+        assert format_opc_server_url('gds.example', 4840) == 'opc.tcp://gds.example:4840'
 
 
 class TestValidateCommonNameCharacters:

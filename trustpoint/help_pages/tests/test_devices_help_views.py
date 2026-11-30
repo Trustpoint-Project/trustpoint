@@ -739,6 +739,7 @@ class OpcUaGdsPushApplicationCertificateHelpViewTests(TestCase):
         view = OpcUaGdsPushApplicationCertificateHelpView()
         assert isinstance(view.strategy, OpcUaGdsPushOnboardingStrategy)
         assert view.page_name == 'devices'
+        assert view.get_clm_url() == 'devices:opc_ua_gds_push_certificate_lifecycle_management'
 
 
 class OpcUaGdsPushOnboardingHelpViewTests(TestCase):

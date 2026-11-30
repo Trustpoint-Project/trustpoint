@@ -485,8 +485,9 @@ class TestClmDeviceModelOpcUaGdsPushOnboardingForm:
         assert 'common_name' in form.fields
         assert 'serial_number' in form.fields
         assert 'domain' in form.fields
-        assert 'ip_address' in form.fields
-        assert 'opc_server_port' in form.fields
+        assert 'opc_server_url' in form.fields
+        assert 'ip_address' not in form.fields
+        assert 'opc_server_port' not in form.fields
         assert 'opc_trust_store' in form.fields
         assert 'onboarding_protocol' in form.fields
         assert 'onboarding_status' in form.fields
@@ -510,8 +511,10 @@ class TestClmDeviceModelOpcUaGdsPushOnboardingForm:
         assert form.initial['common_name'] == device.common_name
         assert form.initial['serial_number'] == device.serial_number
         assert form.initial['domain'] == device.domain
-        assert form.initial['ip_address'] == device.ip_address
-        assert form.initial['opc_server_port'] == device.opc_ua_gds_push_config.opc_server_port
+        assert form.initial['opc_server_url'] == (
+            device.opc_ua_gds_push_config.opc_server_url
+            or f'opc.tcp://{device.ip_address}:{device.opc_ua_gds_push_config.opc_server_port}'
+        )
         assert form.initial['opc_trust_store'] == device.opc_ua_gds_push_config.opc_trust_store
         assert 'OPC - GDS Push' in form.initial['onboarding_protocol']
         assert form.initial['pki_protocol_opc_gds_push'] is True
@@ -537,8 +540,7 @@ class TestClmDeviceModelOpcUaGdsPushOnboardingForm:
             'common_name': 'updated-gds-device',
             'serial_number': 'NEW-SN-123',
             'domain': new_domain.pk,
-            'ip_address': '10.0.0.100',
-            'opc_server_port': 4841,
+            'opc_server_url': 'opc.tcp://10.0.0.100:4841',
             # 'opc_trust_store': '',  # No truststore - commented out since it's not required
             'onboarding_status': OnboardingStatus.PENDING.label,  # Required field
             'pki_protocol_opc_gds_push': True,
@@ -555,6 +557,7 @@ class TestClmDeviceModelOpcUaGdsPushOnboardingForm:
         assert device.domain == new_domain
         assert device.ip_address == '10.0.0.100'
         assert device.opc_ua_gds_push_config.opc_server_port == 4841
+        assert device.opc_ua_gds_push_config.opc_server_url == 'opc.tcp://10.0.0.100:4841'
         assert device.opc_ua_gds_push_config.opc_trust_store is None
         assert device.onboarding_config.has_pki_protocol(OnboardingPkiProtocol.OPC_GDS_PUSH)
 
@@ -572,8 +575,7 @@ class TestClmDeviceModelOpcUaGdsPushOnboardingForm:
             'common_name': device.common_name,
             'serial_number': device.serial_number,
             'domain': device.domain.pk,
-            'ip_address': '192.168.1.150',
-            'opc_server_port': device.opc_ua_gds_push_config.opc_server_port,
+            'opc_server_url': 'opc.tcp://192.168.1.150:4840',
             'onboarding_status': OnboardingStatus.PENDING.label,
             'pki_protocol_opc_gds_push': True,
         }
@@ -596,8 +598,8 @@ class TestClmDeviceModelOpcUaGdsPushOnboardingForm:
 
         assert 'Expected DeviceModel that is configured to use onboarding' in str(exc_info.value)
 
-    def test_form_with_invalid_ip_address(self, device_instance_onboarding: dict[str, Any]) -> None:
-        """Test form validation with invalid IP address."""
+    def test_form_with_invalid_server_url(self, device_instance_onboarding: dict[str, Any]) -> None:
+        """Test form validation with an invalid OPC Server URL."""
         device = device_instance_onboarding['device']
         # Modify device to be GDS push type
         device.device_type = DeviceModel.DeviceType.OPC_UA_GDS_PUSH
@@ -611,14 +613,13 @@ class TestClmDeviceModelOpcUaGdsPushOnboardingForm:
 
         form_data = {
             'common_name': device.common_name,
-            'ip_address': 'invalid-ip-address',
-            'opc_server_port': device.opc_ua_gds_push_config.opc_server_port,
+            'opc_server_url': 'opc.tcp://',
             'pki_protocol_opc_gds_push': True,
         }
 
         form = ClmDeviceModelOpcUaGdsPushOnboardingForm(data=form_data, instance=device)
         assert not form.is_valid()
-        assert 'ip_address' in form.errors
+        assert 'opc_server_url' in form.errors
 
     def test_form_with_invalid_port(self, device_instance_onboarding: dict[str, Any]) -> None:
         """Test form validation with invalid port number."""
@@ -635,11 +636,10 @@ class TestClmDeviceModelOpcUaGdsPushOnboardingForm:
 
         form_data = {
             'common_name': device.common_name,
-            'ip_address': device.ip_address,
-            'opc_server_port': 99999,  # Invalid port
+            'opc_server_url': 'opc.tcp://192.168.1.100:99999',
             'pki_protocol_opc_gds_push': True,
         }
 
         form = ClmDeviceModelOpcUaGdsPushOnboardingForm(data=form_data, instance=device)
         assert not form.is_valid()
-        assert 'opc_server_port' in form.errors
+        assert 'opc_server_url' in form.errors

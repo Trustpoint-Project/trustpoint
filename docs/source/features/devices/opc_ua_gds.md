@@ -26,10 +26,11 @@ advertises (AES policies first, then `Basic256Sha256`).
 ## Register and Configure a Server
 
 1. Create an **OPC UA GDS Push** device.
-2. Enter its name, IP address, and OPC UA server port. The standard port is `4840`.
-   Alternatively, enter a full **OPC Server URL** such as
-   `opc.tcp://public.example:4840/plant/edge`; it overrides the IP and port and
-   preserves the resource path for NAT, Docker or reverse-proxy setups.
+2. Enter its name and a full **OPC Server URL** such as
+   `opc.tcp://192.168.1.10:4840` or `opc.tcp://public.example:4840/plant/edge`.
+   The standard port is `4840`. The URL is the only connection address used for
+   GDS Push and preserves DNS names, paths, and NAT, Docker or reverse-proxy
+   setups.
 3. Assign the device to the domain used for certificate issuance.
 4. If required by the server, enter an OPC UA username and password with the
    **SecurityAdmin** role. Leave both fields blank to use certificate-based
@@ -290,6 +291,62 @@ and the availability of CRLs for trustlist updates.
 
 See [Onboarding Mechanisms](onboarding.md) for other device enrollment options
 and [Domains](../pki/domains.md) for domain configuration.
+
+## Local open62541 Demo
+
+`docker-compose.demo.yml` includes an opt-in open62541 `ci_server` built with
+the GDS receiver driver. It is not started by the normal demo command because
+the image is built from source. Run these commands from the Trustpoint
+repository root. Start Trustpoint first so the shared network exists, then start
+the demo:
+
+```sh
+docker compose -p trustpoint-demo -f docker-compose.demo.yml --profile open62541 up -d --build open62541
+```
+
+The first build compiles open62541 and takes several minutes. The server listens
+on `opc.tcp://127.0.0.1:4840` from the host and `opc.tcp://open62541:4840` from
+the Trustpoint container. On first start it generates a self-signed RSA server
+certificate in the `open62541_pki` volume with `DNS:open62541`,
+`DNS:localhost`, `IP:127.0.0.1` and the `urn:open62541.unconfigured.application`
+URI SAN.
+
+1. Create an **OPC UA GDS Push** device with:
+   - OPC Server URL: `opc.tcp://open62541:4840` (or
+     `opc.tcp://127.0.0.1:4840` when Trustpoint runs on the host)
+   - OPC User: `peter`
+   - OPC Password: `peter123`
+2. Run **Discover Server** and import the discovered certificate as the device's
+   OPC UA GDS Push truststore.
+3. Export the domain root CA in DER format to `docker/open62541/trust/`. This
+   lets the demo server trust the domain credential that Trustpoint presents.
+   The directory is bind-mounted read-only at `/trust` inside the container, so
+   copying the file on the host is enough.
+
+4. Restart the demo server and issue the device's **OPC UA Domain Credential**
+   using the OPC UA Domain Credential profile:
+
+```sh
+docker compose -p trustpoint-demo -f docker-compose.demo.yml --profile open62541 restart open62541
+docker compose -p trustpoint-demo -f docker-compose.demo.yml --profile open62541 logs --tail=20 open62541
+```
+
+The logs should contain `[open62541] Loading 1 trust anchor(s) from /trust`.
+
+Then use the GDS Push operations on the device. The demo server accepts the
+username and password above as SecurityAdmin. The trustlist and any pushed
+server certificate are kept in memory: restarting the container returns it to
+the generated server certificate and the anchors in `docker/open62541/trust/`.
+The certificate is only regenerated when the `open62541_pki` volume is removed.
+
+If you use another host name or IP, set `OPEN62541_SUBJECT_ALT_NAME` before the
+first start, keeping exactly one `URI:` entry, for example
+`URI:urn:open62541.unconfigured.application,DNS:open62541,DNS:demo.example,IP:10.0.0.5`.
+Remove the `open62541_pki` volume to regenerate the certificate after changing
+it. Set `OPEN62541_PORT` to change the host port.
+
+The demo uses a fixed username and password and a self-signed certificate. Do
+not expose it outside an isolated development or demo network.
 
 ## Conformance Testing
 

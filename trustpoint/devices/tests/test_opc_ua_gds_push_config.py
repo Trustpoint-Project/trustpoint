@@ -6,6 +6,7 @@
 from unittest.mock import patch
 
 import pytest
+from django.core.exceptions import ValidationError
 from django.db import connection
 
 from devices.models import DeviceModel, OpcUaGdsPushConfig
@@ -103,6 +104,34 @@ def test_server_url_defaults_empty_and_persists(opc_device):
     assert config.opc_server_url == 'opc.tcp://public.example:4840/plant'
 
 
+def test_url_only_device_does_not_require_ip(opc_device):
+    config = opc_device.opc_ua_gds_push_config
+    config.opc_server_url = 'opc.tcp://public.example:4840/plant'
+    config.save(update_fields=['opc_server_url'])
+    opc_device.ip_address = None
+    opc_device.save(update_fields=['ip_address'])
+
+    opc_device.full_clean()
+
+
+def test_device_without_url_or_ip_is_rejected(opc_device):
+    config = opc_device.opc_ua_gds_push_config
+    config.opc_server_url = ''
+    config.save(update_fields=['opc_server_url'])
+    opc_device.ip_address = None
+
+    with pytest.raises(ValidationError, match='IP address or OPC Server URL'):
+        opc_device.full_clean()
+
+
+def test_invalid_server_url_is_rejected(opc_device):
+    config = opc_device.opc_ua_gds_push_config
+    config.opc_server_url = 'opc.tcp://'
+
+    with pytest.raises(ValidationError, match='must include a host'):
+        config.full_clean()
+
+
 def test_server_key_rollover_defaults_to_reuse(opc_device):
     config = opc_device.opc_ua_gds_push_config
     assert config.opc_gds_push_regenerate_server_key is False
@@ -121,6 +150,26 @@ def test_config_change_preserves_workflow_device_event(opc_device):
     assert context.device.pk == opc_device.pk
     assert context.operation == 'updated'
     assert context.event_payload['device']['changes']['opc_server_port'] == {'before': 4840, 'after': 4841}
+
+
+@pytest.mark.usefixtures('permissive_protocol_policy')
+def test_api_creates_url_only_device_without_ip(device_instance_onboarding):
+    domain = device_instance_onboarding['device'].domain
+    payload = {
+        'common_name': 'created-url-only-opc-config',
+        'device_type': 2,
+        'domain': domain.pk,
+        'onboarding_config': {'onboarding_protocol': 7, 'pki_protocols': ['OPC_GDS_PUSH']},
+        'opc_ua_gds_push_config': {
+            'opc_server_url': 'opc.tcp://public.example:4840/plant',
+            'opc_user': 'admin',
+        },
+    }
+    serializer = DeviceSerializer(data=payload)
+    assert serializer.is_valid(), serializer.errors
+    device = serializer.save()
+    assert device.ip_address is None
+    assert device.opc_ua_gds_push_config.opc_server_url == 'opc.tcp://public.example:4840/plant'
 
 
 @pytest.mark.parametrize('legacy', [False, True])

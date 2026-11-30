@@ -219,8 +219,15 @@
 
     </div>
 
-    <div class="card-footer">
+    <div class="card-footer d-flex flex-wrap gap-2">
         {% if clm_url %}
+            <a
+                href="{% url clm_url pk=device.pk %}#device-settings"
+                class="btn btn-outline-secondary"
+            >
+                {% trans 'Device Settings' %}
+            </a>
+
             <a
                 href="{% url clm_url pk=device.pk %}"
                 class="btn btn-secondary"

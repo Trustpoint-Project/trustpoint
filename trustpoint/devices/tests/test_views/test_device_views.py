@@ -595,8 +595,7 @@ class TestOpcUaGdsPushCreateOnboardingView:
             'common_name': 'opcua-gds-push-onboarding-device',
             'serial_number': 'SN88888',
             'domain': domain.pk,
-            'ip_address': '192.168.1.100',
-            'opc_server_port': 4840,
+            'opc_server_url': 'opc.tcp://192.168.1.100:4840',
             'opc_user': 'admin',
             'opc_password': 'password123',
         }
@@ -621,8 +620,7 @@ class TestOpcUaGdsPushCreateOnboardingView:
         post_data = {
             'common_name': 'forbidden-gds-device',
             'domain': domain_instance['domain'].pk,
-            'ip_address': '192.168.1.101',
-            'opc_server_port': 4840,
+            'opc_server_url': 'opc.tcp://192.168.1.101:4840',
         }
 
         response = client.post(reverse('devices:devices_create_opc_ua_gds_push'), data=post_data)
@@ -706,6 +704,9 @@ class TestOpcUaGdsPushCertificateLifecycleManagementSummaryView:
         assert response.status_code == 200
         assert 'devices/credentials/certificate_lifecycle_management.html' in [t.name for t in response.templates]
         assert response.context['object'] == device
+        assert b'id="device-settings"' in response.content
+        assert b'Device Settings' in response.content
+        assert b'Show Settings & Details' in response.content
 
     def test_opcua_gds_push_clm_post_requires_manage_devices(self, device_instance_onboarding: dict[str, Any]) -> None:
         """A logged-in user without MANAGE_DEVICES cannot edit a GDS Push device."""

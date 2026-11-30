@@ -271,9 +271,13 @@ class BaseHelpView(UserPermissionRequiredMixin, PageContextMixin, DetailView[Dev
         context['ValueRenderType_CODE'] = ValueRenderType.CODE.value
         context['ValueRenderType_PLAIN'] = ValueRenderType.PLAIN.value
         context['ValueRenderType_HTML'] = ValueRenderType.HTML.value
-        context['clm_url'] = f'{self.page_category}:{self.page_name}_certificate_lifecycle_management'
+        context['clm_url'] = self.get_clm_url()
         context['form'] = form
         return context
+
+    def get_clm_url(self) -> str:
+        """Return the CLM page URL name for this help view."""
+        return f'{self.page_category}:{self.page_name}_certificate_lifecycle_management'
 
 
 # ------------------------------------- No Onboarding - Help Page Implementations -------------------------------------
@@ -2630,6 +2634,10 @@ class GdsPushHelpViewMixin:
         if device.device_type != DeviceModel.DeviceType.OPC_UA_GDS_PUSH:
             raise Http404(_('Device is not configured for OPC UA GDS Push.'))
         return cast('DeviceModel', device)
+
+    def get_clm_url(self) -> str:
+        """Link GDS Push help pages directly to the GDS Push CLM page."""
+        return 'devices:opc_ua_gds_push_certificate_lifecycle_management'
 
 
 class OpcUaGdsPushApplicationCertificateHelpView(GdsPushHelpViewMixin, BaseHelpView):

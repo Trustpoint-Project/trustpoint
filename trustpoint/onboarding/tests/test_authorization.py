@@ -68,7 +68,7 @@ def test_device_creation_rolls_back_when_policy_is_unavailable(ambiguous):
     [
         ('devices_create_no_onboarding', {'no_onboarding_pki_protocols': [16]}),
         ('devices_create_onboarding', {'onboarding_protocol': 2, 'onboarding_pki_protocols': [1]}),
-        ('devices_create_opc_ua_gds_push', {'ip_address': '192.0.2.1', 'opc_server_port': 4840}),
+        ('devices_create_opc_ua_gds_push', {'opc_server_url': 'opc.tcp://192.0.2.1:4840'}),
     ],
 )
 def test_creation_pages_show_policy_errors_without_creating_records(

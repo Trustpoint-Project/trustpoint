@@ -32,6 +32,7 @@ from devices.models import (
     DeviceModel,
 )
 from devices.presentation import credential_expiry_display, pki_protocols_display
+from devices.utils import format_opc_server_url
 from onboarding.models import (
     NoOnboardingPkiProtocol,
     OnboardingPkiProtocol,
@@ -544,12 +545,15 @@ class OpcUaGdsPushCertificateLifecycleManagementSummaryView(
         if not self.object.onboarding_config:
             err_msg = gettext_lazy('The device does not have onboarding configured.')
             raise ValueError(err_msg)
+        config = self.object.opc_ua_gds_push_config
+        opc_server_url = config.opc_server_url
+        if not opc_server_url and self.object.ip_address:
+            opc_server_url = format_opc_server_url(self.object.ip_address, config.opc_server_port)
         return {
             'common_name': self.object.common_name,
             'serial_number': self.object.serial_number,
             'domain': self.object.domain,
-            'ip_address': self.object.ip_address,
-            'opc_server_port': self.object.opc_ua_gds_push_config.opc_server_port,
+            'opc_server_url': opc_server_url,
             'onboarding_protocol': OnboardingProtocol.OPC_GDS_PUSH.label,
             'onboarding_status': OnboardingStatus(self.object.onboarding_config.onboarding_status).label,
             'pki_protocol_opc_gds_push': self.object.onboarding_config.has_pki_protocol(

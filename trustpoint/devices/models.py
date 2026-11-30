@@ -21,6 +21,7 @@ from django_q.models import Schedule
 from django_q.tasks import schedule
 from django_stubs_ext.db.models import TypedModelMeta
 
+from devices.utils import parse_opc_server_url
 from onboarding.models import (
     AbstractPkiProtocolModel,
     NoOnboardingConfigModel,
@@ -150,8 +151,10 @@ class DeviceModel(CustomDeleteActionModel):
         elif self.onboarding_config.onboarding_protocol != OnboardingProtocol.OPC_GDS_PUSH:
             error_messages['device_type'] = 'OPC UA GDS Push devices must use OPC_GDS_PUSH onboarding protocol.'
 
-        if not self.ip_address:
-            error_messages['ip_address'] = 'OPC UA GDS Push devices must have an IP address.'
+        config = getattr(self, 'opc_ua_gds_push_config', None)
+        has_server_url = bool(getattr(config, 'opc_server_url', ''))
+        if not self.ip_address and not has_server_url:
+            error_messages['ip_address'] = 'OPC UA GDS Push devices must have an IP address or OPC Server URL.'
 
         if self.pk and hasattr(self, 'opc_ua_gds_push_config'):
             try:
@@ -393,8 +396,11 @@ class OpcUaGdsPushConfig(models.Model):
         errors: dict[str, str] = {}
         if self.device.device_type != DeviceModel.DeviceType.OPC_UA_GDS_PUSH:
             errors['device'] = 'GDS Push configuration requires an OPC UA GDS Push device.'
-        if self.opc_server_url and not self.opc_server_url.startswith(('opc.tcp://', 'opc.https://', 'https://')):
-            errors['opc_server_url'] = 'Use an opc.tcp://, opc.https:// or https:// URL.'
+        if self.opc_server_url:
+            try:
+                parse_opc_server_url(self.opc_server_url)
+            except ValidationError as exc:
+                errors['opc_server_url'] = ' '.join(exc.messages)
         if self.opc_gds_push_renewal_interval < 1:
             errors['opc_gds_push_renewal_interval'] = 'Renewal interval must be at least 1 hour.'
         if self.opc_gds_push_domain_credential_renewal_interval < 1:

@@ -31,7 +31,13 @@ from devices.secrets import (
     prepare_secret,
     validate_custom_secret,
 )
-from devices.utils import validate_application_uri, validate_common_name_characters
+from devices.utils import (
+    format_opc_server_url,
+    opc_server_url_ip_address,
+    parse_opc_server_url,
+    validate_application_uri,
+    validate_common_name_characters,
+)
 from onboarding.authorization import PermittedProtocolsAuthorization
 from onboarding.models import (
     NoOnboardingConfigModel,
@@ -886,18 +892,14 @@ class OpcUaGdsPushCreateForm(forms.Form):
         required=True,
         help_text=_('The domain provides the issuing CA and certificate profile used by GDS Push.'),
     )
-    ip_address = forms.GenericIPAddressField(
-        protocol='both',
-        required=True,
-        label=_('IP Address'),
-        help_text=_('The device IP is also used as the OPC UA server address unless an OPC Server URL is set.'),
-    )
-    opc_server_port = forms.IntegerField(min_value=1, max_value=65535, required=True, label=_('OPC Server Port'))
     opc_server_url = forms.CharField(
         max_length=255,
-        required=False,
+        required=True,
         label=_('OPC Server URL'),
-        help_text=_('Optional full endpoint URL (opc.tcp://host:port/path). Overrides IP and port.'),
+        widget=forms.TextInput(attrs={'placeholder': 'opc.tcp://192.168.1.10:4840'}),
+        help_text=_(
+            'Full endpoint URL (opc.tcp://host:port/path). This is the only connection address used for GDS Push.'
+        ),
     )
     opc_user = forms.CharField(
         max_length=128,
@@ -926,8 +928,6 @@ class OpcUaGdsPushCreateForm(forms.Form):
             Field('common_name'),
             Field('serial_number'),
             Field('domain'),
-            Field('ip_address'),
-            Field('opc_server_port'),
             Field('opc_server_url'),
             HTML('<h2>OPC UA Credentials</h2><hr>'),
             Field('opc_user'),
@@ -949,6 +949,12 @@ class OpcUaGdsPushCreateForm(forms.Form):
             raise forms.ValidationError(err_msg)
         return common_name
 
+    def clean_opc_server_url(self) -> str:
+        """Validate the OPC UA endpoint URL."""
+        opc_server_url = cast('str', self.cleaned_data.get('opc_server_url'))
+        parse_opc_server_url(opc_server_url)
+        return opc_server_url
+
     @transaction.atomic
     def save(self, device_type: DeviceModel.DeviceType) -> DeviceModel:
         """Stores the form as device model object in the db.
@@ -962,9 +968,9 @@ class OpcUaGdsPushCreateForm(forms.Form):
         common_name = cast('str', self.cleaned_data.get('common_name'))
         serial_number = cast('str', self.cleaned_data.get('serial_number'))
         domain = cast('DomainModel | None', self.cleaned_data.get('domain'))
-        ip_address = cast('str', self.cleaned_data.get('ip_address'))
-        opc_server_port = cast('int', self.cleaned_data.get('opc_server_port'))
-        opc_server_url = cast('str', self.cleaned_data.get('opc_server_url') or '')
+        opc_server_url = cast('str', self.cleaned_data.get('opc_server_url'))
+        opc_host, opc_server_port = parse_opc_server_url(opc_server_url)
+        ip_address = opc_server_url_ip_address(opc_host)
         opc_user = cast('str', self.cleaned_data.get('opc_user'))
         opc_password = cast('str', self.cleaned_data.get('opc_password'))
 
@@ -995,6 +1001,7 @@ class OpcUaGdsPushCreateForm(forms.Form):
             opc_user=opc_user,
             opc_password=opc_password,
         )
+        device_model.opc_ua_gds_push_config = config
         config.full_clean(exclude=['device'])
         device_model.full_clean()
 
@@ -1153,18 +1160,14 @@ class ClmDeviceModelOpcUaGdsPushOnboardingForm(forms.Form):
         required=True,
         help_text=_('The domain provides the issuing CA and certificate profile used by GDS Push.'),
     )
-    ip_address = forms.GenericIPAddressField(
-        protocol='both',
-        required=True,
-        label=_('IP Address'),
-        help_text=_('The device IP is also used as the OPC UA server address unless an OPC Server URL is set.'),
-    )
-    opc_server_port = forms.IntegerField(min_value=1, max_value=65535, required=True, label=_('OPC Server Port'))
     opc_server_url = forms.CharField(
         max_length=255,
-        required=False,
+        required=True,
         label=_('OPC Server URL'),
-        help_text=_('Optional full endpoint URL (opc.tcp://host:port/path). Overrides IP and port.'),
+        widget=forms.TextInput(attrs={'placeholder': 'opc.tcp://192.168.1.10:4840'}),
+        help_text=_(
+            'Full endpoint URL (opc.tcp://host:port/path). This is the only connection address used for GDS Push.'
+        ),
     )
     opc_user = forms.CharField(
         max_length=128,
@@ -1205,15 +1208,16 @@ class ClmDeviceModelOpcUaGdsPushOnboardingForm(forms.Form):
         self.instance: DeviceModel = kwargs.pop('instance')
 
         config = getattr(self.instance, 'opc_ua_gds_push_config', None)
+        opc_server_url = config.opc_server_url if config else ''
+        if not opc_server_url and self.instance.ip_address and config:
+            opc_server_url = format_opc_server_url(self.instance.ip_address, config.opc_server_port)
         initial = kwargs.get('initial', {})
         initial.update(
             {
                 'common_name': self.instance.common_name,
                 'serial_number': self.instance.serial_number,
                 'domain': self.instance.domain,
-                'ip_address': self.instance.ip_address,
-                'opc_server_port': config.opc_server_port if config else 4840,
-                'opc_server_url': (config.opc_server_url if config else ''),
+                'opc_server_url': opc_server_url,
                 'opc_user': (config.opc_user if config else ''),
                 'opc_trust_store': (config.opc_trust_store if config else None),
                 'onboarding_protocol': (
@@ -1241,8 +1245,6 @@ class ClmDeviceModelOpcUaGdsPushOnboardingForm(forms.Form):
             Field('common_name'),
             Field('serial_number'),
             Field('domain'),
-            Field('ip_address'),
-            Field('opc_server_port'),
             Field('opc_server_url'),
             HTML('<h2>OPC UA Credentials</h2><hr>'),
             Field('opc_user'),
@@ -1260,19 +1262,28 @@ class ClmDeviceModelOpcUaGdsPushOnboardingForm(forms.Form):
 
         super().__init__(*args, **kwargs)
 
+    def clean_opc_server_url(self) -> str:
+        """Validate the OPC UA endpoint URL."""
+        opc_server_url = cast('str', self.cleaned_data.get('opc_server_url'))
+        parse_opc_server_url(opc_server_url)
+        return opc_server_url
+
     def save(self) -> None:
         """Saves the changes to DB."""
         if not self.instance.onboarding_config:
             err_msg = _('Expected DeviceModel that is configured to use onboarding.')
             raise forms.ValidationError(err_msg)
 
+        opc_server_url = cast('str', self.cleaned_data['opc_server_url'])
+        opc_host, opc_server_port = parse_opc_server_url(opc_server_url)
+        self.instance.ip_address = opc_server_url_ip_address(opc_host)
+
         with transaction.atomic():
             self.instance.common_name = self.cleaned_data['common_name']
             self.instance.serial_number = self.cleaned_data['serial_number']
             self.instance.domain = self.cleaned_data['domain']
-            self.instance.ip_address = self.cleaned_data['ip_address']
-            self.instance.opc_ua_gds_push_config.opc_server_port = self.cleaned_data['opc_server_port']
-            self.instance.opc_ua_gds_push_config.opc_server_url = self.cleaned_data['opc_server_url']
+            self.instance.opc_ua_gds_push_config.opc_server_port = opc_server_port
+            self.instance.opc_ua_gds_push_config.opc_server_url = opc_server_url
             self.instance.opc_ua_gds_push_config.opc_user = self.cleaned_data['opc_user']
             if self.cleaned_data['opc_password']:
                 self.instance.opc_ua_gds_push_config.opc_password = self.cleaned_data['opc_password']
