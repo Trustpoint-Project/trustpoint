@@ -214,3 +214,6 @@ trustpoint/request/gds_push/asyncua-gds-push-test/state/*
 
 # Local certificate/key artifacts must never be committed
 /*.pem
+
+# Local internal files must never be committed
+/.internal/
