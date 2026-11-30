@@ -1535,6 +1535,7 @@ class GdsPushCertificateMappingForm(forms.ModelForm):
 
     class Meta:
         """Form metadata."""
+
         model = GdsPushCertificateMapping
         fields = ('issued_credential', 'certificate_slot', 'profile_override', 'enabled')
 
@@ -1546,9 +1547,13 @@ class GdsPushCertificateMappingForm(forms.ModelForm):
             device=device,
             issued_credential_type=IssuedCredentialModel.IssuedCredentialType.APPLICATION_CREDENTIAL,
         ).select_related('credential__certificate')
-        allowed = device.domain.get_allowed_cert_profiles(
-            credential_type=CertificateProfileModel.ProfileCredentialType.APPLICATION
-        ) if device.domain else []
+        allowed = (
+            device.domain.get_allowed_cert_profiles(
+                credential_type=CertificateProfileModel.ProfileCredentialType.APPLICATION
+            )
+            if device.domain
+            else []
+        )
         self.fields['profile_override'].queryset = CertificateProfileModel.objects.filter(
             pk__in=[entry.certificate_profile_id for entry in allowed]
         ).order_by('unique_name')
@@ -1630,9 +1635,13 @@ class GdsPushGroupProfileOverrideForm(forms.Form):
         self.fields['certificate_group'].choices = [
             (str(group.get('node_id')), str(group.get('name'))) for group in groups
         ]
-        allowed = device.domain.get_allowed_cert_profiles(
-            credential_type=CertificateProfileModel.ProfileCredentialType.APPLICATION
-        ) if device.domain else []
+        allowed = (
+            device.domain.get_allowed_cert_profiles(
+                credential_type=CertificateProfileModel.ProfileCredentialType.APPLICATION
+            )
+            if device.domain
+            else []
+        )
         self.fields['profile'].queryset = CertificateProfileModel.objects.filter(
             pk__in=[entry.certificate_profile_id for entry in allowed]
         ).order_by('unique_name')

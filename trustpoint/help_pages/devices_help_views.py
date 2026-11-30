@@ -2015,9 +2015,7 @@ class OpcUaGdsPushOnboardingStrategy(HelpPageStrategy):
                 )
                 rows.append(HelpRow(_non_lazy('Update Server Certificate'), cert_html, ValueRenderType.HTML))
             if can_issue or can_manage:
-                mappings_url = reverse(
-                    'devices:devices_gds_push_certificate_mappings', kwargs={'pk': device.pk}
-                )
+                mappings_url = reverse('devices:devices_gds_push_certificate_mappings', kwargs={'pk': device.pk})
                 mappings_html = (
                     f'<a class="btn btn-secondary" href="{mappings_url}">'
                     f'{_non_lazy("Application Credential Mappings")}</a>'

@@ -153,9 +153,7 @@ async def test_test_server_reads_and_closes_an_installed_trustlist(tmp_path):
     state.pending_trust = payload
     await state.apply_changes(Mock())
 
-    handle = (
-        await state.open_trustlist(Mock(), ua.Variant(int(ua.OpenFileMode.Read), ua.VariantType.Byte))
-    )[0].Value
+    handle = (await state.open_trustlist(Mock(), ua.Variant(int(ua.OpenFileMode.Read), ua.VariantType.Byte)))[0].Value
     chunks = []
     while True:
         chunk = (
@@ -186,9 +184,7 @@ async def test_test_server_reads_installed_trust_entries(tmp_path):
     external = state.cert.read_bytes()
     (state.trust / 'external.der').write_bytes(external)
 
-    handle = (
-        await state.open_trustlist(Mock(), ua.Variant(int(ua.OpenFileMode.Read), ua.VariantType.Byte))
-    )[0].Value
+    handle = (await state.open_trustlist(Mock(), ua.Variant(int(ua.OpenFileMode.Read), ua.VariantType.Byte)))[0].Value
     chunks = []
     while True:
         chunk = (

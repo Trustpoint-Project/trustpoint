@@ -170,9 +170,9 @@ class OpcUaGdsPushApplicationCredentialMappingsView(
         ).order_by('certificate_group_name', 'certificate_type_name')
         context['mapping_form'] = GdsPushCertificateMappingForm(device=device)
         context['group_profile_form'] = GdsPushGroupProfileOverrideForm(device=device)
-        context['discovered_groups'] = getattr(
-            device.opc_ua_gds_push_config, 'opc_gds_push_certificate_groups', []
-        ) or []
+        context['discovered_groups'] = (
+            getattr(device.opc_ua_gds_push_config, 'opc_gds_push_certificate_groups', []) or []
+        )
         return context
 
     def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:  # noqa: ARG002
@@ -192,9 +192,7 @@ class OpcUaGdsPushApplicationCredentialMappingsView(
             return HttpResponseRedirect(redirect_url)
 
         if action == 'delete_mapping':
-            GdsPushCertificateMapping.objects.filter(
-                pk=request.POST.get('mapping_id'), device=self.object
-            ).delete()
+            GdsPushCertificateMapping.objects.filter(pk=request.POST.get('mapping_id'), device=self.object).delete()
             messages.success(request, gettext_lazy('Application Credential mapping removed.'))
             return HttpResponseRedirect(redirect_url)
 
@@ -218,9 +216,7 @@ class OpcUaGdsPushApplicationCredentialMappingsView(
 
         mapping_id = request.POST.get('mapping_id')
         instance = (
-            GdsPushCertificateMapping.objects.filter(pk=mapping_id, device=self.object).first()
-            if mapping_id
-            else None
+            GdsPushCertificateMapping.objects.filter(pk=mapping_id, device=self.object).first() if mapping_id else None
         )
         form = GdsPushCertificateMappingForm(
             request.POST,

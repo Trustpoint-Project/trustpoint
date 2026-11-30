@@ -247,6 +247,7 @@ class PushState:
 
     def current_trustlist(self) -> bytes:
         """Serialize the TrustLists currently installed in the PKI directories."""
+
         def entries(directory: Path) -> list[bytes]:
             return [path.read_bytes() for path in sorted(directory.iterdir()) if path.is_file()]
 
@@ -274,9 +275,7 @@ class PushState:
         self.writes[handle] = bytearray()
         return [result(handle, ua.VariantType.UInt32)]
 
-    async def read_trustlist(
-        self, _parent: ua.NodeId, handle: ua.Variant, size: ua.Variant
-    ) -> list[ua.Variant]:
+    async def read_trustlist(self, _parent: ua.NodeId, handle: ua.Variant, size: ua.Variant) -> list[ua.Variant]:
         """Return the next block of an open read handle."""
         h = int(value(handle))
         if h not in self.reads:

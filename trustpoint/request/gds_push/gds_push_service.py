@@ -349,9 +349,7 @@ class GdsPushService(LoggerMixin):
         if not trustlists or any(trustlist is None for trustlist in trustlists.values()):
             return False
         present = [
-            self._trustlist_fingerprints(trustlist)
-            for trustlist in trustlists.values()
-            if trustlist is not None
+            self._trustlist_fingerprints(trustlist) for trustlist in trustlists.values() if trustlist is not None
         ]
         if not present or not all(required.issubset(fingerprints) for fingerprints in present):
             return False
@@ -1776,9 +1774,7 @@ class GdsPushService(LoggerMixin):
 
                     for node_info, effective, summary in prepared:
                         group_name = node_info['group_name']
-                        success = await self._write_trustlist(
-                            node_info['trustlist_node'], effective, defer_apply=True
-                        )
+                        success = await self._write_trustlist(node_info['trustlist_node'], effective, defer_apply=True)
 
                         if success:
                             success_count += 1
@@ -2031,9 +2027,7 @@ class GdsPushService(LoggerMixin):
 
         return purpose, certificate_types
 
-    async def _discover_trustlist_nodes(
-        self, client: Client, *, application_only: bool = True
-    ) -> list[dict[str, Any]]:
+    async def _discover_trustlist_nodes(self, client: Client, *, application_only: bool = True) -> list[dict[str, Any]]:
         """Discover TrustLists of certificate groups on the server."""
         trustlist_nodes = []
 
@@ -2141,9 +2135,7 @@ class GdsPushService(LoggerMixin):
 
     def _merge_crls(self, existing: list[bytes], incoming: list[bytes]) -> list[bytes]:
         """Merge CRLs by issuing key and never replace a newer CRL with an older one."""
-        incoming_keys = {
-            key for crl in incoming if (key := self._crl_issuer_key(crl)) is not None
-        }
+        incoming_keys = {key for crl in incoming if (key := self._crl_issuer_key(crl)) is not None}
         incoming_numbers: dict[tuple[bytes, bytes], int | None] = {}
         for crl in incoming:
             key = self._crl_issuer_key(crl)
@@ -2162,9 +2154,7 @@ class GdsPushService(LoggerMixin):
                 continue
             existing_number = self._crl_number(crl)
             incoming_number = incoming_numbers.get(key)
-            if existing_number is not None and (
-                incoming_number is None or existing_number > incoming_number
-            ):
+            if existing_number is not None and (incoming_number is None or existing_number > incoming_number):
                 kept.append(crl)
 
         filtered_incoming = []
@@ -2254,7 +2244,7 @@ class GdsPushService(LoggerMixin):
         retryable = ('BadInvalidState', 'BadBusy', 'BadTimeout', 'BadTransactionPending', 'BadCommunicationError')
         return any(name in str(error) for name in retryable)
 
-    async def _read_trustlist(self, trustlist_node: Node) -> ua.TrustListDataType:
+    async def _read_trustlist(self, trustlist_node: Node) -> ua.TrustListDataType:  # noqa: C901
         """Read the server's current TrustList or raise when it cannot be read."""
         max_bytes = int((getattr(self, '_capabilities', {}) or {}).get('MaxTrustListSize') or 0)
         max_bytes = max_bytes or self._MAX_TRUSTLIST_READ_BYTES
@@ -2285,6 +2275,12 @@ class GdsPushService(LoggerMixin):
                         self._raise_gds_push_error(msg)
                     chunks.append(data)
 
+                if not chunks:
+                    # Authoritative mode replaces the list, so an empty current list is harmless.
+                    if self._trustlist_mode() == 'authoritative':
+                        return ua.TrustListDataType()
+                    msg = 'Could not read the current TrustList: the server returned no data.'
+                    self._raise_gds_push_error(msg)
                 return struct_from_binary(ua.TrustListDataType, io.BytesIO(b''.join(chunks)))
             except GdsPushError:
                 raise
@@ -2677,9 +2673,7 @@ class GdsPushService(LoggerMixin):
                     return
                 merged = dict(current.opc_gds_push_managed_trustlist_state or {})
                 merged.update(state_by_group)
-                type(config).objects.filter(pk=config.pk).update(
-                    opc_gds_push_managed_trustlist_state=merged
-                )
+                type(config).objects.filter(pk=config.pk).update(opc_gds_push_managed_trustlist_state=merged)
 
         try:
             await sync_to_async(merge_state)()
@@ -2722,9 +2716,7 @@ class GdsPushService(LoggerMixin):
                 verify_client = client
             if client is None:
                 async with verify_client:
-                    nodes = await self._discover_trustlist_nodes(
-                        verify_client, application_only=application_only
-                    )
+                    nodes = await self._discover_trustlist_nodes(verify_client, application_only=application_only)
                     return await self._compare_deployed_trustlists(nodes, expected_by_group)
             nodes = await self._discover_trustlist_nodes(verify_client, application_only=application_only)
             return await self._compare_deployed_trustlists(nodes, expected_by_group)
@@ -3152,10 +3144,7 @@ class GdsPushService(LoggerMixin):
             except Exception as e:  # noqa: BLE001
                 return (
                     False,
-                    (
-                        'Certificates were activated remotely but the local server truststore could not be '
-                        f'updated: {e}'
-                    ),
+                    (f'Certificates were activated remotely but the local server truststore could not be updated: {e}'),
                     None,
                 )
         trustlist_verified, trustlist_error = await self._verify_trustlist_deployment(effective_by_group)
@@ -3232,9 +3221,6 @@ class GdsPushService(LoggerMixin):
                 desired = await self._build_trustlist_for_server()
                 for node_info in nodes:
                     current = await self._read_trustlist(node_info['trustlist_node'])
-                    if current is None:
-                        msg = f'Could not read TrustList group "{node_info["group_name"]}" for the preview.'
-                        self._raise_gds_push_error(msg)
                     group_removals: dict[str, list[dict[str, Any]]] = {}
                     for attribute in self._TRUSTLIST_ATTRIBUTES:
                         desired_set = set(getattr(desired, attribute, None) or [])
@@ -3333,8 +3319,7 @@ class GdsPushService(LoggerMixin):
                 return []
             return [
                 {
-                    'certificate_type_id': group.get('certificate_type_id')
-                    or CertificateTypes.APPLICATION_CERTIFICATE,
+                    'certificate_type_id': group.get('certificate_type_id') or CertificateTypes.APPLICATION_CERTIFICATE,
                     'certificate': None,
                     'inventory_known': True,
                 }
@@ -3425,11 +3410,7 @@ class GdsPushService(LoggerMixin):
                             if candidates:
                                 selected_type = group.get('certificate_type_id')
                                 selected = next(
-                                    (
-                                        slot
-                                        for slot in candidates
-                                        if slot.get('certificate_type_id') == selected_type
-                                    ),
+                                    (slot for slot in candidates if slot.get('certificate_type_id') == selected_type),
                                     candidates[0],
                                 )
                                 due_targets.append((group, selected))
@@ -3560,10 +3541,7 @@ class GdsPushService(LoggerMixin):
             except Exception as e:  # noqa: BLE001
                 return (
                     False,
-                    (
-                        'Certificates were activated remotely but the local server truststore could not be '
-                        f'updated: {e}'
-                    ),
+                    (f'Certificates were activated remotely but the local server truststore could not be updated: {e}'),
                     None,
                 )
         state_note = ''
@@ -3887,9 +3865,7 @@ class GdsPushService(LoggerMixin):
             values['last_deployed_at'] = now
         if status == GdsPushCertificateMapping.DeploymentStatus.DEPLOYED:
             values['last_verified_at'] = now
-        await sync_to_async(
-            lambda: GdsPushCertificateMapping.objects.filter(pk=mapping.pk).update(**values)
-        )()
+        await sync_to_async(lambda: GdsPushCertificateMapping.objects.filter(pk=mapping.pk).update(**values))()
 
     @staticmethod
     def _verify_https_endpoint(url: str, expected_der: bytes) -> tuple[bool, str]:
@@ -3988,10 +3964,7 @@ class GdsPushService(LoggerMixin):
                     if mapped_certificate is not None
                     else None
                 )
-                if (
-                    mapped_certificate is None
-                    or mapped_certificate_status != mapped_certificate.CertificateStatus.OK
-                ):
+                if mapped_certificate is None or mapped_certificate_status != mapped_certificate.CertificateStatus.OK:
                     had_failure = True
                     await self._record_mapping_status(
                         mapping,
@@ -4035,9 +4008,7 @@ class GdsPushService(LoggerMixin):
                 current_certificates = group_cache[group['node_id']]
                 if current_certificates is None:
                     last_deployed = mapping.last_deployed_at
-                    if last_deployed is not None and now - last_deployed < dt.timedelta(
-                        hours=renewal_interval_hours
-                    ):
+                    if last_deployed is not None and now - last_deployed < dt.timedelta(hours=renewal_interval_hours):
                         had_failure = True
                         await self._record_mapping_status(
                             mapping,
@@ -4089,11 +4060,7 @@ class GdsPushService(LoggerMixin):
                     )
                     continue
                 domain = await sync_to_async(lambda: self.device.domain)()
-                allowed = (
-                    await sync_to_async(domain.get_allowed_cert_profile_names)()
-                    if domain is not None
-                    else set()
-                )
+                allowed = await sync_to_async(domain.get_allowed_cert_profile_names)() if domain is not None else set()
                 if profile.unique_name not in allowed:
                     had_failure = True
                     await self._record_mapping_status(
@@ -4117,9 +4084,7 @@ class GdsPushService(LoggerMixin):
                 require_identity = self.is_opcua_application_type(type_identifier)
                 if require_identity:
                     credential = await sync_to_async(lambda m=mapping: m.issued_credential)()
-                    certificate_model = await sync_to_async(
-                        lambda c=credential: c.credential.certificate
-                    )()
+                    certificate_model = await sync_to_async(lambda c=credential: c.credential.certificate)()
                     if certificate_model is not None:
                         identity_cert = await sync_to_async(certificate_model.get_certificate_serializer().as_crypto)()
                         identity_der = identity_cert.public_bytes(serialization.Encoding.DER)
@@ -4153,14 +4118,14 @@ class GdsPushService(LoggerMixin):
                 )
                 from pki.models import CertificateModel, IssuedCredentialModel  # noqa: PLC0415
 
-                certificate_model = await sync_to_async(CertificateModel.get_cert_by_sha256_fingerprint)(
-                    fingerprint
-                )
+                certificate_model = await sync_to_async(CertificateModel.get_cert_by_sha256_fingerprint)(fingerprint)
                 if certificate_model is not None:
                     issued_credential = await sync_to_async(
-                        lambda cm=certificate_model: IssuedCredentialModel.objects.filter(
-                            credential__certificate=cm
-                        ).order_by('-created_at').first()
+                        lambda cm=certificate_model: (
+                            IssuedCredentialModel.objects.filter(credential__certificate=cm)
+                            .order_by('-created_at')
+                            .first()
+                        )
                     )()
                     if issued_credential is not None:
                         await sync_to_async(
@@ -4195,12 +4160,11 @@ class GdsPushService(LoggerMixin):
                     )
                     continue
                 current_certificates = await self._read_group_certificates(verify_client, group['node_id'])
-                actual_der = (
-                    current_certificates.get(certificate_type) if current_certificates is not None else None
-                )
-                if actual_der is None or hashlib.sha256(bytes(actual_der)).digest() != hashlib.sha256(
-                    expected_der
-                ).digest():
+                actual_der = current_certificates.get(certificate_type) if current_certificates is not None else None
+                if (
+                    actual_der is None
+                    or hashlib.sha256(bytes(actual_der)).digest() != hashlib.sha256(expected_der).digest()
+                ):
                     had_failure = True
                     await self._record_mapping_status(
                         mapping,
@@ -4210,9 +4174,7 @@ class GdsPushService(LoggerMixin):
                     )
                     continue
                 if https_url and type_identifier in CertificateTypes.TLS_SERVER_TYPE_IDS:
-                    ok, error = await asyncio.to_thread(
-                        self._verify_https_endpoint, https_url, expected_der
-                    )
+                    ok, error = await asyncio.to_thread(self._verify_https_endpoint, https_url, expected_der)
                     if not ok:
                         had_failure = True
                         await self._record_mapping_status(
@@ -4281,9 +4243,7 @@ class GdsPushService(LoggerMixin):
             if file_handle is not None:
                 with contextlib.suppress(Exception):
                     close_method = await file_node.get_child('Close')
-                    await file_node.call_method(
-                        close_method.nodeid, ua.Variant(file_handle, ua.VariantType.UInt32)
-                    )
+                    await file_node.call_method(close_method.nodeid, ua.Variant(file_handle, ua.VariantType.UInt32))
         return True, 'Configuration file read', b''.join(chunks)
 
     async def update_configuration_file(
@@ -4303,9 +4263,7 @@ class GdsPushService(LoggerMixin):
                 open_method = await file_node.get_child('Open')
                 file_handle = await file_node.call_method(
                     open_method.nodeid,
-                    ua.Variant(
-                        int(ua.OpenFileMode.Write | ua.OpenFileMode.EraseExisting), ua.VariantType.Byte
-                    ),
+                    ua.Variant(int(ua.OpenFileMode.Write | ua.OpenFileMode.EraseExisting), ua.VariantType.Byte),
                 )
                 write_method = await file_node.get_child('Write')
                 chunk_size = self._effective_chunk_size(1024)
@@ -4329,9 +4287,7 @@ class GdsPushService(LoggerMixin):
             if file_handle is not None:
                 with contextlib.suppress(Exception):
                     close_method = await file_node.get_child('Close')
-                    await file_node.call_method(
-                        close_method.nodeid, ua.Variant(file_handle, ua.VariantType.UInt32)
-                    )
+                    await file_node.call_method(close_method.nodeid, ua.Variant(file_handle, ua.VariantType.UInt32))
         if update_id:
             return (
                 True,
@@ -4443,9 +4399,7 @@ class GdsPushService(LoggerMixin):
                     'purpose': str(group.get('purpose') or ''),
                     'is_application': bool(group.get('is_application')),
                     'managed_type_id': (
-                        group['certificate_type_id'].to_string()
-                        if group.get('certificate_type_id') is not None
-                        else ''
+                        group['certificate_type_id'].to_string() if group.get('certificate_type_id') is not None else ''
                     ),
                     'certificate_types': group_types,
                 }
@@ -4454,9 +4408,7 @@ class GdsPushService(LoggerMixin):
         config = getattr(self.device, 'opc_ua_gds_push_config', None)
         if config is not None:
             await sync_to_async(
-                lambda: type(config).objects.filter(pk=config.pk).update(
-                    opc_gds_push_certificate_groups=groups
-                )
+                lambda: type(config).objects.filter(pk=config.pk).update(opc_gds_push_certificate_groups=groups)
             )()
         return True, f'Discovered {len(groups)} certificate group(s)', groups
 
@@ -4515,9 +4467,7 @@ class GdsPushService(LoggerMixin):
                     try:
                         trustlist = await self._read_trustlist(node_info['trustlist_node'])
                     except GdsPushError as e:
-                        self.logger.warning(
-                            'Could not read TrustList %s for inventory: %s', node_info['group_name'], e
-                        )
+                        self.logger.warning('Could not read TrustList %s for inventory: %s', node_info['group_name'], e)
                         inventory['trust_lists'].append(
                             {
                                 'group': node_info['group_name'],
@@ -4979,9 +4929,7 @@ class GdsPushService(LoggerMixin):
         if self.server_truststore is None:
             msg = 'No server truststore configured'
             raise GdsPushError(msg)
-        server_certificates = (
-            list(server_cert_der) if isinstance(server_cert_der, list) else [server_cert_der]
-        )
+        server_certificates = list(server_cert_der) if isinstance(server_cert_der, list) else [server_cert_der]
         try:
             await sync_to_async(self._replace_truststore_certificates)(
                 self.server_truststore,
@@ -5027,8 +4975,7 @@ class GdsPushService(LoggerMixin):
 
         replacement_ids = {certificate.pk for certificate in certificates}
         replaced_fingerprints = {
-            hashlib.sha256(certificate_der).hexdigest()
-            for certificate_der in (replaced_server_cert_ders or [])
+            hashlib.sha256(certificate_der).hexdigest() for certificate_der in (replaced_server_cert_ders or [])
         }
         old_orders = list(server_truststore.truststoreordermodel_set.select_related('certificate'))
         preserved_certificates = []
@@ -5045,9 +4992,7 @@ class GdsPushService(LoggerMixin):
             if old_cert_crypto is not None and self._is_ca_certificate(old_cert_crypto):
                 continue
             old_fingerprint = hashlib.sha256(old_cert_der).hexdigest() if old_cert_der else ''
-            should_replace = (
-                not replaced_server_cert_ders or old_fingerprint in replaced_fingerprints
-            )
+            should_replace = not replaced_server_cert_ders or old_fingerprint in replaced_fingerprints
             if not should_replace:
                 preserved_certificates.append(old_certificate)
                 continue

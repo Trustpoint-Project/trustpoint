@@ -296,9 +296,7 @@ def refresh_gds_push_certificate_groups(device_id: int, initiated_by_id: int | N
         return
     try:
         try:
-            success, message, _groups = asyncio.run(
-                GdsPushService(device=device).refresh_certificate_groups()
-            )
+            success, message, _groups = asyncio.run(GdsPushService(device=device).refresh_certificate_groups())
         except Exception as e:
             logger.exception('Certificate group discovery failed for device %s', device.common_name)
             _record_gds_push_audit(device, initiated_by_id, 'error', str(e))

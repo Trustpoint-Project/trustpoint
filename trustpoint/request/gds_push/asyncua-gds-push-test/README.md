@@ -104,10 +104,11 @@ TrustList are accepted.
 - `CreateSigningRequest`: creates a server-owned RSA-2048 CSR; can stage a new key.
 - `UpdateCertificate`: validates the public-key match, stages the issued certificate.
 - `ApplyChanges`: persists the staged cert/key in `pki/own/`; restart required to load the new certificate into the running server.
-- TrustList `Open`, `Write`, `CloseAndUpdate`: receives and validates binary `TrustListDataType`.
-  `ApplyChanges` replaces the selected certificate/CRL folders and reloads the live
-  validator. A copy of the applied payload is retained at `pki/trustlist-staged.bin`.
-  Invalid payloads are rejected before replacing existing files.
+- TrustList `Open`, `Read`, `Write`, `Close`, `CloseAndUpdate`: `Read` returns the installed
+  lists; staged changes become visible only after `ApplyChanges`. Uploads are validated as
+  binary `TrustListDataType`. `ApplyChanges` replaces the selected certificate/CRL folders
+  and reloads the live validator. A copy of the applied payload is retained at
+  `pki/trustlist-staged.bin`. Invalid payloads are rejected before replacing existing files.
 
 The server remains a development target. It does not implement the full OPC UA
 security and certificate-management specification. Replacement server certificates
