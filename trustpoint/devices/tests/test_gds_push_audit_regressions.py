@@ -92,6 +92,45 @@ def test_application_credential_mappings_page_renders(admin_client, gds_device):
     assert 'devices/gds_push_certificate_mappings.html' in [t.name for t in response.templates]
 
 
+def test_mappings_page_shows_discovered_groups_and_management_slot(admin_client, gds_device):
+    """Show discovered groups separately from optional Application Credential mappings."""
+    config = gds_device.opc_ua_gds_push_config
+    config.opc_gds_push_certificate_groups = [
+        {
+            'node_id': 'ns=0;i=14156',
+            'name': 'DefaultApplicationGroup',
+            'purpose': '',
+            'is_application': True,
+            'managed_type_id': 'ns=0;i=12560',
+            'certificate_types': [
+                {
+                    'id': 'ns=0;i=12560',
+                    'identifier': 12560,
+                    'name': 'RsaSha256ApplicationCertificateType',
+                    'default_profile': 'opc_ua',
+                },
+                {
+                    'id': 'ns=0;i=12557',
+                    'identifier': 12557,
+                    'name': 'ApplicationCertificateType',
+                    'default_profile': None,
+                },
+            ],
+        }
+    ]
+    config.save(update_fields=['opc_gds_push_certificate_groups'])
+    url = reverse('devices:devices_gds_push_certificate_mappings', kwargs={'pk': gds_device.pk})
+
+    response = admin_client.get(url)
+
+    assert response.status_code == 200
+    assert response.context['discovered_group_rows'][0]['is_managed'] is True
+    assert b'DefaultApplicationGroup' in response.content
+    assert b'RsaSha256ApplicationCertificateType' in response.content
+    assert b'Server management' in response.content
+    assert b'No Application Credential mappings are configured' in response.content
+
+
 def test_discover_certificate_groups_runs_immediately(client, django_user_model, gds_device):
     """Discovering certificate groups is a foreground action on the mappings page."""
     user = django_user_model.objects.create_user(username='gds-discover', password='test-password')

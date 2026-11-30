@@ -10,44 +10,124 @@
         </h1>
 
         <p class="mb-0 text-muted">
-            {% trans "Map each Application Credential to one certificate group and certificate type. Unmapped groups and certificates are preserved." %}
+            {% trans "Manage optional mappings between Trustpoint Application Credentials and additional OPC UA certificate slots." %}
         </p>
     </div>
 
     <div class="card-body text-start">
+        <div class="alert alert-info" role="alert">
+            {% trans "The OPC UA server management certificate is handled by Update Server Certificate in the GDS Push workflow. It is not listed as an Application Credential mapping here." %}
+        </div>
+
         <section class="mb-5">
             <div class="mb-3">
                 <h2 class="h4 mb-1">
-                    {% trans "Mappings" %}
+                    {% trans "Discovered Certificate Groups" %}
                 </h2>
 
                 <p class="mb-0 text-muted">
-                    {% trans "Review configured mappings and refresh the certificate groups discovered from the server. Discovery runs immediately; mapped credential updates run in the background." %}
+                    {% trans "Certificate groups and types reported by the OPC UA server. Discovery runs immediately and updates this table." %}
                 </p>
             </div>
 
             <hr class="mb-4">
 
-            <div class="d-flex flex-wrap gap-2 mb-4">
-                <form id="discover-certificate-groups-form" method="post">
-                    {% csrf_token %}
-                    <input type="hidden" name="action" value="discover_groups">
-                    <button class="btn btn-outline-secondary" type="submit">
-                        {% trans "Discover Certificate Groups" %}
-                    </button>
-                </form>
+            <form id="discover-certificate-groups-form" method="post" class="mb-4">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="discover_groups">
+                <button class="btn btn-outline-secondary" type="submit">
+                    {% trans "Discover Certificate Groups" %}
+                </button>
+            </form>
 
-                <form
-                    id="update-mapped-credentials-form"
-                    method="post"
-                    action="{% url 'devices:devices_gds_push_update_mapped_credentials' pk=object.pk %}"
-                >
-                    {% csrf_token %}
-                    <button class="btn btn-secondary" type="submit">
-                        {% trans "Update Mapped Credentials" %}
-                    </button>
-                </form>
+            <div class="table-responsive">
+                <table class="table table-hover align-middle">
+                    <thead>
+                        <tr>
+                            <th scope="col" class="text-nowrap">{% trans "Group" %}</th>
+                            <th scope="col" class="text-nowrap">{% trans "Type" %}</th>
+                            <th scope="col" class="text-nowrap">{% trans "Type ID" %}</th>
+                            <th scope="col" class="text-nowrap">{% trans "Default Profile" %}</th>
+                            <th scope="col" class="text-nowrap">{% trans "Mapping" %}</th>
+                            <th scope="col" class="text-nowrap">{% trans "Notes" %}</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+                        {% for row in discovered_group_rows %}
+                            <tr>
+                                <td class="font-monospace text-break">{{ row.group_name|default:"—" }}</td>
+                                <td class="font-monospace text-break">{{ row.type_name|default:"—" }}</td>
+                                <td class="font-monospace">
+                                    {% if row.identifier is not None %}
+                                        {{ row.identifier }}
+                                    {% else %}
+                                        <span class="text-muted">—</span>
+                                    {% endif %}
+                                </td>
+                                <td class="font-monospace text-break">
+                                    {% if row.default_profile %}
+                                        {{ row.default_profile }}
+                                    {% else %}
+                                        <span class="text-muted">—</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if row.is_managed %}
+                                        <span class="badge text-bg-info">{% trans "Server management" %}</span>
+                                    {% elif row.is_mapped %}
+                                        <span class="badge text-bg-success">{% trans "Mapped" %}</span>
+                                    {% else %}
+                                        <span class="text-muted">—</span>
+                                    {% endif %}
+                                </td>
+                                <td class="small text-muted">
+                                    {% if row.is_managed %}
+                                        {% trans "Handled by Update Server Certificate." %}
+                                    {% elif not row.is_application %}
+                                        {% trans "Non-application certificate group." %}
+                                    {% else %}
+                                        —
+                                    {% endif %}
+                                </td>
+                            </tr>
+                        {% empty %}
+                            <tr>
+                                <td colspan="6" class="text-center text-muted py-5">
+                                    {% trans "No certificate groups have been discovered yet." %}
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
             </div>
+        </section>
+
+        <section class="mb-5">
+            <div class="mb-3">
+                <h2 class="h4 mb-1">
+                    {% trans "Application Credential Mappings" %}
+                </h2>
+
+                <p class="mb-0 text-muted">
+                    {% trans "Explicit mappings assign one Application Credential to an additional certificate slot. This is optional; the server management certificate is not shown here." %}
+                </p>
+            </div>
+
+            <hr class="mb-4">
+
+            <form
+                id="update-mapped-credentials-form"
+                method="post"
+                action="{% url 'devices:devices_gds_push_update_mapped_credentials' pk=object.pk %}"
+                class="mb-4"
+            >
+                {% csrf_token %}
+                <button class="btn btn-secondary" type="submit">
+                    {% trans "Update Mapped Credentials" %}
+                </button>
+                <span class="small text-muted ms-2">{% trans "Runs in the background." %}</span>
+            </form>
 
             <div class="table-responsive">
                 <table class="table table-hover align-middle">
@@ -128,41 +208,41 @@
                         {% empty %}
                             <tr>
                                 <td colspan="8" class="text-center text-muted py-5">
-                                    {% trans "No Application Credential mappings configured." %}
+                                    {% trans "No Application Credential mappings are configured. This is normal until you add an optional mapping below." %}
                                 </td>
                             </tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
-        </section>
 
-        <section class="mb-5">
-            <div class="mb-3">
-                <h2 class="h4 mb-1">
-                    {% trans "Add or Update Mapping" %}
-                </h2>
+            <div class="mt-5">
+                <div class="mb-3">
+                    <h3 class="h5 mb-1">
+                        {% trans "Add or Update Mapping" %}
+                    </h3>
 
-                <p class="mb-0 text-muted">
-                    {% trans "Select an Application Credential and assign it to one discovered certificate group and type." %}
-                </p>
+                    <p class="mb-0 text-muted">
+                        {% trans "Assign an Application Credential to a discovered certificate group and type. Saving a mapping does not issue a certificate yet; run Update Mapped Credentials afterwards." %}
+                    </p>
+                </div>
+
+                <hr class="mb-4">
+
+                {% if discovered_groups %}
+                    <form id="mapping-form" method="post">
+                        {% csrf_token %}
+                        {{ mapping_form|crispy }}
+                        <button class="btn btn-primary mt-3" type="submit">
+                            {% trans "Save Mapping" %}
+                        </button>
+                    </form>
+                {% else %}
+                    <p class="text-muted mb-0">
+                        {% trans "Discover certificate groups before creating mappings." %}
+                    </p>
+                {% endif %}
             </div>
-
-            <hr class="mb-4">
-
-            {% if discovered_groups %}
-                <form id="mapping-form" method="post">
-                    {% csrf_token %}
-                    {{ mapping_form|crispy }}
-                    <button class="btn btn-primary mt-3" type="submit">
-                        {% trans "Save Mapping" %}
-                    </button>
-                </form>
-            {% else %}
-                <p class="text-muted mb-0">
-                    {% trans "Discover certificate groups before creating mappings." %}
-                </p>
-            {% endif %}
         </section>
 
         <section>
@@ -172,7 +252,7 @@
                 </h2>
 
                 <p class="mb-0 text-muted">
-                    {% trans "A credential-specific override wins over this group default, which wins over the OPC UA type default." %}
+                    {% trans "Choose the fallback certificate profile for all mappings in a group. This does not create a mapping or issue a certificate." %}
                 </p>
             </div>
 
@@ -194,7 +274,7 @@
             {% endif %}
 
             <p class="small text-muted mt-3">
-                {% trans "Mappings to the same group and type are rejected. Per-device limits and TrustList ownership remain scoped to the certificate group." %}
+                {% trans "Precedence: a mapping-specific profile override wins over this group default, which wins over the OPC UA type default, which wins over the credential profile." %}
             </p>
         </section>
     </div>

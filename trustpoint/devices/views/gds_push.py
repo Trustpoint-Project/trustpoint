@@ -219,14 +219,37 @@ class OpcUaGdsPushApplicationCredentialMappingsView(
         """Add mappings, forms and discovery state."""
         context = super().get_context_data(**kwargs)
         device = self.object
-        context['mappings'] = device.gds_push_certificate_mappings.select_related(
-            'issued_credential', 'profile_override', 'last_issued_credential'
-        ).order_by('certificate_group_name', 'certificate_type_name')
+        mappings = list(
+            device.gds_push_certificate_mappings.select_related(
+                'issued_credential', 'profile_override', 'last_issued_credential'
+            ).order_by('certificate_group_name', 'certificate_type_name')
+        )
+        context['mappings'] = mappings
+        mapped_slots = {(str(mapping.certificate_group_id), str(mapping.certificate_type_id)) for mapping in mappings}
         context['mapping_form'] = GdsPushCertificateMappingForm(device=device)
         context['group_profile_form'] = GdsPushGroupProfileOverrideForm(device=device)
-        context['discovered_groups'] = (
-            getattr(device.opc_ua_gds_push_config, 'opc_gds_push_certificate_groups', []) or []
-        )
+        discovered_groups = getattr(device.opc_ua_gds_push_config, 'opc_gds_push_certificate_groups', []) or []
+        context['discovered_groups'] = discovered_groups
+        group_rows = []
+        for group in discovered_groups:
+            group_id = str(group.get('node_id', ''))
+            managed_type_id = str(group.get('managed_type_id', ''))
+            for cert_type in group.get('certificate_types', []) or []:
+                type_id = str(cert_type.get('id', ''))
+                group_rows.append(
+                    {
+                        'group_name': str(group.get('name', '')),
+                        'group_id': group_id,
+                        'type_name': str(cert_type.get('name', '')),
+                        'type_id': type_id,
+                        'identifier': cert_type.get('identifier'),
+                        'default_profile': str(cert_type.get('default_profile') or ''),
+                        'is_application': bool(group.get('is_application')),
+                        'is_managed': type_id == managed_type_id,
+                        'is_mapped': (group_id, type_id) in mapped_slots,
+                    }
+                )
+        context['discovered_group_rows'] = group_rows
         return context
 
     def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:  # noqa: ARG002
