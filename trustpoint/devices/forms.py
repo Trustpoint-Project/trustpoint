@@ -1543,12 +1543,12 @@ class GdsPushCertificateMappingForm(forms.ModelForm[GdsPushCertificateMapping]):
         """Build choices from the device's credentials, discovered groups and domain profiles."""
         super().__init__(*args, **kwargs)
         self.device = device
-        cast('forms.ModelChoiceField[IssuedCredentialModel]', self.fields['issued_credential']).queryset = (
-            IssuedCredentialModel.objects.filter(
-                device=device,
-                issued_credential_type=IssuedCredentialModel.IssuedCredentialType.APPLICATION_CREDENTIAL,
-            ).select_related('credential__certificate')
-        )
+        cast(
+            'forms.ModelChoiceField[IssuedCredentialModel]', self.fields['issued_credential']
+        ).queryset = IssuedCredentialModel.objects.filter(
+            device=device,
+            issued_credential_type=IssuedCredentialModel.IssuedCredentialType.APPLICATION_CREDENTIAL,
+        ).select_related('credential__certificate')
         allowed = (
             device.domain.get_allowed_cert_profiles(
                 credential_type=CertificateProfileModel.ProfileCredentialType.APPLICATION
@@ -1556,11 +1556,11 @@ class GdsPushCertificateMappingForm(forms.ModelForm[GdsPushCertificateMapping]):
             if device.domain
             else []
         )
-        cast('forms.ModelChoiceField[CertificateProfileModel]', self.fields['profile_override']).queryset = (
-            CertificateProfileModel.objects.filter(
-                pk__in=[entry.certificate_profile_id for entry in allowed]
-            ).order_by('unique_name')
-        )
+        cast(
+            'forms.ModelChoiceField[CertificateProfileModel]', self.fields['profile_override']
+        ).queryset = CertificateProfileModel.objects.filter(
+            pk__in=[entry.certificate_profile_id for entry in allowed]
+        ).order_by('unique_name')
 
         choices = []
         groups = getattr(device.opc_ua_gds_push_config, 'opc_gds_push_certificate_groups', []) or []
@@ -1647,8 +1647,8 @@ class GdsPushGroupProfileOverrideForm(forms.Form):
             if device.domain
             else []
         )
-        cast('forms.ModelChoiceField[CertificateProfileModel]', self.fields['profile']).queryset = (
-            CertificateProfileModel.objects.filter(
-                pk__in=[entry.certificate_profile_id for entry in allowed]
-            ).order_by('unique_name')
-        )
+        cast(
+            'forms.ModelChoiceField[CertificateProfileModel]', self.fields['profile']
+        ).queryset = CertificateProfileModel.objects.filter(
+            pk__in=[entry.certificate_profile_id for entry in allowed]
+        ).order_by('unique_name')
