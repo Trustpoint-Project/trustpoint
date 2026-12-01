@@ -164,8 +164,9 @@ def perform_gds_push_update(device_id: int) -> None:  # noqa: C901
                 else:
                     logger.warning('GDS Push reconciliation failed for device %s: %s', device.common_name, message)
                     _record_gds_push_audit(device, None, 'failed', message)
-            except GdsPushError:
+            except GdsPushError as exc:
                 logger.exception('GDS Push error during reconciliation for device %s', device.common_name)
+                _record_gds_push_audit(device, None, 'failed', str(exc))
         except Exception:
             logger.exception('Unexpected error during GDS Push update for device %s', device.common_name)
             # Preserve queue retries without overwriting renewal settings saved during device I/O.

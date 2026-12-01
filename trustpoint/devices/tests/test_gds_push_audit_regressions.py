@@ -46,7 +46,7 @@ def test_gds_action_requires_permission(client, django_user_model, gds_device, a
         assert client.post(url).status_code == 403
         user.role.permissions.add(Permission.objects.get(codename='manage_gds_push'))
         assert client.post(url).status_code == 302
-        enqueue.assert_called_once_with(task, gds_device.pk, user.pk)
+        enqueue.assert_called_once_with(task, gds_device.pk, user.pk, timeout=900)
 
 
 @pytest.mark.parametrize(

@@ -37,6 +37,7 @@ from trustpoint.page_context import (
     DEVICES_PAGE_DEVICES_SUBCATEGORY,
     PageContextMixin,
 )
+from trustpoint.views.base import UserPermissionRequiredMixin
 from users.permissions import AppPermissions
 
 DeviceWithoutDomainErrorMsg = gettext_lazy('Device does not have an associated domain.')
@@ -48,9 +49,12 @@ ActiveTrustpointTlsServerCredentialModelMissingErrorMsg = gettext_lazy(
 # This only occurs if no domain is configured
 PublicKeyInfoMissingErrorMsg = DeviceWithoutDomainErrorMsg
 
-class AbstractIssuedCredentialRevocationView(PageContextMixin, DetailView[IssuedCredentialModel]):
+class AbstractIssuedCredentialRevocationView(
+    UserPermissionRequiredMixin, PageContextMixin, DetailView[IssuedCredentialModel]
+):
     """Revokes a specific issued credential."""
 
+    permission_required = AppPermissions.REVOKE_CERTIFICATES
     http_method_names = ('get', 'post')
 
     model = IssuedCredentialModel

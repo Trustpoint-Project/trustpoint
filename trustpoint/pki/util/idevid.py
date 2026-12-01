@@ -136,7 +136,8 @@ class IDevIDAuthenticator(LoggerMixin):
         except (ValueError, IndexError):
             common_name = 'AutoGenDevice'
 
-        if DeviceModel.objects.filter(common_name=common_name, domain=domain).exists():
+        # DeviceModel.common_name is globally unique, not per domain.
+        if DeviceModel.objects.filter(common_name=common_name).exists():
             common_name += f'_{secrets.token_hex(4)}'
 
         onboarding_config_model = OnboardingConfigModel(

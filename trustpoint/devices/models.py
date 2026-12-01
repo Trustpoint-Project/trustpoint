@@ -11,6 +11,7 @@ import uuid
 from datetime import timedelta
 from typing import TYPE_CHECKING, ClassVar
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
@@ -445,6 +446,7 @@ class OpcUaGdsPushConfig(models.Model):
                 schedule_type='O',
                 next_run=scheduled_time,
                 name=task_name,
+                q_options={'timeout': settings.GDS_PUSH_TASK_TIMEOUT_SECONDS},
             )
         self.opc_gds_push_last_update_scheduled_at = scheduled_time
         type(self).objects.filter(pk=self.pk).update(opc_gds_push_last_update_scheduled_at=scheduled_time)
@@ -465,6 +467,7 @@ class OpcUaGdsPushConfig(models.Model):
                 schedule_type='O',
                 next_run=next_run,
                 name=task_name,
+                q_options={'timeout': settings.GDS_PUSH_TASK_TIMEOUT_SECONDS},
             )
         self.opc_gds_push_domain_credential_next_renewal_at = next_run
         type(self).objects.filter(pk=self.pk).update(opc_gds_push_domain_credential_next_renewal_at=next_run)

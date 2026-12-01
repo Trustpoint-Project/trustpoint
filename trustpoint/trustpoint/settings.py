@@ -69,6 +69,17 @@ STATIC_URL = 'static/'
 MEDIA_ROOT = BASE_DIR / Path('media')
 MEDIA_URL = '/media/'
 
+# Throttle counters must be shared by all Gunicorn workers. The default
+# LocMemCache is per process, so configured DRF limits would be multiplied by
+# the worker count and reset on every restart.
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.filebased.FileBasedCache',
+        'LOCATION': str(MEDIA_ROOT / 'cache'),
+        'TIMEOUT': 300,
+    },
+}
+
 STATICFILES_DIRS = [BASE_DIR / Path('static')]
 
 STATIC_ROOT = Path(__file__).parent.parent / Path('collected_static')
@@ -672,6 +683,9 @@ class UTCFormatter(logging.Formatter):
 # OPC UA GDS Push network timeouts (milliseconds).
 GDS_PUSH_CHANNEL_TIMEOUT_MS = int(os.environ.get('GDS_PUSH_CHANNEL_TIMEOUT_MS', '10000'))
 GDS_PUSH_SESSION_TIMEOUT_MS = int(os.environ.get('GDS_PUSH_SESSION_TIMEOUT_MS', '20000'))
+# Background GDS jobs must outlive the per-device operation lock and the
+# combined OPC UA request budget; the global Django-Q timeout is only 120 s.
+GDS_PUSH_TASK_TIMEOUT_SECONDS = int(os.environ.get('GDS_PUSH_TASK_TIMEOUT_SECONDS', '900'))
 
 LOGGING = {
     'version': 1,  # Indicates the version of the logging configuration
@@ -726,6 +740,8 @@ class UIConfig:
 
 SIMPLE_JWT = {
     'USER_AUTHENTICATION_RULE': 'users.oauth2_views.api_user_authentication_rule',
+    # Invalidate existing access/refresh tokens after a password change.
+    'CHECK_REVOKE_TOKEN': True,
 }
 
 # Pagination is enabled per view while PAGE_SIZE is shared globally.

@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 from typing import TYPE_CHECKING, Any
@@ -50,11 +51,7 @@ class Command(BaseCommand):
 
         if options['clean']:
             self.stdout.write('Cleaning previous build...')
-            try:
-
-                subprocess.run(['make', 'clean'], cwd=docs_dir, check=True)  # noqa: S607
-            except subprocess.CalledProcessError:
-                self.stdout.write(self.style.WARNING('Standard make clean failed. Proceeding anyway...'))
+            shutil.rmtree(docs_dir / 'build', ignore_errors=True)
 
 
         self.stdout.write('Building documentation...')

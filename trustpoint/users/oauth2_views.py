@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import update_last_login
 from django.db import transaction
+from django.utils.crypto import salted_hmac
 from django.views.decorators.debug import sensitive_variables
 from drf_spectacular.utils import OpenApiExample, extend_schema, extend_schema_view
 from rest_framework import serializers, status
@@ -24,7 +25,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 
 from management.models import PasswordPolicy
 
-from .models import MAX_TOKEN_LENGTH, TrustpointUser, UserOTPDevice
+from .models import MAX_TOKEN_LENGTH, ServiceAccountCredential, TrustpointUser, UserOTPDevice
 from .throttling import SafeScopedRateThrottle
 
 if TYPE_CHECKING:
@@ -291,8 +292,26 @@ class ServiceAccountTokenObtainPairView(TokenObtainPairView):
                 status=status.HTTP_401_UNAUTHORIZED,
             )
 
+        credential = ServiceAccountCredential.objects.filter(
+            client_id=client_id,
+            service_account=user,
+            is_active=True,
+        ).first()
+        if credential is None:
+            return Response(
+                {'error': 'invalid_client', 'error_description': 'Invalid client credentials'},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
         refresh = RefreshToken.for_user(user)
         access_token = refresh.access_token
+        # Bind the token to the credential that authenticated this request so
+        # disabling or rotating the secret takes effect immediately.
+        access_token['svc_client_id'] = client_id
+        access_token['svc_credential_fingerprint'] = salted_hmac(
+            'users.service-account-credential',
+            credential.hashed_secret,
+        ).hexdigest()
         expires_in = int(access_token.lifetime.total_seconds())
 
         return Response(
