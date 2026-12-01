@@ -271,6 +271,10 @@ class OpcUaGdsPushApplicationCredentialMappingsView(
         self.object = self.get_object()
         redirect_url = reverse('devices:devices_gds_push_certificate_mappings', kwargs={'pk': self.object.pk})
         action = request.POST.get('action', '')
+        posted_mapping_id = request.POST.get('mapping_id')
+        if posted_mapping_id and not posted_mapping_id.isdigit():
+            messages.error(request, gettext_lazy('Invalid mapping identifier.'))
+            return HttpResponseRedirect(redirect_url)
 
         if action == 'discover_groups':
             from devices.tasks import refresh_gds_push_certificate_groups  # noqa: PLC0415

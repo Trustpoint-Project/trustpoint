@@ -71,6 +71,16 @@ def test_api_accepts_nested_and_legacy_locations(opc_device, legacy):
     assert serializer.data['opc_ua_gds_push_config']['opc_server_port'] == 4841
 
 
+def test_password_requires_user(opc_device):
+    """A password without a user would be silently ignored, so reject it."""
+    config = opc_device.opc_ua_gds_push_config
+    config.opc_password = 'secret'
+    with pytest.raises(ValidationError):
+        config.full_clean()
+    config.opc_user = 'admin'
+    config.full_clean()
+
+
 def test_trustlist_limits_default_to_disabled(opc_device):
     config = opc_device.opc_ua_gds_push_config
     assert config.opc_gds_push_max_trustlist_entries == 0

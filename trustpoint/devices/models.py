@@ -392,7 +392,7 @@ class OpcUaGdsPushConfig(models.Model):
         """Identify the device owning this configuration."""
         return f'OpcUaGdsPushConfig(device={self.device_id})'
 
-    def clean(self) -> None:
+    def clean(self) -> None:  # noqa: C901
         """Validate the device type, truststore usage, and renewal intervals."""
         errors: dict[str, str] = {}
         if self.device.device_type != DeviceModel.DeviceType.OPC_UA_GDS_PUSH:
@@ -406,11 +406,18 @@ class OpcUaGdsPushConfig(models.Model):
             errors['opc_gds_push_renewal_interval'] = 'Renewal interval must be at least 1 hour.'
         if self.opc_gds_push_domain_credential_renewal_interval < 1:
             errors['opc_gds_push_domain_credential_renewal_interval'] = 'Renewal interval must be at least 1 hour.'
+        if self.opc_password and not self.opc_user:
+            errors['opc_password'] = 'An OPC password requires an OPC user.'  # noqa: S105
         if (
             self.opc_trust_store
             and self.opc_trust_store.intended_usage != TruststoreModel.IntendedUsage.OPC_UA_GDS_PUSH
         ):
             errors['opc_trust_store'] = 'Truststore must be intended for OPC UA GDS Push.'
+        if (
+            self.opc_trust_store_id
+            and type(self).objects.filter(opc_trust_store_id=self.opc_trust_store_id).exclude(pk=self.pk).exists()
+        ):
+            errors['opc_trust_store'] = 'This truststore is already associated with another OPC UA GDS Push device.'
         if self.opc_gds_push_additional_trust_store_id and (
             self.opc_gds_push_additional_trust_store_id == self.opc_trust_store_id
         ):

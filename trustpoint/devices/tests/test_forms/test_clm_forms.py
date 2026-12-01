@@ -569,13 +569,15 @@ class TestClmDeviceModelOpcUaGdsPushOnboardingForm:
         device.onboarding_config.onboarding_protocol = OnboardingProtocol.OPC_GDS_PUSH
         device.onboarding_config.set_pki_protocols([OnboardingPkiProtocol.OPC_GDS_PUSH])
         device.onboarding_config.save()
+        device.opc_ua_gds_push_config.opc_user = 'admin'
         device.opc_ua_gds_push_config.opc_password = 'existing-password'
-        device.opc_ua_gds_push_config.save(update_fields=['opc_password'])
+        device.opc_ua_gds_push_config.save(update_fields=['opc_user', 'opc_password'])
         form_data = {
             'common_name': device.common_name,
             'serial_number': device.serial_number,
             'domain': device.domain.pk,
             'opc_server_url': 'opc.tcp://192.168.1.150:4840',
+            'opc_user': 'admin',
             'onboarding_status': OnboardingStatus.PENDING.label,
             'pki_protocol_opc_gds_push': True,
         }

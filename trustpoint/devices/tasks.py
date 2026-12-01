@@ -10,6 +10,7 @@ import logging
 import time
 from datetime import datetime, timedelta
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
@@ -22,7 +23,8 @@ from request.gds_push import GdsPushError, GdsPushService
 
 logger = logging.getLogger(__name__)
 
-GDS_PUSH_LOCK_TIMEOUT_SECONDS = 900
+# The lease must outlive the task that holds it; Run Now shares this bound.
+GDS_PUSH_LOCK_TIMEOUT_SECONDS = (settings.GDS_PUSH_TASK_TIMEOUT_SECONDS or 3600) + 60
 
 
 def _acquire_device_lock(device_id: int) -> datetime | None:
@@ -479,6 +481,8 @@ def perform_gds_push_domain_credential_renewal(device_id: int) -> None:
     owner_token = _acquire_device_lock(device_id)
     if owner_token is None:
         logger.warning('GDS Push operation already running for device %s; skipping credential renewal', device_id)
+        # Re-arm the one-off task; otherwise a single collision stops all future renewals.
+        config.schedule_next_gds_push_domain_credential_renewal()
         return
 
     try:

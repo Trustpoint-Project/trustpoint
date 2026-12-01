@@ -17,13 +17,14 @@ from management.models import NotificationConfig, NotificationModel, Notificatio
 logger = logging.getLogger(__name__)
 
 
-def notify_operational_issue(
+def notify_operational_issue(  # noqa: PLR0913
     event: str,
     message_type: NotificationModel.NotificationMessageType,
     severity: NotificationModel.NotificationTypes,
     message_data: dict[str, Any],
     *,
     strict: bool = False,
+    device: Any | None = None,
 ) -> None:
     """Deduplicate an issue and reopen it if it recurs after recovery."""
     try:
@@ -36,6 +37,8 @@ def notify_operational_issue(
                 'message_type': message_type,
                 'message_data': message_data,
             }
+            if device is not None:
+                defaults['device'] = device
             # shortcut: event is not unique, so concurrent inserts can leave duplicate alert rows;
             # always reuse the oldest one and merge them only if that becomes a real problem.
             notification = NotificationModel.objects.filter(event=event).order_by('pk').first()
