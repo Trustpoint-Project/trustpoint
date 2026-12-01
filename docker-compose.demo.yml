@@ -5,9 +5,13 @@
 # - Mailpit: Email testing
 # - SFTPGo: SFTP testing
 # - Webhook Echo: HTTP webhook testing
+# - open62541: OPC UA GDS Push demo (opt-in, builds from source)
 #
 # START:
 #   docker compose -p trustpoint-demo -f docker-compose.demo.yml up -d
+#
+# START OPC UA GDS PUSH DEMO (opt-in):
+#   docker compose -p trustpoint-demo -f docker-compose.demo.yml --profile open62541 up -d --build open62541
 #
 # STOP:
 #   docker compose -p trustpoint-demo -f docker-compose.demo.yml down
@@ -30,6 +34,7 @@
 # | SFTPGo SFTP  | localhost:2222          | sftpgo:2022               |
 # | Webhook Echo | http://localhost:8081   | http://webhook-echo:8080  |
 # | Prometheus UI| http://localhost:9090   | http://prometheus:9090    |
+# | open62541    | opc.tcp://localhost:4840| opc.tcp://open62541:4840  |
 # +--------------+-------------------------+---------------------------+
 
 
@@ -74,9 +79,32 @@ services:
           create_host_path: false
       - prometheus_data:/prometheus
 
+  open62541:
+    profiles: ["open62541"]
+    hostname: open62541
+    build:
+      context: .
+      dockerfile: docker/open62541/Dockerfile
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:${OPEN62541_PORT:-4840}:4840"
+    environment:
+      OPEN62541_SUBJECT_ALT_NAME: "${OPEN62541_SUBJECT_ALT_NAME:-URI:urn:open62541.unconfigured.application,DNS:open62541,DNS:localhost,IP:127.0.0.1}"
+    volumes:
+      - open62541_pki:/pki
+      - type: bind
+        source: ./docker/open62541/trust
+        target: /trust
+        read_only: true
+        bind:
+          create_host_path: false
+
 volumes:
   sftpgo_data:
   prometheus_data:
+  open62541_pki:
 
 networks:
   default:

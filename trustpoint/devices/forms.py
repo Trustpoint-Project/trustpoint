@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import secrets
 import string
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, override
 
 from crispy_bootstrap5.bootstrap5 import Field
 from crispy_forms.helper import FormHelper
@@ -18,6 +18,7 @@ from django.utils.translation import gettext_lazy as _
 
 from devices.models import (
     DeviceModel,
+    GdsPushCertificateMapping,
     OpcUaGdsPushConfig,
     RemoteDeviceCredentialDownloadModel,
 )
@@ -30,7 +31,13 @@ from devices.secrets import (
     prepare_secret,
     validate_custom_secret,
 )
-from devices.utils import validate_application_uri, validate_common_name_characters
+from devices.utils import (
+    format_opc_server_url,
+    opc_server_url_ip_address,
+    parse_opc_server_url,
+    validate_application_uri,
+    validate_common_name_characters,
+)
 from onboarding.authorization import PermittedProtocolsAuthorization
 from onboarding.models import (
     NoOnboardingConfigModel,
@@ -42,6 +49,7 @@ from onboarding.models import (
 )
 from pki.forms.san import clean_dns_sans, clean_ipv4_sans, clean_ipv6_sans
 from pki.models import IssuedCredentialModel
+from pki.models.cert_profile import CertificateProfileModel
 from pki.models.certificate import RevokedCertificateModel
 from pki.models.domain import DomainModel
 from pki.models.truststore import TruststoreModel
@@ -878,9 +886,21 @@ class OpcUaGdsPushCreateForm(forms.Form):
     common_name = forms.CharField(max_length=100, validators=[UniqueNameValidator()])
     serial_number = forms.CharField(max_length=100, required=False)
     domain_queryset: QuerySet[DomainModel] = DomainModel.objects.filter(is_active=True)
-    domain = forms.ModelChoiceField(queryset=domain_queryset, empty_label='----------', required=False)
-    ip_address = forms.GenericIPAddressField(protocol='both', required=True, label=_('IP Address'))
-    opc_server_port = forms.IntegerField(min_value=1, max_value=65535, required=True, label=_('OPC Server Port'))
+    domain = forms.ModelChoiceField(
+        queryset=domain_queryset,
+        empty_label='----------',
+        required=True,
+        help_text=_('The domain provides the issuing CA and certificate profile used by GDS Push.'),
+    )
+    opc_server_url = forms.CharField(
+        max_length=255,
+        required=True,
+        label=_('OPC Server URL'),
+        widget=forms.TextInput(attrs={'placeholder': 'opc.tcp://192.168.1.10:4840'}),
+        help_text=_(
+            'Full endpoint URL (opc.tcp://host:port/path). This is the only connection address used for GDS Push.'
+        ),
+    )
     opc_user = forms.CharField(
         max_length=128,
         required=False,
@@ -908,8 +928,7 @@ class OpcUaGdsPushCreateForm(forms.Form):
             Field('common_name'),
             Field('serial_number'),
             Field('domain'),
-            Field('ip_address'),
-            Field('opc_server_port'),
+            Field('opc_server_url'),
             HTML('<h2>OPC UA Credentials</h2><hr>'),
             Field('opc_user'),
             Field('opc_password'),
@@ -930,6 +949,12 @@ class OpcUaGdsPushCreateForm(forms.Form):
             raise forms.ValidationError(err_msg)
         return common_name
 
+    def clean_opc_server_url(self) -> str:
+        """Validate the OPC UA endpoint URL."""
+        opc_server_url = cast('str', self.cleaned_data.get('opc_server_url'))
+        parse_opc_server_url(opc_server_url)
+        return opc_server_url
+
     @transaction.atomic
     def save(self, device_type: DeviceModel.DeviceType) -> DeviceModel:
         """Stores the form as device model object in the db.
@@ -943,8 +968,9 @@ class OpcUaGdsPushCreateForm(forms.Form):
         common_name = cast('str', self.cleaned_data.get('common_name'))
         serial_number = cast('str', self.cleaned_data.get('serial_number'))
         domain = cast('DomainModel | None', self.cleaned_data.get('domain'))
-        ip_address = cast('str', self.cleaned_data.get('ip_address'))
-        opc_server_port = cast('int', self.cleaned_data.get('opc_server_port'))
+        opc_server_url = cast('str', self.cleaned_data.get('opc_server_url'))
+        opc_host, opc_server_port = parse_opc_server_url(opc_server_url)
+        ip_address = opc_server_url_ip_address(opc_host)
         opc_user = cast('str', self.cleaned_data.get('opc_user'))
         opc_password = cast('str', self.cleaned_data.get('opc_password'))
 
@@ -971,9 +997,11 @@ class OpcUaGdsPushCreateForm(forms.Form):
         config = OpcUaGdsPushConfig(
             device=device_model,
             opc_server_port=opc_server_port,
+            opc_server_url=opc_server_url,
             opc_user=opc_user,
             opc_password=opc_password,
         )
+        device_model.opc_ua_gds_push_config = config
         config.full_clean(exclude=['device'])
         device_model.full_clean()
 
@@ -983,7 +1011,12 @@ class OpcUaGdsPushCreateForm(forms.Form):
         device_model.save()
         config, _created = OpcUaGdsPushConfig.objects.update_or_create(
             device=device_model,
-            defaults={'opc_server_port': opc_server_port, 'opc_user': opc_user, 'opc_password': opc_password},
+            defaults={
+                'opc_server_port': opc_server_port,
+                'opc_server_url': opc_server_url,
+                'opc_user': opc_user,
+                'opc_password': opc_password,
+            },
         )
 
         device_model.opc_ua_gds_push_config = config
@@ -1121,9 +1154,21 @@ class ClmDeviceModelOpcUaGdsPushOnboardingForm(forms.Form):
     common_name = forms.CharField(max_length=100, validators=[UniqueNameValidator()])
     serial_number = forms.CharField(max_length=100, required=False)
     domain_queryset: QuerySet[DomainModel] = DomainModel.objects.filter(is_active=True)
-    domain = forms.ModelChoiceField(queryset=domain_queryset, empty_label='----------', required=False)
-    ip_address = forms.GenericIPAddressField(protocol='both', required=True, label=_('IP Address'))
-    opc_server_port = forms.IntegerField(min_value=1, max_value=65535, required=True, label=_('OPC Server Port'))
+    domain = forms.ModelChoiceField(
+        queryset=domain_queryset,
+        empty_label='----------',
+        required=True,
+        help_text=_('The domain provides the issuing CA and certificate profile used by GDS Push.'),
+    )
+    opc_server_url = forms.CharField(
+        max_length=255,
+        required=True,
+        label=_('OPC Server URL'),
+        widget=forms.TextInput(attrs={'placeholder': 'opc.tcp://192.168.1.10:4840'}),
+        help_text=_(
+            'Full endpoint URL (opc.tcp://host:port/path). This is the only connection address used for GDS Push.'
+        ),
+    )
     opc_user = forms.CharField(
         max_length=128,
         required=False,
@@ -1163,14 +1208,16 @@ class ClmDeviceModelOpcUaGdsPushOnboardingForm(forms.Form):
         self.instance: DeviceModel = kwargs.pop('instance')
 
         config = getattr(self.instance, 'opc_ua_gds_push_config', None)
+        opc_server_url = config.opc_server_url if config else ''
+        if not opc_server_url and self.instance.ip_address and config:
+            opc_server_url = format_opc_server_url(self.instance.ip_address, config.opc_server_port)
         initial = kwargs.get('initial', {})
         initial.update(
             {
                 'common_name': self.instance.common_name,
                 'serial_number': self.instance.serial_number,
                 'domain': self.instance.domain,
-                'ip_address': self.instance.ip_address,
-                'opc_server_port': config.opc_server_port if config else 4840,
+                'opc_server_url': opc_server_url,
                 'opc_user': (config.opc_user if config else ''),
                 'opc_trust_store': (config.opc_trust_store if config else None),
                 'onboarding_protocol': (
@@ -1198,8 +1245,7 @@ class ClmDeviceModelOpcUaGdsPushOnboardingForm(forms.Form):
             Field('common_name'),
             Field('serial_number'),
             Field('domain'),
-            Field('ip_address'),
-            Field('opc_server_port'),
+            Field('opc_server_url'),
             HTML('<h2>OPC UA Credentials</h2><hr>'),
             Field('opc_user'),
             Field('opc_password'),
@@ -1216,18 +1262,28 @@ class ClmDeviceModelOpcUaGdsPushOnboardingForm(forms.Form):
 
         super().__init__(*args, **kwargs)
 
+    def clean_opc_server_url(self) -> str:
+        """Validate the OPC UA endpoint URL."""
+        opc_server_url = cast('str', self.cleaned_data.get('opc_server_url'))
+        parse_opc_server_url(opc_server_url)
+        return opc_server_url
+
     def save(self) -> None:
         """Saves the changes to DB."""
         if not self.instance.onboarding_config:
             err_msg = _('Expected DeviceModel that is configured to use onboarding.')
             raise forms.ValidationError(err_msg)
 
+        opc_server_url = cast('str', self.cleaned_data['opc_server_url'])
+        opc_host, opc_server_port = parse_opc_server_url(opc_server_url)
+        self.instance.ip_address = opc_server_url_ip_address(opc_host)
+
         with transaction.atomic():
             self.instance.common_name = self.cleaned_data['common_name']
             self.instance.serial_number = self.cleaned_data['serial_number']
             self.instance.domain = self.cleaned_data['domain']
-            self.instance.ip_address = self.cleaned_data['ip_address']
-            self.instance.opc_ua_gds_push_config.opc_server_port = self.cleaned_data['opc_server_port']
+            self.instance.opc_ua_gds_push_config.opc_server_port = opc_server_port
+            self.instance.opc_ua_gds_push_config.opc_server_url = opc_server_url
             self.instance.opc_ua_gds_push_config.opc_user = self.cleaned_data['opc_user']
             if self.cleaned_data['opc_password']:
                 self.instance.opc_ua_gds_push_config.opc_password = self.cleaned_data['opc_password']
@@ -1475,3 +1531,135 @@ class ClmAgentDeviceForm(ClmDeviceNameValidationMixin):
                     agent.capabilities = []
                 agent.full_clean()
                 agent.save()
+
+
+class GdsPushCertificateMappingForm(forms.ModelForm[GdsPushCertificateMapping]):
+    """Configure one Application Credential's OPC UA certificate slot."""
+
+    certificate_slot = forms.ChoiceField(label=_('Certificate Group / Type'), required=True)
+    profile_override = forms.ModelChoiceField(
+        label=_('Certificate Profile Override'),
+        required=False,
+        queryset=CertificateProfileModel.objects.none(),
+        help_text=_('Leave empty to use the group override, the OPC UA type default, or the credential profile.'),
+    )
+
+    class Meta:
+        """Form metadata."""
+
+        model = GdsPushCertificateMapping
+        fields = ('issued_credential', 'certificate_slot', 'profile_override', 'enabled')
+
+    def __init__(self, *args: Any, device: DeviceModel, **kwargs: Any) -> None:
+        """Build choices from the device's credentials, discovered groups and domain profiles."""
+        super().__init__(*args, **kwargs)
+        self.device = device
+        cast(
+            'forms.ModelChoiceField[IssuedCredentialModel]', self.fields['issued_credential']
+        ).queryset = IssuedCredentialModel.objects.filter(
+            device=device,
+            issued_credential_type=IssuedCredentialModel.IssuedCredentialType.APPLICATION_CREDENTIAL,
+        ).select_related('credential__certificate')
+        allowed = (
+            device.domain.get_allowed_cert_profiles(
+                credential_type=CertificateProfileModel.ProfileCredentialType.APPLICATION
+            )
+            if device.domain
+            else []
+        )
+        cast(
+            'forms.ModelChoiceField[CertificateProfileModel]', self.fields['profile_override']
+        ).queryset = CertificateProfileModel.objects.filter(
+            pk__in=[entry.certificate_profile_id for entry in allowed]
+        ).order_by('unique_name')
+
+        choices = []
+        groups = getattr(device.opc_ua_gds_push_config, 'opc_gds_push_certificate_groups', []) or []
+        for group in groups:
+            for cert_type in group.get('certificate_types', []):
+                value = f'{group.get("node_id")}|{cert_type.get("id")}'
+                label = f'{group.get("name")} / {cert_type.get("name")}'
+                choices.append((value, label))
+        cast('forms.ChoiceField', self.fields['certificate_slot']).choices = choices
+        if self.instance.pk:
+            self.initial['certificate_slot'] = (
+                f'{self.instance.certificate_group_id}|{self.instance.certificate_type_id}'
+            )
+
+    def clean(self) -> dict[str, Any]:
+        """Validate the slot and selected profile against the domain."""
+        cleaned = super().clean() or {}
+        slot = cleaned.get('certificate_slot', '')
+        try:
+            group_id, type_id = str(slot).split('|', 1)
+        except ValueError as exc:
+            raise forms.ValidationError(_('Select a certificate group and type.')) from exc
+        groups = getattr(self.device.opc_ua_gds_push_config, 'opc_gds_push_certificate_groups', []) or []
+        group = next((item for item in groups if str(item.get('node_id')) == group_id), None)
+        cert_type = next(
+            (item for item in (group or {}).get('certificate_types', []) if str(item.get('id')) == type_id),
+            None,
+        )
+        if group is None or cert_type is None:
+            raise forms.ValidationError(_('The selected certificate group or type is not available.'))
+        if group.get('is_application') and str(group.get('managed_type_id', '')) == type_id:
+            raise forms.ValidationError(
+                _('The management certificate slot is handled by the existing GDS Push workflow.')
+            )
+        self.instance.certificate_group_id = group_id
+        self.instance.certificate_group_name = str(group.get('name', ''))
+        self.instance.certificate_type_id = type_id
+        self.instance.certificate_type_name = str(cert_type.get('name', ''))
+        self.instance.device = self.device
+        profile = cleaned.get('profile_override')
+        type_identifier = cert_type.get('identifier')
+        if profile is not None and type_identifier is not None:
+            from request.gds_push import GdsPushError, GdsPushService  # noqa: PLC0415
+
+            try:
+                GdsPushService.validate_profile_for_certificate_type(None, profile, int(type_identifier))  # type: ignore[arg-type]
+            except GdsPushError as exc:
+                raise forms.ValidationError(str(exc)) from exc
+        return cleaned
+
+    @override
+    def save(self, commit: bool = True) -> GdsPushCertificateMapping:
+        """Persist the mapping after resolving the slot."""
+        mapping = super().save(commit=False)
+        mapping.device = self.device
+        if commit:
+            mapping.full_clean()
+            mapping.save()
+        return mapping
+
+
+class GdsPushGroupProfileOverrideForm(forms.Form):
+    """Set the default profile for all credentials mapped to one certificate group."""
+
+    certificate_group = forms.ChoiceField(label=_('Certificate Group'), required=True)
+    profile = forms.ModelChoiceField(
+        label=_('Default Certificate Profile'),
+        required=False,
+        queryset=CertificateProfileModel.objects.none(),
+    )
+
+    def __init__(self, *args: Any, device: DeviceModel, **kwargs: Any) -> None:
+        """Build group and profile choices."""
+        super().__init__(*args, **kwargs)
+        self.device = device
+        groups = getattr(device.opc_ua_gds_push_config, 'opc_gds_push_certificate_groups', []) or []
+        cast('forms.ChoiceField', self.fields['certificate_group']).choices = [
+            (str(group.get('node_id')), str(group.get('name'))) for group in groups
+        ]
+        allowed = (
+            device.domain.get_allowed_cert_profiles(
+                credential_type=CertificateProfileModel.ProfileCredentialType.APPLICATION
+            )
+            if device.domain
+            else []
+        )
+        cast(
+            'forms.ModelChoiceField[CertificateProfileModel]', self.fields['profile']
+        ).queryset = CertificateProfileModel.objects.filter(
+            pk__in=[entry.certificate_profile_id for entry in allowed]
+        ).order_by('unique_name')

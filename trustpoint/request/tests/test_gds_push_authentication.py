@@ -8,10 +8,14 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from asyncua import ua
+from asyncua.common.utils import Buffer
 from asyncua.crypto.permission_rules import User, UserRole
+from asyncua.ua.ua_binary import struct_from_binary, struct_to_binary
 from asyncua.ua.uaerrors import UaStatusCodeError
 
 from devices.forms import ClmDeviceModelOpcUaGdsPushOnboardingForm, OpcUaGdsPushCreateForm
+from management.models import SecurityConfig
 from request.gds_push.gds_push_service import GdsPushService
 
 
@@ -82,6 +86,7 @@ async def test_secure_client_with_optional_user_credentials(username, password):
     service = GdsPushService.__new__(GdsPushService)
     service.device = Mock(opc_ua_gds_push_config=Mock(opc_user=username, opc_password=password))
     service.server_url = 'opc.tcp://localhost:4840'
+    service._security_config = SecurityConfig()
     client = Mock(set_security=AsyncMock())
     module = 'request.gds_push.gds_push_service'
     with (
@@ -89,6 +94,8 @@ async def test_secure_client_with_optional_user_credentials(username, password):
         patch.object(service, '_get_server_certificate', AsyncMock(return_value=b'server-certificate')),
         patch.object(service, '_extract_application_uri', return_value='urn:test'),
         patch.object(service, '_build_client_certificate_chain', AsyncMock(return_value=b'client-certificate')),
+        patch.object(service, '_select_security_policy', AsyncMock(return_value=(Mock(), 'Basic256Sha256'))),
+        patch(f'{module}.x509.load_der_x509_certificate', return_value=Mock()),
         patch(f'{module}.Client', return_value=client),
     ):
         assert await service._create_secure_client() is client
@@ -136,6 +143,67 @@ async def test_discovery_of_encrypted_server_without_a_session(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_test_server_reads_and_closes_an_installed_trustlist(tmp_path):
+    """The development target must implement TrustList.Read/Close for managed-mode tests."""
+    script = Path(__file__).resolve().parents[1] / 'gds_push' / 'asyncua-gds-push-test' / 'server.py'
+    namespace = runpy.run_path(str(script))
+    state = namespace['PushState'](tmp_path)
+    await state.setup()
+    payload = struct_to_binary(ua.TrustListDataType(SpecifiedLists=int(ua.TrustListMasks.All)))
+    state.pending_trust = payload
+    await state.apply_changes(Mock())
+
+    handle = (await state.open_trustlist(Mock(), ua.Variant(int(ua.OpenFileMode.Read), ua.VariantType.Byte)))[0].Value
+    chunks = []
+    while True:
+        chunk = (
+            await state.read_trustlist(
+                Mock(),
+                ua.Variant(handle, ua.VariantType.UInt32),
+                ua.Variant(7, ua.VariantType.Int32),
+            )
+        )[0].Value
+        if not chunk:
+            break
+        chunks.append(chunk)
+
+    assert b''.join(chunks) == payload
+    await state.close_trustlist(Mock(), ua.Variant(handle, ua.VariantType.UInt32))
+    assert handle not in state.reads
+
+
+@pytest.mark.asyncio
+async def test_test_server_reads_installed_trust_entries(tmp_path):
+    """The development target must expose material already installed in its PKI directories."""
+    script = Path(__file__).resolve().parents[1] / 'gds_push' / 'asyncua-gds-push-test' / 'server.py'
+    namespace = runpy.run_path(str(script))
+    state = namespace['PushState'](tmp_path)
+    await state.setup()
+    state.pending_trust = struct_to_binary(ua.TrustListDataType(SpecifiedLists=int(ua.TrustListMasks.All)))
+    await state.apply_changes(Mock())
+    external = state.cert.read_bytes()
+    (state.trust / 'external.der').write_bytes(external)
+
+    handle = (await state.open_trustlist(Mock(), ua.Variant(int(ua.OpenFileMode.Read), ua.VariantType.Byte)))[0].Value
+    chunks = []
+    while True:
+        chunk = (
+            await state.read_trustlist(
+                Mock(),
+                ua.Variant(handle, ua.VariantType.UInt32),
+                ua.Variant(16, ua.VariantType.Int32),
+            )
+        )[0].Value
+        if not chunk:
+            break
+        chunks.append(chunk)
+    await state.close_trustlist(Mock(), ua.Variant(handle, ua.VariantType.UInt32))
+
+    trustlist = struct_from_binary(ua.TrustListDataType, Buffer(b''.join(chunks)))
+    assert external in trustlist.TrustedCertificates
+
+
+@pytest.mark.asyncio
 async def test_certificate_update_uses_discovered_group_and_persists_matching_key(tmp_path):
     """Exercise CSR, signing, certificate upload and ApplyChanges via UA method calls."""
     import datetime
@@ -169,7 +237,12 @@ async def test_certificate_update_uses_discovered_group_and_persists_matching_ke
         assert exc.value.code == ua.StatusCodes.BadInvalidArgument
 
     csr_der = await config.call_method(
-        '0:CreateSigningRequest', group.nodeid, ua.NodeId(ua.ObjectIds.ApplicationCertificateType), None, True, None
+        '0:CreateSigningRequest',
+        group.nodeid,
+        ua.NodeId(ua.ObjectIds.ApplicationCertificateType),
+        None,
+        True,
+        b'0' * 32,
     )
     csr = x509.load_der_x509_csr(csr_der)
     assert csr.is_signature_valid
@@ -212,6 +285,40 @@ async def test_certificate_update_uses_discovered_group_and_persists_matching_ke
 
 
 @pytest.mark.asyncio
+async def test_test_server_rejects_short_nonce_and_non_application_type(tmp_path):
+    """The standalone server enforces the CreateSigningRequest argument rules."""
+    from asyncua import Server, ua
+
+    script = Path(__file__).resolve().parents[1] / 'gds_push' / 'asyncua-gds-push-test' / 'server.py'
+    namespace = runpy.run_path(str(script))
+    state = namespace['PushState'](tmp_path)
+    await state.setup()
+    server = Server()
+    await server.init()
+    await namespace['configure_push_methods'](server, state)
+
+    with pytest.raises(UaStatusCodeError):
+        await state.csr(
+            ua.NodeId(),
+            ua.Variant(state.application_group),
+            ua.Variant(ua.NodeId(ua.ObjectIds.ApplicationCertificateType)),
+            ua.Variant(''),
+            ua.Variant(True),
+            ua.Variant(b'short'),
+        )
+
+    with pytest.raises(UaStatusCodeError):
+        await state.csr(
+            ua.NodeId(),
+            ua.Variant(state.application_group),
+            ua.Variant(ua.NodeId(ua.ObjectIds.HttpsCertificateType)),
+            ua.Variant(''),
+            ua.Variant(True),
+            ua.Variant(b'0' * 32),
+        )
+
+
+@pytest.mark.asyncio
 async def test_repeated_trustlist_upload_only_discovers_implemented_groups(tmp_path):
     """Repeatedly upload identical data through each advertised TrustList."""
     from asyncua import Server, ua
@@ -225,6 +332,7 @@ async def test_repeated_trustlist_upload_only_discovers_implemented_groups(tmp_p
     await server.init()
     await namespace['configure_push_methods'](server, state)
     service = GdsPushService.__new__(GdsPushService)
+    service._security_config = SecurityConfig()
     nodes = await service._discover_trustlist_nodes(server)
     assert [node['group_name'] for node in nodes] == ['DefaultApplicationGroup']
     groups = await service._discover_certificate_groups(server)

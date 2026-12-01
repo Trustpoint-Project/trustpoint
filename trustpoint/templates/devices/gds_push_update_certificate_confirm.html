@@ -1,0 +1,69 @@
+{% extends 'trustpoint/base.html' %}
+{% load i18n %}
+
+{% block content %}
+    <div class="card">
+        <div class="card-header">
+            <h1 class="mb-1">{% trans 'Update Server Certificate' %}</h1>
+            <p class="mb-0 text-muted">
+                {% trans 'Review the target device before replacing its active OPC UA server certificate.' %}
+            </p>
+        </div>
+
+        <div class="card-body text-start">
+            <div class="alert alert-warning" role="alert">
+                <strong>{% trans 'The active server certificate will be replaced.' %}</strong>
+                <div class="mt-1">
+                    {% trans 'The trust list is refreshed first. The OPC UA server may disconnect clients while the new certificate is applied.' %}
+                </div>
+            </div>
+
+            <div class="tp-kvp-list">
+                <div>
+                    <div>{% trans 'Device' %}</div>
+                    <div>{{ object.common_name }}</div>
+                </div>
+                <div>
+                    <div>{% trans 'OPC Server' %}</div>
+                    <div class="text-break">
+                        {% if object.opc_ua_gds_push_config.opc_server_url %}
+                            {{ object.opc_ua_gds_push_config.opc_server_url }}
+                        {% else %}
+                            {{ object.ip_address }}:{{ object.opc_ua_gds_push_config.opc_server_port }}
+                        {% endif %}
+                    </div>
+                </div>
+                <div>
+                    <div>{% trans 'Trust-List Mode' %}</div>
+                    <div>{{ object.opc_ua_gds_push_config.opc_gds_push_trustlist_mode|title }}</div>
+                </div>
+            </div>
+
+            <form method="post" id="gds-push-update-certificate-form"
+                  action="{% url 'devices:devices_update_server_certificate' pk=object.pk %}">
+                {% csrf_token %}
+                <input type="hidden" name="return_to" value="app_certificate">
+            </form>
+
+            <p class="text-muted mb-0 mt-3">
+                {% trans 'Queue runs the update in the background. Run Now waits for the result and reports the elapsed time.' %}
+            </p>
+        </div>
+
+        <div class="card-footer d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <a class="btn btn-secondary"
+               href="{% url 'devices:devices_onboarding_clm_issue_application_credential_opc_ua_gds_push_domain_credential' pk=object.pk %}">
+                {% trans 'Cancel' %}
+            </a>
+            <div class="d-flex flex-wrap gap-2">
+                <button type="submit" form="gds-push-update-certificate-form" class="btn btn-secondary">
+                    {% trans 'Queue Update' %}
+                </button>
+                <button type="submit" form="gds-push-update-certificate-form" name="run_now" value="1"
+                        class="btn btn-primary">
+                    {% trans 'Run Now' %}
+                </button>
+            </div>
+        </div>
+    </div>
+{% endblock content %}

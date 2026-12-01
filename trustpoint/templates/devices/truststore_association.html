@@ -15,13 +15,48 @@
             </div>
             <div class="card-body">
                 <div class="tp-card-centered-content">
-                    <h2>{% trans 'Trust Store Association' %}</h2>
-                    <p>{% trans 'Select a trust store to associate with this device\'s onboarding configuration.' %}</p>
+                    <p>
+                        {% trans 'Select the trust store that contains the OPC UA server certificate. It is used to authenticate the server, not to build the trust list that is pushed to it.' %}
+                    </p>
                     <hr>
                     {{ form|crispy }}
-                    <button type="button" class="btn btn-secondary ms-2" data-bs-toggle="modal" data-bs-target="#truststoreImportModal">
-                        {% trans 'Import new Truststore' %}
-                    </button>
+                    {% if can_manage_truststores %}
+                        <button type="button" class="btn btn-secondary ms-2" data-bs-toggle="modal" data-bs-target="#truststoreImportModal">
+                            {% trans 'Import new Truststore' %}
+                        </button>
+                        <button type="submit" name="action" value="retrieve_server_certificate"
+                                class="btn btn-secondary ms-2" formnovalidate>
+                            {% trans 'Retrieve Server Certificate' %}
+                        </button>
+                        <p class="text-muted mt-2">
+                            {% trans 'Retrieve the remote server certificate to create and select an OPC UA GDS Push truststore. Verify the certificate before associating it; discovery does not authenticate the server.' %}
+                        </p>
+                    {% else %}
+                        <p class="text-muted mt-2">
+                            {% trans 'You do not have permission to import or retrieve truststores.' %}
+                        </p>
+                    {% endif %}
+                    {% if discovered_certificate_details %}
+                        <div class="mt-3">
+                            <h6>{% trans 'Discovered certificate' %}</h6>
+                            <div class="tp-kvp-list">
+                                <div>
+                                    <div>{% trans 'Subject' %}</div>
+                                    <div><code class="text-break">{{ discovered_certificate_details.subject }}</code></div>
+                                </div>
+                                <div>
+                                    <div>SHA-256</div>
+                                    <div><code class="text-break">{{ discovered_certificate_details.sha256 }}</code></div>
+                                </div>
+                            </div>
+                        </div>
+                    {% endif %}
+                    {% if discovered_certificate_available %}
+                        <a class="btn btn-secondary ms-2"
+                           href="{% url 'devices:devices_discovered_server_certificate' pk=device.pk %}">
+                            {% trans 'Download Discovered Server Certificate' %}
+                        </a>
+                    {% endif %}
                 </div>
 
             </div>
@@ -35,6 +70,8 @@
     </form>
 
     <!-- Truststore Import Modal -->
-    {% include 'shared/partials/truststore_import_modal.html' %}
+    {% if can_manage_truststores %}
+        {% include 'shared/partials/truststore_import_modal.html' %}
+    {% endif %}
 
 {% endblock content %}

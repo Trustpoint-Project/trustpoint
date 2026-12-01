@@ -28,8 +28,9 @@ from asyncua.crypto.truststore import TrustStore
 from asyncua.crypto.validator import CertificateValidator, CertificateValidatorOptions
 from asyncua.server.server import Server
 from asyncua.server.user_managers import CertificateUserManager, UserManager
+from asyncua.ua.object_ids import ObjectIds
 from asyncua.ua.status_codes import StatusCodes
-from asyncua.ua.ua_binary import struct_from_binary
+from asyncua.ua.ua_binary import struct_from_binary, struct_to_binary
 from asyncua.ua.uaerrors import UaStatusCodeError
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -48,6 +49,7 @@ HOST = os.environ.get('GDS_HOSTNAME', socket.gethostname())
 APP_URI = os.environ.get('GDS_APPLICATION_URI', f'urn:{HOST}:trustpoint-gds-push-test')
 USERNAME = os.environ.get('GDS_ADMIN_USERNAME', 'admin')
 PASSWORD = os.environ.get('GDS_ADMIN_PASSWORD', 'password')
+MIN_NONCE_LENGTH = 32
 
 
 def value(arg: Any) -> Any:
@@ -115,6 +117,8 @@ class PushState:
         self.pending_cert: bytes | None = None
         self.pending_issuers: list[bytes] = []
         self.writes: dict[int, bytearray] = {}
+        self.reads: dict[int, bytes] = {}
+        self.read_positions: dict[int, int] = {}
         self.next_handle = 1
         self.pending_trust: bytes | None = None
         self.trust_store: TrustStore | None = None
@@ -156,13 +160,34 @@ class PushState:
         self,
         _parent: ua.NodeId,
         group: ua.Variant,
-        _cert_type: ua.Variant,
+        cert_type: ua.Variant,
         subject: ua.Variant,
         regenerate: ua.Variant,
-        _nonce: ua.Variant,
+        nonce: ua.Variant,
     ) -> list[ua.Variant]:
         """Create a signing request, optionally staging a fresh private key."""
         self.check_group(value(group))
+        certificate_type = value(cert_type)
+        application_type_ids = {
+            int(ObjectIds.ApplicationCertificateType),
+            int(ObjectIds.RsaMinApplicationCertificateType),
+            int(ObjectIds.RsaSha256ApplicationCertificateType),
+            23537,
+            23538,
+            23539,
+            23540,
+            23541,
+            23542,
+            23543,
+        }
+        if certificate_type is not None and certificate_type.Identifier not in application_type_ids:
+            raise UaStatusCodeError(StatusCodes.BadInvalidArgument)  # type: ignore[no-untyped-call]
+
+        if bool(value(regenerate)):
+            nonce_value = value(nonce)
+            if not isinstance(nonce_value, (bytes, bytearray)) or len(nonce_value) < MIN_NONCE_LENGTH:
+                raise UaStatusCodeError(StatusCodes.BadInvalidArgument)  # type: ignore[no-untyped-call]
+
         if not bool(value(regenerate)):
             LOG.info('CSR requested without key regeneration; using existing key')
             key = serialization.load_pem_private_key(self.key.read_bytes(), password=None)
@@ -220,14 +245,53 @@ class PushState:
         LOG.info('Staged new certificate: %s', incoming.subject.rfc4514_string())
         return [result(value_=True, typ=ua.VariantType.Boolean)]
 
+    def current_trustlist(self) -> bytes:
+        """Serialize the TrustLists currently installed in the PKI directories."""
+
+        def entries(directory: Path) -> list[bytes]:
+            return [path.read_bytes() for path in sorted(directory.iterdir()) if path.is_file()]
+
+        return struct_to_binary(
+            ua.TrustListDataType(
+                SpecifiedLists=int(ua.TrustListMasks.All),
+                TrustedCertificates=entries(self.trust),
+                TrustedCrls=entries(self.trusted_crls),
+                IssuerCertificates=entries(self.issuer_certs),
+                IssuerCrls=entries(self.issuer_crls),
+            )
+        )
+
     async def open_trustlist(self, _parent: ua.NodeId, mode: ua.Variant) -> list[ua.Variant]:
-        """Allocate a handle for a write-and-replace trust-list upload."""
-        if int(value(mode)) != int(ua.OpenFileMode.Write | ua.OpenFileMode.EraseExisting):
-            raise UaStatusCodeError(StatusCodes.BadNotSupported)  # type: ignore[no-untyped-call]
+        """Allocate a handle for reading or write-and-replace trust-list access."""
+        mode_value = int(value(mode))
         handle = self.next_handle
         self.next_handle += 1
+        if mode_value == int(ua.OpenFileMode.Read):
+            self.reads[handle] = self.current_trustlist()
+            self.read_positions[handle] = 0
+            return [result(handle, ua.VariantType.UInt32)]
+        if mode_value != int(ua.OpenFileMode.Write | ua.OpenFileMode.EraseExisting):
+            raise UaStatusCodeError(StatusCodes.BadNotSupported)  # type: ignore[no-untyped-call]
         self.writes[handle] = bytearray()
         return [result(handle, ua.VariantType.UInt32)]
+
+    async def read_trustlist(self, _parent: ua.NodeId, handle: ua.Variant, size: ua.Variant) -> list[ua.Variant]:
+        """Return the next block of an open read handle."""
+        h = int(value(handle))
+        if h not in self.reads:
+            raise UaStatusCodeError(StatusCodes.BadInvalidArgument)  # type: ignore[no-untyped-call]
+        position = self.read_positions[h]
+        chunk = self.reads[h][position : position + int(value(size))]
+        self.read_positions[h] = position + len(chunk)
+        return [result(chunk, ua.VariantType.ByteString)]
+
+    async def close_trustlist(self, _parent: ua.NodeId, handle: ua.Variant) -> list[ua.Variant]:
+        """Release a read handle, or discard an incomplete write handle."""
+        h = int(value(handle))
+        self.reads.pop(h, None)
+        self.read_positions.pop(h, None)
+        self.writes.pop(h, None)
+        return []
 
     async def write_trustlist(self, _parent: ua.NodeId, handle: ua.Variant, data: ua.Variant) -> list[ua.Variant]:
         """Append binary data to an open trust-list upload."""
@@ -348,7 +412,9 @@ async def configure_push_methods(server: Server, state: PushState) -> None:
     trustlist = await default_group.get_child('0:TrustList')
     trustlist_callbacks: dict[str, Callable[..., Any]] = {
         'Open': state.open_trustlist,
+        'Read': state.read_trustlist,
         'Write': state.write_trustlist,
+        'Close': state.close_trustlist,
         'CloseAndUpdate': state.close_update,
     }
     for name, callback in trustlist_callbacks.items():

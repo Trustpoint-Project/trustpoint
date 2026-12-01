@@ -422,8 +422,9 @@ class TestOpcUaGdsPushCreateForm:
         assert 'common_name' in form.fields
         assert 'serial_number' in form.fields
         assert 'domain' in form.fields
-        assert 'ip_address' in form.fields
-        assert 'opc_server_port' in form.fields
+        assert 'opc_server_url' in form.fields
+        assert 'ip_address' not in form.fields
+        assert 'opc_server_port' not in form.fields
         assert 'opc_user' in form.fields
         assert 'opc_password' in form.fields
 
@@ -433,9 +434,8 @@ class TestOpcUaGdsPushCreateForm:
 
         assert form.fields['common_name'].required is True
         assert form.fields['serial_number'].required is False
-        assert form.fields['domain'].required is False
-        assert form.fields['ip_address'].required is True
-        assert form.fields['opc_server_port'].required is True
+        assert form.fields['domain'].required is True
+        assert form.fields['opc_server_url'].required is True
         assert form.fields['opc_user'].required is False
         assert form.fields['opc_password'].required is False
 
@@ -447,8 +447,7 @@ class TestOpcUaGdsPushCreateForm:
             'common_name': 'new-gds-push-device',
             'serial_number': 'SN123456',
             'domain': domain.pk,
-            'ip_address': '192.168.1.100',
-            'opc_server_port': 4840,
+            'opc_server_url': 'opc.tcp://192.168.1.100:4840',
             'opc_user': 'admin',
             'opc_password': 'secret123',
         }
@@ -461,6 +460,7 @@ class TestOpcUaGdsPushCreateForm:
         assert device.serial_number == 'SN123456'
         assert device.domain == domain
         assert device.ip_address == '192.168.1.100'
+        assert device.opc_ua_gds_push_config.opc_server_url == 'opc.tcp://192.168.1.100:4840'
         assert device.opc_ua_gds_push_config.opc_server_port == 4840
         assert device.device_type == DeviceModel.DeviceType.OPC_UA_GDS_PUSH
         assert device.onboarding_config is not None
@@ -469,14 +469,29 @@ class TestOpcUaGdsPushCreateForm:
         assert device.opc_ua_gds_push_config.opc_password == 'secret123'
         assert device.onboarding_config.has_pki_protocol(OnboardingPkiProtocol.OPC_GDS_PUSH)
 
+    def test_hostname_url_without_ip(self, device_instance: dict[str, Any]) -> None:
+        """A URL with a hostname does not invent a device IP address."""
+        form_data = {
+            'common_name': 'hostname-gds-push-device',
+            'domain': device_instance['domain'].pk,
+            'opc_server_url': 'opc.tcp://gds.example/plant',
+        }
+
+        form = OpcUaGdsPushCreateForm(data=form_data)
+        assert form.is_valid(), form.errors
+
+        device = form.save(DeviceModel.DeviceType.OPC_UA_GDS_PUSH)
+        assert device.ip_address is None
+        assert device.opc_ua_gds_push_config.opc_server_url == 'opc.tcp://gds.example/plant'
+        assert device.opc_ua_gds_push_config.opc_server_port == 4840
+
     def test_duplicate_common_name_validation(self, device_instance: dict[str, Any]) -> None:
         """Test that duplicate common names are rejected."""
         existing_device = device_instance['device']
 
         form_data = {
             'common_name': existing_device.common_name,  # Duplicate name
-            'ip_address': '192.168.1.100',
-            'opc_server_port': 4840,
+            'opc_server_url': 'opc.tcp://192.168.1.100:4840',
         }
 
         form = OpcUaGdsPushCreateForm(data=form_data)
@@ -484,36 +499,32 @@ class TestOpcUaGdsPushCreateForm:
         assert 'common_name' in form.errors
         assert 'Device with this common name already exists' in str(form.errors['common_name'])
 
-    def test_invalid_ip_address(self) -> None:
-        """Test form with invalid IP address."""
+    def test_invalid_server_url(self) -> None:
+        """Test form with an invalid OPC Server URL."""
         form_data = {
             'common_name': 'test-device',
-            'ip_address': 'invalid-ip',
-            'opc_server_port': 4840,
+            'opc_server_url': 'opc.tcp://',
         }
 
         form = OpcUaGdsPushCreateForm(data=form_data)
         assert not form.is_valid()
-        assert 'ip_address' in form.errors
+        assert 'opc_server_url' in form.errors
 
     def test_invalid_port_range(self) -> None:
         """Test form with invalid port numbers."""
-        # Test port too low
         form_data = {
             'common_name': 'test-device',
-            'ip_address': '192.168.1.100',
-            'opc_server_port': 0,
+            'opc_server_url': 'opc.tcp://192.168.1.100:0',
         }
 
         form = OpcUaGdsPushCreateForm(data=form_data)
         assert not form.is_valid()
-        assert 'opc_server_port' in form.errors
+        assert 'opc_server_url' in form.errors
 
-        # Test port too high
-        form_data['opc_server_port'] = 70000
+        form_data['opc_server_url'] = 'opc.tcp://192.168.1.100:70000'
         form = OpcUaGdsPushCreateForm(data=form_data)
         assert not form.is_valid()
-        assert 'opc_server_port' in form.errors
+        assert 'opc_server_url' in form.errors
 
 
 @pytest.mark.django_db
