@@ -18,8 +18,8 @@ The Management API allows you to:
 - **Certificate Authority Management**: Create and manage CAs, domains, and certificate profiles
 - **Device Management**: Register, onboard, and monitor devices
 - **User Management**: Manage user accounts, roles, and permissions
-- **Workflow Management**: Configure and monitor approval workflows
-- **System Administration**: Configure security settings, view logs, and monitor system health
+- **Workflow Management**: Create and edit workflow definitions; approvals and run monitoring stay in the web UI
+- **System Administration**: View logs, configure TLS and backups, and monitor system health
 
 Base URL
 --------

@@ -235,13 +235,13 @@ JSON message of the following format:
 {
     "aoki-init": {
         "version": "1.0",
-        "owner-id-cert": "----- BEGIN CERTIFICATE ----- ..."
-        "tls-truststore": "----- BEGIN CERTIFICATE ----- ..."
+        "owner-id-cert": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----",
+        "tls-truststore": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----",
         "enrollment-info": {
             "protocols": [
                 {
-                    "protocol":"EST",
-                    "url":"https://localhost/.well-known/est/domain/domain_credential/"
+                    "protocol": "EST",
+                    "url": "https://localhost/.well-known/est/domain/domain_credential/"
                 }
             ]
         }
@@ -344,6 +344,5 @@ contain other certificates unrelated to AOKI onboarding.
 
 #### Implementation Notes
 
-The URL is `/.well-known/cmp/initialization/.aoki` in the PoC.
-It would make sense to change this to `/.well-known/cmp/p/.aoki/initialization` in the future.
+The URL is `/.well-known/cmp/p/.aoki/initialization` in the PoC.
 The DevOwnerID (CMP sender and signer) is the first certificate returned in the `extraCerts` field of the IP.

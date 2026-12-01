@@ -1,5 +1,53 @@
 # Changelog
 
+## 1.0.2
+
+Trustpoint 1.0.2 is the current release. It keeps the existing database, keys,
+and persistent state. Pending migrations apply at startup.
+
+### Changes since 1.0.1
+
+- OPC UA GDS Push now supports Application Credential Mappings, including
+  per-group and per-type certificate profiles and independent deployment status.
+- GDS Push certificate inventory, server certificate discovery/download, and
+  mapped-certificate verification were added.
+- GDS Push TrustList management now supports managed and authoritative modes,
+  additional trust material, configurable entry and element limits, required
+  CRLs, and post-deployment verification.
+- GDS Push operations now use a per-device lock, queued or immediate execution,
+  periodic reconciliation, retry handling, and CA-rollover TrustList deployment
+  tracking.
+- GDS Push can generate a new server key on renewal and can replace a server
+  certificate after the new TrustList is verified.
+- GDS Push certificate checks now use the central security policy for permitted
+  security policies, key sizes, curves, and signature hashes, and GDS Push
+  operations are recorded in the audit log.
+- Service-account access tokens are bound to the credential that issued them.
+  Disabling or rotating the credential immediately invalidates new and existing
+  tokens that carry the binding. JWTs are also revoked after a password change.
+- DRF throttle counters now use a shared file-based cache so limits are not
+  multiplied by the Gunicorn worker count.
+- Added the `GDS_PUSH_TASK_TIMEOUT_SECONDS` setting for long-running GDS Push
+  background jobs.
+- Added 1.0.2 migrations for GDS Push fields, service-account state, and audit-log
+  operation types.
+- Updated CI dependencies and removed internal GDS Push hardening/gap-analysis
+  documents.
+- Updated documentation for the 1.0.2 release and the expanded GDS Push feature
+  set.
+
+### Upgrade notes
+
+- Back up the database, signing key, software or HSM KEK material, `.env`, and
+  persistent volumes before upgrading. Apply migrations at startup.
+- Review GDS Push device settings after upgrading. New TrustList modes default to
+  managed; authoritative mode requires a removal preview before it can be enabled.
+- Lower `GDS_PUSH_TASK_TIMEOUT_SECONDS` only when the worker and OPC UA timeouts
+  also fit the shorter limit.
+- The known limitations from 1.0.1 still apply, including AOKI as a proof of
+  concept, incomplete SCEP polling operations, PKCS#11 ML-DSA being unavailable,
+  and no automatic device trust distribution during CA rollover.
+
 ## 1.0.1
 
 Trustpoint 1.0.1 updates 1.0.0 in place and keeps the existing database, keys,

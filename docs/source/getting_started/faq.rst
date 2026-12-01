@@ -57,24 +57,21 @@ To set up the development environment, follow the steps in :ref:`trustpoint_dev_
 
 How can I build and run Trustpoint using Docker?
 ---------------------------------------------------
-To build and run Trustpoint as a Docker image:
+Do not run the application image on its own: it needs PostgreSQL, provisioning
+secrets, and the Compose entrypoint configuration. Use the deployment procedure
+in :doc:`../features/management/docker_deployment`:
 
-- **Build the Docker Image**: Navigate to the project's root directory and run:
+.. code-block:: bash
 
-  .. code-block:: bash
-
-     docker build -t trustpoint .
-
-- **Run the Docker Container**: Once the image is built, run:
-
-  .. code-block:: bash
-
-     docker run -d --name trustpoint-container -p 80:80 -p 443:443 trustpoint
+   cp .env.example .env
+   # Set DATABASE_PASSWORD and the TP_TLS_* names in .env.
+   sudo python3 docker/init_secret.py --type all
+   docker compose up -d --build --wait --wait-timeout 300
 
 How can I contribute to the Trustpoint project?
 --------------------------------------------------
 Contributions are welcome. You can fork the repository, make your changes, and submit a pull request.
-Ensure that your contributions align with the `project's guidelines and standards <https://github.com/Trustpoint-Project/trustpoint/blob/main/AUTHORS.md>`_.
+Ensure that your contributions align with the `project's guidelines and standards <https://github.com/Trustpoint-Project/trustpoint/blob/main/CONTRIBUTING.md>`_.
 
 1. What license does Trustpoint use?
 ------------------------------------

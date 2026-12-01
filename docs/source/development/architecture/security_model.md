@@ -63,10 +63,10 @@ to the authorized request; path validation does not fetch CRLs or OCSP responses
 ### REST API Authentication
 
 - **Method:** JWT (JSON Web Tokens) via `djangorestframework-simplejwt`
-- **Token endpoints:** `POST /rest/auth/login/`, `POST /rest/auth/refresh/`
+- **Token endpoints:** `POST /api/token/`, `POST /api/token/refresh/`
 - **Usage:** `Authorization: Bearer <access_token>`
-- **Token lifetime:** Access 5min, Refresh 24h (configurable)
-- **Security:** Token rotation, blacklist support, audience/issuer validation
+- **Token lifetime:** Access 5 minutes, refresh 24 hours (SimpleJWT defaults)
+- **Security:** Tokens are revoked after a password change (`CHECK_REVOKE_TOKEN`). Human users need the `users.use_rest_api` permission and must supply OTP when OTP is required globally. Service accounts use the OAuth 2.0 client-credentials grant.
 
 ### EST Protocol Authentication
 
@@ -75,7 +75,7 @@ to the authorized request; path validation does not fetch CRLs or OCSP responses
 | **HTTP Basic Auth** | Operator enrollment | Username/password against Django user DB |
 | **Client certificate** | Device authentication | mTLS with IDevID, subject DN extraction |
 
-**Endpoints:** `/.well-known/est/<domain>/`
+**Endpoints:** `/.well-known/est/` with optional `/<domain>` and `/<cert_profile>` segments
 
 ### CMP Protocol Authentication
 
@@ -84,7 +84,7 @@ to the authorized request; path validation does not fetch CRLs or OCSP responses
 | **Shared secret (PBMAC1)** | Bootstrap enrollment | Pre-shared secret, one-time or per-device |
 | **Client certificate** | Renewal/rekeying | mTLS certificate-based |
 
-**Endpoints:** `/.well-known/cmp/<domain>/`
+**Endpoints:** `/.well-known/cmp/p/<domain>/` (standard form) and the compatibility routes documented in the CMP API guide.
 
 Upstream CMP transactions currently use PBM shared-secret protection. Replies
 must authenticate and match the request's transaction ID, nonces, operation and
@@ -114,12 +114,12 @@ from an external scheduler. Transaction lookups and secret rotation also trigger
 
 ## Known Security Limitations
 
-2. **Audit trail:** Logs not cryptographically signed or tamper-proof
-3. **Certificate Transparency:** CT log submission not implemented
-4. **Multi-tenancy:** No tenant isolation (separate instances required)
-5. **Key rollover:** Manual CA key rotation requires downtime
-6. **Rate limiting:** No built-in rate limiting (use reverse proxy)
-7. **Brute-force protection:** No automatic account lockout
+1. **Audit trail:** The database hash chain and signed checkpoints detect modification, deletion, and reordering, but the database is not a write-once store. Retain checkpoints, signatures, and signing certificates outside Trustpoint for real tamper evidence.
+2. **Certificate Transparency:** CT log submission is not implemented.
+3. **Multi-tenancy:** There is no tenant isolation; use separate instances for separate tenants.
+4. **CA rollover:** Rollover is available only for locally managed Issuing CAs. Remote CA rollover and automatic distribution of the replacement trust anchor to every device are not implemented.
+5. **Distributed rate limiting:** DRF throttling is built in, but its counters use the configured Django cache. A multi-host deployment needs a shared cache or an external gateway to enforce one global limit.
+6. **Upstream CMP TLS:** TLS certificate verification remains disabled for upstream CMP connections; message-level protection and configured truststores are the current controls.
 
 ## Security Best Practices
 

@@ -934,7 +934,7 @@ python -m pytest trustpoint/workflows2/tests trustpoint/request/tests/test_workf
 
 The tests cover compilation, expression evaluation, dispatch, persistence,
 approvals, worker/crash recovery, protocol enrollment, and the demo definitions.
-`tests/test_enrollment_events.py` also compiles the complete final-certificate
+`trustpoint/workflows2/tests/test_enrollment_events.py` also compiles the complete final-certificate
 webhook example in this page. Its local HTTP integration test needs permission to
 bind a loopback socket.
 

@@ -7,8 +7,8 @@ Pre-release Preparations
 ------------------------
 - Update version number in :code:`pyproject.toml` and :code:`docs/source/conf.py` files.
 - Update :code:`CHANGELOG.md` with new features, fixes, and improvements.
-  The final 1.0.0 entry is included in :doc:`../release_notes`. For subsequent
-  releases, add a versioned entry describing changes from the stable baseline.
+  Add a versioned entry describing changes from the previous release. The
+  changelog is included in :doc:`../release_notes`.
 - Review :code:`pyproject.toml`
   - Update dependencies if needed.
   - Pin versions for production stability in :code:`uv.lock`
@@ -67,8 +67,8 @@ Version Identity
 Before creating the release tag, check the installed package, runtime
 ``APP_VERSION``, UI footer, database ``AppVersion`` after normal startup, and
 generated OpenAPI ``info.version`` against ``pyproject.toml`` and ``uv.lock``.
-For 1.0.0 these values are ``1.0.0``; the UI display/link and canonical Git and
-registry release tags use the ``v1.0.0`` prefix convention.
+All values must match the target release version. The UI display/link and
+canonical Git and registry release tags use the ``v<version>`` prefix convention.
 
 Both image publishers check project/lockfile agreement and reject Git tags that
 do not match ``v<package-version>`` before building or publishing. Stable version

@@ -28,7 +28,7 @@ Set `LOG_SIZE_WARNING_THRESHOLD_MIB` in Django settings to change the default, o
 override it for a manual check:
 
 ```console
-python manage.py check_log_size --max-size-mib 20
+uv run trustpoint/manage.py check_log_size --max-size-mib 20
 ```
 
 Only regular application log files in `LOG_DIR_PATH` are counted; database audit
