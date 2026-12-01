@@ -70,7 +70,7 @@ Deploy Trustpoint with **Docker or Podman Compose on a Linux host**. The web set
 ### Start Trustpoint
 
 > [!IMPORTANT]
-> Trustpoint 1.0.1 is the current stable release and updates 1.0.0 in place.
+> Trustpoint 1.0.2 is the current stable release and updates 1.0.1 in place.
 > Start with a fresh database and installation-specific secrets, or back up the
 > database, keys, and runtime state before upgrading.
 > See the [release notes](CHANGELOG.md) and
@@ -294,9 +294,9 @@ See the **[Trustpoint documentation](https://trustpoint.readthedocs.io/en/latest
 | [Docker Hub](https://hub.docker.com/r/trustpointproject/trustpoint) | Published Trustpoint container images |
 | [Releases](https://github.com/Trustpoint-Project/trustpoint/releases) | Release notes and project milestones |
 
-## Trustpoint 1.0.1
+## Trustpoint 1.0.2
 
-Trustpoint 1.0.1 is the current stable release and updates 1.0.0 in place. The
+Trustpoint 1.0.2 is the current stable release and updates 1.0.1 in place. The
 [release notes](CHANGELOG.md) describe its capabilities, upgrade notes,
 key-recovery requirements, and known limitations. See the
 [capability and limitations guide](https://trustpoint.readthedocs.io/en/latest/features/capabilities.html)

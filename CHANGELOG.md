@@ -1,5 +1,55 @@
 # Changelog
 
+## 1.0.2
+
+Trustpoint 1.0.2 updates 1.0.1 in place and keeps the existing database, keys,
+and persistent state. Pending migrations apply at startup.
+
+### Highlights
+
+- OPC UA GDS Push discovers certificate groups and types from the server and
+  manages per-slot Application Credential mappings with profile overrides and
+  deployment status.
+- TrustLists can be managed (preserve external entries) or authoritative
+  (replace targeted lists). Both modes support additional trust material,
+  configurable entry and element-size limits, CRL requirements, and verification
+  after deployment.
+- Server certificates are validated as pinned or against the CA chain, with an
+  optional HTTPS endpoint check. The existing server key is reused by default;
+  key regeneration on renewal is opt-in.
+- GDS Push operations are serialised with a per-device lock and reconciled
+  idempotently. Renewals apply the TrustList first and respect a configurable
+  expiry threshold.
+- Issuing CA rollover tracks and verifies TrustList deployment per GDS Push
+  device before the rollover can complete.
+- OPC UA connections negotiate `SignAndEncrypt` and accept only
+  `Aes256Sha256RsaPss`, `Aes128Sha256RsaOaep`, and `Basic256Sha256` unless
+  legacy policies are explicitly allowed. GDS Push certificates reject SHA-1
+  and keys below the configured minimum size.
+
+### Upgrade notes
+
+- Back up the database and preserve the signing key, KEK/HSM material, `.env`,
+  and volumes before upgrading.
+- Migrations for `devices`, `management`, `pki`, and `users` apply at startup.
+  Existing GDS Push configurations receive defaults: managed TrustList mode,
+  required CRLs, pinned server validation, a 30-day renewal threshold, and no
+  server key regeneration.
+- Review each GDS Push device's TrustList mode before the first push.
+  Authoritative mode deletes entries outside the desired state.
+- `Basic256` and `Basic128Rsa15` must be named in
+  `TP_SECURITY_PERMITTED_OPC_UA_SECURITY_POLICIES` to remain usable. The
+  default allow-list contains only the three AES/Basic256Sha256 policies.
+
+### Known limitations
+
+- The issuing CA rollover gate covers the GDS Push management connection only;
+  it does not prove that SCADA clients or other peers trust the new CA.
+- GDS Push must be validated against the real target server, including its
+  security policies, credentials, and certificate storage.
+- The 1.0.0 limitations remain (AOKI proof of concept, incomplete SCEP polling
+  operations, PKCS#11 ML-DSA, and CA rollover distribution).
+
 ## 1.0.1
 
 Trustpoint 1.0.1 updates 1.0.0 in place and keeps the existing database, keys,
