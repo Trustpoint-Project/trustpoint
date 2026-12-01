@@ -45,6 +45,7 @@ Welcome to Trustpoint's documentation!
    features/security/pkcs11
 
    features/workflows/index
+   features/signer/index
 
 
 .. toctree::

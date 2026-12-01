@@ -18,8 +18,8 @@ The Management API allows you to:
 - **Certificate Authority Management**: Create and manage CAs, domains, and certificate profiles
 - **Device Management**: Register, onboard, and monitor devices
 - **User Management**: Manage user accounts, roles, and permissions
-- **Workflow Management**: Configure and monitor approval workflows
-- **System Administration**: Configure security settings, view logs, and monitor system health
+- **Workflow Management**: Create and edit workflow definitions; approvals and run monitoring stay in the web UI
+- **System Administration**: View logs, configure TLS and backups, and monitor system health
 
 Base URL
 --------
@@ -353,3 +353,50 @@ Unknown certificate IDs return 404 without producing a partial archive.
 Unsupported formats, invalid options, and cyclic issuer relationships return
 400. Downloads contain public certificates only, without private keys or
 credential bundles.
+
+Application certificate enrollment and revocation
+-------------------------------------------------
+
+These actions let an authenticated management user issue or revoke an application
+certificate. They are distinct from the device-credential endpoints under
+``/rest/``.
+
+``POST /api/rest-pki/enroll/`` accepts JSON::
+
+    {
+        "device_id": 12,
+        "cert_profile": "tls_server",
+        "csr": "-----BEGIN CERTIFICATE REQUEST-----\n...\n-----END CERTIFICATE REQUEST-----"
+    }
+
+``device_id`` must identify a no-onboarding device with a domain. ``cert_profile``
+must be enabled for that domain. The CSR can be PEM or Base64-DER. The response
+contains ``certificate`` and ``certificate_chain``. The action requires the
+``issue_certificates`` permission.
+
+The action returns 403 for a device with an onboarding configuration, 404 for an
+unknown device, and 500 when issuance fails.
+
+``POST /api/rest-pki/revoke/`` accepts JSON::
+
+    {
+        "issued_credential_id": 42,
+        "revocation_reason": "unspecified"
+    }
+
+``revocation_reason`` is an RFC 5280 reason code and defaults to ``unspecified``.
+The response contains ``detail`` and ``issued_credential_id``. The action requires
+the ``revoke_certificates`` permission. Already-revoked or expired certificates
+return 422; an unknown issued credential returns 404.
+
+Capabilities and health
+-----------------------
+
+``GET /api/capabilities/`` is public and returns the protocol availability derived
+from the active security configuration, together with the active crypto backend
+``kind`` and ``active`` state.
+
+``GET /api/health/`` is public and checks database connectivity. It returns ``200``
+with ``{"status": "healthy", "database": "connected"}`` or ``503`` with an
+unhealthy status. Use ``/prometheus/metrics`` for Prometheus scraping; the health
+endpoint is not a metrics endpoint.

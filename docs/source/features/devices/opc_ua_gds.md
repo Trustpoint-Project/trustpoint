@@ -259,8 +259,9 @@ Each cycle evaluates the two sides independently:
   inventory. Only installed slots whose certificate expires within the
   configured **Certificate renewal threshold (days)** (default 30) are
   considered; a healthy slot and an empty slot in the same group are left alone.
-  Because the pinned truststore holds one active server leaf, Trustpoint renews
-  one managed slot per group per run and logs any additional candidate slots.
+  Trustpoint renews every due managed slot in the group in one run. The pinned
+  truststore keeps one pin per renewed leaf, and the endpoint certificate is
+  matched against that pinned set.
   Servers without the optional `GetCertificates` method use the authenticated
   endpoint certificate when there is a single application group; otherwise the
   slot state is reported as unknown and automatic renewal is not inferred.

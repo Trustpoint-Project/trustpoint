@@ -12,7 +12,7 @@
 
 <p>
   <a href="#"><img src="https://img.shields.io/badge/Maintained_by-Trustpoint_Project-0A66C2?style=for-the-badge" alt="Maintained by Trustpoint Project"/></a>
-  <a href="#"><img src="https://img.shields.io/badge/Release-1.0.0-555?style=for-the-badge" alt="Declared release baseline"/></a>
+  <a href="#"><img src="https://img.shields.io/badge/Release-latest-555?style=for-the-badge" alt="Declared release baseline"/></a>
   <a href="#"><img src="https://img.shields.io/badge/Last_Updated-2026--10--30-success?style=for-the-badge" alt="Last Updated"/></a>
   <a href="#"><img src="https://img.shields.io/badge/Status-Informational-blue?style=for-the-badge" alt="Informational Status"/></a>
 </p>
@@ -58,14 +58,15 @@ This technical reference mapping identifies material potentially relevant to Art
 ## Release Evidence Reviewed on 2026-10-30
 
 This review checked the local source at `82f85c3cf32547e2684ccbe47a51390bcb62782b`
-and the repository's `RELEASE_READINESS_1.0.0.md`. It did not inspect current hosted
-CI runs, registry attestations or a published 1.0.0 release. That report separates
-original audit findings, subsequent fixes and unexecuted acceptance checks; its
-historical test results are not a new test run for every later commit.
+and the repository's release notes, changelog, and test documentation. It did not
+inspect current hosted CI runs, registry attestations or a published release. No
+separate release-readiness report is present in the repository. The evidence below
+separates declared artefacts from executed acceptance checks; it is not a new test
+run for every later commit.
 
 | Item | Repository evidence | Verification limit |
 | --- | --- | --- |
-| Software version | `pyproject.toml`, the `trustpoint` entry in `uv.lock`, `docs/source/conf.py` and root `CHANGELOG.md` identify **1.0.0**, the first stable version | This establishes declared metadata, not publication or a signed release tag |
+| Software version | `pyproject.toml`, `docs/source/conf.py` and `CHANGELOG.md` identify the current release version; see `CHANGELOG.md` for the exact value. | This establishes declared metadata, not publication or a signed release tag |
 | Compatibility baseline | [Deployment](../features/management/docker_deployment.rst) and changelog specify a fresh installation | No development-database upgrade compatibility is claimed |
 | Supported versions / support period | Root `SECURITY.md` specifies reporting and acknowledgement commitments | It has no supported-version table or defined support duration; these remain open |
 | Architecture / risk artefacts | 26 threat entries, 9 risk entries and 25 control entries are present | Counts establish inventory, not completeness, effectiveness or approval |
@@ -81,7 +82,7 @@ version-specific evidence or conformity decisions.
 
 ## **Risk Management and Evidence Process**
 
-The repository documents the following intended security risk and evidence process; this review does not establish that every step has been completed for 1.0.0.
+The repository documents the following intended security risk and evidence process; this review does not establish that every step has been completed for the current release.
 
 ```text
 Threat Model → Risk Register → Controls → Evidence → Review
@@ -105,7 +106,7 @@ Threat Model → Risk Register → Controls → Evidence → Review
 | Field | Value |
 | ----- | ----- |
 | Product | Trustpoint Trust Anchor Software |
-| Declared software version | 1.0.0 — first stable baseline; publication not verified by this review |
+| Declared software version | See `CHANGELOG.md` for the current release version; publication not verified by this review |
 | Repository | https://github.com/Trustpoint-Project/trustpoint |
 | Security Contact | trustpoint@campus-schwarzwald.de |
 | Purpose (1-2 lines) | Open-source trust anchor software for managing digital identities, PKI infrastructure, and certificate lifecycle operations in industrial and OT environments |
@@ -175,7 +176,7 @@ This section indexes material against the topics of CRA Article 31 and Annex VII
 | CRA Annex VII Item | Evidence status | Repository evidence / gap |
 | --- | --- | --- |
 | **1(a) Product description and intended purpose** | Documented | Section 1, [README][readme] and architecture documentation describe intended use; this is not validation of every product claim |
-| **1(b) Software versions affecting compliance** | Partial | Declared 1.0.0 metadata agrees across package, lockfile and docs. The exact distributed image, source revision, tag and corresponding evidence still need to be bound together |
+| **1(b) Software versions affecting compliance** | Partial | Declared release metadata agrees across package, lockfile and docs. The exact distributed image, source revision, tag and corresponding evidence still need to be bound together |
 | **1(c) Hardware photographs / layout** | Outside this software-only scope | Any combined hardware product needs its own assessment |
 | **1(d) User information from Annex II** | Partial | Operational instructions exist; complete Annex II coverage, support period and decommissioning evidence have not been established |
 | **2(a) Design and development / architecture** | Documented; completeness not established | Architecture, threat model and implementation sources exist; see the release-readiness report for limits and unresolved findings |
@@ -256,8 +257,9 @@ These counts follow the nine individual entries, not the conflicting summary in
 targets and risk decisions need maintainer reconciliation. They have not been
 changed or approved by this technical evidence review.
 
-**Current release-risk determination:** not established by this catalogue. The
-root `RELEASE_READINESS_1.0.0.md` records unresolved security findings. Recording
+**Current release-risk determination:** not established by this catalogue. This
+repository snapshot does not include a consolidated release-readiness report;
+retain workflow scan results and release notes together as release evidence. Recording
 no High/Critical catalogue entries does not show that the release has no such
 risks, or that residual risk has been accepted.
 
@@ -307,7 +309,7 @@ risks, or that residual risk has been accepted.
 | **Annex I Part II (2)-(4): remediate vulnerabilities, test/review security, disclose fixed vulnerabilities** | ✅ / 🔄 | Dependabot, CI, tests, maintainer review, release notes; a verified fixed-vulnerability disclosure/advisory record is not established by this review. | R-TP-005 · R-TP-009 |
 | **Annex I Part II (5)-(6): coordinated vulnerability disclosure and reporting contact** | ✅ / 🔄 | Private-reporting instructions, security contact, acknowledgement commitment and requested report contents are documented; actual handling records were not inspected. | R-TP-009 |
 | **Annex I Part II (7)-(8): secure update distribution and free security updates with advisory messages** | ✅ / 🔄 | Versioned releases and Docker images are available; secure update distribution, supported-version policy, and advisory-message workflow remain open process/verification requirements. | R-TP-001 · R-TP-008 · R-TP-009 |
-| **Annex II user information and instructions** | ✅ / 🔄 | Documentation describes deployment, operations, security configuration and integrations; complete Annex II coverage has not been established; formal support period, vulnerability contact prominence, and secure decommissioning procedures remain open requirements for the 1.0.0 evidence set. | [Architecture Documentation][arch-docs] · [ReadTheDocs][readthedocs] · [`SECURITY.md`][security] · R-TP-006 · R-TP-008 · R-TP-009 |
+| **Annex II user information and instructions** | ✅ / 🔄 | Documentation describes deployment, operations, security configuration and integrations; complete Annex II coverage has not been established; formal support period, vulnerability contact prominence, and secure decommissioning procedures remain open requirements for the current release evidence set. | [Architecture Documentation][arch-docs] · [ReadTheDocs][readthedocs] · [`SECURITY.md`][security] · R-TP-006 · R-TP-008 · R-TP-009 |
 
 **Status:** `PARTIAL_TECHNICAL_EVIDENCE_MAPPING` — artefacts are linked, but control effectiveness, residual-risk acceptance and legal conformity are not established. The release audit and unexecuted acceptance checks remain relevant.
 
@@ -343,7 +345,7 @@ risks, or that residual risk has been accepted.
 | Code quality | Repository-wide Ruff lint; staged/PR-changed Python formatting | Untouched formatting debt and project exclusions remain |
 | Dependency review | Lockfile, CodeQL and license workflows; earlier point-in-time advisory results in the release audit | No Dependabot update configuration was found in this checkout; hosted security-alert settings and current dependency findings were not verified |
 | OpenSSF | Linked project badge and project page | A badge is not a standards certificate; its current status was not inspected |
-| SBOM | Syft workflow generates CycloneDX and SPDX from a built image | The final 1.0.0 image/digest/SBOM correspondence was not verified |
+| SBOM | Syft workflow generates CycloneDX and SPDX from a built image | The final release image/digest/SBOM correspondence was not verified |
 | CI/CD / deployment | Build, test and deployment workflows are present | Workflow existence does not establish passing current runs or closed release findings |
 | ZAP | Operational setup precondition, required reports and failure/finding policy are configured | Hosted execution and authenticated protected-path coverage remain unverified |
 | Release integrity | `publish-images.yml` configure `actions/attest-build-provenance` | Attestations are not merely planned, but the published release attestation and subject digest still need verification |

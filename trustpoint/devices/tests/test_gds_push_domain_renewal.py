@@ -20,7 +20,11 @@ from django_q.models import Schedule
 
 from devices.domain_credential_renewal import renew_gds_push_domain_credential
 from devices.models import DeviceModel, OpcUaGdsPushConfig
-from devices.tasks import perform_gds_push_domain_credential_renewal
+from devices.tasks import (
+    _acquire_device_lock,
+    _release_device_lock,
+    perform_gds_push_domain_credential_renewal,
+)
 from pki.models import CredentialModel
 from pki.models.cert_profile import CertificateProfileModel
 from pki.models.certificate import RevokedCertificateModel
@@ -197,6 +201,26 @@ def test_task_renews_and_schedules_next_run(admin_client, renewal_device):
     # A duplicate queued execution must not rotate the identity a second time.
     perform_gds_push_domain_credential_renewal(device.pk)
     assert device.issued_credentials.count() == 2
+
+
+def test_busy_lock_reschedules_without_issuing(admin_client, renewal_device):
+    """A lock collision must not stop all future domain credential renewals."""
+    device = renewal_device
+    enable_renewal(admin_client, device)
+    OpcUaGdsPushConfig.objects.filter(device=device).update(
+        opc_gds_push_domain_credential_next_renewal_at=timezone.now() - timedelta(seconds=1)
+    )
+    token = _acquire_device_lock(device.pk)
+    assert token is not None
+    try:
+        perform_gds_push_domain_credential_renewal(device.pk)
+    finally:
+        _release_device_lock(device.pk, token)
+
+    device.refresh_from_db()
+    assert device.issued_credentials.count() == 1
+    assert Schedule.objects.filter(name=f'gds_push_domain_credential_renewal_{device.pk}').count() == 1
+    assert device.opc_ua_gds_push_config.opc_gds_push_domain_credential_next_renewal_at > timezone.now()
 
 
 def test_disabled_task_does_not_issue(renewal_device):

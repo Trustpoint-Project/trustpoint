@@ -31,7 +31,7 @@ The Issuing CA defines the trust anchor used for certificates in this domain. De
 
 DevID registration patterns define which device identities may be onboarded into the domain.
 
-A pattern is linked to a truststore and matches device serial numbers. Matching devices can be onboarded using the domain configuration.
+A pattern is linked to a [truststore](truststores.md) and matches device serial numbers. Matching devices can be onboarded using the domain configuration.
 
 ## Domain credential profile
 

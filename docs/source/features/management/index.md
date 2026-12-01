@@ -22,6 +22,7 @@ Additional management pages are available directly in the sidebar.
 | Page | Purpose |
 |---|---|
 | User Authentication | Configure password, optional OTP, and certificate-based user authentication. |
+| Users, Roles, Organizations | Manage accounts, permissions, and certificate organization data. |
 | Logging | View and configure application log output. |
 | Audit Log | Review security-relevant actions and configuration changes. |
 | TLS | Configure TLS settings for the Trustpoint web interface and services. |
@@ -68,6 +69,7 @@ The **Notifications** page controls notification behavior. Depending on the conf
 
 settings
 user_authentication
+administration
 logging
 audit_logs
 tls_settings

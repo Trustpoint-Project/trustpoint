@@ -86,9 +86,9 @@ Next, use the CMP protocol with a shared secret to request the domain credential
 openssl cmp \
 -cmd ir \
 -implicit_confirm \
--server http://127.0.0.1:8000/.well-known/cmp/initialization/custom_domain/ \
+-server https://<trustpoint-host>/.well-known/cmp/p/custom_domain/initialization \
 -ref 11 \
--secret pass:None \
+-secret pass:<shared-secret> \
 -subject "/CN=Trustpoint Domain Credential" \
 -newkey domain_credential_key.pem \
 -certout cert.pem \
@@ -101,7 +101,7 @@ openssl cmp \
 - `-implicit_confirm`: Enables implicit confirmation to finalize the certificate enrollment (optional).
 - `-server`: The URL of the Trustpoint CMP endpoint. Replace this with the actual server URL in your setup.
 - `-ref 11`: Reference identifier provided during device registration.
-- `-secret pass:None`: The shared secret for onboarding. Replace `None` with the actual secret provided by Trustpoint.
+- `-secret pass:<shared-secret>`: The shared secret for onboarding. Replace `<shared-secret>` with the actual secret provided by Trustpoint.
 - `-subject "/CN=Trustpoint Domain Credential"`: The subject name for the domain credential certificate.
 - `-newkey domain_credential_key.pem`: The key pair generated earlier is used for the certificate request.
 - `-certout cert.pem`: The resulting certificate will be saved to `cert.pem`.

@@ -242,6 +242,9 @@ class TestGdsPushService:
         service.server_truststore = mock_truststore
         original_entries = list(mock_truststore.truststoreordermodel_set.values_list('certificate_id', 'order'))
         old_certificate_id = original_entries[0][0]
+        old_der = (
+            mock_truststore.truststoreordermodel_set.get(order=0).certificate.get_certificate_serializer().as_der()
+        )
         _, server_certificate, _ = certificate_and_csr()
         _, ca_certificate, _ = certificate_and_csr()
         if failure != 'missing_server':
@@ -262,10 +265,14 @@ class TestGdsPushService:
 
         with patch.object(TruststoreOrderModel.objects, 'create', side_effect=insert_order) as create:
             if failure is None:
-                async_to_sync(service._update_truststore_with_new_certificate)(server_der, [ca_der])
+                async_to_sync(service._update_truststore_with_new_certificate)(
+                    server_der, [ca_der], replaced_server_cert_ders=[old_der]
+                )
             else:
                 with pytest.raises(GdsPushError, match='Failed to update truststore'):
-                    async_to_sync(service._update_truststore_with_new_certificate)(server_der, [ca_der])
+                    async_to_sync(service._update_truststore_with_new_certificate)(
+                        server_der, [ca_der], replaced_server_cert_ders=[old_der]
+                    )
 
         if failure == 'insert':
             assert create.call_count == 2
@@ -277,6 +284,29 @@ class TestGdsPushService:
         else:
             assert entries == original_entries
             assert not revoked
+
+    def test_truststore_replacement_preserves_unmatched_pins(self, mock_opc_device, mock_truststore):
+        """An empty replaced list must not revoke or remove unrelated trust entries."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        service.server_truststore = mock_truststore
+        old_certificate_id = mock_truststore.truststoreordermodel_set.get(order=0).certificate_id
+        _, server_certificate, _ = certificate_and_csr()
+        _, ca_certificate, _ = certificate_and_csr()
+        server_model = CertificateModel.save_certificate(server_certificate)
+        ca_model = CertificateModel.save_certificate(ca_certificate)
+
+        with patch('request.gds_push.gds_push_service.revoke_certificate') as revoke:
+            async_to_sync(service._update_truststore_with_new_certificate)(
+                server_certificate.public_bytes(serialization.Encoding.DER),
+                [ca_certificate.public_bytes(serialization.Encoding.DER)],
+                replaced_server_cert_ders=[],
+            )
+
+        revoke.assert_not_called()
+        entries = list(
+            mock_truststore.truststoreordermodel_set.order_by('order').values_list('certificate_id', 'order')
+        )
+        assert entries == [(server_model.pk, 0), (ca_model.pk, 1), (old_certificate_id, 2)]
 
     def test_issued_certificate_policy_rejects_small_key(self, mock_opc_device):
         """Reject a certificate below the SecurityConfig RSA minimum."""
@@ -1868,6 +1898,30 @@ class TestGdsPushServiceAdditionalCoverage:
         assert issuing_ca is new_ca
 
     @pytest.mark.asyncio
+    async def test_rollover_replacement_requires_every_slot_to_use_new_ca(self, mock_opc_device):
+        """Do not record a replacement while any installed certificate still uses the old CA."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        new_root, new_leaf = _make_ca_chain()
+        _old_root, old_leaf = _make_ca_chain()
+        new_ca = Mock()
+        new_ca.ca_certificate_model.get_certificate_serializer.return_value.as_crypto.return_value = new_root
+        rollover = Mock(new_issuing_ca=new_ca)
+        new_leaf_der = new_leaf.public_bytes(serialization.Encoding.DER)
+
+        service._installed_application_certificates = AsyncMock(
+            return_value=[new_leaf_der, old_leaf.public_bytes(serialization.Encoding.DER)]
+        )
+        with patch('request.gds_push.gds_push_service.CaRolloverTrustlistDeployment.objects.filter') as deployment:
+            deployment.return_value.update.return_value = 1
+            assert await service._record_rollover_certificate_replacement(rollover) is False
+            deployment.return_value.update.assert_not_called()
+
+        service._installed_application_certificates = AsyncMock(return_value=[new_leaf_der])
+        with patch('request.gds_push.gds_push_service.CaRolloverTrustlistDeployment.objects.filter') as deployment:
+            deployment.return_value.update.return_value = 1
+            assert await service._record_rollover_certificate_replacement(rollover) is True
+
+    @pytest.mark.asyncio
     async def test_reconcile_skips_unchanged_state(self, mock_opc_device):
         """Do not write or apply when both trust lists and certificates are current."""
         service = GdsPushService(mock_opc_device, insecure=True)
@@ -3421,9 +3475,11 @@ class TestGdsPushServiceAdditionalCoverage:
         """Revoke the old server certificate and create ordered replacement entries."""
         service = GdsPushService(mock_opc_device, insecure=True)
         truststore = Mock(unique_name='server-store')
+        _, old_cert, _ = certificate_and_csr()
+        old_der = old_cert.public_bytes(serialization.Encoding.DER)
         old_order = Mock(certificate=Mock(common_name='old-server'))
         old_order.certificate.pk = 999
-        old_order.certificate.get_certificate_serializer.return_value.as_der.return_value = b'not-a-cert'
+        old_order.certificate.get_certificate_serializer.return_value.as_der.return_value = old_der
         truststore.truststoreordermodel_set.get.return_value = old_order
         truststore.truststoreordermodel_set.select_related.return_value = [old_order]
         truststore.truststoreordermodel_set.all.return_value.delete.return_value = (2, {})
@@ -3461,7 +3517,9 @@ class TestGdsPushServiceAdditionalCoverage:
             ),
             patch('request.gds_push.gds_push_service.TruststoreOrderModel.objects.create') as create_order,
         ):
-            await service._update_truststore_with_new_certificate(cert_der, [ca_der])
+            await service._update_truststore_with_new_certificate(
+                cert_der, [ca_der], replaced_server_cert_ders=[old_der]
+            )
 
         revoke.assert_called_once_with(
             old_order.certificate,
@@ -3557,12 +3615,12 @@ class TestGdsPushServiceAdditionalCoverage:
         service = GdsPushService(mock_opc_device, insecure=True)
         service.server_truststore = mock_opc_device.opc_ua_gds_push_config.opc_trust_store
         client = Mock()
-        client.uaclient.security_policy.server_certificate = mock_server_certificate.public_bytes(
+        client.uaclient.security_policy.peer_certificate = mock_server_certificate.public_bytes(
             serialization.Encoding.DER
         )
 
         with patch.object(
-            service, '_get_server_certificate', return_value=client.uaclient.security_policy.server_certificate
+            service, '_get_server_certificate', return_value=client.uaclient.security_policy.peer_certificate
         ):
             with caplog.at_level('ERROR'):
                 await service._log_certificate_mismatch_details(client)
@@ -3893,7 +3951,7 @@ class TestGdsPushHardeningRegressions:
         ):
             success, message = await service.update_trustlist()
 
-        assert success is True
+        assert success is False
         record_state.assert_not_awaited()
         assert 'reconnect verification failed' in message
 
@@ -4508,6 +4566,51 @@ class TestGdsPushHardeningRegressions:
 
         assert newer_der in merged
         assert unnumbered_der not in merged
+
+    @pytest.mark.asyncio
+    async def test_reconcile_renews_every_due_slot_in_a_group(self, mock_opc_device):
+        """Two due certificate types in one group are both renewed in one run."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        type_a = ua.NodeId.from_string('ns=0;i=12560')
+        type_b = ua.NodeId.from_string('ns=0;i=12559')
+        due_a = TestGdsPushHardeningRegressions._certificate_valid_for(5).public_bytes(serialization.Encoding.DER)
+        due_b = TestGdsPushHardeningRegressions._certificate_valid_for(5).public_bytes(serialization.Encoding.DER)
+        group = {
+            'name': 'Application',
+            'node_id': ua.NodeId(1, 1),
+            'certificate_type_id': type_a,
+            'certificate_slots': [
+                {'certificate_type_id': type_a, 'certificate': due_a, 'inventory_known': True},
+                {'certificate_type_id': type_b, 'certificate': due_b, 'inventory_known': True},
+            ],
+            'current_certificates': {type_a: due_a, type_b: due_b},
+        }
+        trustlist = ua.TrustListDataType()
+        trustlist.SpecifiedLists = int(ua.TrustListMasks.All)
+        node_info = {'group_name': 'Application', 'trustlist_node': Mock()}
+
+        with (
+            patch.object(service, '_create_secure_client', new_callable=AsyncMock, return_value=AsyncMock()),
+            patch.object(service, '_read_server_capabilities', new_callable=AsyncMock),
+            patch.object(service, '_discover_certificate_groups', new_callable=AsyncMock, return_value=[group]),
+            patch.object(service, '_discover_trustlist_nodes', new_callable=AsyncMock, return_value=[node_info]),
+            patch.object(service, '_build_trustlist_for_server', new_callable=AsyncMock, return_value=trustlist),
+            patch.object(service, '_read_trustlist', new_callable=AsyncMock, return_value=trustlist),
+            patch.object(service, '_update_single_certificate', new_callable=AsyncMock) as update_cert,
+            patch.object(service, '_update_truststore_with_new_certificate', new_callable=AsyncMock),
+            patch.object(service, '_verify_server_connection', new_callable=AsyncMock, return_value=(True, '')),
+            patch.object(service, '_apply_changes', new_callable=AsyncMock),
+            patch.object(service, '_record_managed_trustlist_state', new_callable=AsyncMock),
+        ):
+            update_cert.side_effect = [
+                (True, b'new-a', []),
+                (True, b'new-b', []),
+            ]
+            success, message, certificate = await service.reconcile()
+
+        assert success, message
+        assert update_cert.await_count == 2
+        assert certificate == b'new-a'
 
 
 class TestGdsPushApplicationCredentialMappings:

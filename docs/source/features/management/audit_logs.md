@@ -65,7 +65,7 @@ created with the existing Traceability Credential service. Checkpoints are
 created after the business transaction commits, so a signing failure never
 fails or rolls back the audited operation. Failed attempts are recorded on the
 signing configuration, retried after a short backoff, and can also be retried
-by `python manage.py sign_audit_checkpoint` or the scheduled Django-Q2 task.
+by `uv run trustpoint/manage.py sign_audit_checkpoint` or the scheduled Django-Q2 task.
 The scheduled task runs at the configured maximum interval, with its next run
 reset to the latest checkpoint's signing time plus that interval. Without a
 time interval, retries run every five minutes. Background worker availability
@@ -94,8 +94,8 @@ never deleted.
 Use **Verify integrity** on the Audit Log page or run:
 
 ```bash
-python manage.py verify_audit_log
-python manage.py verify_audit_log --json
+uv run trustpoint/manage.py verify_audit_log
+uv run trustpoint/manage.py verify_audit_log --json
 ```
 
 Verification reads all events in sequence order and checks:

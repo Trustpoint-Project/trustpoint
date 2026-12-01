@@ -192,8 +192,9 @@ to HTTPS. Use HTTP URLs for Trustpoint-hosted CRLs.
 4. Enable **Mutable** if users should be able to change the URLs during manual issuance.
 5. Save the profile and select it when issuing a certificate for a device.
 
-All shipped profiles except **Issuing CA** include this extension with
+Most shipped profiles include this extension with
 `http://{tls_certificate.ip_address.1}/crl/{issuing_ca.id}` and `mutable` enabled.
+The exceptions are **Issuing CA**, **User Client**, and **Traceability Credential**.
 The active TLS certificate must have an IP SAN for this default
 template to resolve; you can enter a fixed URL during manual issuance instead.
 If your CRL endpoint uses a nonstandard port, include it explicitly in the URL.

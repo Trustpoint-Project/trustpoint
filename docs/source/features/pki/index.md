@@ -27,6 +27,7 @@ rollover
 add_ras
 certificate_profiles
 crls
+truststores
 domains
 issued_certificates
 ```

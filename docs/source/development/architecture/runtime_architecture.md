@@ -1,6 +1,9 @@
 # Runtime and Container Architecture
 
-Trustpoint is implemented as a Django application deployed in Docker containers. The standard deployment uses three containers: the main web application, a workflow worker, and a PostgreSQL database.
+Trustpoint is implemented as a Django application deployed in Docker containers.
+The default Compose deployment uses two containers: the main web application and
+a PostgreSQL database. A separate worker container is optional and is started with
+`docker-compose.worker.yml` when workflow jobs should run outside the web process.
 
 ## Container Architecture
 

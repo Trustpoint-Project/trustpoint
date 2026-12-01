@@ -16,10 +16,14 @@ This document describes operational procedures, monitoring, logging, health chec
 |---|---|---|
 | **HTTP** | `django_http_requests_total_by_method_total`<br/>`django_http_requests_latency_seconds`<br/>`django_http_responses_total_by_status_total` | Request count, latency quantiles, response status codes |
 | **Database** | `django_db_query_duration_seconds`<br/>`django_db_connections_total` | Query performance, connection pool usage |
-| **Workflows** | `workflows2_jobs_queued`<br/>`workflows2_jobs_running`<br/>`workflows2_jobs_completed_total`<br/>`workflows2_jobs_failed_total` | Job queue depth, execution status, worker health |
-| **Certificates** | `trustpoint_certificates_issued_total`<br/>`trustpoint_certificates_expiring_soon`<br/>`trustpoint_certificates_revoked_total`<br/>`trustpoint_devices_registered_total` | Certificate lifecycle metrics, device inventory |
+| **Process** | Standard Python and Django process metrics | Memory, garbage collection, and process status |
 
-**Integration:** Use Prometheus to scrape `/metrics`, visualize with Grafana dashboards.
+Trustpoint does not export dedicated workflow-queue, certificate-count, or
+device-count metrics. Use the workflow Runs page, the certificate inventory, and
+the device inventory for those values.
+
+**Integration:** Use Prometheus to scrape `/prometheus/metrics`, then visualize the
+standard django-prometheus series in Grafana.
 
 ---
 
@@ -29,11 +33,11 @@ This document describes operational procedures, monitoring, logging, health chec
 
 | Log Type | Location | Rotation | Retention |
 |---|---|---|---|
-| **Application** | `/var/www/html/trustpoint/trustpoint/media/log/trustpoint.log` | Daily or 100MB | 30 days |
-| **NGINX Access** | `/var/log/nginx/access.log` | Daily | Configurable |
-| **NGINX Error** | `/var/log/nginx/error.log` | Daily | Configurable |
-| **PostgreSQL** | `/var/lib/postgresql/data/log/` | Daily | Configurable |
-| **Worker** | Same as application | Daily or 100MB | 30 days |
+| **Application** | `/var/www/html/trustpoint/trustpoint/media/log/trustpoint.log` | 1 MiB per file, 7 backups | About 8 MiB total |
+| **NGINX Access** | `/var/log/nginx/access.log` | Container/image configuration | Container/image configuration |
+| **NGINX Error** | `/var/log/nginx/error.log` | Container/image configuration | Container/image configuration |
+| **PostgreSQL** | `/var/lib/postgresql/data/log/` | PostgreSQL configuration | PostgreSQL configuration |
+| **Worker** | Same as application | 1 MiB per file, 7 backups | About 8 MiB total |
 
 ---
 

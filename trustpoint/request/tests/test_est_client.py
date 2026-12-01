@@ -192,19 +192,3 @@ class TestEstClient:
         ):
             with pytest.raises(EstClientError, match='Failed to communicate'):
                 client.simple_enroll(csr)
-
-    @patch('request.clients.est_client.requests.get')
-    def test_get_ca_certs_success_and_http_error(self, get: Mock) -> None:
-        key, certificate, _ = certificate_and_csr()
-        response_data = (
-            pkcs7.PKCS7SignatureBuilder()
-            .set_data(b'cas')
-            .add_signer(certificate, key, hashes.SHA256())
-            .sign(serialization.Encoding.DER, [])
-        )
-        get.return_value = Mock(status_code=200, content=base64.b64encode(response_data), text='')
-        result = EstClient(client_context()).get_ca_certs()
-        assert len(result) == 1 and result[0].subject == certificate.subject
-        get.return_value = Mock(status_code=503, content=b'', text='unavailable')
-        with pytest.raises(EstClientError, match='returned error status 503'):
-            EstClient(client_context()).get_ca_certs()

@@ -326,9 +326,7 @@ class OnboardingConfigModel(
         return (
             'OnboardingConfigModel('
             f'onboarding_status:{OnboardingStatus(self.onboarding_status).label}, '
-            f'onboarding_protocol:{OnboardingProtocol(self.onboarding_protocol).label}, '
-            f'cmp_shared_secret:{bool(self.cmp_shared_secret)}, '
-            f'est_password:{bool(self.est_password)})'
+            f'onboarding_protocol:{OnboardingProtocol(self.onboarding_protocol).label})'
         )
 
     def save(self, *args: Any, **kwargs: Any) -> None:
@@ -605,11 +603,7 @@ class NoOnboardingConfigModel(
 
     def __str__(self) -> str:
         """Gets the model instance as human-readable string."""
-        return (
-            'NoOnboardingConfigModel('
-            f'cmp_shared_secret:{bool(self.cmp_shared_secret)}, '
-            f'est_password:{bool(self.est_password)})'
-        )
+        return 'NoOnboardingConfigModel()'
 
     def save(self, *args: Any, **kwargs: Any) -> None:
         """Executes full_clean() before saving.

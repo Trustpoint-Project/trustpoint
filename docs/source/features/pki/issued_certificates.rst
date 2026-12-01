@@ -12,10 +12,10 @@ Domain Credentials
 
 Domain Credential Certificates will always contain the following subject.
 
-All Domain Credentials are valid for 47 days by default.
-This value follows from WebPKI rules as sensible default, however this can be adjusted for the actual environment.
-If no automation of the renewal process is possible, this default may be set higher.
-For more critical environments, a shorter duration may be set.
+The shipped ``domain_credential`` profile sets validity to 30 days. Change the
+profile's ``validity`` value for the actual environment. If no automation of the
+renewal process is possible, this default may be set higher. For more critical
+environments, a shorter duration may be set.
 
 .. list-table:: Domain Credential Certificate Subject
    :widths: 50 50 50
@@ -38,10 +38,13 @@ For more critical environments, a shorter duration may be set.
 Application Credentials
 -----------------------
 
-All Application Credentials are valid for 47 days by default.
-This value follows from WebPKI rules as sensible default, however this can be adjusted for the actual environment.
-If no automation of the renewal process is possible, this default may be set higher.
-For more critical environments, a shorter duration may be set.
+Application certificate validity comes from the selected certificate profile.
+The shipped ``tls_client`` and ``tls_server`` profiles use 10 days; protocol
+profiles such as ``bacnet_sc``, ``mqtt_client``, ``mqtt_server``, ``ipsec_ike``,
+and ``eap_tls`` use 365 days. Change the profile's ``validity`` value for the
+actual environment. If no automation of the renewal process is possible, this
+default may be set higher. For more critical environments, a shorter duration may
+be set.
 
 ......................
 TLS Client Credentials

@@ -14,8 +14,9 @@ This document describes how Trustpoint stores, manages, and protects operational
 | Device private keys | On device | Device-specific backup | Generated on device, never known to Trustpoint |
 | Application secrets | PostgreSQL (encrypted) | Database backups | Encrypted using `appsecrets` module |
 | CRLs and trust anchors | PostgreSQL + filesystem | Database + file backups | CRLs served via HTTP endpoints |
-| Logs and audit trails | Filesystem (`media/log/`) | External log aggregation | Should be forwarded to SIEM |
-| Backups | Filesystem (`media/backups/`) | External backup storage | Encrypted database dumps |
+| Application logs | Filesystem (`media/log/`) | External log aggregation | Should be forwarded to SIEM |
+| Audit log | PostgreSQL | Database backups | Hash-chained; signed checkpoints recommended for tamper evidence |
+| Backups | Filesystem (`media/backups/`) | External backup storage | Not encrypted by Trustpoint; protect the files yourself |
 | Bootstrap configuration | SQLite + filesystem | Container volume | Used during initial setup only |
 
 **Note:** Detailed database schema is available in the auto-generated [Model Relationships](generated/model_relationships.rst) documentation.
@@ -41,16 +42,15 @@ The backup artifact includes metadata required to identify and validate the back
 **Backup methods:**
 
 Trustpoint includes a dedicated backup module with the following capabilities:
-- **Local download:** Manual backup download via web UI
-- **SFTP upload:** Automated backup to remote SFTP server
-- **Scheduled backups:** Configurable backup intervals
-- **Retention policies:** Automatic cleanup of old backups
+- **Local backup:** Manual backup creation and download via the web UI
+- **SFTP upload:** On-demand upload of a backup and its manifest to a remote SFTP server
+- **No scheduler or retention policy:** The operator must create backups on the required schedule and delete old copies
 
 **Backup strategy:**
-1. Configure backup module via web UI (Management → Backup)
-2. Enable SFTP for automated offsite storage (recommended)
-3. Set retention policies based on compliance requirements
-4. Monitor backup status and verify integrity
+1. Configure backup storage via the web UI (Management → Backups)
+2. Create and download a backup on the required schedule; use SFTP for offsite copies
+3. Delete old backups according to your own retention policy
+4. Monitor backup status and verify the manifest digest
 5. Test restore procedures regularly
 
 ### HSM Key Backup

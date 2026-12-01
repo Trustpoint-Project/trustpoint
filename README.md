@@ -70,10 +70,10 @@ Deploy Trustpoint with **Docker or Podman Compose on a Linux host**. The web set
 ### Start Trustpoint
 
 > [!IMPORTANT]
-> Trustpoint 1.0.1 is the current stable release and updates 1.0.0 in place.
-> Start with a fresh database and installation-specific secrets, or back up the
-> database, keys, and runtime state before upgrading.
-> See the [release notes](CHANGELOG.md) and
+> Trustpoint is installed from the current release. Start with a fresh database
+> and installation-specific secrets, or back up the database, keys, and runtime
+> state before upgrading.
+> See the [release notes](CHANGELOG.md) for the version and upgrade notes, and
 > [upgrade guide](https://trustpoint.readthedocs.io/en/latest/features/management/upgrading.html).
 
 ```bash
@@ -97,7 +97,7 @@ podman compose up -d --build
 Run these commands on the Linux host. `podman unshare` is unavailable in the
 macOS/Windows remote client used by Podman Machine.
 
-Open `https://<your-server>:8443/`. The shipped application services keep
+Open `https://<your-server>/`. The shipped application services keep
 `NoNewPrivileges` enabled. See the [deployment guide](https://trustpoint.readthedocs.io/en/latest/features/management/docker_deployment.html)
 for user mappings, SELinux, and startup after reboot.
 
@@ -111,16 +111,10 @@ SoftHSM also needs its token/configuration volumes and original PIN files.
 
 
 
-Then open:
-
-```text
-http://localhost
-```
-
-The initial setup wizard generates a TLS certificate. 
+The initial setup wizard generates a TLS certificate.
 
 > [!NOTE]
-> You find the default initial credentials in the Docker logs.
+> The temporary bootstrap login is printed in the Docker logs. The setup wizard then asks you to choose the operational administrator credentials.
 
 Want the full setup flow? See the **[Quickstart Setup Guide](https://trustpoint.readthedocs.io/en/latest/getting_started/quickstart_setup.html)**.
 
@@ -178,7 +172,8 @@ Learn more:
 - Certificate revocation
 - Cyclic CRL generation
 - JSON-based certificate profiles
-- Certificate discovery
+- Network and certificate discovery
+- Hash-and-sign signing service with signed-message history
 
 ### Trustpoint Agents
 
@@ -294,11 +289,10 @@ See the **[Trustpoint documentation](https://trustpoint.readthedocs.io/en/latest
 | [Docker Hub](https://hub.docker.com/r/trustpointproject/trustpoint) | Published Trustpoint container images |
 | [Releases](https://github.com/Trustpoint-Project/trustpoint/releases) | Release notes and project milestones |
 
-## Trustpoint 1.0.1
+## Current release
 
-Trustpoint 1.0.1 is the current stable release and updates 1.0.0 in place. The
-[release notes](CHANGELOG.md) describe its capabilities, upgrade notes,
-key-recovery requirements, and known limitations. See the
+The [release notes](CHANGELOG.md) describe the current release's capabilities,
+upgrade notes, key-recovery requirements, and known limitations. See the
 [capability and limitations guide](https://trustpoint.readthedocs.io/en/latest/features/capabilities.html)
 for available operations and backend-specific deployment requirements.
 

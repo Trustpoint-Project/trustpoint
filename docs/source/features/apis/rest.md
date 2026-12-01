@@ -119,7 +119,15 @@ Re-enroll an existing certificate (renewal with the same or new key).
 
 **Endpoint:** `POST /<domain>/<cert_profile>/reenroll`
 
-**Authentication:** Mutual TLS required (client certificate authentication)
+**Authentication:** Mutual TLS required (client certificate authentication).
+The certificate profile is required for re-enrollment; there is no domain-only
+re-enroll URL.
+
+**Response for workflow-gated requests:** if an approval workflow does not
+decide immediately, the endpoint returns `202 Accepted` with
+`{"status": "pending", "detail": "..."}`. A rejected approval returns `403`
+with `{"status": "rejected", "detail": "..."}`; a failed workflow returns `500`
+with `{"status": "failed", "detail": "..."}`.
 
 **Request Headers:**
 ```yaml
@@ -214,7 +222,7 @@ Used for re-enrollment when the device already has a certificate.
 **Example:**
 ```bash
 curl -X POST \
-  https://trustpoint.example.com/rest/production/reenroll \
+  https://trustpoint.example.com/rest/production/device_cert/reenroll \
   -H "Content-Type: application/json" \
   --cert client_cert.pem \
   --key client_key.pem \
@@ -251,11 +259,11 @@ The Certificate Signing Request (CSR) can be provided in two formats:
 | Status Code | Description |
 |-------------|-------------|
 | `200 OK` | Request processed successfully |
+| `202 Accepted` | Enrollment is pending a workflow approval or workflow processing |
 | `400 Bad Request` | Invalid request format, malformed JSON, or invalid CSR |
-| `401 Unauthorized` | Authentication failed (invalid credentials or missing certificate) |
-| `403 Forbidden` | Authorization failed (valid auth but insufficient permissions) |
+| `403 Forbidden` | Authentication failed, authorization failed, or a workflow rejected the request |
 | `404 Not Found` | Domain or certificate profile does not exist |
-| `500 Internal Server Error` | Server error during processing |
+| `500 Internal Server Error` | Server error or failed workflow processing |
 
 ## Error Response Format
 
@@ -264,15 +272,14 @@ When an error occurs, the API returns a JSON response with error details:
 **Example Error Response:**
 ```json
 {
-    "error": "Authentication failed",
-    "detail": "Invalid username or password"
+    "status": "error",
+    "detail": "Authentication failed."
 }
 ```
 
 Common error scenarios:
 
 - **400 Bad Request**: Invalid JSON format, missing `csr` field, or malformed CSR
-- **401 Unauthorized**: Invalid username/password or missing/invalid client certificate
-- **403 Forbidden**: Valid authentication but insufficient permissions
+- **403 Forbidden**: Invalid username/password, missing/invalid client certificate, or disabled device protocol
 - **404 Not Found**: Specified domain or certificate profile does not exist
-- **500 Internal Server Error**: Server-side processing error (check server logs)
+- **500 Internal Server Error**: Server-side processing error or failed workflow (check server logs and the workflow run page)

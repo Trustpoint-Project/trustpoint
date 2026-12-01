@@ -71,14 +71,19 @@ The following Django apps are installed and active in operational mode:
 | `pki` | Domains, CAs, certificates, CRLs, revocation | `DomainModel`, `CaModel`, `CertificateModel`, `IssuedCredentialModel`, `CrlModel` | Core PKI domain |
 | `est` | EST protocol endpoints (RFC 7030) | — | Protocol adapter |
 | `cmp` | CMP protocol endpoints (RFC 9483) | — | Protocol adapter |
+| `scep` | SCEP protocol endpoint (RFC 8894) | — | Protocol adapter |
 | `aoki` | AOKI zero-touch onboarding | — | Protocol adapter |
+| `agents` | Agent records, profile assignments, and mTLS job API | `TrustpointAgent`, `AgentAssignedProfile`, `AgentProfileDefinition` | Agent integration |
+| `discovery` | Certificate and service discovery scans | Discovery models | Network discovery |
 | `signer` | Hash-and-sign signing authority | — | Signing service |
-| `rest_pki` | REST API, JWT authentication, OpenAPI spec | — | External API |
+| `rest_pki` | REST enrollment endpoints under `/rest/` and `/api/rest-pki/` | — | External enrollment API |
+| `request` | Shared enrollment pipeline: parsing, validation, authentication, authorization, processing | — | Cross-protocol core |
 | `crypto` | Cryptographic provider abstraction, PKCS#11, key management | `CryptoProviderProfileModel`, `CryptoManagedKeyModel` | Crypto backend layer |
 | `appsecrets` | Application secret protection and encryption | `AppSecretModel` | Secret management |
 | `workflows2` | Workflow definitions, jobs, approvals, execution | `Workflow2Instance`, `Workflow2Job`, `Workflow2Approval` | Workflow engine |
 | `management` | System settings, notifications, backup, logging | `NotificationConfig`, `BackupConfig` | Operational configuration |
 | `setup_wizard` | Bootstrap wizard, initial setup | — | Active only in bootstrap phase |
+| `trustpoint` | Project settings, root URL configuration, shared middleware and views | — | Django project package |
 | `shared` | Shared UI components, utilities | — | Cross-app utilities |
 | `help_pages` | In-app help and documentation | — | User assistance |
 

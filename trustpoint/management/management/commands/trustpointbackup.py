@@ -3,7 +3,7 @@
 
 """Management command to create a new local backup."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +12,7 @@ from django.core.files import locks
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 
-from management.backup_artifacts import write_backup_manifest
+from management.backup_artifacts import backup_manifest_path, write_backup_manifest
 from management.models import NotificationModel
 from management.notifications import notify_operational_issue, resolve_operational_issue
 
@@ -43,6 +43,7 @@ class Command(BaseCommand):
         backup_path = settings.BACKUP_FILE_PATH / filename
         # Hold the shared file lock until the matching alert update has finished.
         with ExitStack() as resources:
+            payload_started = False
             try:
                 backup_path.parent.mkdir(parents=True, exist_ok=True)
                 # Keep this file in place so every process locks the same inode.
@@ -53,9 +54,17 @@ class Command(BaseCommand):
                 if backup_path.exists():
                     msg = f'Backup file already exists: {filename}'
                     raise CommandError(msg)  # noqa: TRY301
+                payload_started = True
                 call_command('dbbackup', '-o', filename, '-z')
                 manifest_path = write_backup_manifest(backup_path)
             except Exception:
+                # Do not leave a truncated dump that looks downloadable. Never
+                # touch a pre-existing file that the guard above rejected.
+                if payload_started:
+                    with suppress(OSError):
+                        backup_path.unlink(missing_ok=True)
+                    with suppress(OSError):
+                        backup_manifest_path(backup_path).unlink(missing_ok=True)
                 notify_operational_issue(
                     'BACKUP_FAILED',
                     NotificationModel.NotificationMessageType.BACKUP_FAILED,

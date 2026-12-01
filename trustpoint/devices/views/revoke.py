@@ -37,6 +37,7 @@ from trustpoint.page_context import (
     DEVICES_PAGE_DEVICES_SUBCATEGORY,
     PageContextMixin,
 )
+from trustpoint.views.base import UserPermissionRequiredMixin
 from users.permissions import AppPermissions
 
 DeviceWithoutDomainErrorMsg = gettext_lazy('Device does not have an associated domain.')
@@ -48,9 +49,13 @@ ActiveTrustpointTlsServerCredentialModelMissingErrorMsg = gettext_lazy(
 # This only occurs if no domain is configured
 PublicKeyInfoMissingErrorMsg = DeviceWithoutDomainErrorMsg
 
-class AbstractIssuedCredentialRevocationView(PageContextMixin, DetailView[IssuedCredentialModel]):
+
+class AbstractIssuedCredentialRevocationView(
+    UserPermissionRequiredMixin, PageContextMixin, DetailView[IssuedCredentialModel]
+):
     """Revokes a specific issued credential."""
 
+    permission_required = AppPermissions.REVOKE_CERTIFICATES
     http_method_names = ('get', 'post')
 
     model = IssuedCredentialModel
@@ -133,8 +138,7 @@ class AbstractIssuedCredentialRevocationView(PageContextMixin, DetailView[Issued
                 actor = self.request.user if self.request.user.is_authenticated else None
                 domain_name = self.object.domain.unique_name if self.object.domain else 'unknown'
                 cred_display = (
-                    f'Device: {device.common_name} | Domain: {domain_name}'
-                    f' | Credential: {self.object.common_name}'
+                    f'Device: {device.common_name} | Domain: {domain_name} | Credential: {self.object.common_name}'
                 )
                 AuditLog.create_entry(
                     operation_type=AuditLog.OperationType.CREDENTIAL_REVOKED,
@@ -160,6 +164,7 @@ class OpcUaGdsPushIssuedCredentialRevocationView(AbstractIssuedCredentialRevocat
     """abc."""
 
     page_name = DEVICES_PAGE_DEVICES_SUBCATEGORY
+
 
 class AbstractBulkRevokeView(DeviceBulkSelectionMixin, PageContextMixin, ListView[DeviceModel]):
     """View to confirm the deletion of multiple Devices."""
@@ -243,17 +248,14 @@ class AbstractBulkRevokeView(DeviceBulkSelectionMixin, PageContextMixin, ListVie
 
             n_revoked = 0
             for credential in issued_credentials_to_revoke_qs:
-                revoked_successfully, _ = revoke_primary_certificate(
-                    credential.id, revocation_reason
-                )
+                revoked_successfully, _ = revoke_primary_certificate(credential.id, revocation_reason)
                 if revoked_successfully:
                     n_revoked += 1
                     actor = request.user if request.user.is_authenticated else None
                     device_name = credential.device.common_name if credential.device else 'unknown'
                     domain_name = credential.domain.unique_name if credential.domain else 'unknown'
                     cred_display = (
-                        f'Device: {device_name} | Domain: {domain_name}'
-                        f' | Credential: {credential.common_name}'
+                        f'Device: {device_name} | Domain: {domain_name} | Credential: {credential.common_name}'
                     )
                     AuditLog.create_entry(
                         operation_type=AuditLog.OperationType.CREDENTIAL_REVOKED,

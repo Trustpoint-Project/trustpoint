@@ -29,6 +29,7 @@ device's configuration.
 | [Onboarding](onboarding.md) | Establish a device identity using the supported onboarding mechanisms. |
 | [Trustpoint Agents](agents.md) | Automate certificate enrollment, renewal, and deployment with an agent running on the device. |
 | [OPC UA GDS](opc_ua_gds.md) | Manage OPC UA server certificates and trustlists through GDS Push. |
+| [Network Discovery](discovery.md) | Scan network ranges for hosts, open ports, and certificates. |
 
 ## Getting Started
 
@@ -43,4 +44,5 @@ device's configuration.
 onboarding
 agents
 opc_ua_gds
+discovery
 ```
