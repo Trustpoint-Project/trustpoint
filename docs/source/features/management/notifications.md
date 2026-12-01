@@ -53,6 +53,35 @@ These notifications identify the user and certificate identifier. Repeated check
 do not duplicate the same expiry event for a certificate. Enable notifications
 and automatic notification checks in Settings to run these checks periodically.
 
+## Manual notification checks
+
+The scheduled cycle runs the checks automatically. Run the same checks manually
+with:
+
+```bash
+uv run trustpoint/manage.py run_all_notifications
+```
+
+`run_all_notifications` runs every check sequentially and reports failed checks.
+`execute_all_notifications` runs the same checks and schedules the next cycle:
+
+```bash
+uv run trustpoint/manage.py execute_all_notifications --interval-minutes 5
+```
+
+Individual checks can be run on their own:
+
+| Area | Commands |
+|---|---|
+| Certificates, CAs, and CRLs | `check_certificate_validity`, `check_issuing_ca_validity`, `check_crl_validity`, `check_certificate_policy`, `check_signer_key_validity`, `check_tls_certificate_validity` |
+| Devices and domains | `check_domain_issuing_ca`, `check_non_onboarded_devices`, `check_revoked_device_certificates`, `check_device_secret_duplicates`, `check_gds_push_failures` |
+| Security and operations | `check_account_lockouts`, `check_api_credential_validity`, `check_workflow_failures`, `check_crypto_backend` |
+| Setup and local storage | `trustpoint_setup_notifications`, `check_backup_age`, `check_log_size` |
+
+The deprecated `check_for_insufficient_key_length`, `check_for_not_permitted_ecc_curves`,
+and `check_for_not_permitted_signature_algorithms` aliases still work; use
+`check_certificate_policy` for new automation.
+
 ## Operational alerts
 
 The notification cycle also checks:

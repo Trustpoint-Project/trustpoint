@@ -907,6 +907,42 @@ client-side draft graph. Definition views in `views/definitions.py` save through
 the definition service. Runtime controls are in `views/runs.py`,
 `views/instances.py`, and `views/approvals.py`.
 
+### Workflow definitions API
+
+The management API exposes workflow definition CRUD at
+`/api/workflow2-definitions/`. It requires the `manage_workflows` permission.
+
+Create and update requests send the whole workflow as raw YAML, not JSON:
+
+```text
+POST /api/workflow2-definitions/
+Content-Type: application/yaml
+
+schema: trustpoint.workflow.v2
+name: Minimal workflow
+enabled: true
+trigger:
+  on: certificate.issued
+  sources:
+    trustpoint: true
+apply: []
+workflow:
+  start: done
+  steps:
+    done:
+      type: set
+      vars: {}
+  flow: []
+```
+
+`PUT` and `PATCH` both replace the YAML document. The server formats and compiles
+it before saving; invalid YAML or a failed compile returns `400` with a `detail`
+message. List and retrieve responses contain `id`, `name`, `enabled`, `trigger_on`,
+`yaml_text`, `ir_json`, `ir_hash`, and `created_at`.
+
+This API manages definitions only. Runs, instances, and approval decisions are
+handled in the web UI; there is no public API for them.
+
 ### Extending the engine
 
 Keep YAML as the only authoring source, preserve tolerant draft rendering, and

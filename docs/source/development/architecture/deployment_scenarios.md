@@ -98,7 +98,7 @@ graph LR
 **Configuration:**
 - Headless mode: API-only access, JWT authentication
 - REST API: Enable `rest_pki` app, rate limiting
-- Monitoring: Prometheus `/metrics`, health check `/health/`
+- Monitoring: Prometheus `/prometheus/metrics`, health check `/api/health/`
 
 **Pros:** Scalable, no manual intervention, rapid deployment
 

@@ -172,7 +172,8 @@ Learn more:
 - Certificate revocation
 - Cyclic CRL generation
 - JSON-based certificate profiles
-- Certificate discovery
+- Network and certificate discovery
+- Hash-and-sign signing service with signed-message history
 
 ### Trustpoint Agents
 
