@@ -79,6 +79,7 @@ After=pcscd.socket
 Requires=pcscd.socket
 
 [Service]
+# Use /usr/lib/aarch64-linux-gnu/opensc-pkcs11.so on arm64 hosts.
 ExecStart=/usr/bin/pkcs11-daemon /usr/lib/x86_64-linux-gnu/opensc-pkcs11.so tcp://0.0.0.0:5658
 Restart=always
 
@@ -142,6 +143,7 @@ After=pcscd.socket
 Requires=pcscd.socket
 
 [Service]
+# Use /usr/lib/x86_64-linux-gnu/opensc-pkcs11.so on x86_64 hosts.
 ExecStart=/usr/bin/pkcs11-daemon /usr/lib/aarch64-linux-gnu/opensc-pkcs11.so tcp://0.0.0.0:5658
 Restart=always
 

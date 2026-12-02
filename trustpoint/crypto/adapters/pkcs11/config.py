@@ -140,9 +140,10 @@ class Pkcs11TokenSelector:
         """Return whether a discovered slot/token matches this selector.
 
         When a serial is configured it is authoritative: a slot or label match
-        can never override a serial mismatch. Provider profiles require a serial,
-        which makes token selection stable across slot changes while preventing
-        label-only token substitution.
+        can never override a serial mismatch. Operational provider profiles
+        require a serial, which makes token selection stable across slot changes
+        while preventing label-only token substitution. Wizard probe profiles may
+        resolve by label/slot before the serial is discovered.
         """
         normalized_label = _normalize_pkcs11_text(token_label)
         normalized_serial = _normalize_pkcs11_text(token_serial)

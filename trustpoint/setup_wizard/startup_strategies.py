@@ -316,7 +316,10 @@ class CompletedRuntimeStartupStrategy(StartupStrategy):
             msg = 'The setup wizard is complete, but the application-secret backend is not configured.'
             raise RuntimeError(msg)
 
-        if backend.backend_kind == AppSecretBackendKind.SOFTWARE:
+        if (
+            context.backend_kind.value == 'pkcs11'
+            and backend.backend_kind == AppSecretBackendKind.SOFTWARE
+        ):
             # The wizard explicitly offers software app-secrets when HSM-backed
             # application-secret protection is not enforced; crypto keys still
             # live in the managed PKCS#11 backend.
