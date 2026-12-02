@@ -1,0 +1,33 @@
+# PKCS#11 via a pkcs11-daemon (Nitrokey HSM 2).
+#
+# Host-attached (recommended): the token is plugged into the Docker host.
+#   sudo systemctl enable --now pkcs11-daemon-nitrokey
+#   export PKCS11_PROXY_SOCKET=tcp://host.docker.internal:5658
+#
+# External host (e.g. Raspberry Pi): the token is on a separate Linux host.
+#   sudo systemctl enable --now pkcs11-daemon-nitrokey   # on that host
+#   export PKCS11_PROXY_SOCKET=tcp://<external-host>:5658
+#
+# Never hard-code host addresses in this file. PKCS11_PROXY_SOCKET is required;
+# the compose file deliberately has no default so it cannot silently target the
+# wrong token.
+#
+# Start with:
+#   docker compose -f docker-compose.yml -f docker-compose.nitrokey-hsm.yml up -d
+#
+# Fresh, wizard-based setup: TP_AUTO_SETUP=false and remove the existing volumes
+# before starting (docker compose down -v).
+
+services:
+  trustpoint:
+    environment:
+      TP_AUTO_SETUP: "false"
+      PKCS11_PROXY_SOCKET: ${PKCS11_PROXY_SOCKET:?PKCS11_PROXY_SOCKET must point at the pkcs11-daemon}
+      TRUSTPOINT_PKCS11_MODULE_PATH: /usr/lib/libpkcs11-proxy.so
+      TRUSTPOINT_PKCS11_TOKEN_LABEL: ${TRUSTPOINT_PKCS11_TOKEN_LABEL:-Trustpoint-Nitrokey}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./trustpoint/setup_wizard/startup_strategies.py:/var/www/html/trustpoint/trustpoint/setup_wizard/startup_strategies.py:ro
+      - ./trustpoint/setup_wizard/pkcs11_probe.py:/var/www/html/trustpoint/trustpoint/setup_wizard/pkcs11_probe.py:ro
+      - ./trustpoint/crypto/adapters/pkcs11/config.py:/var/www/html/trustpoint/trustpoint/crypto/adapters/pkcs11/config.py:ro

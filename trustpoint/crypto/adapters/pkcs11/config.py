@@ -173,6 +173,10 @@ class Pkcs11ProviderProfile:
     borrow_timeout_seconds: float = 5.0
     rw_sessions: bool = True
 
+    # Probe profiles may resolve a token by label/slot before its serial is known;
+    # the serial is persisted after the probe. Operational profiles keep the default.
+    require_serial: bool = True
+
     def __post_init__(self) -> None:
         """Validate basic provider settings and enforce strong provider identity."""
         normalized_name = self.name.strip()
@@ -183,7 +187,7 @@ class Pkcs11ProviderProfile:
         if not normalized_name:
             msg = 'Provider profile name must not be empty.'
             raise ProviderConfigurationError(msg)
-        if self.token.token_serial is None:
+        if self.require_serial and self.token.token_serial is None:
             msg = 'PKCS#11 provider profiles require token_serial for strong token pinning.'
             raise ProviderConfigurationError(msg)
         if self.max_sessions < 1:

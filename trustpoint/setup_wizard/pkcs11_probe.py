@@ -126,6 +126,7 @@ def build_pkcs11_probe_profile(
         max_sessions=2,
         borrow_timeout_seconds=5.0,
         rw_sessions=True,
+        require_serial=False,
     )
 
 
