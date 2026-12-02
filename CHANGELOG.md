@@ -1,8 +1,41 @@
 # Changelog
 
+## 1.0.3
+
+Trustpoint 1.0.3 is the current release. It keeps the existing database, keys,
+and persistent state. Pending migrations apply at startup.
+
+### Changes since 1.0.2
+
+- Added tested PKCS#11 support for the Swissbit PU-50n iShield HSM and the
+  Nitrokey HSM 2 (SmartCard-HSM), including host-attached and external proxy
+  deployments.
+- Added `pkcs11-proxy` compose overrides and setup documentation for hosts where
+  USB passthrough is unavailable.
+- Added setup-wizard discovery of the PKCS#11 token serial, so a token can be
+  selected by label or slot before the serial is known.
+- Fixed the completed-runtime backend check so a PKCS#11 crypto backend can use
+  the software application-secret backend when HSM protection is not enforced.
+- The setup wizard now fails clearly when a PKCS#11 token does not report a
+  serial, instead of deferring the failure to startup.
+- Added regression tests for the app-secret backend selection and probe serial
+  persistence.
+- Updated the PKCS#11 documentation with tested devices, deployment options, and
+  limitations.
+
+### Upgrade notes
+
+- Back up the database, signing key, software or HSM KEK material, `.env`, and
+  persistent volumes before upgrading. Apply migrations at startup.
+- Existing PKCS#11 profiles and keys are unchanged. The token-serial discovery
+  only affects new setup-wizard probes.
+- The PKCS#11 fixes previously applied locally on 1.0.2 are included; remove the
+  local code mounts when upgrading to 1.0.3.
+- The 1.0.2 upgrade notes still apply.
+
 ## 1.0.2
 
-Trustpoint 1.0.2 is the current release. It keeps the existing database, keys,
+Trustpoint 1.0.2 was the previous release. It keeps the existing database, keys,
 and persistent state. Pending migrations apply at startup.
 
 ### Changes since 1.0.1

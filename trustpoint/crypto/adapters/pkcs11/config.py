@@ -57,9 +57,7 @@ def _validate_existing_path_permissions(path: Path, *, description: str) -> None
 
     effective_uid = os.geteuid()
     runtime_user_can_replace = (
-        effective_uid != 0
-        and path_stat.st_uid == effective_uid
-        and bool(path_stat.st_mode & stat.S_IWUSR)
+        effective_uid != 0 and path_stat.st_uid == effective_uid and bool(path_stat.st_mode & stat.S_IWUSR)
     )
     if runtime_user_can_replace:
         msg = f'{description.capitalize()} {str(path)!r} must not be writable by the Trustpoint runtime user.'
@@ -140,9 +138,10 @@ class Pkcs11TokenSelector:
         """Return whether a discovered slot/token matches this selector.
 
         When a serial is configured it is authoritative: a slot or label match
-        can never override a serial mismatch. Provider profiles require a serial,
-        which makes token selection stable across slot changes while preventing
-        label-only token substitution.
+        can never override a serial mismatch. Operational provider profiles
+        require a serial, which makes token selection stable across slot changes
+        while preventing label-only token substitution. Wizard probe profiles may
+        resolve by label/slot before the serial is discovered.
         """
         normalized_label = _normalize_pkcs11_text(token_label)
         normalized_serial = _normalize_pkcs11_text(token_serial)
@@ -173,6 +172,10 @@ class Pkcs11ProviderProfile:
     borrow_timeout_seconds: float = 5.0
     rw_sessions: bool = True
 
+    # Probe profiles may resolve a token by label/slot before its serial is known;
+    # the serial is persisted after the probe. Operational profiles keep the default.
+    require_serial: bool = True
+
     def __post_init__(self) -> None:
         """Validate basic provider settings and enforce strong provider identity."""
         normalized_name = self.name.strip()
@@ -183,7 +186,7 @@ class Pkcs11ProviderProfile:
         if not normalized_name:
             msg = 'Provider profile name must not be empty.'
             raise ProviderConfigurationError(msg)
-        if self.token.token_serial is None:
+        if self.require_serial and self.token.token_serial is None:
             msg = 'PKCS#11 provider profiles require token_serial for strong token pinning.'
             raise ProviderConfigurationError(msg)
         if self.max_sessions < 1:

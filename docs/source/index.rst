@@ -43,6 +43,7 @@ Welcome to Trustpoint's documentation!
 
    features/security/db_encryption
    features/security/pkcs11
+   features/security/pkcs11_tested_setups
 
    features/workflows/index
    features/signer/index

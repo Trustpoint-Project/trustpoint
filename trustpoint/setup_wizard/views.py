@@ -2335,6 +2335,7 @@ def _build_staged_pkcs11_managed_key_backend(config_model: SetupWizardConfigMode
         module_path=module_path,
         pin_file=pin_file,
         token_selector=Pkcs11TokenSelector(token_label=token_label, token_serial=token_serial, slot_id=slot_id),
+        require_serial=True,
     )
     return Pkcs11Backend(profile=profile)
 

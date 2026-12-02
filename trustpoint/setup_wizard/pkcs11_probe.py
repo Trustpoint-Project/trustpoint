@@ -116,6 +116,7 @@ def build_pkcs11_probe_profile(
     module_path: str,
     pin_file: str,
     token_selector: Pkcs11TokenSelector,
+    require_serial: bool = False,
 ) -> Pkcs11ProviderProfile:
     """Build a PKCS#11 profile for a staged wizard probe."""
     return Pkcs11ProviderProfile(
@@ -126,6 +127,7 @@ def build_pkcs11_probe_profile(
         max_sessions=2,
         borrow_timeout_seconds=5.0,
         rw_sessions=True,
+        require_serial=require_serial,
     )
 
 
@@ -207,6 +209,10 @@ def persist_pkcs11_probe_capabilities(
     update_fields: list[str],
 ) -> None:
     """Persist selector details discovered during a staged PKCS#11 probe."""
+    if not capabilities.token.serial:
+        msg = 'The PKCS#11 token did not report a serial number. Trustpoint requires a serial for token pinning.'
+        raise DjangoValidationError(msg)
+
     if capabilities.token.label and capabilities.token.label != config_model.fresh_install_pkcs11_token_label:
         config_model.fresh_install_pkcs11_token_label = capabilities.token.label
         update_fields.append('fresh_install_pkcs11_token_label')

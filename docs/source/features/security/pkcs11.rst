@@ -6,6 +6,12 @@ Overview
 
 Trustpoint integrates with Hardware Security Modules (HSMs) through the PKCS#11 standard to provide secure key storage and cryptographic operations. 
 
+.. seealso::
+
+   See :doc:`pkcs11_tested_setups` for devices that have been verified with
+   Trustpoint, including required configuration and known limitations.
+
+
 Supported HSM Types
 -------------------
 

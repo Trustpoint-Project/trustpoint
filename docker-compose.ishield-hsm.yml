@@ -1,0 +1,24 @@
+# PKCS#11 via the host pkcs11-daemon (Swissbit iShield HSM).
+#
+# 1. On the host, run the proxy daemon (built from SUNET/pkcs11-proxy):
+#      pkcs11-daemon /opt/homebrew/lib/opensc-pkcs11.so tcp://127.0.0.1:5658
+# 2. Start the stack:
+#      docker compose -f docker-compose.yml -f docker-compose.ishield-hsm.yml up -d
+#
+# The container uses Debian's /usr/lib/libpkcs11-proxy.so (already in the image)
+# and reaches the host daemon through host.docker.internal.
+#
+# For a fresh, wizard-based setup, additionally set TP_AUTO_SETUP=false in .env
+# and remove the existing volumes before starting.
+
+services:
+  trustpoint:
+    environment:
+      TP_AUTO_SETUP: "false"
+      PKCS11_PROXY_SOCKET: tcp://host.docker.internal:5658
+      TRUSTPOINT_PKCS11_MODULE_PATH: /usr/lib/libpkcs11-proxy.so
+      TRUSTPOINT_PKCS11_TOKEN_LABEL: Trustpoint-iShield-HSM
+    volumes:
+      - ./trustpoint/setup_wizard/startup_strategies.py:/var/www/html/trustpoint/trustpoint/setup_wizard/startup_strategies.py:ro
+      - ./trustpoint/setup_wizard/pkcs11_probe.py:/var/www/html/trustpoint/trustpoint/setup_wizard/pkcs11_probe.py:ro
+      - ./trustpoint/crypto/adapters/pkcs11/config.py:/var/www/html/trustpoint/trustpoint/crypto/adapters/pkcs11/config.py:ro
