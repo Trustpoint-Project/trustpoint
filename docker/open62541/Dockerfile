@@ -1,6 +1,6 @@
 # Pinned open62541 build with the GDS receiver driver used by the demo.
 # Keep OPEN62541_REF in sync with .github/workflows/gds-push-open62541.yml.
-FROM ubuntu:24.04 AS builder
+FROM ubuntu:26.04 AS builder
 
 ARG OPEN62541_REF=59f556e9920d76e8ecc6567b890003b54561d447
 
@@ -31,7 +31,7 @@ RUN cmake -S /opt/open62541 -B /opt/open62541/build \
     cmake --build /opt/open62541/build --target ci_server -j "$(nproc)" && \
     strip /opt/open62541/build/bin/examples/ci_server
 
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 
 ENV DEBIAN_FRONTEND=noninteractive \
     OPEN62541_PKI_DIR=/pki \
