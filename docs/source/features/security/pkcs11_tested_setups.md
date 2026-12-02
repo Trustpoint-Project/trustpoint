@@ -18,7 +18,7 @@ A setup is listed here only when the following were tested end to end:
 
 Unless stated otherwise, results were obtained with:
 
-- Trustpoint `1.0.2`
+- Trustpoint `1.0.3` (the PKCS#11 test runs used `1.0.2`; the fixes are included in `1.0.3`)
 - OpenSC `0.26.1`
 - macOS `26.5.2` (arm64) with Docker Desktop
 - a host-side `pkcs11-proxy` daemon forwarding the token to the container

@@ -115,9 +115,9 @@ docker compose -f docker-compose.yml -f docker-compose.ishield-hsm.yml up -d
 - **Require HSM protection for application secrets: leave unchecked**
 - Demo data: **No** (the key store is too small, see below)
 
-## Known required patches (Trustpoint 1.0.2)
+## Trustpoint 1.0.2 compatibility
 
-Two issues were found and fixed locally:
+Trustpoint 1.0.2 required two local patches. Both are included in 1.0.3:
 
 1. **App-secret mismatch.** The wizard allows a signing-only token with
    software app-secrets, but the completed-runtime check rejected
@@ -127,7 +127,7 @@ Two issues were found and fixed locally:
    profile requires a serial before probing. Allow the probe profile to resolve
    by label/slot and persist the discovered serial afterwards.
 
-Both are worth upstreaming. Until then, apply the patches or stage the token
+Both are included in 1.0.3. On 1.0.2, apply the patches or stage the token
 serial manually.
 
 ## Limitations
@@ -148,10 +148,10 @@ serial manually.
 
 | Symptom | Fix |
 | --- | --- |
-| `PKCS#11 provider profiles require token_serial` | 1.0.2 wizard gap: set `fresh_install_pkcs11_token_serial` or apply the probe patch. |
+| `PKCS#11 provider profiles require token_serial` | Fixed in 1.0.3. On 1.0.2, set `fresh_install_pkcs11_token_serial` or apply the probe patch. |
 | `Device or resource busy` while installing `user-pin.txt` | Do not bind-mount the PIN file into `/var/lib/trustpoint/hsm/config/user-pin.txt`; let the wizard create it. |
 | `PKCS#11 provider failed during key generation` | Usually the key store is full. List and delete unused keys with `pkcs11-tool --delete-object`, and avoid demo data. |
-| `backend (pkcs11) and application-secret backend (software) disagree` | Apply the app-secret compatibility patch (see above). |
+| `backend (pkcs11) and application-secret backend (software) disagree` | Fixed in 1.0.3. On 1.0.2, apply the app-secret compatibility patch (see above). |
 | Token disappears after unplug/replug | Restart the proxy: `launchctl kickstart -k gui/$(id -u)/com.trustpoint.pkcs11-daemon`. |
 | Signing timeouts under load | Set `max_sessions` to 1–2 and raise `borrow_timeout_seconds` if needed. |
 
