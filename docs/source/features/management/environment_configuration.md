@@ -8,13 +8,16 @@ Create the file from the provided example:
 cp .env.example .env
 ```
 
-Unless stated otherwise, all variables are optional.
+Unless stated otherwise, all variables are optional. The Compose deployment still
+requires `DATABASE_PASSWORD` or `DATABASE_PASSWORD_FILE`.
 
 ## Startup
 
 | Variable | Values / Default | Description |
 |---|---|---|
 | `TRUSTPOINT_PHASE` | `auto`, `bootstrap`, `operational` | Controls whether Trustpoint determines the startup phase automatically, starts the setup wizard, or starts directly in operational mode. |
+| `TRUSTPOINT_STOP_GRACE_SECONDS` | `30` in Compose | Seconds Docker waits for web and worker processes to stop. Keep it longer than the slowest enrollment or workflow request. |
+| `TRUSTPOINT_DEBUG` | unset | Local development only. Enables Django debug pages; never enable it on a reachable system. |
 
 The container entrypoint records privileged deployment paths and ports in a
 root-owned file at `/run/trustpoint/deployment.json` before starting the web
@@ -86,7 +89,7 @@ does not restore the separate database KEK or HSM state.
 |---|---|---|
 | `POSTGRES_DB` | `trustpoint_db` | PostgreSQL database name. |
 | `DATABASE_USER` | `admin` | PostgreSQL user. |
-| `DATABASE_PASSWORD` | `testing321` | PostgreSQL password. Change for production deployments. |
+| `DATABASE_PASSWORD` | `testing321` in Django settings | PostgreSQL password. Compose requires this variable unless `DATABASE_PASSWORD_FILE` is set. Change the example value for production. |
 | `DATABASE_PASSWORD_FILE` | unset | Path to a mounted database-password secret. Takes precedence over `DATABASE_PASSWORD`; startup fails if the configured file cannot be read. |
 | `DATABASE_HOST` | `postgres` | PostgreSQL hostname. |
 | `DATABASE_PORT` | `5432` | PostgreSQL port. |
@@ -122,6 +125,18 @@ before applying a password change in the wizard.
 | `TP_HTTP_PORT` | `80` | HTTP port. |
 | `TP_HTTPS_PORT` | `443` | HTTPS port. |
 
+## API rate limits
+
+DRF throttle rates use the `requests/period` format. The counters use the
+configured Django cache; multi-host deployments need a shared cache or an
+external gateway for one global limit.
+
+| Variable | Default | Description |
+|---|---|---|
+| `TRUSTPOINT_ANON_RATE` | `120/min` | Unauthenticated request limit. |
+| `TRUSTPOINT_USER_RATE` | `600/min` | Authenticated user request limit. |
+| `TRUSTPOINT_TOKEN_RATE` | `10/min` | Token-endpoint request limit. |
+
 ## Outgoing Mail
 
 Trustpoint maps the following environment variables to Django's `MAILERS['default']` configuration.
@@ -152,6 +167,7 @@ If `EMAIL_HOST` is not configured, Trustpoint uses Django's console email backen
 | `TP_SECURITY_ALLOW_AUTO_GEN_PKI` | Boolean | Allow local self-signed CA creation (`allow_self_signed_ca_creation`). |
 | `TP_SECURITY_ALLOW_SELF_SIGNED_CA` | Boolean | Allow importing self-signed CAs. |
 | `TP_SECURITY_ALLOW_IMPORTED_PRIVATE_KEYS` | Boolean | Allow importing existing private-key credentials. |
+| `TP_SECURITY_ALLOW_USER_DEFINED_DEVICE_SECRETS` | Boolean | Allow operators to enter custom CMP/EST/REST/SCEP enrollment secrets. Requires an unset global credential TTL. |
 | `TP_SECURITY_PERMITTED_CMP_HMAC_ALGORITHMS` | Comma-separated HMAC names | Restrict accepted CMP MACs, e.g. `HMAC_SHA256,HMAC_SHA384,HMAC_SHA512`. Empty disables shared-secret authentication. Lab / Custom permits any supported HMAC. |
 | `TP_SECURITY_PERMITTED_OPC_UA_SECURITY_POLICIES` | Comma-separated policy names | Restrict OPC UA GDS Push policies, e.g. `Aes256Sha256RsaPss,Aes128Sha256RsaOaep,Basic256Sha256`. Legacy `Basic256` and `Basic128Rsa15` must be named explicitly. |
 | `TP_SECURITY_ALLOW_CMP_HMAC_SHA1` | Boolean | Accept CMP HMAC-SHA1 protection (including the OpenSSL default). Allowed by Lab and Brownfield presets; may be further restricted to false. |
@@ -166,6 +182,7 @@ CMP_SHARED_SECRET
 EST_USERNAME_PASSWORD
 MANUAL
 REST_USERNAME_PASSWORD
+SCEP
 ```
 
 Supported onboarding protocols:
@@ -177,11 +194,13 @@ CMP_SHARED_SECRET
 EST_IDEVID
 EST_USERNAME_PASSWORD
 AOKI
-BRSKI
 OPC_GDS_PUSH
 REST_USERNAME_PASSWORD
 AGENT
 ```
+
+BRSKI is defined in the database enum for compatibility but is not implemented and
+is not accepted by any security preset or by this environment variable.
 
 Boolean values accept `true`, `false`, `1`, `0`, `yes`, `no`, `on`, and `off`.
 
@@ -203,7 +222,13 @@ Automatic setup can be used for automated testing and repeatable deployments.
 
 When automatic setup is enabled, the TLS certificate is generated using the configured `TP_TLS_*` values.
 
-### Software database KEK (Trustpoint 1.0)
+## Monitoring
+
+| Variable | Default | Description |
+|---|---|---|
+| `TRUSTPOINT_PROMETHEUS_METRICS_TOKEN` | unset | Bearer token required by `/prometheus/metrics` when Prometheus export is enabled. The endpoint returns `503` while export is enabled without a token. |
+
+## Software database KEK (Trustpoint 1.0)
 
 Initialize the independent software KEK with `sudo python3 docker/init_secret.py --type kek`
 or provision both secrets using `--type all`. Compose mounts `secrets/trustpoint_software_kek`

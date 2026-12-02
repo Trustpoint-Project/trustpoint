@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 from typing import TYPE_CHECKING, Any
@@ -37,7 +38,6 @@ class Command(BaseCommand):
             self.stderr.write(self.style.ERROR(f'Documentation directory not found at {docs_dir}'))
             return
 
-
         if options['sync_deps']:
             self.stdout.write('Syncing documentation dependencies...')
             try:
@@ -47,15 +47,9 @@ class Command(BaseCommand):
                 self.stderr.write(self.style.ERROR(f'Failed to sync dependencies: {e}'))
                 return
 
-
         if options['clean']:
             self.stdout.write('Cleaning previous build...')
-            try:
-
-                subprocess.run(['make', 'clean'], cwd=docs_dir, check=True)  # noqa: S607
-            except subprocess.CalledProcessError:
-                self.stdout.write(self.style.WARNING('Standard make clean failed. Proceeding anyway...'))
-
+            shutil.rmtree(docs_dir / 'build', ignore_errors=True)
 
         self.stdout.write('Building documentation...')
         build_success = False
@@ -72,7 +66,6 @@ class Command(BaseCommand):
                 )
                 build_success = self._build_sphinx_direct(docs_dir)
 
-
         if build_success:
             docs_build_path = docs_dir / 'build' / 'html'
             self.stdout.write(self.style.SUCCESS(f'Successfully built docs at: {docs_build_path}'))
@@ -83,8 +76,7 @@ class Command(BaseCommand):
         """Fallback method utilizing the direct Sphinx module build."""
         try:
             subprocess.run(
-                [sys.executable, '-m', 'sphinx.cmd.build', '-M', 'html', 'source', 'build'],
-                cwd=docs_dir, check=True
+                [sys.executable, '-m', 'sphinx.cmd.build', '-M', 'html', 'source', 'build'], cwd=docs_dir, check=True
             )
         except subprocess.CalledProcessError as e:
             self.stderr.write(self.style.ERROR(f'Direct Sphinx build also failed: {e}'))

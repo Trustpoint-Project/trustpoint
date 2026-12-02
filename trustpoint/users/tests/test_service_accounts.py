@@ -441,6 +441,60 @@ class TestServiceAccountAPI:
 
         assert response.status_code == status.HTTP_200_OK
 
+    def test_service_token_is_rejected_after_credential_disabled(
+        self,
+        service_credential: tuple[ServiceAccountCredential, str],
+    ) -> None:
+        """Disabling the credential that issued a token must revoke the token immediately."""
+        credential, secret = service_credential
+        credential.service_account.role.permissions.add(Permission.objects.get(codename='manage_devices'))
+        client = APIClient()
+
+        token_response = client.post(
+            '/api/token/',
+            {
+                'grant_type': 'client_credentials',
+                'client_id': credential.client_id,
+                'client_secret': secret,
+            },
+        )
+        access_token = token_response.data['access']
+
+        credential.is_active = False
+        credential.save(update_fields=['is_active'])
+
+        client.credentials(HTTP_AUTHORIZATION=f'Bearer {access_token}')
+        response = client.get('/api/devices/')
+
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
+    def test_service_token_is_rejected_after_secret_rotation(
+        self,
+        service_credential: tuple[ServiceAccountCredential, str],
+    ) -> None:
+        """Rotating the credential secret must revoke tokens issued with the old secret."""
+        credential, secret = service_credential
+        credential.service_account.role.permissions.add(Permission.objects.get(codename='manage_devices'))
+        client = APIClient()
+
+        token_response = client.post(
+            '/api/token/',
+            {
+                'grant_type': 'client_credentials',
+                'client_id': credential.client_id,
+                'client_secret': secret,
+            },
+        )
+        access_token = token_response.data['access']
+
+        credential.hashed_secret = make_password(ServiceAccountCredential.generate_secret())
+        credential.save(update_fields=['hashed_secret'])
+
+        client.credentials(HTTP_AUTHORIZATION=f'Bearer {access_token}')
+        response = client.get('/api/devices/')
+
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
     def test_oauth_client_credentials_accept_basic_auth_header(
         self,
         service_credential: tuple[ServiceAccountCredential, str],

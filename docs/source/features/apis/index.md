@@ -32,8 +32,8 @@ https://<trustpoint-host>/api/
 - **Certificate Authority Management**: Manage CAs, domains, and certificate profiles
 - **Device Management**: Device registration, onboarding, and monitoring
 - **User Management**: User accounts, authentication, and authorization
-- **Workflow Management**: Approval workflows and automation
-- **System Configuration**: Security settings, logging, and system health
+- **Workflow Management**: Workflow definition CRUD; approvals and runs are managed in the web UI
+- **System Configuration**: Logging, TLS, backups, and system health
 
 ### Authentication
 

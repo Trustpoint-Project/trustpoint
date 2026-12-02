@@ -2,53 +2,51 @@
 
 ## 1.0.2
 
-Trustpoint 1.0.2 updates 1.0.1 in place and keeps the existing database, keys,
+Trustpoint 1.0.2 is the current release. It keeps the existing database, keys,
 and persistent state. Pending migrations apply at startup.
 
-### Highlights
+### Changes since 1.0.1
 
-- OPC UA GDS Push discovers certificate groups and types from the server and
-  manages per-slot Application Credential mappings with profile overrides and
-  deployment status.
-- TrustLists can be managed (preserve external entries) or authoritative
-  (replace targeted lists). Both modes support additional trust material,
-  configurable entry and element-size limits, CRL requirements, and verification
-  after deployment.
-- Server certificates are validated as pinned or against the CA chain, with an
-  optional HTTPS endpoint check. The existing server key is reused by default;
-  key regeneration on renewal is opt-in.
-- GDS Push operations are serialised with a per-device lock and reconciled
-  idempotently. Renewals apply the TrustList first and respect a configurable
-  expiry threshold.
-- Issuing CA rollover tracks and verifies TrustList deployment per GDS Push
-  device before the rollover can complete.
-- OPC UA connections negotiate `SignAndEncrypt` and accept only
-  `Aes256Sha256RsaPss`, `Aes128Sha256RsaOaep`, and `Basic256Sha256` unless
-  legacy policies are explicitly allowed. GDS Push certificates reject SHA-1
-  and keys below the configured minimum size.
+- OPC UA GDS Push now supports Application Credential Mappings, including
+  per-group and per-type certificate profiles and independent deployment status.
+- GDS Push certificate inventory, server certificate discovery/download, and
+  mapped-certificate verification were added.
+- GDS Push TrustList management now supports managed and authoritative modes,
+  additional trust material, configurable entry and element limits, required
+  CRLs, and post-deployment verification.
+- GDS Push operations now use a per-device lock, queued or immediate execution,
+  periodic reconciliation, retry handling, and CA-rollover TrustList deployment
+  tracking.
+- GDS Push can generate a new server key on renewal and can replace a server
+  certificate after the new TrustList is verified.
+- GDS Push certificate checks now use the central security policy for permitted
+  security policies, key sizes, curves, and signature hashes, and GDS Push
+  operations are recorded in the audit log.
+- Service-account access tokens are bound to the credential that issued them.
+  Disabling or rotating the credential immediately invalidates new and existing
+  tokens that carry the binding. JWTs are also revoked after a password change.
+- DRF throttle counters now use a shared file-based cache so limits are not
+  multiplied by the Gunicorn worker count.
+- Added the `GDS_PUSH_TASK_TIMEOUT_SECONDS` setting for long-running GDS Push
+  background jobs.
+- Added 1.0.2 migrations for GDS Push fields, service-account state, and audit-log
+  operation types.
+- Updated CI dependencies and removed internal GDS Push hardening/gap-analysis
+  documents.
+- Updated documentation for the 1.0.2 release and the expanded GDS Push feature
+  set.
 
 ### Upgrade notes
 
-- Back up the database and preserve the signing key, KEK/HSM material, `.env`,
-  and volumes before upgrading.
-- Migrations for `devices`, `management`, `pki`, and `users` apply at startup.
-  Existing GDS Push configurations receive defaults: managed TrustList mode,
-  required CRLs, pinned server validation, a 30-day renewal threshold, and no
-  server key regeneration.
-- Review each GDS Push device's TrustList mode before the first push.
-  Authoritative mode deletes entries outside the desired state.
-- `Basic256` and `Basic128Rsa15` must be named in
-  `TP_SECURITY_PERMITTED_OPC_UA_SECURITY_POLICIES` to remain usable. The
-  default allow-list contains only the three AES/Basic256Sha256 policies.
-
-### Known limitations
-
-- The issuing CA rollover gate covers the GDS Push management connection only;
-  it does not prove that SCADA clients or other peers trust the new CA.
-- GDS Push must be validated against the real target server, including its
-  security policies, credentials, and certificate storage.
-- The 1.0.0 limitations remain (AOKI proof of concept, incomplete SCEP polling
-  operations, PKCS#11 ML-DSA, and CA rollover distribution).
+- Back up the database, signing key, software or HSM KEK material, `.env`, and
+  persistent volumes before upgrading. Apply migrations at startup.
+- Review GDS Push device settings after upgrading. New TrustList modes default to
+  managed; authoritative mode requires a removal preview before it can be enabled.
+- Lower `GDS_PUSH_TASK_TIMEOUT_SECONDS` only when the worker and OPC UA timeouts
+  also fit the shorter limit.
+- The known limitations from 1.0.1 still apply, including AOKI as a proof of
+  concept, incomplete SCEP polling operations, PKCS#11 ML-DSA being unavailable,
+  and no automatic device trust distribution during CA rollover.
 
 ## 1.0.1
 

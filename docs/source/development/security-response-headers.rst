@@ -1,7 +1,7 @@
 Security response headers
 =========================
 
-Trustpoint 1.0.0 enforces Content Security Policy (CSP) in Django and at the
+Trustpoint enforces Content Security Policy (CSP) in Django and at the
 container's Nginx edge. The policy applies to login, bootstrap/setup, operational
 pages, authentication redirects, CSRF rejections and production error responses.
 It uses Django's built-in ``ContentSecurityPolicyMiddleware`` and CSP context
@@ -106,6 +106,7 @@ To run the browser smoke test against a disposable operational instance:
    export TP_CSP_PASSWORD=your-disposable-password
    NODE_PATH=/tmp/trustpoint-csp-browser/node_modules node tests/docker_security/csp_browser.cjs
 
-Release scan evidence and residual findings are recorded in
-``RELEASE_READINESS_1.0.0.md``. Review the full JSON, Markdown and HTML reports,
+Retain release scan evidence and residual findings with the release notes or in
+the CI workflow artifacts. The repository does not include a separate
+release-readiness report. Review the full JSON, Markdown and HTML reports,
 including low/informational findings, before release.

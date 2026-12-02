@@ -11,7 +11,10 @@ An Issuing Certificate Authority (CA) is central to managing certificates for yo
 
 1. **Access the Trustpoint Web Interface**
 
-   Open your browser and navigate to `https://localhost`. Use the default login credentials (`admin:testing321`) to access the Trustpoint interface.
+   Open your browser and navigate to `https://localhost`. Sign in with the
+   bootstrap credentials printed in ``docker compose logs trustpoint``, or with
+   the operational administrator username and password chosen in the setup
+   wizard. There is no fixed default password.
 
 2. **Navigate to Add new Issuing CAs**
 

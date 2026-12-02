@@ -29,7 +29,7 @@ A 1-to-1 agent runs directly on the target device. The agent process and the dev
 
 **Example:**
 ```bash
-python agent.py --profile agent_setup.json
+python trustpoint/agents/examples/agent.py --profile agent_setup.json
 ```
 
 ## Workflow Definitions
@@ -51,7 +51,7 @@ a step as `{{ secret:name }}`. After upgrading an installation that already has
 literal password values in a profile, run:
 
 ```bash
-python manage.py encrypt_agent_profile_secrets
+uv run trustpoint/manage.py encrypt_agent_profile_secrets
 ```
 
 Use `--dry-run` first to list affected profiles.
@@ -61,8 +61,8 @@ recompute them from the issued certificate expiry so short-lived certificates do
 not expire before the first new acknowledgement:
 
 ```bash
-python manage.py recalculate_agent_renewal_schedules --dry-run
-python manage.py recalculate_agent_renewal_schedules
+uv run trustpoint/manage.py recalculate_agent_renewal_schedules --dry-run
+uv run trustpoint/manage.py recalculate_agent_renewal_schedules
 ```
 
 The bundled agent adds the assignment ID to non-domain credential filenames
@@ -111,7 +111,33 @@ that reads the old filenames directly.
 
 ## Agent API
 
-Agents communicate with Trustpoint through REST API endpoints using mTLS authentication.
+Agents communicate with Trustpoint through REST API endpoints using mTLS
+authentication. The TLS terminator must validate the client certificate and pass
+it to Django as a URL-encoded PEM in the `SSL-Client-Cert` header. The direct peer
+must be listed in `TRUSTPOINT_TRUSTED_PROXY_IPS`.
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/agents/jobs/` | Claim one due renewal job. Returns `agent_id`, `poll_interval_seconds`, and a `jobs` list. |
+| `POST /api/agents/jobs/result/` | Report the outcome of a claimed job. |
+
+A job entry contains `profile_id`, `workflow_definition_id`,
+`workflow_definition_name`, `workflow_profile`, `next_certificate_update`, and a
+`job_token`. Keep the token and return it in the result request.
+
+Result request:
+
+```json
+{
+  "profile_id": 42,
+  "success": true,
+  "job_token": "6f3f1e0e-5b8a-4c1f-9f3a-3f1c2b7a9d10"
+}
+```
+
+On failure, send `"success": false` and an optional `error_message`. The response
+returns `profile_id`, `last_certificate_update`, and `next_certificate_update`.
+A stale claim token returns `409`; poll again for the current job.
 
 
 ## Agent Onboarding

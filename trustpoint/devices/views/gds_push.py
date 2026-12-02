@@ -12,6 +12,7 @@ from typing import Any, cast
 
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
+from django.conf import settings
 from django.contrib import messages
 from django.db import transaction
 from django.http import FileResponse, Http404, HttpResponse, HttpResponseRedirect
@@ -127,7 +128,7 @@ def _run_task_now(request: HttpRequest, task: Any, device_id: int, *, action: st
 
 def _queue_task(request: HttpRequest, task_path: str, device_id: int, *, action: str) -> None:
     """Queue a GDS Push task and explain how to run it immediately."""
-    async_task(task_path, device_id, request.user.pk)
+    async_task(task_path, device_id, request.user.pk, timeout=settings.GDS_PUSH_TASK_TIMEOUT_SECONDS)
     messages.info(
         request,
         gettext(
@@ -270,6 +271,10 @@ class OpcUaGdsPushApplicationCredentialMappingsView(
         self.object = self.get_object()
         redirect_url = reverse('devices:devices_gds_push_certificate_mappings', kwargs={'pk': self.object.pk})
         action = request.POST.get('action', '')
+        posted_mapping_id = request.POST.get('mapping_id')
+        if posted_mapping_id and not posted_mapping_id.isdigit():
+            messages.error(request, gettext_lazy('Invalid mapping identifier.'))
+            return HttpResponseRedirect(redirect_url)
 
         if action == 'discover_groups':
             from devices.tasks import refresh_gds_push_certificate_groups  # noqa: PLC0415
@@ -345,7 +350,12 @@ class OpcUaGdsPushMappedCredentialsUpdateView(
     def post(self, request: HttpRequest, *_args: Any, **_kwargs: Any) -> HttpResponse:
         """Queue the mapped credential update and return to the mapping page."""
         self.object = self.get_object()
-        async_task('devices.tasks.update_gds_push_mapped_credentials', self.object.pk, request.user.pk)
+        async_task(
+            'devices.tasks.update_gds_push_mapped_credentials',
+            self.object.pk,
+            request.user.pk,
+            timeout=settings.GDS_PUSH_TASK_TIMEOUT_SECONDS,
+        )
         messages.info(request, gettext_lazy('Mapped Application Credential update queued.'))
         return HttpResponseRedirect(
             reverse('devices:devices_gds_push_certificate_mappings', kwargs={'pk': self.object.pk})

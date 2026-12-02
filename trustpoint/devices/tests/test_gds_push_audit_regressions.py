@@ -4,16 +4,19 @@
 """Permission and scheduling regressions for GDS Push."""
 
 from datetime import timedelta
+from io import StringIO
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from django.contrib.auth.models import Permission
+from django.core.management import call_command
 from django.urls import reverse
 from django.utils import timezone
 from django_q.models import Schedule
 
-from devices.models import DeviceModel, GdsPushCertificateMapping
+from devices.models import DeviceModel, GdsPushCertificateMapping, OpcUaGdsPushConfig
 from devices.tasks import perform_gds_push_update
+from management.models import NotificationConfig, NotificationModel, NotificationStatus
 from pki.tests.credential_helpers import issue_test_credential
 
 
@@ -46,7 +49,7 @@ def test_gds_action_requires_permission(client, django_user_model, gds_device, a
         assert client.post(url).status_code == 403
         user.role.permissions.add(Permission.objects.get(codename='manage_gds_push'))
         assert client.post(url).status_code == 302
-        enqueue.assert_called_once_with(task, gds_device.pk, user.pk)
+        enqueue.assert_called_once_with(task, gds_device.pk, user.pk, timeout=900)
 
 
 @pytest.mark.parametrize(
@@ -303,6 +306,44 @@ def test_obsolete_jobs_skip_and_a_due_job_reserves_one_successor(gds_device):
         perform_gds_push_update(gds_device.pk)
     service.reconcile.assert_awaited_once()
     assert Schedule.objects.filter(name=f'gds_push_update_{gds_device.pk}').count() == 1
+
+
+def test_invalid_mapping_id_does_not_500(admin_client, gds_device):
+    """A malformed mapping id is a form error, not an unhandled ValueError."""
+    url = reverse('devices:devices_gds_push_certificate_mappings', kwargs={'pk': gds_device.pk})
+
+    response = admin_client.post(url, {'action': 'delete_mapping', 'mapping_id': 'abc'})
+
+    assert response.status_code == 302
+
+
+def test_gds_failure_notification_reopens_after_recovery(gds_device):
+    """A recovered device resolves the alert; a new failure reopens it."""
+    config = gds_device.opc_ua_gds_push_config
+    config.opc_gds_push_enable_periodic_update = True
+    config.save(update_fields=['opc_gds_push_enable_periodic_update'])
+    NotificationConfig.objects.update_or_create(pk=1, defaults={'enabled': True})
+    event = f'GDS_PUSH_FAILED_{gds_device.pk}'
+    overdue = timezone.now() - timedelta(hours=1)
+    OpcUaGdsPushConfig.objects.filter(pk=config.pk).update(opc_gds_push_last_update_scheduled_at=overdue)
+
+    call_command('check_gds_push_failures', stdout=StringIO())
+    notification = NotificationModel.objects.get(event=event)
+    assert notification.device_id == gds_device.pk
+    assert notification.statuses.filter(status='NEW').exists()
+    assert NotificationModel.objects.filter(event=event).count() == 1
+
+    OpcUaGdsPushConfig.objects.filter(pk=config.pk).update(
+        opc_gds_push_last_update_scheduled_at=timezone.now() + timedelta(hours=1)
+    )
+    call_command('check_gds_push_failures', stdout=StringIO())
+    notification.refresh_from_db()
+    assert notification.statuses.filter(status=NotificationStatus.StatusChoices.SOLVED).exists()
+
+    OpcUaGdsPushConfig.objects.filter(pk=config.pk).update(opc_gds_push_last_update_scheduled_at=overdue)
+    call_command('check_gds_push_failures', stdout=StringIO())
+    notification.refresh_from_db()
+    assert notification.statuses.filter(status='NEW').exists()
 
 
 def test_failed_update_remains_retryable(gds_device):

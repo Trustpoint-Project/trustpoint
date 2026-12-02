@@ -16,7 +16,8 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from devices.models import DeviceModel
-from management.models import NotificationModel, NotificationStatus
+from management.models import NotificationModel
+from management.notifications import notify_operational_issue, resolve_operational_issue
 
 
 class Command(BaseCommand):
@@ -56,32 +57,35 @@ class Command(BaseCommand):
             opc_ua_gds_push_config__opc_gds_push_last_update_scheduled_at__lt=current_time,
         )
 
-        new_status, _ = NotificationStatus.objects.get_or_create(status='NEW')
-
+        active_events: list[str] = []
         for device in overdue_devices:
             scheduled_at = device.opc_ua_gds_push_config.opc_gds_push_last_update_scheduled_at
             if scheduled_at is None:
                 continue
 
             event = f'GDS_PUSH_FAILED_{device.pk}'
-            if NotificationModel.objects.filter(event=event).exists():
-                continue
-
-            message_data = {
-                'device': device.common_name,
-                'error_message': (
-                    f'Scheduled update at {scheduled_at.strftime("%Y-%m-%d %H:%M:%S")} '
-                    f'was not completed. The device may be unreachable.'
-                ),
-            }
-
-            notification = NotificationModel.objects.create(
+            active_events.append(event)
+            notify_operational_issue(
+                event,
+                NotificationModel.NotificationMessageType.GDS_PUSH_FAILED,
+                NotificationModel.NotificationTypes.WARNING,
+                {
+                    'device': device.common_name,
+                    'error_message': (
+                        f'Scheduled update at {scheduled_at.strftime("%Y-%m-%d %H:%M:%S")} '
+                        f'was not completed. The device may be unreachable.'
+                    ),
+                },
+                strict=True,
                 device=device,
-                created_at=timezone.now(),
-                notification_source=NotificationModel.NotificationSource.DEVICE,
-                notification_type=NotificationModel.NotificationTypes.WARNING,
-                message_type=NotificationModel.NotificationMessageType.GDS_PUSH_FAILED,
-                event=event,
-                message_data=message_data,
             )
-            notification.statuses.add(new_status)
+
+        stale_events = (
+            NotificationModel.objects.filter(
+                message_type=NotificationModel.NotificationMessageType.GDS_PUSH_FAILED,
+            )
+            .exclude(event__in=active_events)
+            .values_list('event', flat=True)
+        )
+        for event in stale_events:
+            resolve_operational_issue(event, strict=True)
