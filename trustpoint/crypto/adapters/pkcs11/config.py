@@ -57,9 +57,7 @@ def _validate_existing_path_permissions(path: Path, *, description: str) -> None
 
     effective_uid = os.geteuid()
     runtime_user_can_replace = (
-        effective_uid != 0
-        and path_stat.st_uid == effective_uid
-        and bool(path_stat.st_mode & stat.S_IWUSR)
+        effective_uid != 0 and path_stat.st_uid == effective_uid and bool(path_stat.st_mode & stat.S_IWUSR)
     )
     if runtime_user_can_replace:
         msg = f'{description.capitalize()} {str(path)!r} must not be writable by the Trustpoint runtime user.'

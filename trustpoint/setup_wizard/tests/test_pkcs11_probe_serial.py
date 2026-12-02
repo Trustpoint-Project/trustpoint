@@ -1,3 +1,6 @@
+# Copyright (c) 2026 The Trustpoint Project Authors
+# SPDX-License-Identifier: MIT
+
 """Tests for staged PKCS#11 probe serial handling."""
 
 from types import SimpleNamespace
