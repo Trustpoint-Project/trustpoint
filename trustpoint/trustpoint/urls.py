@@ -40,7 +40,7 @@ from rest_framework_simplejwt.views import (
 )
 
 from pki.views.issuing_cas import CrlDownloadView
-from users.oauth2_views import ServiceAccountTokenObtainPairView
+from users.oauth2_views import RestTokenRefreshSerializer, ServiceAccountTokenObtainPairView
 
 from .views import base
 from .views.prometheus import prometheus_metrics_view
@@ -58,6 +58,8 @@ last_modified_date = timezone.now()
 class CustomTokenRefreshView(TokenRefreshView):
     """Refresh JWT token endpoint."""
 
+    serializer_class = RestTokenRefreshSerializer
+
 
 if settings.DEBUG:
     urlpatterns = [
@@ -68,6 +70,7 @@ else:
     urlpatterns = []
 
 urlpatterns += [
+    path('', include('mcp_api.urls')),
     path('users/', include('users.urls')),
     path('signer/', include('signer.urls')),
     path('pki/', include('pki.urls')),

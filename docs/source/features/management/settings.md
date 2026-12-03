@@ -110,3 +110,29 @@ Configure Prometheus metrics export and view basic runtime metrics.
 | Container metrics | Shows memory usage, disk I/O, and network I/O. |
 
 Container metrics are updated when the page is refreshed.
+
+## MCP Server
+
+Configure the optional read-only Model Context Protocol endpoint. Access to this section
+and every configuration change is restricted to human users assigned to the built-in
+**Admin** role; service accounts cannot configure it.
+
+| Setting | Description |
+|---|---|
+| Enable MCP server | Activates `https://<trustpoint-host>/mcp`. Disabled by default. |
+| Permitted tool categories | Select which read-only tool groups are advertised and callable: certificates, devices, domains and CAs, workflows, and system information. |
+
+The section also shows the current status, the deployment-generated MCP endpoint URL with
+a copy button, the token and discovery endpoints, a link to service account management,
+and a security notice explaining that external MCP clients may transfer returned data to
+external AI providers.
+
+Interactive clients such as OpenCode authenticate by signing in through the browser with
+a regular Trustpoint user account that holds `users.access_mcp`; service accounts are only
+needed for unattended automation. While MCP is enabled, an **MCP enabled** warning badge
+is shown in the header on every authenticated page as a reminder that the endpoint is
+active.
+
+Changes take effect immediately in all application workers. When disabled, the MCP
+endpoint and discovery documents return HTTP 404. See the [MCP Server guide](../apis/mcp.md)
+for authentication, tool details, client examples, and limitations.

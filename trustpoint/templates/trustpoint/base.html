@@ -92,6 +92,16 @@
                     >
                 </a>
 
+                {% if mcp_enabled %}
+                    <span
+                        class="badge text-bg-danger d-flex align-items-center gap-1 ms-auto me-2"
+                        title="{% trans 'The MCP server is enabled and can expose read-only PKI metadata to connected clients.' %}"
+                    >
+                        <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+                        {% trans "MCP enabled" %}
+                    </span>
+                {% endif %}
+
                 <div aria-hidden="true"></div>
             </header>
 

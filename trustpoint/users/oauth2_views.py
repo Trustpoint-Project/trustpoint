@@ -8,17 +8,20 @@ from __future__ import annotations
 import base64
 from typing import TYPE_CHECKING, Any
 
+from django.conf import settings
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import update_last_login
 from django.db import transaction
 from django.utils.crypto import salted_hmac
+from django.utils.translation import gettext as _
 from django.views.decorators.debug import sensitive_variables
 from drf_spectacular.utils import OpenApiExample, extend_schema, extend_schema_view
 from rest_framework import serializers, status
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework.response import Response
 from rest_framework_simplejwt.authentication import default_user_authentication_rule
-from rest_framework_simplejwt.serializers import TokenObtainSerializer
+from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
+from rest_framework_simplejwt.serializers import TokenObtainSerializer, TokenRefreshSerializer
 from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
@@ -109,6 +112,21 @@ class HumanUserTokenObtainPairSerializer(TokenObtainSerializer):
         if api_settings.UPDATE_LAST_LOGIN:
             update_last_login(TrustpointUser, self.user)
         return {'refresh': str(refresh), 'access': str(refresh.access_token)}
+
+
+class RestTokenRefreshSerializer(TokenRefreshSerializer):
+    """Refuse MCP refresh tokens at the REST refresh endpoint."""
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, str]:
+        """Keep MCP refresh tokens bound to the MCP resource and read-only tools."""
+        try:
+            refresh = RefreshToken(attrs['refresh'])
+        except TokenError:
+            # Let the parent produce its normal invalid-token response.
+            return super().validate(attrs)
+        if refresh.get('tp_mcp_epoch') is not None:
+            raise InvalidToken(_('MCP refresh tokens cannot be used for the REST API.'))
+        return super().validate(attrs)
 
 
 @extend_schema_view(
@@ -207,26 +225,67 @@ class ServiceAccountTokenObtainPairView(TokenObtainPairView):
     throttle_classes = (SafeScopedRateThrottle,)
     throttle_scope = 'token'
 
-    def post(self, request: Request, *args: tuple[Any, ...], **kwargs: dict[str, Any]) -> Response:
+    def post(  # noqa: C901, PLR0911, PLR0912 - OAuth request validation has explicit error responses
+        self, request: Request, *args: tuple[Any, ...], **kwargs: dict[str, Any]
+    ) -> Response:
         """Handle token request for both human users and service accounts."""
         data = request.data
         if not isinstance(data, dict):
-            return Response(
-                {
-                    'error': 'invalid_request',
-                    'error_description': 'Request body must be a JSON object.',
-                },
-                status=status.HTTP_400_BAD_REQUEST,
+            return self._oauth_error(
+                'invalid_request',
+                'Request body must be a JSON object.',
+                status.HTTP_400_BAD_REQUEST,
             )
 
         grant_type = data.get('grant_type')
+        if grant_type is not None and not isinstance(grant_type, str):
+            return self._oauth_error(
+                'invalid_request',
+                'grant_type must be a string.',
+                status.HTTP_400_BAD_REQUEST,
+            )
         if any(not isinstance(data.get(field, ''), str) for field in ('client_id', 'client_secret')):
-            return Response(
-                {'error': 'invalid_request', 'error_description': 'Client credentials must be strings.'},
-                status=status.HTTP_400_BAD_REQUEST,
+            return self._oauth_error(
+                'invalid_request',
+                'Client credentials must be strings.',
+                status.HTTP_400_BAD_REQUEST,
             )
         client_id = (data.get('client_id') or '').strip()
         client_secret = (data.get('client_secret') or '').strip()
+        resource = data.get('resource', '')
+        if not isinstance(resource, str):
+            return self._oauth_error('invalid_target', 'resource must be a string.', status.HTTP_400_BAD_REQUEST)
+        resource = resource.strip().rstrip('/')
+        scope = data.get('scope', '')
+        if not isinstance(scope, str):
+            return self._oauth_error('invalid_scope', 'scope must be a string.', status.HTTP_400_BAD_REQUEST)
+        if scope.strip():
+            return self._oauth_error(
+                'invalid_scope',
+                'No OAuth scopes are supported; permissions come from the service account role.',
+                status.HTTP_400_BAD_REQUEST,
+            )
+        accepted_resource = str(getattr(settings, 'TRUSTPOINT_MCP_RESOURCE_URL', '')).rstrip('/')
+        if resource and (not accepted_resource or resource != accepted_resource):
+            return self._oauth_error(
+                'invalid_target',
+                'The requested resource is not available to this client.',
+                status.HTTP_400_BAD_REQUEST,
+            )
+        if resource and grant_type not in {'client_credentials', 'authorization_code', 'refresh_token'}:
+            return self._oauth_error(
+                'invalid_request',
+                'resource is not supported for this grant type.',
+                status.HTTP_400_BAD_REQUEST,
+            )
+
+        is_form_request = (request.content_type or '').split(';', 1)[0].strip().lower() == (
+            'application/x-www-form-urlencoded'
+        )
+        standard_oauth = bool(is_form_request or resource)
+
+        if grant_type in {'authorization_code', 'refresh_token'}:
+            return self._handle_mcp_oauth(request, grant_type, resource=resource)
 
         if grant_type == 'client_credentials':
             if not client_id or not client_secret:
@@ -241,55 +300,113 @@ class ServiceAccountTokenObtainPairView(TokenObtainPairView):
                         client_id = ''
                         client_secret = ''
             if not client_id or not client_secret:
-                return Response(
-                    {
-                        'error': 'invalid_request',
-                        'error_description': 'client_id and client_secret are required for client_credentials',
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
+                return self._oauth_error(
+                    'invalid_request',
+                    'client_id and client_secret are required for client_credentials',
+                    status.HTTP_400_BAD_REQUEST,
                 )
-            return self._handle_service_account(request, client_id, client_secret)
+            return self._handle_service_account(
+                request,
+                client_id,
+                client_secret,
+                resource=resource,
+                standard_oauth=standard_oauth,
+            )
 
         return super().post(request, *args, **kwargs)
 
-    def _handle_service_account(self, request: Request, client_id: str, client_secret: str) -> Response:
+    @staticmethod
+    def _oauth_error(error: str, description: str, http_status: int) -> Response:
+        """Return a standards-shaped OAuth error with cache prevention."""
+        response = Response({'error': error, 'error_description': description}, status=http_status)
+        response['Cache-Control'] = 'no-store'
+        response['Pragma'] = 'no-cache'
+        if error == 'invalid_client':
+            response['WWW-Authenticate'] = 'Basic realm="token"'
+        return response
+
+    def _handle_mcp_oauth(self, request: Request, grant_type: str, *, resource: str = '') -> Response:
+        """Handle the interactive MCP grants implemented by the mcp_api app."""
+        from mcp_api.oauth import (  # noqa: PLC0415 - keeps the users app independent of MCP modules
+            OAuthError,
+            exchange_authorization_code,
+            refresh_access_token,
+        )
+
+        data = request.data
+        if not isinstance(data, dict):
+            return self._oauth_error(
+                'invalid_request',
+                'Request body must be a JSON object.',
+                status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            if grant_type == 'authorization_code':
+                body = exchange_authorization_code(
+                    code=data.get('code'),
+                    client_id=data.get('client_id') or self._basic_client_id(request),
+                    redirect_uri=data.get('redirect_uri'),
+                    code_verifier=data.get('code_verifier'),
+                    resource=resource,
+                )
+            else:
+                body = refresh_access_token(refresh_token=data.get('refresh_token'))
+        except OAuthError as exception:
+            return self._oauth_error(exception.code, exception.description, exception.status)
+        response = Response(body, status=status.HTTP_200_OK)
+        response['Cache-Control'] = 'no-store'
+        response['Pragma'] = 'no-cache'
+        return response
+
+    @staticmethod
+    def _basic_client_id(request: Request) -> str:
+        """Read the client_id from an HTTP Basic header, if present."""
+        auth_header = request.META.get('HTTP_AUTHORIZATION', '')
+        if not auth_header.lower().startswith('basic '):
+            return ''
+        try:
+            decoded = base64.b64decode(auth_header[6:], validate=True).decode('utf-8')
+        except (ValueError, UnicodeDecodeError):
+            return ''
+        return decoded.split(':', 1)[0].strip()
+
+    def _handle_service_account(  # noqa: PLR0911 - explicit OAuth error responses
+        self,
+        request: Request,
+        client_id: str,
+        client_secret: str,
+        *,
+        resource: str = '',
+        standard_oauth: bool = False,
+    ) -> Response:
         """Handle OAuth 2.0 client credentials grant for service accounts."""
         user = authenticate(request=request, client_id=client_id, secret=client_secret)
 
         if user is None:
-            return Response(
-                {
-                    'error': 'invalid_client',
-                    'error_description': 'Invalid client credentials',
-                },
-                status=status.HTTP_401_UNAUTHORIZED,
-            )
+            return self._oauth_error('invalid_client', 'Invalid client credentials', status.HTTP_401_UNAUTHORIZED)
 
         if user.account_type != TrustpointUser.AccountType.SERVICE:
-            return Response(
-                {
-                    'error': 'invalid_client',
-                    'error_description': 'These credentials are for service accounts only',
-                },
-                status=status.HTTP_401_UNAUTHORIZED,
+            return self._oauth_error(
+                'invalid_client',
+                'These credentials are for service accounts only',
+                status.HTTP_401_UNAUTHORIZED,
             )
 
         if not user.is_active:
-            return Response(
-                {
-                    'error': 'invalid_client',
-                    'error_description': 'Service account is inactive',
-                },
-                status=status.HTTP_401_UNAUTHORIZED,
-            )
+            return self._oauth_error('invalid_client', 'Service account is inactive', status.HTTP_401_UNAUTHORIZED)
 
-        if not user.has_perm('users.use_rest_api'):
-            return Response(
-                {
-                    'error': 'invalid_client',
-                    'error_description': 'Service account is not permitted to use the REST API',
-                },
-                status=status.HTTP_401_UNAUTHORIZED,
+        if resource:
+            if not user.has_perm('users.access_mcp'):
+                return self._oauth_error(
+                    'invalid_client',
+                    'Service account is not authorized for MCP',
+                    status.HTTP_401_UNAUTHORIZED,
+                )
+        elif not user.has_perm('users.use_rest_api'):
+            return self._oauth_error(
+                'invalid_client',
+                'Service account is not permitted to use the REST API',
+                status.HTTP_401_UNAUTHORIZED,
             )
 
         credential = ServiceAccountCredential.objects.filter(
@@ -298,10 +415,7 @@ class ServiceAccountTokenObtainPairView(TokenObtainPairView):
             is_active=True,
         ).first()
         if credential is None:
-            return Response(
-                {'error': 'invalid_client', 'error_description': 'Invalid client credentials'},
-                status=status.HTTP_401_UNAUTHORIZED,
-            )
+            return self._oauth_error('invalid_client', 'Invalid client credentials', status.HTTP_401_UNAUTHORIZED)
 
         refresh = RefreshToken.for_user(user)
         access_token = refresh.access_token
@@ -311,14 +425,28 @@ class ServiceAccountTokenObtainPairView(TokenObtainPairView):
         access_token['svc_credential_fingerprint'] = salted_hmac(
             'users.service-account-credential',
             credential.hashed_secret,
+            algorithm='sha1',
         ).hexdigest()
+        access_token['iss'] = str(getattr(settings, 'TRUSTPOINT_OAUTH_ISSUER', '')).rstrip('/')
+        if resource:
+            access_token['aud'] = resource
+            access_token['tp_resource'] = resource
+            access_token['tp_resource_type'] = 'mcp'
         expires_in = int(access_token.lifetime.total_seconds())
 
-        return Response(
-            {
+        if standard_oauth or resource:
+            body = {
+                'access_token': str(access_token),
+                'token_type': 'Bearer',
+                'expires_in': expires_in,
+            }
+        else:
+            body = {
                 'access': str(access_token),
                 'token_type': 'Bearer',
                 'expires_in': expires_in,
-            },
-            status=status.HTTP_200_OK,
-        )
+            }
+        response = Response(body, status=status.HTTP_200_OK)
+        response['Cache-Control'] = 'no-store'
+        response['Pragma'] = 'no-cache'
+        return response

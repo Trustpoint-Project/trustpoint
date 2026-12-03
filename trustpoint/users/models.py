@@ -454,6 +454,7 @@ class AppPermission(models.Model):
                 _('Can manage service accounts'),
             ),
             ('use_rest_api', _('Can use the REST API')),
+            ('access_mcp', _('Can access the MCP server')),
             # -----------------------------------------------------------------
             # PKI configuration
             # -----------------------------------------------------------------

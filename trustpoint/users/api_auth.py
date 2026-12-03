@@ -31,6 +31,8 @@ class EntitledJWTAuthentication(JWTAuthentication):
         """Retain JWT revocation checks before applying current account policy."""
         from .oauth2_views import api_user_authentication_rule  # noqa: PLC0415
 
+        if validated_token.get('tp_resource_type') == 'mcp' or validated_token.get('tp_resource'):
+            raise exceptions.AuthenticationFailed(_('This token is not valid for the REST API.'))
         user = cast('TrustpointUser', super().get_user(validated_token))
         if not api_user_authentication_rule(user):
             raise exceptions.AuthenticationFailed(_('User is not permitted to use the REST API.'))

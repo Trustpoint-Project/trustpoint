@@ -146,6 +146,9 @@ class TrustpointProfileView(LoginRequiredMixin, UpdateView[TrustpointUser, Trust
         context['certificate_authentication_enabled'] = CertificateAuthenticationConfig.objects.filter(
             enabled=True,
         ).exists()
+        context['can_revoke_mcp'] = profile_user.pk == self.request.user.pk and profile_user.has_perm(
+            AppPermissions.ACCESS_MCP
+        )
         return context
 
     def post(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
@@ -159,6 +162,19 @@ class TrustpointProfileView(LoginRequiredMixin, UpdateView[TrustpointUser, Trust
             messages.success(
                 request,
                 gettext('The user will be required to change their password at their next login.'),
+            )
+            return self._redirect_to_profile()
+
+        if request.POST.get('form_name') == 'mcp_revoke':
+            self.object = self.get_object()
+            if self.object.pk != request.user.pk:
+                raise PermissionDenied
+            from mcp_api.revocation import revoke_user_access  # noqa: PLC0415 - keeps MCP imports out of user setup
+
+            revoke_user_access(self.object)
+            messages.success(
+                request,
+                gettext('MCP access has been revoked. Clients must be authorized again.'),
             )
             return self._redirect_to_profile()
 

@@ -1,0 +1,141 @@
+{% load i18n %}
+<div class="card">
+  <div class="card-header d-flex justify-content-between align-items-center">
+    <h5 class="mb-0">{% trans "MCP Server" %}</h5>
+    <span class="badge {% if mcp_config.enabled %}text-bg-success{% else %}text-bg-secondary{% endif %}">
+      {% if mcp_config.enabled %}{% trans "Enabled" %}{% else %}{% trans "Disabled" %}{% endif %}
+    </span>
+  </div>
+  <div class="card-body pt-4 pb-4">
+    {% if not mcp_is_admin %}
+      <div class="alert alert-warning" role="alert">
+        {% trans "Only users with the Admin role can enable, disable or configure the MCP server." %}
+      </div>
+    {% endif %}
+
+    <div class="alert alert-info" role="alert">
+      <div class="text-start">
+        <strong>{% trans "Security notice" %}</strong><br>
+        {% blocktrans trimmed %}
+          The MCP server exposes read-only Trustpoint metadata to external MCP clients.
+          Those clients and the AI providers they use may process or transfer the returned information
+          outside this Trustpoint deployment. Enable MCP only for trusted clients and least-privilege
+          accounts.
+        {% endblocktrans %}
+      </div>
+    </div>
+
+    <div class="mb-4">
+      <label class="form-label fw-semibold">{% trans "MCP endpoint URL" %}</label>
+      <div class="input-group">
+        <input type="text" class="form-control" value="{{ mcp_endpoint_url }}" readonly id="mcp-endpoint-url">
+        <button class="btn btn-outline-secondary" type="button" data-mcp-copy="mcp-endpoint-url">
+          {% trans "Copy" %}
+        </button>
+      </div>
+      <div class="form-text">
+        {% trans "The URL is generated from the deployment configuration, not from request headers." %}
+      </div>
+    </div>
+
+    <div class="row g-3 mb-4">
+      <div class="col-lg-6">
+        <div class="small text-muted">{% trans "Authorization server" %}</div>
+        <div><code class="text-break">{{ mcp_issuer }}</code></div>
+      </div>
+      <div class="col-lg-6">
+        <div class="small text-muted">{% trans "Token endpoint" %}</div>
+        <div><code class="text-break">{{ mcp_token_endpoint }}</code></div>
+      </div>
+      <div class="col-lg-6">
+        <div class="small text-muted">{% trans "Protected resource metadata" %}</div>
+        <div><code class="text-break">{{ mcp_protected_resource_metadata_url }}</code></div>
+      </div>
+      <div class="col-lg-6">
+        <div class="small text-muted">{% trans "Authorization server metadata" %}</div>
+        <div><code class="text-break">{{ mcp_authorization_server_metadata_url }}</code></div>
+      </div>
+    </div>
+
+    {% if mcp_is_admin %}
+      <form method="POST" id="mcp_server_configuration">
+        {% csrf_token %}
+        <input type="hidden" name="form_name" value="mcp_server">
+
+        {% if mcp_form.non_field_errors %}
+          <div class="invalid-feedback d-block mb-3">{{ mcp_form.non_field_errors }}</div>
+        {% endif %}
+
+        <div class="form-check form-switch mb-3">
+          {{ mcp_form.enabled }}
+          <label class="form-check-label fw-semibold" for="{{ mcp_form.enabled.id_for_label }}">
+            {{ mcp_form.enabled.label }}
+          </label>
+          <div class="form-text">{{ mcp_form.enabled.help_text }}</div>
+          {% if mcp_form.enabled.errors %}
+            <div class="invalid-feedback d-block">{{ mcp_form.enabled.errors.0 }}</div>
+          {% endif %}
+        </div>
+
+        <fieldset class="form-group tp-form-group">
+          <legend class="fs-6 fw-semibold">{{ mcp_form.enabled_categories.label }}</legend>
+          {% for checkbox in mcp_form.enabled_categories %}
+            <div class="form-check mb-2">
+              {{ checkbox.tag }}
+              <label class="form-check-label ms-1" for="{{ checkbox.id_for_label }}">{{ checkbox.choice_label }}</label>
+            </div>
+          {% endfor %}
+          {% if mcp_form.enabled_categories.errors %}
+            <div class="invalid-feedback d-block">{{ mcp_form.enabled_categories.errors.0 }}</div>
+          {% endif %}
+        </fieldset>
+
+        <div class="alert alert-secondary mt-3 mb-0" role="alert">
+          <div class="text-start">
+            <strong>{% trans "Interactive clients" %}</strong><br>
+            {% blocktrans trimmed %}
+              Clients sign in through the browser with a regular Trustpoint user
+              account. The user only needs the "Can access the MCP server" permission, so no service
+              account is required.
+            {% endblocktrans %}
+            <br><br>
+            <strong>{% trans "Unattended clients" %}</strong><br>
+            {% blocktrans trimmed %}
+              For automation without a browser, create a dedicated service account with the
+              "Can access the MCP server" permission and use the OAuth 2.0 Client Credentials grant
+              at the token endpoint above.
+            {% endblocktrans %}
+            <br><br>
+            <a href="{% url 'management:service_account_list' %}">{% trans "Manage service accounts" %}</a>
+          </div>
+        </div>
+      </form>
+    {% endif %}
+  </div>
+  {% if mcp_is_admin %}
+    <div class="card-footer d-flex justify-content-between">
+      <div class="tp-card-btn-footer m-1">
+        <button class="btn btn-primary" type="submit" form="mcp_server_configuration">
+          {% trans "Save" %}
+        </button>
+      </div>
+    </div>
+  {% endif %}
+</div>
+
+<script nonce="{{ csp_nonce }}">
+(function () {
+  document.querySelectorAll('[data-mcp-copy]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      var input = document.getElementById(button.dataset.mcpCopy);
+      if (!input) { return; }
+      input.select();
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(input.value);
+      } else {
+        document.execCommand('copy');
+      }
+    });
+  });
+})();
+</script>
