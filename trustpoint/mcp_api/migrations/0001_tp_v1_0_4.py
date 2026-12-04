@@ -104,4 +104,16 @@ class Migration(migrations.Migration):
                 'verbose_name_plural': 'MCP user revocations',
             },
         ),
+        migrations.CreateModel(
+            name='McpRefreshTokenUse',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('jti', models.CharField(max_length=255, unique=True)),
+                ('expires_at', models.DateTimeField(db_index=True)),
+            ],
+            options={
+                'verbose_name': 'MCP refresh token use',
+                'verbose_name_plural': 'MCP refresh token uses',
+            },
+        ),
     ]
