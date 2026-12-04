@@ -70,7 +70,7 @@ Deploy Trustpoint with **Docker or Podman Compose on a Linux host**. The web set
 ### Start Trustpoint
 
 > [!IMPORTANT]
-> Trustpoint is installed from the current release. Start with a fresh database
+> Trustpoint is installed from the latest release. Start with a fresh database
 > and installation-specific secrets, or back up the database, keys, and runtime
 > state before upgrading.
 > See the [changelog](CHANGELOG.md) for the version and upgrade notes, and

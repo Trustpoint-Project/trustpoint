@@ -4,7 +4,7 @@
 
 *Voluntary mapping of Trustpoint security features and project artifacts to the EU Cyber Resilience Act.*
 
-Maintained by the Trustpoint Project · Status: Informational · Release baseline: latest release · Last updated: 2026-10-30
+Maintained by the Trustpoint Project · Status: Informational · Release baseline: latest release · Last updated: 2026-12-04
 
 ---
 

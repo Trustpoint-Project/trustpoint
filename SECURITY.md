@@ -31,7 +31,7 @@ Please include the following information in your report:
 ## Supported Versions
 
 Trustpoint does not currently publish a long-term support policy. The project
-prepares security fixes against the current release but does not yet commit to
+prepares security fixes against the latest release but does not yet commit to
 patches for older releases. Check the [changelog](CHANGELOG.md) for the current
 version and upgrade notes.
 

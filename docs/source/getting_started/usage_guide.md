@@ -26,11 +26,10 @@ Trustpoint operation covers three main stages:
    protocol for industrial environments.
 
    ```{note}
-   Using Trustpoint without onboarding
-
-   Many applications do not support domain credentials. Trustpoint can therefore
-   issue application certificates without prior onboarding. Deactivate
-   **Domain Credential Onboarding** when configuring the device.
+   **Using Trustpoint without onboarding.** Many applications do not support
+   domain credentials. Trustpoint can therefore issue application certificates
+   without prior onboarding. Deactivate **Domain Credential Onboarding** when
+   configuring the device.
    ```
 
 2. **Issue and manage application certificates.**
