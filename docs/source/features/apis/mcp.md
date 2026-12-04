@@ -276,12 +276,17 @@ request. Leave `oauth` at its default so the built-in flow is used; do not add a
 `Authorization` header.
 
 > **Note**: OpenCode's Bun runtime does not use the operating system trust store. For a
-> self-signed Trustpoint certificate, set `NODE_EXTRA_CA_CERTS` to a PEM file containing
-> that certificate in the environment that starts the OpenCode background service (for
-> example `opencode service set env NODE_EXTRA_CA_CERTS /path/to/trustpoint.pem`, then
-> `opencode service start`). The variable is read at startup, so restart the service after
-> changing the file. One PEM file may contain several concatenated certificates; only that
-> file is trusted, not other files in the same directory.
+> self-signed Trustpoint certificate, point `NODE_EXTRA_CA_CERTS` at the certificate the
+> server presents: download the active one under **Management > TLS**, or use
+> `docker/trustpoint/nginx/tls/nginx-tls-server-cert.pem` in a compose deployment. Set it
+> on the OpenCode background service (for example
+> `opencode service set env NODE_EXTRA_CA_CERTS /path/to/nginx-tls-server-cert.pem`, then
+> `opencode service start`; setting service configuration stops the service, so the
+> `start` is what applies it). The file is read at startup, so restart the service after
+> replacing it. It is added to the built-in trust store, not used to replace it, and must
+> be a file rather than a directory; several certificates can be concatenated in it. If
+> you run `opencode --standalone`, `opencode --server`, or disabled the shared service,
+> export `NODE_EXTRA_CA_CERTS` in the shell that starts OpenCode instead.
 
 ### Automatic OAuth Client Credentials
 
