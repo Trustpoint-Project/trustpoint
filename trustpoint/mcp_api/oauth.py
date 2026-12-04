@@ -370,7 +370,10 @@ def _validate_authorization_request(params: dict[str, str], user: Any) -> tuple[
     client = McpOAuthClient.objects.filter(client_id=params['client_id']).first()
     if client is None:
         raise OAuthError('invalid_client', _('Unknown client.'), 401)
-    if params['redirect_uri'] not in client.redirect_uris:
+    # Return the registered copy, never the request value, so the redirect target
+    # cannot carry anything the client did not register.
+    redirect_uri = next((uri for uri in client.redirect_uris if uri == params['redirect_uri']), None)
+    if redirect_uri is None:
         raise OAuthError('invalid_request', _('The redirect_uri is not registered for this client.'))
     if params['code_challenge_method'] != 'S256' or not PKCE_RE.match(params['code_challenge']):
         raise OAuthError('invalid_request', _('PKCE with the S256 method is required.'))
@@ -381,14 +384,16 @@ def _validate_authorization_request(params: dict[str, str], user: Any) -> tuple[
         raise OAuthError('invalid_target', _('The requested resource is not available to this client.'))
     if not _mcp_users(user):
         raise OAuthError('access_denied', _('Your account is not authorized for MCP.'), 403)
-    return client, params['redirect_uri']
+    return client, redirect_uri
 
 
 def _redirect_with(redirect_uri: str, values: dict[str, str]) -> HttpResponseRedirect:
     """Append response values to a validated redirect URI."""
     query = urlencode({key: value for key, value in values.items() if value})
     separator = '&' if urlsplit(redirect_uri).query else '?'
-    target = f'{redirect_uri}{separator}{query}' if query else redirect_uri
+    # Keep user values in the suffix of the concatenation: only the URL prefix
+    # decides where the browser goes.
+    target = redirect_uri + separator + query if query else redirect_uri
     response = HttpResponseRedirect(target)
     response['Cache-Control'] = 'no-store'
     return response

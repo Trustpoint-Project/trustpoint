@@ -101,8 +101,9 @@ def _tool_call(user: TrustpointUser, params: dict[str, Any], categories: frozens
     try:
         result = tool.handler(user, arguments)
     except ToolError as exception:
+        logger.warning('MCP tool %s failed: %s', name, exception)
         return {
-            'content': [{'type': 'text', 'text': str(exception)}],
+            'content': [{'type': 'text', 'text': 'The tool could not complete.'}],
             'isError': True,
         }
     except Exception:  # report a safe tool error instead of a protocol failure
@@ -161,9 +162,10 @@ def handle_message(  # noqa: C901, PLR0911, PLR0912 - explicit protocol dispatch
         if method == 'tools/call':
             return success_response(request_id, _tool_call(user, params, categories)), 200
     except ValueError as exception:
-        return error_response(request_id, INVALID_PARAMS, str(exception)), 200
-    except LookupError as exception:
-        return error_response(request_id, INVALID_PARAMS, str(exception)), 200
+        logger.warning('Invalid MCP params: %s', exception)
+        return error_response(request_id, INVALID_PARAMS, 'Invalid params.'), 200
+    except LookupError:
+        return error_response(request_id, INVALID_PARAMS, 'Unknown or unavailable tool.'), 200
     except Exception:  # never disclose internals or stack traces
         logger.exception('Unhandled MCP protocol error.')
         return error_response(request_id, INTERNAL_ERROR, 'Internal error.'), 200

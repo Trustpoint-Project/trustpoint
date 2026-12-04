@@ -95,7 +95,7 @@ and the service account holds `users.access_mcp`. The same checks run again on
 Trustpoint uses the standard OAuth 2.0 Client Credentials grant with a resource
 indicator (RFC 8707):
 
-```http
+```text
 POST /api/token/
 Content-Type: application/x-www-form-urlencoded
 Authorization: Basic <BASE64(client_id:client_secret)>
@@ -105,7 +105,7 @@ grant_type=client_credentials&resource=https%3A%2F%2Ftrustpoint.example.com%2Fmc
 
 `client_secret_post` is also supported:
 
-```http
+```text
 POST /api/token/
 Content-Type: application/x-www-form-urlencoded
 
@@ -257,7 +257,7 @@ clients and AI providers may interpret or transfer that data outside Trustpoint.
 
 ### OpenCode (browser sign-in)
 
-```jsonc
+```json
 {
   "mcp": {
     "servers": {
