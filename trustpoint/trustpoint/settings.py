@@ -827,7 +827,7 @@ SWAGGER_USE_COMPAT_RENDERERS = False
 
 Q_CLUSTER = {
     'name': 'trustpoint',
-    'workers': 2,
+    'workers': int(os.getenv('TRUSTPOINT_QCLUSTER_WORKERS', '2')),
     'recycle': 500,
     'timeout': 120,
     'retry': 360,
