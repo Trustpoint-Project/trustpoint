@@ -235,17 +235,17 @@ assert_tls_server_cert() {
         fail "${label}: unexpected issuer: ${issuer}"
         return 1
     fi
-    if ! openssl x509 -in "${cert}" -noout -text | grep -q "Public Key Algorithm: ${expected_algorithm}"; then
+    if ! grep -q "Public Key Algorithm: ${expected_algorithm}" < <(openssl x509 -in "${cert}" -noout -text); then
         fail "${label}: expected a ${expected_algorithm} key, got: $(
-            openssl x509 -in "${cert}" -noout -text | grep -m1 'Public Key Algorithm:'
+            grep -m1 'Public Key Algorithm:' < <(openssl x509 -in "${cert}" -noout -text)
         )"
         return 1
     fi
-    if ! openssl x509 -in "${cert}" -noout -ext extendedKeyUsage 2>/dev/null | grep -q 'TLS Web Server Authentication'; then
+    if ! grep -q 'TLS Web Server Authentication' < <(openssl x509 -in "${cert}" -noout -ext extendedKeyUsage 2>/dev/null); then
         fail "${label}: missing serverAuth extended key usage"
         return 1
     fi
-    if ! openssl x509 -in "${cert}" -noout -ext subjectAltName 2>/dev/null | grep -q 'DNS:localhost'; then
+    if ! grep -q 'DNS:localhost' < <(openssl x509 -in "${cert}" -noout -ext subjectAltName 2>/dev/null); then
         fail "${label}: missing subject alternative name"
         return 1
     fi
@@ -421,7 +421,7 @@ test_cmp_ca_certificates() {
             fail "CMP CA retrieval / ${label}: returned ${role} differs from the enrollment CA"
             return 1
         fi
-        if ! openssl x509 -in "${p}-${role}.pem" -noout -ext basicConstraints | grep -q 'CA:TRUE'; then
+        if ! grep -q 'CA:TRUE' < <(openssl x509 -in "${p}-${role}.pem" -noout -ext basicConstraints); then
             fail "CMP CA retrieval / ${label}: ${role} is not a CA certificate"
             return 1
         fi
