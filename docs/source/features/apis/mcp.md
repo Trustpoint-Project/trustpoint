@@ -275,6 +275,14 @@ OpenCode registers itself, opens the browser, and asks the signed-in user to app
 request. Leave `oauth` at its default so the built-in flow is used; do not add an
 `Authorization` header.
 
+> **Note**: OpenCode's Bun runtime does not use the operating system trust store. For a
+> self-signed Trustpoint certificate, set `NODE_EXTRA_CA_CERTS` to a PEM file containing
+> that certificate in the environment that starts the OpenCode background service (for
+> example `opencode service set env NODE_EXTRA_CA_CERTS /path/to/trustpoint.pem`, then
+> `opencode service start`). The variable is read at startup, so restart the service after
+> changing the file. One PEM file may contain several concatenated certificates; only that
+> file is trusted, not other files in the same directory.
+
 ### Automatic OAuth Client Credentials
 
 The official MCP TypeScript SDK v2 supports machine authentication through
