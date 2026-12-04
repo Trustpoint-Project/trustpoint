@@ -198,11 +198,12 @@ from that derived value, for example behind an external reverse proxy:
 
 | Variable | Purpose |
 |---|---|
-| `TRUSTPOINT_PUBLIC_ORIGIN` | Public HTTPS origin, e.g. `https://trustpoint.example.com`. |
-| `TRUSTPOINT_OAUTH_ISSUER` | OAuth issuer; defaults to the public origin. |
-| `TRUSTPOINT_MCP_RESOURCE_URL` | Protected MCP resource URI; defaults to `<origin>/mcp`. The path must be `/mcp`. |
+| `TRUSTPOINT_PUBLIC_ORIGIN` | Public HTTPS origin, e.g. `https://trustpoint.example.com`. No path, query, or fragment. |
+| `TRUSTPOINT_OAUTH_ISSUER` | OAuth issuer; defaults to the public origin. No path, query, or fragment. |
+| `TRUSTPOINT_MCP_RESOURCE_URL` | Protected MCP resource URI; defaults to `<origin>/mcp`. The path must be `/mcp`, without query or fragment. |
 | `TRUSTPOINT_MCP_RATE_PER_MINUTE` | Per-account request budget; defaults to 300. The file cache makes this approximate across workers. |
 | `TRUSTPOINT_MCP_AUTH_FAILURE_RATE_PER_MINUTE` | Per-source-address failed-auth audit budget; defaults to 30. |
+| `TRUSTPOINT_TRUSTED_PROXY_IPS` | Direct proxy addresses allowed to set `X-Real-IP`; defaults to loopback. Every listed proxy must overwrite the header. |
 
 Do not derive these values from forwarded host headers.
 

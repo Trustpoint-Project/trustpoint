@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from typing import TYPE_CHECKING, Any
 
 from django.core.serializers.json import DjangoJSONEncoder
@@ -57,7 +58,13 @@ def error_response(
 
 
 def _valid_request_id(value: object) -> bool:
-    return value is None or (isinstance(value, (str, int, float)) and not isinstance(value, bool))
+    if value is None:
+        return True
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, float):
+        return math.isfinite(value)
+    return isinstance(value, (str, int))
 
 
 def _initialize(params: dict[str, Any]) -> dict[str, Any]:
@@ -78,7 +85,7 @@ def _initialize(params: dict[str, Any]) -> dict[str, Any]:
 
 
 def _validate_tool_arguments(schema: dict[str, Any], arguments: dict[str, Any]) -> None:
-    validator = Draft202012Validator(schema)
+    validator = Draft202012Validator(schema, format_checker=Draft202012Validator.FORMAT_CHECKER)
     try:
         validator.validate(arguments)
     except JsonSchemaValidationError as exception:
