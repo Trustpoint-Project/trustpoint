@@ -359,6 +359,11 @@ def test_public_paths():
         '/setup-wizard',
         '/devices/browser',
         '/prometheus/',
+        '/mcp',
+        '/.well-known/oauth-authorization-server',
+        '/.well-known/oauth-protected-resource',
+        '/.well-known/oauth-registration',
+        '/oauth/',
     ]
     assert isinstance(public_paths, list), 'PUBLIC_PATHS should be a list.'
     assert public_paths == expected_paths, 'PUBLIC_PATHS should match the defined values.'

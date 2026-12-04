@@ -1,0 +1,50 @@
+{
+  "url": "https://127.0.0.1:443/.well-known/est/protocoltest-rest/tls_server/simpleenroll",
+  "domain": "protocoltest-rest",
+  "cert_profile": "tls_server",
+  "key_algorithm": "rsa",
+  "devices": 20,
+  "rounds": 2,
+  "concurrency": 5,
+  "requests_total": 40,
+  "wall_s": 1.1072884590103058,
+  "throughput_per_s": 36.12428150452502,
+  "succeeded": 40,
+  "failed": 0,
+  "success_rate_pct": 100.0,
+  "status_counts": {
+    "200": 40
+  },
+  "latency_ms": {
+    "p50": 132.37958300305763,
+    "p90": 163.47305890230928,
+    "p95": 170.34033989984883,
+    "p99": 197.51423624678864,
+    "mean": 130.57523337338353,
+    "max": 198.7597499974072
+  },
+  "containers": [
+    "trustpoint",
+    "postgres"
+  ],
+  "server": {
+    "trustpoint": {
+      "cpu_s": 2.3573499999999967,
+      "avg_cores": 2.1289393751172985,
+      "idle_cores": 0.053134000000000015,
+      "net_cores": 2.0758053751172985,
+      "peak_memory_mb": 939.89453125
+    },
+    "postgres": {
+      "cpu_s": 0.7581410000000233,
+      "avg_cores": 0.6846824726030736,
+      "idle_cores": 0.058807500000000346,
+      "net_cores": 0.6258749726030732,
+      "peak_memory_mb": 169.7578125
+    }
+  },
+  "total_net_cores": 2.7016803477203717,
+  "cpu_ms_per_cert": 74.78848672414294,
+  "certs_per_cpu_s": 13.371042038709733,
+  "errors": []
+}

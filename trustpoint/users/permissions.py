@@ -15,6 +15,7 @@ class AppPermissions:
     MANAGE_ROLES = f'{APP_LABEL}.manage_roles'  # ok
     MANAGE_ORGANIZATIONS = f'{APP_LABEL}.manage_organizations'  # ok
     MANAGE_SERVICE_ACCOUNTS = f'{APP_LABEL}.manage_service_accounts'  # ok
+    ACCESS_MCP = f'{APP_LABEL}.access_mcp'
 
     # -------------------------------------------------------------------------
     # PKI configuration

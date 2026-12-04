@@ -1,9 +1,53 @@
 # Changelog
 
+## 1.0.4
+
+Trustpoint 1.0.4 is the current release. It keeps the existing database, keys, and
+persistent state. Pending migrations apply at startup.
+
+### Changes
+
+- Added an optional, native, read-only Model Context Protocol (MCP) server at `/mcp`,
+  implemented as a thin Django adapter without new package dependencies.
+- Added MCP configuration to **Management > Settings > MCP Server**. It is disabled by
+  default, and only the existing Admin role can enable, disable, or configure it. An
+  **MCP enabled** badge is shown in the header while the server is active.
+- Added the `users.access_mcp` permission with per-category read-only tools for
+  certificates, devices, domains, CAs, workflows, logs, notifications, and non-sensitive
+  system information.
+- Added interactive OAuth authorization-code authorization with PKCE, dynamic client
+  registration for loopback clients, a browser consent page, and rotating refresh tokens
+  (an old token is rejected if it is replayed), so users can connect clients such as
+  OpenCode with their normal account.
+- Added self-service revocation under **Profile > Account Security > MCP Access**, which
+  invalidates the user's access and refresh tokens and any pending authorization codes.
+- Extended `/api/token/` with form-encoded OAuth Client Credentials, HTTP Basic client
+  authentication, resource indicators, resource-bound JWT audiences, and RFC 8414 /
+  RFC 9728 discovery while preserving the existing JSON request and response format.
+- Added MCP audit events for configuration changes, authentication denials,
+  authorization and revocation, and tool calls, plus request-size, origin, and
+  shared-cache rate limits.
+
+### Upgrade notes
+
+- Apply the new `mcp_api`, `users`, and `management` migrations. MCP remains disabled
+  after upgrading. Released 1.0.3 databases need nothing else.
+- Development builds that already applied the earlier unreleased `mcp_api` migrations
+  must drop the four `mcp_api_*` tables and their `django_migrations` rows
+  (`app = 'mcp_api'`) before upgrading; the squashed initial migration creates them
+  again.
+- Review roles if MCP is enabled. Human users and service accounts need
+  `users.access_mcp` and only the category permissions the client needs.
+- Set `TRUSTPOINT_PUBLIC_ORIGIN`, `TRUSTPOINT_OAUTH_ISSUER`, and
+  `TRUSTPOINT_MCP_RESOURCE_URL` when the public deployment origin differs from the
+  derived TLS host/port configuration.
+- MCP prompts, sampling, elicitation, SSE streaming, and stdio are not implemented.
+  OAuth scopes are not used; permissions come from roles.
+
 ## 1.0.3 (2026-12-02)
 
-Trustpoint 1.0.3 keeps the existing database, keys, and persistent state.
-Pending migrations apply at startup.
+Trustpoint 1.0.3 was the previous release. It keeps the existing database, keys,
+and persistent state. Pending migrations apply at startup.
 
 ### Changes since 1.0.2
 

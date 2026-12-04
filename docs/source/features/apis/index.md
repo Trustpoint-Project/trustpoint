@@ -1,6 +1,6 @@
 # Trustpoint APIs Overview
 
-Trustpoint provides two API families for different purposes:
+Trustpoint provides two REST API interfaces and an optional MCP interface for different purposes:
 
 ## 1. Certificate Management APIs (PKI Protocols)
 
@@ -53,6 +53,15 @@ curl -X GET https://trustpoint.example.com/api/domains/ \
 For API-only automation, Trustpoint also supports service accounts using OAuth 2.0 `client_credentials`.
 See the dedicated [Service Accounts guide](service_accounts.md) for setup and token examples.
 
+---
+
+## 3. Model Context Protocol Server
+
+The optional [MCP server](mcp.md) exposes a read-only tool interface for external AI
+assistants and agents at `https://<trustpoint-host>/mcp`. It is disabled by default,
+reuses API service accounts and OAuth Client Credentials, and supports the MCP
+`2025-06-18` revision over streamable HTTP with synchronous JSON responses.
+
 ### OpenAPI Documentation
 
 The complete API specification is available in **OpenAPI (Swagger)** format:
@@ -76,4 +85,5 @@ cmp
 scep
 rest_api
 service_accounts
+mcp
 ```

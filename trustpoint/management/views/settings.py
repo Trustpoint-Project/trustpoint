@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.core.management import call_command
-from django.db import connection
+from django.db import connection, transaction
 from django.shortcuts import redirect
 from django.urls import reverse_lazy
 from django.utils import timezone
@@ -46,6 +46,17 @@ from management.models.workflows2 import WorkflowExecutionConfig
 from management.security.features import AutoGenPkiFeature
 from management.security.mixins import SecurityLevelMixin
 from management.security_change_audit import security_change
+from mcp_api.audit import record_mcp_event
+from mcp_api.auth import is_admin_user
+from mcp_api.config import (
+    authorization_server_metadata_url,
+    mcp_resource_url,
+    oauth_issuer,
+    protected_resource_metadata_url,
+    token_endpoint,
+)
+from mcp_api.forms import McpServerConfigForm
+from mcp_api.models import McpServerConfig
 from trustpoint.logger import LoggerMixin
 from trustpoint.page_context import PageContextMixin
 from trustpoint.views.base import UserPermissionRequiredMixin
@@ -374,7 +385,7 @@ class SettingsTabView(UserPermissionRequiredMixin, TemplateView):
         form_kwargs.pop('files', None)
         return view.get_form_class()(**form_kwargs)
 
-    def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
+    def get_context_data(self, **kwargs: Any) -> dict[str, Any]:  # noqa: PLR0915 - aggregates all settings tabs
         """Build the context for the settings page."""
         context = super().get_context_data(**kwargs)
         context['page_category'] = 'management'
@@ -443,11 +454,26 @@ class SettingsTabView(UserPermissionRequiredMixin, TemplateView):
         smtp_email_form = kwargs.get('smtp_email_form')
         smtp_email_test_form = kwargs.get('smtp_email_test_form')
         context.update(build_smtp_email_context(self.request, smtp_email_form, smtp_email_test_form))
+
+        mcp_config = McpServerConfig.get()
+        context['mcp_config'] = mcp_config
+        context['mcp_form'] = kwargs.get('mcp_form') or McpServerConfigForm(instance=mcp_config)
+        context['mcp_is_admin'] = is_admin_user(self.request.user)
+        context['mcp_endpoint_url'] = mcp_resource_url()
+        context['mcp_issuer'] = oauth_issuer()
+        context['mcp_token_endpoint'] = token_endpoint()
+        context['mcp_protected_resource_metadata_url'] = protected_resource_metadata_url()
+        context['mcp_authorization_server_metadata_url'] = authorization_server_metadata_url()
         return context
 
     def post(self, request: HttpRequest, *_args: Any, **_kwargs: Any) -> HttpResponse:
         """Handle inline settings updates from the settings tab page."""
         form_name = request.POST.get('form_name')
+
+        if form_name == 'mcp_server':
+            if not is_admin_user(request.user):
+                raise PermissionDenied
+            return self._post_mcp_server(request)
 
         if form_name == 'account_security':
             if not request.user.has_perm(AppPermissions.MANAGE_SECURITY_CONFIGURATION):
@@ -467,6 +493,35 @@ class SettingsTabView(UserPermissionRequiredMixin, TemplateView):
             return redirect(reverse_lazy('management:settings'))
 
         return self._post_workflow_execution(request)
+
+    def _post_mcp_server(self, request: HttpRequest) -> HttpResponse:
+        """Persist MCP configuration for an Admin-role user and audit the change."""
+        config = McpServerConfig.get()
+        before = {'enabled': config.enabled, 'enabled_categories': list(config.enabled_categories)}
+        form = McpServerConfigForm(request.POST, instance=config)
+        if form.is_valid():
+            with transaction.atomic():
+                saved = form.save()
+                if saved.enabled != before['enabled']:
+                    event = 'mcp.server.enabled' if saved.enabled else 'mcp.server.disabled'
+                else:
+                    event = 'mcp.configuration.updated'
+                record_mcp_event(
+                    event=event,
+                    outcome='success',
+                    actor=request.user,
+                    details={
+                        'before': before,
+                        'after': {'enabled': saved.enabled, 'enabled_categories': saved.enabled_categories},
+                        'actor': request.user.get_username(),
+                    },
+                )
+            messages.success(request, _('MCP server settings saved.'))
+            return redirect(f'{reverse_lazy("management:settings")}?tab=mcp')
+
+        messages.error(request, _('Please correct the MCP server settings errors.'))
+        context = self.get_context_data(mcp_form=form, active_tab='mcp')
+        return self.render_to_response(context)
 
     def _post_account_security(self, request: HttpRequest) -> HttpResponse:
         """Handle Account Security settings updates."""

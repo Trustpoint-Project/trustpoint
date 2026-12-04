@@ -32,6 +32,13 @@ from .management_backend import INTERACTIVE_BACKEND
 from .models import TrustpointUser, UserOTPDevice
 
 SESSION_ACTIVITY_WRITE_INTERVAL_SECONDS = 60
+API_PATH_PREFIXES = ('/api/', '/mcp', '/.well-known/oauth-')
+
+
+def _is_api_request(path: str) -> bool:
+    """Return whether a request authenticates without the browser session."""
+    return path.startswith(API_PATH_PREFIXES)
+
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -125,7 +132,7 @@ class PasswordOTPRequiredMiddleware:
     def __call__(self, request: HttpRequest) -> HttpResponse:
         """Require a fresh password and OTP for existing unverified password sessions."""
         if (
-            not request.path_info.startswith('/api/')
+            not _is_api_request(request.path_info)
             and request.user.is_authenticated
             and request.session.get(BACKEND_SESSION_KEY) == INTERACTIVE_BACKEND
             and PasswordPolicy.is_otp_required()
@@ -176,7 +183,8 @@ class PasswordChangeRequiredMiddleware:
     def __call__(self, request: HttpRequest) -> HttpResponse:
         """Redirect flagged authenticated users until they change their password."""
         if (
-            request.user.is_authenticated
+            not _is_api_request(request.path_info)
+            and request.user.is_authenticated
             and (
                 getattr(request.user, 'must_change_password', False)
                 or (
@@ -229,7 +237,7 @@ class IdleSessionTimeoutMiddleware:
             isinstance(user, TrustpointUser)
             and user.is_authenticated
             and user.account_type == TrustpointUser.AccountType.HUMAN
-            and not request.path.startswith('/api/')
+            and not _is_api_request(request.path)
             and request.path not in {reverse('users:login'), reverse('users:logout')}
         )
 
@@ -280,4 +288,4 @@ class ServiceAccountMiddleware:
         Returns:
             True if it's an API path.
         """
-        return path.startswith('/api/')
+        return _is_api_request(path)

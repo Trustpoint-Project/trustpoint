@@ -148,6 +148,16 @@ class AuditLog(models.Model):
         SCEP_REJECTED = 'SCEP_REJECTED', _('SCEP: Request Rejected')
         SCEP_SECRET_PROVISIONED = 'SCEP_SECRET_PROVISIONED', _('SCEP: Enrollment Secret Provisioned')
         GDS_PUSH_UPDATE = 'GDS_PUSH_UPDATE', _('GDS Push Update')
+        MCP_SERVER_ENABLED = 'MCP_SERVER_ENABLED', _('MCP Server Enabled')
+        MCP_SERVER_DISABLED = 'MCP_SERVER_DISABLED', _('MCP Server Disabled')
+        MCP_CONFIGURATION_CHANGED = 'MCP_CONFIGURATION_CHANGED', _('MCP Configuration Changed')
+        MCP_ACCESS_PERMISSION_CHANGED = 'MCP_ACCESS_PERMISSION_CHANGED', _('MCP Access Permission Changed')
+        MCP_AUTHENTICATION_FAILED = 'MCP_AUTHENTICATION_FAILED', _('MCP Authentication Failed')
+        MCP_OAUTH_AUTHORIZED = 'MCP_OAUTH_AUTHORIZED', _('MCP OAuth Authorized')
+        MCP_OAUTH_REVOKED = 'MCP_OAUTH_REVOKED', _('MCP OAuth Revoked')
+        MCP_TOOL_INVOKED = 'MCP_TOOL_INVOKED', _('MCP Tool Invoked')
+        MCP_TOOL_DENIED = 'MCP_TOOL_DENIED', _('MCP Tool Denied')
+        MCP_TOOL_FAILED = 'MCP_TOOL_FAILED', _('MCP Tool Failed')
         EXTERNAL_EVENT = 'EXTERNAL_EVENT', _('External Event')
 
     timestamp = models.DateTimeField(
