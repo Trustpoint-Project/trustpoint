@@ -8,7 +8,6 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     initial = True
 
     dependencies = [
@@ -43,7 +42,14 @@ class Migration(migrations.Migration):
                 ('expires_at', models.DateTimeField(db_index=True)),
                 ('used_at', models.DateTimeField(blank=True, null=True)),
                 ('user', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, to=settings.AUTH_USER_MODEL)),
-                ('client', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='authorization_codes', to='mcp_api.mcpoauthclient')),
+                (
+                    'client',
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.CASCADE,
+                        related_name='authorization_codes',
+                        to='mcp_api.mcpoauthclient',
+                    ),
+                ),
             ],
             options={
                 'verbose_name': 'MCP authorization code',
@@ -54,8 +60,23 @@ class Migration(migrations.Migration):
             name='McpServerConfig',
             fields=[
                 ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
-                ('enabled', models.BooleanField(default=False, help_text='Exposes the read-only MCP endpoint. Disabled by default.', verbose_name='Enable MCP server')),
-                ('enabled_categories', models.JSONField(blank=True, default=mcp_api.constants.default_enabled_categories, help_text='Only tools from the selected categories are advertised and executed.', verbose_name='Permitted tool categories')),
+                (
+                    'enabled',
+                    models.BooleanField(
+                        default=False,
+                        help_text='Exposes the read-only MCP endpoint. Disabled by default.',
+                        verbose_name='Enable MCP server',
+                    ),
+                ),
+                (
+                    'enabled_categories',
+                    models.JSONField(
+                        blank=True,
+                        default=mcp_api.constants.default_enabled_categories,
+                        help_text='Only tools from the selected categories are advertised and executed.',
+                        verbose_name='Permitted tool categories',
+                    ),
+                ),
                 ('updated_at', models.DateTimeField(auto_now=True)),
             ],
             options={
@@ -69,7 +90,14 @@ class Migration(migrations.Migration):
             fields=[
                 ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
                 ('epoch', models.PositiveIntegerField(default=0)),
-                ('user', models.OneToOneField(on_delete=django.db.models.deletion.CASCADE, related_name='mcp_revocation', to=settings.AUTH_USER_MODEL)),
+                (
+                    'user',
+                    models.OneToOneField(
+                        on_delete=django.db.models.deletion.CASCADE,
+                        related_name='mcp_revocation',
+                        to=settings.AUTH_USER_MODEL,
+                    ),
+                ),
             ],
             options={
                 'verbose_name': 'MCP user revocation',
