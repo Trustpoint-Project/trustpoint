@@ -369,6 +369,23 @@ def test_public_paths():
     assert public_paths == expected_paths, 'PUBLIC_PATHS should match the defined values.'
 
 
+def test_https_urls_are_origins_without_paths_or_fragments():
+    """Public URLs are origins; only the MCP resource may carry the /mcp path."""
+    settings._require_https_url('TEST_ORIGIN', 'https://example.com')
+    settings._require_https_url('TEST_ORIGIN', 'https://example.com/')
+    settings._require_https_url('TEST_RESOURCE', 'https://example.com/mcp', allow_path=True)
+
+    for value in (
+        'http://example.com',
+        'https://example.com/trustpoint',
+        'https://example.com/?query=1',
+        'https://example.com/#fragment',
+        'https:///missing-host',
+    ):
+        with pytest.raises(RuntimeError):
+            settings._require_https_url('TEST_ORIGIN', value)
+
+
 def test_template_context_processors_include_alerts_and_workflow_counts():
     """Global UI context processors must be registered for templates to receive them."""
     processors = settings.TEMPLATES[0]['OPTIONS']['context_processors']

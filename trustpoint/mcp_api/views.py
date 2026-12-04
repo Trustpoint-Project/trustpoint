@@ -58,6 +58,11 @@ def _json_rpc_error(status: int, code: int, message: str, headers: dict[str, str
     return _json(error_response(None, code, message), status=status, headers=headers)
 
 
+def _reject_json_constant(value: str) -> None:
+    """Reject NaN/Infinity, which are not valid JSON."""
+    raise ValueError(value)
+
+
 def _auth_failure_allowed(source: str) -> bool:
     """Bound failed-auth audit writes per source address.
 
@@ -227,8 +232,8 @@ class McpView(View):
         if len(body) > MAX_REQUEST_BYTES:
             return _json_rpc_error(413, INVALID_REQUEST, 'Request body is too large.')
         try:
-            payload = json.loads(body.decode('utf-8'))
-        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+            payload = json.loads(body.decode('utf-8'), parse_constant=_reject_json_constant)
+        except (UnicodeDecodeError, ValueError, RecursionError):
             return _json_rpc_error(400, PARSE_ERROR, 'Parse error.')
 
         request_id = payload.get('id') if isinstance(payload, dict) else None

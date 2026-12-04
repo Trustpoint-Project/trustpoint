@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -46,10 +47,25 @@ def public_origin() -> str:
     return f'{parts.scheme}://{parts.netloc}'
 
 
+def _trusted_proxy(remote: str) -> bool:
+    """Return whether the request came from a configured proxy address."""
+    try:
+        peer = ipaddress.ip_address(remote)
+    except ValueError:
+        return False
+    for network in getattr(settings, 'TRUSTPOINT_TRUSTED_PROXY_IPS', ()):
+        try:
+            if peer in ipaddress.ip_network(network, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def source_address(request: HttpRequest) -> str:
-    """Return the client address, trusting the local proxy header only from loopback."""
+    """Return the client address, trusting the proxy header only from configured proxies."""
     remote = str(request.META.get('REMOTE_ADDR', ''))
-    if remote in {'127.0.0.1', '::1'}:
+    if _trusted_proxy(remote):
         return str(request.META.get('HTTP_X_REAL_IP') or remote)[:64]
     return remote[:64]
 

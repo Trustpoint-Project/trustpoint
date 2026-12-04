@@ -29,7 +29,9 @@ _CERT_PREFETCH = (
 
 
 def _base_queryset() -> QuerySet[CertificateModel]:
-    return CertificateModel.objects.select_related('revoked_certificate').prefetch_related(*_CERT_PREFETCH)
+    return CertificateModel.objects.select_related(
+        'revoked_certificate', 'basic_constraints_extension'
+    ).prefetch_related(*_CERT_PREFETCH)
 
 
 def _apply_status_filter(queryset: QuerySet[CertificateModel], status: str | None) -> QuerySet[CertificateModel]:

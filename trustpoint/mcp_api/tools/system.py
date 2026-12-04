@@ -35,9 +35,10 @@ LOG_LEVEL_VALUES = frozenset(value.upper() for value in LOG_LEVELS)
 LOG_TIMESTAMP_FORMATS = ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M:%S,%f')
 LOG_PART_COUNT = 4
 _LOG_SECRET_PATTERN = re.compile(
-    r"""(?i)["']?([\w.-]*(?:password|passwd|secret|token|api[_-]?key)[\w.-]*)["']?"""
+    r"""(?i)["']?([\w.-]*(?:password|passwd|secret|passphrase|token|api[_-]?key|credential)[\w.-]*)["']?"""
     r"""\s*[=:]\s*("[^"]*"|'[^']*'|[^\s,;]+)"""
 )
+_LOG_PIN_PATTERN = re.compile(r"""(?i)["']?([\w.-]*pin)["']?\s*[=:]\s*("[^"]*"|'[^']*'|[^\s,;]+)""")
 _LOG_AUTH_PATTERN = re.compile(r'(?i)\b(?:basic|bearer)\s+[A-Za-z0-9._~+/=-]+')
 
 
@@ -135,10 +136,11 @@ def list_notifications(_user: TrustpointUser, arguments: dict[str, Any]) -> dict
 
 def _redact(message: str) -> str:
     """Mask credentials and bound the message length."""
-    if 'PRIVATE KEY' in message:
+    if 'PRIVATE KEY' in message.upper():
         return '[redacted private key material]'
     redacted = _LOG_AUTH_PATTERN.sub('<redacted>', message)
     redacted = _LOG_SECRET_PATTERN.sub(r'\1=<redacted>', redacted)
+    redacted = _LOG_PIN_PATTERN.sub(r'\1=<redacted>', redacted)
     return redacted[:MAX_LOG_MESSAGE_LENGTH]
 
 

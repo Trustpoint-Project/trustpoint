@@ -39,6 +39,7 @@ from django.views.decorators.csrf import csrf_exempt
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.utils import get_md5_hash_password
 
 from mcp_api.audit import record_mcp_event_safely
 from mcp_api.auth import human_mcp_user
@@ -268,7 +269,7 @@ def exchange_authorization_code(
         return _issue_tokens(row.user)
 
 
-def refresh_access_token(*, refresh_token: object) -> dict[str, Any]:
+def refresh_access_token(*, refresh_token: object) -> dict[str, Any]:  # noqa: C901 - explicit grant checks
     """Mint a new MCP-bound access token from a valid refresh token."""
     raw = _text(refresh_token, 4096)
     if not raw:
@@ -288,6 +289,10 @@ def refresh_access_token(*, refresh_token: object) -> dict[str, Any]:
     user = get_user_model().objects.filter(pk=user_id).first()
     if user is None or not _mcp_users(user):
         raise OAuthError('invalid_grant', _('The account is not authorized for MCP.'))
+    if api_settings.CHECK_REVOKE_TOKEN and token.get(api_settings.REVOKE_TOKEN_CLAIM) != get_md5_hash_password(
+        user.password
+    ):
+        raise OAuthError('invalid_grant', _('The refresh token is invalid.'))
     if is_token_revoked(user, token):
         raise OAuthError('invalid_grant', _('MCP access was revoked. Authorize the client again to reconnect.'))
     jti = token.get(api_settings.JTI_CLAIM)

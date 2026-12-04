@@ -8,14 +8,14 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING, Any
 
-from django.db.models import Count, Q, QuerySet
+from django.db.models import Count, Prefetch, Q, QuerySet
 from django.utils.translation import gettext as _
 
 from devices.models import DeviceModel
 from mcp_api.registry import Tool, ToolError, register_tool
 from mcp_api.tools.common import apply_ordering, certificate_summary, iso, page_args, page_result
 from onboarding.enums import OnboardingProtocol, OnboardingStatus
-from pki.models import IssuedCredentialModel
+from pki.models import CertificateModel, IssuedCredentialModel
 from users.permissions import AppPermissions
 
 if TYPE_CHECKING:
@@ -93,14 +93,22 @@ def list_device_certificates(_user: TrustpointUser, arguments: dict[str, Any]) -
     queryset = (
         IssuedCredentialModel.objects.filter(device=device)
         .select_related('certificate_profile', 'domain')
-        .prefetch_related('credential__certificates__issuer', 'credential__certificates__revoked_certificate')
+        .prefetch_related(
+            Prefetch(
+                'credential__certificates',
+                queryset=CertificateModel.objects.select_related('revoked_certificate', 'basic_constraints_extension')
+                .prefetch_related('issuer')
+                .order_by('-created_at')[: MAX_CERTIFICATES_PER_CREDENTIAL + 1],
+                to_attr='mcp_certificates',
+            )
+        )
         .order_by('-created_at')
     )
     total = queryset.count()
     credentials: list[dict[str, Any]] = []
     for issued in queryset[offset : offset + limit]:
         certificates = []
-        all_certificates = list(issued.credential.certificates.all())
+        all_certificates = getattr(issued.credential, 'mcp_certificates', [])
         for certificate in all_certificates[:MAX_CERTIFICATES_PER_CREDENTIAL]:
             summary = certificate_summary(certificate, include_owner=False)
             summary['device'] = device.common_name

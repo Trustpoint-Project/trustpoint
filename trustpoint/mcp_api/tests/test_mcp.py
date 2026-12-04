@@ -490,6 +490,39 @@ def test_protocol_errors_and_origin_validation(client: Any, enabled_config: McpS
     assert capped['offset'] == MAX_PAGE_OFFSET
 
 
+def test_tool_argument_format_is_enforced(client: Any, enabled_config: McpServerConfig) -> None:
+    _user, client_id, secret = _service_account({'manage_workflows'})
+    token = _token(client, client_id, secret)
+    response = _mcp(
+        client,
+        token,
+        {
+            'jsonrpc': '2.0',
+            'id': 1,
+            'method': 'tools/call',
+            'params': {'name': 'get_workflow_status', 'arguments': {'run_id': 'not-a-uuid'}},
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()['error']['code'] == -32602
+
+
+def test_json_parse_rejects_huge_numbers_and_non_finite_ids(client: Any, enabled_config: McpServerConfig) -> None:
+    _user, client_id, secret = _service_account({'issue_certificates'})
+    token = _token(client, client_id, secret)
+    headers = {'HTTP_AUTHORIZATION': f'Bearer {token}'}
+
+    huge = '{"jsonrpc":"2.0","id":' + '9' * 5000 + ',"method":"ping"}'
+    huge_response = client.post('/mcp', data=huge, content_type='application/json', **headers)
+    assert huge_response.status_code == 400
+    assert huge_response.json()['error']['code'] == -32700
+
+    nan = '{"jsonrpc":"2.0","id":NaN,"method":"ping"}'
+    nan_response = client.post('/mcp', data=nan, content_type='application/json', **headers)
+    assert nan_response.status_code == 400
+    assert nan_response.json()['error']['code'] == -32700
+
+
 def test_missing_token_returns_www_authenticate(client: Any, enabled_config: McpServerConfig) -> None:
     response = client.post('/mcp', data='{}', content_type='application/json')
     assert response.status_code == 401
@@ -810,6 +843,70 @@ def test_certificate_tools_return_issued_certificate(
     device_row = next(row for row in devices if row['id'] == device.rfc_4122_uuid_str)
     assert device_row['certificate_count'] == issued.credential.certificates.count()
 
+    device_certificates = call('list_device_certificates', {'identifier': device.rfc_4122_uuid_str, 'limit': 10}, 5)[
+        'structuredContent'
+    ]
+    returned = [
+        row['fingerprint_sha256'] for credential in device_certificates['items'] for row in credential['certificates']
+    ]
+    assert certificate.sha256_fingerprint in returned
+
+
+def test_list_device_certificates_truncates_per_credential(
+    client: Any, enabled_config: McpServerConfig, tls_client_credential_instance: dict[str, Any]
+) -> None:
+    from cryptography import x509  # noqa: PLC0415
+    from cryptography.hazmat.primitives import hashes  # noqa: PLC0415
+    from cryptography.hazmat.primitives.asymmetric import ec  # noqa: PLC0415
+    from cryptography.x509.oid import NameOID  # noqa: PLC0415
+
+    from pki.models import CertificateModel  # noqa: PLC0415
+
+    issued = tls_client_credential_instance['issued_credential']
+    device = tls_client_credential_instance['device']
+    key = ec.generate_private_key(ec.SECP256R1())
+    now = timezone.now()
+    issued.credential.certificates.clear()
+    created = []
+    for index in range(21):
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f'bounded-{index}')])
+        certificate = (
+            x509.CertificateBuilder()
+            .subject_name(name)
+            .issuer_name(name)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(days=1))
+            .not_valid_after(now + timedelta(days=1))
+            .sign(key, hashes.SHA256())
+        )
+        model = CertificateModel.save_certificate(certificate)
+        CertificateModel.objects.filter(pk=model.pk).update(created_at=now - timedelta(seconds=index))
+        issued.credential.certificates.add(model)
+        created.append(model)
+
+    _user, client_id, secret = _service_account({'manage_devices'})
+    token = _token(client, client_id, secret)
+    response = _mcp(
+        client,
+        token,
+        {
+            'jsonrpc': '2.0',
+            'id': 1,
+            'method': 'tools/call',
+            'params': {
+                'name': 'list_device_certificates',
+                'arguments': {'identifier': device.rfc_4122_uuid_str, 'limit': 10},
+            },
+        },
+    )
+    credential_row = response.json()['result']['structuredContent']['items'][0]
+    assert len(credential_row['certificates']) == 20
+    assert credential_row['certificates_truncated'] is True
+    assert [row['fingerprint_sha256'] for row in credential_row['certificates']] == [
+        model.sha256_fingerprint for model in created[:20]
+    ]
+
 
 def test_invalid_token_signature_and_inactive_account_are_rejected(
     client: Any, enabled_config: McpServerConfig
@@ -860,6 +957,26 @@ def test_log_redaction_masks_basic_authorization() -> None:
     redacted = _redact('Authorization: Basic c2E6c2VjcmV0')
     assert 'c2E6c2VjcmV0' not in redacted
     assert '<redacted>' in redacted
+
+
+def test_log_redaction_masks_pins_passphrases_and_lowercase_keys() -> None:
+    from mcp_api.tools.system import _redact  # noqa: PLC0415
+
+    assert '123456' not in _redact('hsm_pin=123456')
+    assert 'hunter2' not in _redact('passphrase: hunter2')
+    assert _redact('private key material') == '[redacted private key material]'
+
+
+def test_source_address_trusts_configured_proxy(settings: Any) -> None:
+    from django.test import RequestFactory  # noqa: PLC0415
+
+    from mcp_api.config import source_address  # noqa: PLC0415
+
+    settings.TRUSTPOINT_TRUSTED_PROXY_IPS = ('10.0.0.5',)
+    proxied = RequestFactory().get('/', REMOTE_ADDR='10.0.0.5', HTTP_X_REAL_IP='198.51.100.7')
+    direct = RequestFactory().get('/', REMOTE_ADDR='203.0.113.9', HTTP_X_REAL_IP='198.51.100.7')
+    assert source_address(proxied) == '198.51.100.7'
+    assert source_address(direct) == '203.0.113.9'
 
 
 def test_human_authorization_code_flow_issues_bound_tokens(client: Any, enabled_config: McpServerConfig) -> None:
@@ -928,6 +1045,22 @@ def test_forced_password_change_blocks_existing_mcp_token_and_refresh(
 
     with pytest.raises(OAuthError):
         refresh_access_token(refresh_token=body['refresh_token'])
+
+
+def test_password_change_invalidates_mcp_refresh_token(client: Any, enabled_config: McpServerConfig) -> None:
+    user = _human({'issue_certificates'})
+    client.force_login(user)
+    registered = _register_client(client)
+    verifier, challenge = _pkce()
+    code = _approve(client, _authorization_params(registered['client_id'], challenge))
+    refresh_token = _exchange(client, code, registered['client_id'], verifier).json()['refresh_token']
+
+    user.set_password('changed-pw')
+    user.save(update_fields=['password'])
+
+    response = _refresh(client, refresh_token)
+    assert response.status_code == 400
+    assert response.json()['error'] == 'invalid_grant'
 
 
 def test_denied_consent_is_audited_as_a_failure(client: Any, enabled_config: McpServerConfig) -> None:

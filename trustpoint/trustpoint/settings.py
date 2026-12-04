@@ -317,11 +317,14 @@ def _public_origin() -> str:
     return f'https://{host}{port}'
 
 
-def _require_https_url(name: str, value: str) -> None:
-    """Reject MCP/issuer URLs that would expose a non-TLS endpoint."""
+def _require_https_url(name: str, value: str, *, allow_path: bool = False) -> None:
+    """Reject URLs that would expose a non-TLS endpoint or an unusable path."""
     parts = urlsplit(value)
     if parts.scheme != 'https' or not parts.netloc:
         msg = f'{name} must be an absolute https:// URL.'
+        raise RuntimeError(msg)
+    if not allow_path and (parts.path not in {'', '/'} or parts.query or parts.fragment):
+        msg = f'{name} must be an origin without a path, query, or fragment.'
         raise RuntimeError(msg)
 
 
@@ -332,9 +335,10 @@ TRUSTPOINT_MCP_RATE_PER_MINUTE = int(os.getenv('TRUSTPOINT_MCP_RATE_PER_MINUTE',
 TRUSTPOINT_MCP_AUTH_FAILURE_RATE_PER_MINUTE = int(os.getenv('TRUSTPOINT_MCP_AUTH_FAILURE_RATE_PER_MINUTE', '30'))
 _require_https_url('TRUSTPOINT_PUBLIC_ORIGIN', TRUSTPOINT_PUBLIC_ORIGIN)
 _require_https_url('TRUSTPOINT_OAUTH_ISSUER', TRUSTPOINT_OAUTH_ISSUER)
-_require_https_url('TRUSTPOINT_MCP_RESOURCE_URL', TRUSTPOINT_MCP_RESOURCE_URL)
-if urlsplit(TRUSTPOINT_MCP_RESOURCE_URL).path.rstrip('/') != '/mcp':
-    msg = 'TRUSTPOINT_MCP_RESOURCE_URL must use the /mcp path.'
+_require_https_url('TRUSTPOINT_MCP_RESOURCE_URL', TRUSTPOINT_MCP_RESOURCE_URL, allow_path=True)
+_resource_url = urlsplit(TRUSTPOINT_MCP_RESOURCE_URL)
+if _resource_url.path.rstrip('/') != '/mcp' or _resource_url.query or _resource_url.fragment:
+    msg = 'TRUSTPOINT_MCP_RESOURCE_URL must use the /mcp path without query or fragment.'
     raise RuntimeError(msg)
 
 
@@ -638,8 +642,9 @@ AUTHENTICATION_BACKENDS = [
     'users.authentication.ClientCertificateBackend',  # TLS client certificate sessions
 ]
 
-# Only these direct peers may assert TLS client identity. They must overwrite the
-# SSL-Client-Cert, X-SSL-Client-Verify, and X-Forwarded-Proto request headers.
+# Only these direct peers may assert TLS client identity or the MCP client address.
+# They must overwrite SSL-Client-Cert, X-SSL-Client-Verify, X-Forwarded-Proto, and
+# X-Real-IP; the MCP audit log and failed-auth budget trust X-Real-IP from here.
 # Addresses may be single IPs or CIDR networks.
 TRUSTPOINT_TRUSTED_PROXY_IPS = tuple(
     address.strip()

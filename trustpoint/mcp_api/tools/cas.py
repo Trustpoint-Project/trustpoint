@@ -21,7 +21,11 @@ if TYPE_CHECKING:
 
 def _ca_queryset() -> Any:
     return (
-        CaModel.objects.select_related('parent_ca', 'certificate', 'credential__certificate')
+        CaModel.objects.select_related(
+            'parent_ca',
+            'certificate__basic_constraints_extension',
+            'credential__certificate__basic_constraints_extension',
+        )
         .prefetch_related(
             'certificate__issuer',
             'certificate__revoked_certificate',
