@@ -193,4 +193,4 @@ Before upgrading Trustpoint:
 - Perform the upgrade according to the documented upgrade procedure.
 
 See the [backup guide](../features/management/backups.md) and
-[upgrade guide](../features/management/upgrading.rst) for deployment-specific procedures.
+[upgrade guide](../features/management/upgrading.md) for deployment-specific procedures.

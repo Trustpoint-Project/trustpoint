@@ -56,7 +56,7 @@ run for every later commit.
 | Item | Repository evidence | Verification limit |
 | --- | --- | --- |
 | Software version | `pyproject.toml`, `docs/source/conf.py` and `CHANGELOG.md` identify the current release version; see `CHANGELOG.md` for the exact value. | This establishes declared metadata, not publication or a signed release tag |
-| Compatibility baseline | [Deployment](../features/management/docker_deployment.rst) and changelog specify a fresh installation | No development-database upgrade compatibility is claimed |
+| Compatibility baseline | [Deployment](../features/management/docker_deployment.md) and changelog specify a fresh installation | No development-database upgrade compatibility is claimed |
 | Supported versions / support period | Root `SECURITY.md` specifies reporting, acknowledgement, and the absence of a long-term support policy | It has no supported-version policy or defined support duration; these remain open |
 | Architecture / risk artefacts | 26 threat entries, 9 risk entries and 25 control entries are present | Counts establish inventory, not completeness, effectiveness or approval |
 | Local verification | Release-readiness report records revision-specific tests, lint, typing, docs and isolated deployment probes | Known audit findings and unexecuted operational/HSM/authenticated checks remain; passing tools do not establish conformity |

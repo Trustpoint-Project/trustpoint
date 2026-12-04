@@ -24,13 +24,13 @@ manifest sidecar together in a protected location outside the Trustpoint instanc
 Do not continue with the upgrade if creation or download fails.
 
 Database backups do not include the external software KEK, Django signing key, or
-HSM token. Preserve those separately as described in the [upgrade guide](upgrading.rst).
+HSM token. Preserve those separately as described in the [upgrade guide](upgrading.md).
 
 The matching manifest checks the payload digest and compatibility metadata. It
 does not encrypt the payload or authenticate an untrusted backup source. Only
 restore backups from a trusted source for an explicitly compatible release.
 A raw PostgreSQL dump must still match the intended database schema and encryption
-format. See the [backup/restore contract](../../development/architecture/backup_restore.rst)
+format. See the [backup/restore contract](../../development/architecture/backup_restore.md)
 for the separate signing-key, software KEK, and HSM recovery requirements.
 
 ## SFTP backup

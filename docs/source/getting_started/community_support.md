@@ -1,16 +1,12 @@
-.. _community_support:
+(community_support)=
 
-===================
-Community & Support
-===================
+# Community & Support
 
 Trustpoint is an open-source project licensed under the MIT License.
-You can view the full license `here <https://github.com/Trustpoint-Project/trustpoint/blob/main/LICENSE>`_.
+You can view the full license [here](https://github.com/Trustpoint-Project/trustpoint/blob/main/LICENSE).
 The core project, its documentation, and related tools are all available within the Trustpoint GitHub organization.
 
---------------------------
-Open-Source & Contribution
---------------------------
+## Open-Source & Contribution
 
 Aligned with the principles of the open-source ecosystem,
 Trustpoint welcomes contributions from the community.
@@ -22,9 +18,7 @@ Here are the main repositories within the Trustpoint GitHub organization that ar
 - **Trustpoint-Project/trustpoint-client**: The client-side application repository, which includes all client-specific features and user interface components.
 - **Trustpoint-Project/trustpoint-devid-module**: A specialized module for device identification, providing functionality for unique device verification and integration.
 
---------------------
-Trustpoint Community
---------------------
+## Trustpoint Community
 
 Trustpoint has a community that emphasizes openness and collaboration.
 The Trustpoint team aims to share their vision
@@ -42,12 +36,10 @@ The documentation is also open-source, encouraging contributions from those who 
 There are multiple ways to engage with the Trustpoint community:
 
 - **GitHub**: Participate in discussions, open issues, or submit pull requests.
-- **Social Media**: For the latest updates and news about Trustpoint, follow us on `LinkedIn <https://www.linkedin.com/company/trustpoint-secure/>`_ .
-- **Discord**: Join our `Discord server <https://discord.gg/j8xKW4DgZz>`_ to chat with community members and the core Trustpoint team.
+- **Social Media**: For the latest updates and news about Trustpoint, follow us on [LinkedIn](https://www.linkedin.com/company/trustpoint-secure/) .
+- **Discord**: Join our [Discord server](https://discord.gg/j8xKW4DgZz) to chat with community members and the core Trustpoint team.
 
--------
-Support
--------
+## Support
 
 Trustpoint is provided as a free, open-source project for users who wish to self-host the software.
 If you run into an issue or have a question, Github Issues is the ideal starting point for support.

@@ -43,7 +43,7 @@ Please refer to our [Security Policy](SECURITY.md) for instructions on how to re
    uv run --frozen ruff check .
    ```
 
-   Follow the [development setup and test-secret instructions](docs/source/development/index.rst).
+   Follow the [development setup and test-secret instructions](docs/source/development/index.md).
    The project requires Python 3.13 or newer; Docker and shared CI currently use
    Python 3.14. Use `uv sync --locked --python 3.14` to match that interpreter.
    Database tests need a synthetic software KEK, and networking tests need local

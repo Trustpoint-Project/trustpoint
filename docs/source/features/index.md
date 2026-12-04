@@ -12,7 +12,7 @@ current release supports and where the limits are. Then open the area you need.
 | Devices | [Devices](devices/index.md) | Onboarding, agents, OPC UA GDS Push, and network discovery |
 | PKI | [PKI](pki/index.md) | CAs, RAs, domains, certificate profiles, CRLs, and truststores |
 | Management | [Management](management/index.md) | Instance settings, users, TLS, backups, and upgrades |
-| Security | [PKCS#11](security/pkcs11.rst) | HSM integration, tested setups, and database encryption |
+| Security | [PKCS#11](security/pkcs11.md) | HSM integration, tested setups, and database encryption |
 | Workflows | [Workflow engine](workflows/index.md) | Triggers, approvals, YAML steps, and notifications |
 | AOKI | [AOKI](aoki/index.md) | Experimental zero-touch onboarding |
 | Signer | [Signer](signer/index.md) | Hash-signing service |
