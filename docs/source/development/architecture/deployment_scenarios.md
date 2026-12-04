@@ -140,7 +140,7 @@ graph TB
 
 **Cons:** SoftHSM does not provide hardware-backed security; use the deployment guide for production configuration.
 
-Provision the read-only signing-key secret first; see [Docker deployment](../../features/management/docker_deployment.rst).
+Provision the read-only signing-key secret first; see [Docker deployment](../../features/management/docker_deployment.md).
 
 ---
 

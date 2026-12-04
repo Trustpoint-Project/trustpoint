@@ -1,14 +1,9 @@
-============
-Introduction
-============
+# Introduction
 
 Welcome to the Trustpoint Documentation.
-This guide provides comprehensive information to help you understand,
-use, and contribute to the Trustpoint project.
+This guide helps you understand, use, and contribute to the Trustpoint project.
 
--------------------
-What is Trustpoint?
--------------------
+## What is Trustpoint?
 
 Trustpoint is an open-source platform designed to simplify
 and enhance public key infrastructure (PKI) management.
@@ -16,27 +11,22 @@ It aims to deliver secure, efficient,
 and scalable solutions for managing digital certificates, domains,
 and security protocols for industrial environments.
 
---------------------------
-Key Features of Trustpoint
---------------------------
+## Key Features of Trustpoint
 
 - Comprehensive Certificate Lifecycle Management (CLM)
 - Support for short-lived certificates
-- Standardized interfaces (:term:`CMP` | :term:`EST`, :term:`REST`)
+- Standardized interfaces ({term}`CMP` | {term}`EST`, {term}`REST`)
 - User-friendly web-based application
 - Low hardware requirements
 - Availability as a Docker or Podman container
-- Built on Python :term:`Django` framework
+- Built on Python {term}`Django` framework
 
----------------
-Getting Started
----------------
-To begin using Trustpoint, we recommend exploring the :ref:`quickstart-setup-guide` section to familiarize yourself with the core features and setup.
-For detailed information on PKI concepts and best practices, refer to the :ref:`quickstart-operation-guide` and :ref:`trustpoint_usage_guide` section.
+## Getting Started
 
--------------------
-Users and Scenarios
--------------------
+To begin using Trustpoint, we recommend exploring the {ref}`quickstart-setup-guide` section to familiarize yourself with the core features and setup.
+For detailed information on PKI concepts and best practices, refer to the {ref}`quickstart-operation-guide` and {ref}`trustpoint_usage_guide` section.
+
+## Users and Scenarios
 
 Trustpoint is designed to cater to a wide range of users and scenarios, making it an ideal solution for organizations and projects with varying certificate management needs. Here’s an overview of who would benefit most from using Trustpoint and the scenarios where it excels:
 

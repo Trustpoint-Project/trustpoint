@@ -1,4 +1,8 @@
-# CRL Management
+# CRL Configuration
+
+This page covers CRL generation settings per issuing CA. For the CRL list,
+downloads, imports, and deletion, see
+[CRL list, import, and download](crls.md).
 
 Trustpoint manages Certificate Revocation Lists (CRLs) per CA.
 

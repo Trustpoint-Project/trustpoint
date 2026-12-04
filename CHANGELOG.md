@@ -44,7 +44,7 @@ persistent state. Pending migrations apply at startup.
 - MCP prompts, sampling, elicitation, SSE streaming, and stdio are not implemented.
   OAuth scopes are not used; permissions come from roles.
 
-## 1.0.3
+## 1.0.3 (2026-12-02)
 
 Trustpoint 1.0.3 was the previous release. It keeps the existing database, keys,
 and persistent state. Pending migrations apply at startup.
@@ -60,8 +60,8 @@ and persistent state. Pending migrations apply at startup.
   selected by label or slot before the serial is known.
 - Fixed the completed-runtime backend check so a PKCS#11 crypto backend can use
   the software application-secret backend when HSM protection is not enforced.
-- The setup wizard now fails clearly when a PKCS#11 token does not report a
-  serial, instead of deferring the failure to startup.
+- Fixed setup-wizard handling of PKCS#11 tokens without a serial: it now fails
+  clearly instead of deferring the failure to startup.
 - Added regression tests for the app-secret backend selection and probe serial
   persistence.
 - Updated the PKCS#11 documentation with tested devices, deployment options, and
@@ -73,13 +73,14 @@ and persistent state. Pending migrations apply at startup.
   persistent volumes before upgrading. Apply migrations at startup.
 - Existing PKCS#11 profiles and keys are unchanged. The token-serial discovery
   only affects new setup-wizard probes.
-- The PKCS#11 fixes previously applied locally on 1.0.2 are included; remove the
-  local code mounts when upgrading to 1.0.3.
+- The PKCS#11 fixes previously applied locally on 1.0.2 are included. If you
+  applied those fixes as local code mounts, remove the mounts when upgrading to
+  1.0.3.
 - The 1.0.2 upgrade notes still apply.
 
-## 1.0.2
+## 1.0.2 (2026-12-02)
 
-Trustpoint 1.0.2 was the previous release. It keeps the existing database, keys,
+Trustpoint 1.0.2 updates 1.0.1 in place and keeps the existing database, keys,
 and persistent state. Pending migrations apply at startup.
 
 ### Changes since 1.0.1
@@ -125,12 +126,12 @@ and persistent state. Pending migrations apply at startup.
   concept, incomplete SCEP polling operations, PKCS#11 ML-DSA being unavailable,
   and no automatic device trust distribution during CA rollover.
 
-## 1.0.1
+## 1.0.1 (2026-11-26)
 
 Trustpoint 1.0.1 updates 1.0.0 in place and keeps the existing database, keys,
 and persistent state. Pending migrations apply at startup.
 
-### Highlights
+### Changes since 1.0.0
 
 - Audit events form a SHA-256 hash chain with optional signed checkpoints,
   integrity verification, and evidence exports. Traceability Credentials manage
@@ -143,9 +144,12 @@ and persistent state. Pending migrations apply at startup.
   and TLS channel binding. SCEP and AOKI enrollment fixes are included.
 - Notifications add alerts for credential expiry, backend availability, account
   lockouts, workflow failures/overdue approvals, and backup failures.
+- SFTP backups pin a verified server host key, and backup downloads stream.
+
+### Security
+
 - Security hardening covers permission checks, login lockout and OTP for API
   tokens, GDS key handling, enrollment validation, and concurrency.
-- SFTP backups pin a verified server host key, and backup downloads stream.
 
 ### Upgrade notes
 
@@ -168,7 +172,7 @@ and persistent state. Pending migrations apply at startup.
 - The 1.0.0 limitations remain (AOKI proof of concept, incomplete SCEP polling
   operations, PKCS#11 ML-DSA, and CA rollover distribution).
 
-## 1.0.0
+## 1.0.0 (2026-10-30)
 
 Trustpoint 1.0.0 is the first stable release of the platform.
 
