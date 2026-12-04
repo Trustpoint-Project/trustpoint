@@ -1,10 +1,10 @@
-============================
-Trustpoint Management API
-============================
+========================================
+Trustpoint Management API (``/api/``)
+========================================
 
 Overview
 --------
-The Trustpoint Management API provides a comprehensive set of REST endpoints for administering and configuring Trustpoint. This API enables secure, programmatic access to manage users, domains, certificate authorities, devices, workflows, and system settings.
+The Trustpoint Management API provides a set of REST endpoints for administering and configuring Trustpoint. This API enables secure, programmatic access to manage users, domains, certificate authorities, devices, workflows, and system settings.
 
 .. note::
 

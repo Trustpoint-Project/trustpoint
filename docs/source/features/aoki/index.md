@@ -290,7 +290,7 @@ as the `AOKI-Signature-Algorithm` HTTP header.
 If the Owner Service does not wish to accept the device or encounters an
 error, it SHALL reply with an appropriate HTTP error status of 400 or
 higher. It MAY include a human-readable representation of the error that
-occured as content. The `AOKI-Signature` headers MUST NOT be included.
+occurred as content. The `AOKI-Signature` headers MUST NOT be included.
 
 #### Initialization Request response handling by the Device
 
@@ -309,7 +309,7 @@ consent of the current Owner.
 
 Given the Device trusts the provided DevOwnerID, it SHALL verify the
 provided Owner Signature in the `AOKI-Signature` header matches the
-received content. If the signature is verified sucessfully, the Device
+received content. If the signature is verified successfully, the Device
 SHOULD parse the `tls-truststore` field and verify the TLS server
 certificate used by the Owner Service is included in the truststore.
 Once the TLS connection is verified, the Device MAY trust the Owner

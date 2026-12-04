@@ -8,7 +8,7 @@ Glossary
     :sorted:
 
     Certificate
-        A certificate refers to a X.509 certificate, which contains the corresponding public key.
+        A certificate refers to an X.509 certificate, which contains the corresponding public key.
 
     Private Key
         A private key of an asymmetric key pair. A public key can usually be derived or is contained in a private key object.

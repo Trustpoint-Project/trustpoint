@@ -3,9 +3,9 @@ Frequently Asked Questions (FAQ)
 
 What is Trustpoint?
 -------------------
-Trustpoint is an open-source platform designed to simplify and enhance public key infrastructure (PKI) management.
-It aims to deliver secure, efficient,
-and scalable solutions for managing digital certificates, domains, and security protocols for industrial environments.
+Trustpoint is an open-source platform for managing public key infrastructure
+(PKI) in industrial environments. See :doc:`introduction` for an overview of
+its features and intended use.
 
 Who can benefit from Trustpoint?
 --------------------------------
@@ -73,7 +73,7 @@ How can I contribute to the Trustpoint project?
 Contributions are welcome. You can fork the repository, make your changes, and submit a pull request.
 Ensure that your contributions align with the `project's guidelines and standards <https://github.com/Trustpoint-Project/trustpoint/blob/main/CONTRIBUTING.md>`_.
 
-1. What license does Trustpoint use?
+What license does Trustpoint use?
 ------------------------------------
 Trustpoint is released under the MIT license.
 This allows for broad usage, modification, and distribution of the software, promoting open collaboration and development.

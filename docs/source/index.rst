@@ -29,29 +29,12 @@ Welcome to Trustpoint's documentation!
    :maxdepth: 3
    :caption: Features
 
-   features/apis/index
-   features/capabilities
-
-   features/aoki/index
-   features/aoki/mdns
-
-   features/devices/index
-
-   features/pki/index
-
-   features/management/index
-
-   features/security/db_encryption
-   features/security/pkcs11
-   features/security/pkcs11_tested_setups
-
-   features/workflows/index
-   features/signer/index
+   features/index
 
 
 .. toctree::
    :maxdepth: 2
-   :caption: EU Cyber Resilience Act
+   :caption: Compliance
 
    cra/CRA_COMPLIANCE
    cra/THREAT_MODEL

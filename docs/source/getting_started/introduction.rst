@@ -3,8 +3,7 @@ Introduction
 ============
 
 Welcome to the Trustpoint Documentation.
-This guide provides comprehensive information to help you understand,
-use, and contribute to the Trustpoint project.
+This guide helps you understand, use, and contribute to the Trustpoint project.
 
 -------------------
 What is Trustpoint?

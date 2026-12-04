@@ -1,6 +1,6 @@
 # PKI
 
-Trustpoint provides comprehensive Public Key Infrastructure (PKI) management capabilities to help you manage certificates, certificate authorities, and related cryptographic operations.
+Trustpoint provides Public Key Infrastructure (PKI) management capabilities to help you manage certificates, certificate authorities, and related cryptographic operations.
 
 ## Overview
 
@@ -20,14 +20,14 @@ Trustpoint allows you to create and manage both root and issuing certificate aut
 ```{toctree}
 :maxdepth: 2
 
-crl_management
-cas_ras
 add_cas
-rollover
+cas_ras
 add_ras
+rollover
+domains
 certificate_profiles
+issued_certificates
+crl_management
 crls
 truststores
-domains
-issued_certificates
 ```

@@ -1,6 +1,6 @@
 # Trustpoint APIs Overview
 
-Trustpoint provides two distinct REST API interfaces for different purposes:
+Trustpoint provides two API families for different purposes:
 
 ## 1. Certificate Management APIs (PKI Protocols)
 

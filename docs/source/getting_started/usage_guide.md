@@ -22,14 +22,14 @@ Trustpoint operation covers three main stages:
       - **Zero-touch Onboarding (Work in Progress)**: A feature under development that will allow fully automated device onboarding without user intervention.  
         - **AOKI**: An automated and simplified zero-touch onboarding protocol designed for industrial environments
 
-```{tip}
+```{note}
 Why onboarding first is crucial
 
 It is essential to onboard a device before issuing application certificates to ensure the device has a trusted identity and secure communication channel with Trustpoint. The initial certificate (domain credential) obtained during onboarding establishes the device's authenticity and allows it to authenticate to Trustpoint. Without this foundational step, the security of subsequent application certificate requests could be compromised, potentially exposing the system to unauthorized access and other security risks.
 
 ```
 
-```{tip}
+```{note}
 Using Trustpoint without onboarding
 
 Although we recommend the use of domain credentials, many applications do not support this functionality. Trustpoint therefore also offers the issuing of application certificates without prior onboarding. To do this, ‘Domain Credential Onboarding’ must be deactivated when configuring a new device.
@@ -68,7 +68,7 @@ Trustpoint can be configured to operate in different modes in relation to the Is
     - This configuration is ideal for integrating with existing PKI setups.
 
     - **Steps to Configure:**  
-      - In **PKI \> Certificate Authorities \> Add new CA**
+      - In **PKI > Certificate Authorities > Add Certificate Authority**
       - Select **Import a new Issuing CA from file**
       - You can import an Issuing CA from a file by importing a PKCS#12 file or by importing the key and certificate separately
 
@@ -85,7 +85,7 @@ Trustpoint can be configured to operate in different modes in relation to the Is
     - This is the recommended approach for obtaining Issuing CA certificates in networked environments.
 
     - **Steps to Configure:**  
-      - In **PKI \> Certificate Authorities \> Add new CA**
+      - In **PKI > Certificate Authorities > Add Certificate Authority**
       - Select **Generate a key-pair and request an Issuing CA certificate**
       - Generate a key pair through the configured crypto backend
       - Use CMP or EST to request an Issuing CA certificate from a superior CA
@@ -94,7 +94,7 @@ Trustpoint can be configured to operate in different modes in relation to the Is
     - **Advantages:**  
       - Avoid manual certificate uploads
       - Automated certificate chain management
-      - Leverage existing PKI infrastructure
+      - Use existing PKI infrastructure
       - Maintain security by not exposing private keys during import
 
     - **Use Case:** Obtaining Issuing CA certificates from a central PKI without manual file transfers
@@ -105,7 +105,7 @@ Trustpoint can be configured to operate in different modes in relation to the Is
     - Provides the ability to handle large-scale certificate requests efficiently while offloading the actual certificate issuance to a trusted CA.
 
     - **Steps to Configure:**  
-      - In **PKI \> Certificate Authorities \> Add new CA**
+      - In **PKI > Certificate Authorities > Add Certificate Authority**
       - Select CA type **Remote-EST-RA** or **Remote-CMP-RA**
       - Configure the remote CA connection details (host, port, path)
       - Configure authentication method for the remote CA (username, password, or shared secret)
@@ -128,7 +128,7 @@ Trustpoint can be configured to operate in different modes in relation to the Is
     - Similar to RA mode, but Trustpoint maintains full control over device onboarding and certificate management.
 
     - **Steps to Configure:**  
-      - In **PKI \> Certificate Authorities \> Add new CA**
+      - In **PKI > Certificate Authorities > Add Certificate Authority**
       - Select CA type **Remote-Issuing-EST** or **Remote-Issuing-CMP**
       - Configure the remote CA connection details
       - Configure authentication method
@@ -141,7 +141,7 @@ Trustpoint can be configured to operate in different modes in relation to the Is
     - Trustpoint can generate its own Root and Issuing CA to simplify testing.
 
     - **Steps to Configure:**  
-      - In Settings \> Security \> Advanced security settings
+      - In **Management > Settings > Security > Advanced security settings**
       - Activate "Enable local auto-generated PKI"
       - Select a key algorithm
       - Click save

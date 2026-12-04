@@ -5,8 +5,8 @@ Quickstart Operation Guide
 
 This guide provides instructions for operating Trustpoint, including setting up an Issuing CA, a Domain, and adding a Device to manage its digital identity.
 
-Setup an Issuing CA
--------------------
+Set up an Issuing CA
+--------------------
 An Issuing Certificate Authority (CA) is central to managing certificates for your devices. Follow these steps to create and configure an Issuing CA in Trustpoint.
 
 1. **Access the Trustpoint Web Interface**
@@ -16,11 +16,11 @@ An Issuing Certificate Authority (CA) is central to managing certificates for yo
    the operational administrator username and password chosen in the setup
    wizard. There is no fixed default password.
 
-2. **Navigate to Add new Issuing CAs**
+2. **Open Certificate Authorities**
 
-   - From the main menu, click on **PKI** then **Issuing CAs**.
-   - Click on **Add new Issuing CA**.
-   - Click on **Import From PKCS#12 File** or **Import From Separate Key and Certificate Files**
+   - From the main menu, click **PKI**, then **Certificate Authorities**.
+   - Click **Add Certificate Authority** and choose the Issuing CA role.
+   - Choose **Import From PKCS#12 File** or **Import From Separate Key and Certificate Files**.
 
 3. **Configure Issuing CA Details**
 
@@ -67,8 +67,8 @@ An Issuing Certificate Authority (CA) is central to managing certificates for yo
       This example is for demonstration purposes only. It is not recommended to use a self-signed CA in production environments.
 
 
-Setup a Domain
---------------
+Set up a Domain
+---------------
 Domains allow you to group devices under a specific management structure. A domain can only be assigned to one issuing CA.
 
 1. **Navigate to Add new Domain**
@@ -87,14 +87,14 @@ Domains allow you to group devices under a specific management structure. A doma
 
    Your domain is now ready, and you can begin adding devices to it.
 
-Setup a Device
---------------
+Set up a Device
+---------------
 Devices are the end nodes that will receive digital certificates. Follow these steps to add a device to your domain.
 
-1. **Navigate to Add Device**
+1. **Create the Device**
 
    - From the main menu, click on **Devices**.
-   - Click **Add new Device**.
+   - Click **Create New Device**.
 
 2. **Enter Device Information**
 
@@ -122,9 +122,9 @@ Devices are the end nodes that will receive digital certificates. Follow these s
 
 .. note::
 
-      trustpoint offers different onboarding mechanisms. For more information see :ref:`onboarding-mechanisms`. `Trustpoint-Client <https://trustpoint-client.readthedocs.io>`_ is the easiest and preferred way of consuming Trustpoint.
+      Trustpoint offers different onboarding mechanisms. For more information see :ref:`onboarding-mechanisms`. `Trustpoint-Client <https://trustpoint-client.readthedocs.io>`_ is the easiest and preferred way of consuming Trustpoint.
 
-.. admonition:: 🥳 CONGRATULATIONS!
+.. admonition:: Setup complete
    :class: tip
 
    You have now successfully set up an Issuing CA, created a domain, and onboarded a device to Trustpoint.
