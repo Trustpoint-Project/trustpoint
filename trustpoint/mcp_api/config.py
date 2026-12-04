@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from django.conf import settings
@@ -13,6 +14,9 @@ from django.urls import reverse
 
 from mcp_api.constants import TOOL_CATEGORY_KEYS
 from mcp_api.models import McpServerConfig
+
+if TYPE_CHECKING:
+    from django.http import HttpRequest
 
 
 def enabled_config() -> McpServerConfig:
@@ -42,6 +46,14 @@ def public_origin() -> str:
     return f'{parts.scheme}://{parts.netloc}'
 
 
+def source_address(request: HttpRequest) -> str:
+    """Return the client address, trusting the local proxy header only from loopback."""
+    remote = str(request.META.get('REMOTE_ADDR', ''))
+    if remote in {'127.0.0.1', '::1'}:
+        return str(request.META.get('HTTP_X_REAL_IP') or remote)[:64]
+    return remote[:64]
+
+
 def token_endpoint() -> str:
     """Return the absolute token endpoint URL."""
     return f'{oauth_issuer()}{reverse("token_obtain_pair")}'
@@ -49,17 +61,17 @@ def token_endpoint() -> str:
 
 def authorization_endpoint() -> str:
     """Return the absolute authorization endpoint URL."""
-    return f'{public_origin()}{reverse("mcp_api:oauth-authorize")}'
+    return f'{oauth_issuer()}{reverse("mcp_api:oauth-authorize")}'
 
 
 def registration_endpoint() -> str:
     """Return the absolute dynamic client registration endpoint URL."""
-    return f'{public_origin()}{reverse("mcp_api:oauth-registration")}'
+    return f'{oauth_issuer()}{reverse("mcp_api:oauth-registration")}'
 
 
 def authorization_server_metadata_url() -> str:
     """Return the canonical RFC 8414 metadata URL."""
-    return f'{public_origin()}/.well-known/oauth-authorization-server'
+    return f'{oauth_issuer()}/.well-known/oauth-authorization-server'
 
 
 def protected_resource_metadata_url() -> str:

@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, NoReturn
 
 from django.conf import settings
-from django.utils.crypto import constant_time_compare, salted_hmac
+from django.utils.crypto import constant_time_compare
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import AccessToken
@@ -48,6 +48,18 @@ def is_admin_user(user: object) -> bool:
     return bool(role is not None and getattr(role, 'name', None) == BuiltinRole.ADMIN)
 
 
+def human_mcp_user(user: TrustpointUser | None) -> bool:
+    """Require an active human account with current credentials and MCP access."""
+    return bool(
+        user is not None
+        and user.is_active
+        and user.account_type == TrustpointUser.AccountType.HUMAN
+        and not user.must_change_password
+        and not user.password_is_expired()
+        and user.has_perm(AppPermissions.ACCESS_MCP)
+    )
+
+
 def origin_allowed(origin: str | None) -> bool:
     """Reject cross-origin browser requests while allowing non-browser clients."""
     if not origin:
@@ -80,20 +92,11 @@ def _credential_matches(token: AccessToken, user: TrustpointUser) -> bool:
     client_id = token.get('svc_client_id')
     if not isinstance(client_id, str) or not client_id:
         return False
-    credential = ServiceAccountCredential.objects.filter(
-        client_id=client_id,
-        service_account=user,
-        is_active=True,
-    ).first()
-    fingerprint = salted_hmac(
-        'users.service-account-credential',
-        credential.hashed_secret if credential is not None else '',
-        algorithm='sha1',
-    ).hexdigest()
+    credential = ServiceAccountCredential.for_token(user, client_id)
     return bool(
         credential is not None
         and credential.is_valid()
-        and constant_time_compare(str(token.get('svc_credential_fingerprint', '')), fingerprint)
+        and constant_time_compare(str(token.get('svc_credential_fingerprint', '')), credential.fingerprint())
     )
 
 
@@ -139,6 +142,10 @@ def authenticate_mcp_request(  # noqa: C901, PLR0912 - explicit fail-closed chec
         }
     ):
         _fail('invalid_token', 'The account is not active.')
+    if user.account_type == TrustpointUser.AccountType.HUMAN and (
+        user.must_change_password or user.password_is_expired()
+    ):
+        _fail('invalid_token', 'The account must change its password before using MCP.')
     if not user.has_perm(AppPermissions.ACCESS_MCP):
         _fail('insufficient_scope', 'The account is not authorized for MCP.')
     if user.account_type == TrustpointUser.AccountType.SERVICE:
@@ -153,6 +160,7 @@ def authenticate_mcp_request(  # noqa: C901, PLR0912 - explicit fail-closed chec
     return user
 
 
-def authentication_challenge() -> str:
+def authentication_challenge(error: str | None = None) -> str:
     """Return the RFC 9728 bearer challenge for the MCP resource."""
-    return f'Bearer realm="mcp", resource_metadata="{public_origin()}/.well-known/oauth-protected-resource/mcp"'
+    challenge = f'Bearer realm="mcp", resource_metadata="{public_origin()}/.well-known/oauth-protected-resource/mcp"'
+    return f'{challenge}, error="{error}"' if error else challenge

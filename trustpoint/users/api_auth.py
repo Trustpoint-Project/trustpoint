@@ -8,7 +8,7 @@ from __future__ import annotations
 import base64
 from typing import TYPE_CHECKING, cast
 
-from django.utils.crypto import constant_time_compare, salted_hmac
+from django.utils.crypto import constant_time_compare
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.extensions import OpenApiAuthenticationExtension
 from rest_framework import exceptions
@@ -38,21 +38,13 @@ class EntitledJWTAuthentication(JWTAuthentication):
             raise exceptions.AuthenticationFailed(_('User is not permitted to use the REST API.'))
         client_id = validated_token.get('svc_client_id')
         if client_id:
-            credential = ServiceAccountCredential.objects.filter(
-                client_id=client_id,
-                service_account=user,
-                is_active=True,
-            ).first()
-            fingerprint = salted_hmac(
-                'users.service-account-credential',
-                credential.hashed_secret if credential is not None else '',
-            ).hexdigest()
+            credential = ServiceAccountCredential.for_token(user, str(client_id))
             if (
                 credential is None
                 or not credential.is_valid()
                 or not constant_time_compare(
                     str(validated_token.get('svc_credential_fingerprint', '')),
-                    fingerprint,
+                    credential.fingerprint(),
                 )
             ):
                 raise exceptions.AuthenticationFailed(_('The service account credential is no longer active.'))

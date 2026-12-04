@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, cast
 
-from mcp_api.constants import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
+from mcp_api.constants import DEFAULT_PAGE_SIZE, MAX_PAGE_OFFSET, MAX_PAGE_SIZE
 
 if TYPE_CHECKING:
     import datetime as dt
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from pki.models import CaModel, CertificateModel, IssuedCredentialModel
 
 COMMON_NAME_OID = '2.5.4.3'
-SORTABLE_FIELDS = frozenset({'common_name', 'created_at', 'updated_at', 'unique_name', 'name'})
+SORTABLE_FIELDS = frozenset({'common_name', 'created_at', 'unique_name', 'name'})
 
 
 def iso(value: dt.datetime | None) -> str | None:
@@ -29,7 +29,7 @@ def page_args(arguments: dict[str, Any]) -> tuple[int, int]:
     """Return a bounded limit and offset."""
     limit = int(arguments.get('limit', DEFAULT_PAGE_SIZE))
     offset = int(arguments.get('offset', 0))
-    return max(1, min(limit, MAX_PAGE_SIZE)), max(0, offset)
+    return max(1, min(limit, MAX_PAGE_SIZE)), min(max(0, offset), MAX_PAGE_OFFSET)
 
 
 def page_result(items: list[dict[str, Any]], total: int, limit: int, offset: int) -> dict[str, Any]:

@@ -32,6 +32,7 @@ from mcp_api.config import (
     mcp_resource_url,
     oauth_issuer,
     registration_endpoint,
+    source_address,
     token_endpoint,
 )
 from mcp_api.constants import MAX_REQUEST_BYTES, MCP_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS
@@ -57,26 +58,46 @@ def _json_rpc_error(status: int, code: int, message: str, headers: dict[str, str
     return _json(error_response(None, code, message), status=status, headers=headers)
 
 
+def _auth_failure_allowed(source: str) -> bool:
+    """Bound failed-auth audit writes per source address.
+
+    The per-account budget runs after authentication, so it cannot protect the
+    audit log from unauthenticated garbage tokens. A cache outage must not take
+    the endpoint down, so audit failures stay enabled if the counter cannot run.
+    """
+    limit = int(getattr(settings, 'TRUSTPOINT_MCP_AUTH_FAILURE_RATE_PER_MINUTE', 30))
+    minute = int(time.time()) // 60
+    key = f'mcp-auth-fail:{source}:{minute}'
+    try:
+        count = int(cache.get(key, 0)) + 1
+        cache.set(key, count, timeout=70)
+    except Exception:  # noqa: BLE001 - keep auditing rather than fail the request
+        return True
+    return count <= limit
+
+
 def _authenticate(request: HttpRequest, correlation_id: str) -> Any:
     try:
         return authenticate_mcp_request(request)
     except McpAuthenticationError as exception:
-        record_mcp_event_safely(
-            event='mcp.authentication',
-            outcome='denied',
-            details={
-                'reason': exception.code,
-                'correlation_id': correlation_id,
-                'source': request.META.get('REMOTE_ADDR', '')[:64],
-            },
-        )
+        if _auth_failure_allowed(source_address(request)):
+            record_mcp_event_safely(
+                event='mcp.authentication',
+                outcome='denied',
+                details={
+                    'reason': exception.code,
+                    'correlation_id': correlation_id,
+                    'source': source_address(request),
+                },
+            )
         raise
     except Exception:  # noqa: BLE001 - convert unexpected auth failures into a safe challenge
-        record_mcp_event_safely(
-            event='mcp.authentication',
-            outcome='failed',
-            details={'reason': 'internal_error', 'correlation_id': correlation_id},
-        )
+        if _auth_failure_allowed(source_address(request)):
+            record_mcp_event_safely(
+                event='mcp.authentication',
+                outcome='failed',
+                details={'reason': 'internal_error', 'correlation_id': correlation_id},
+            )
         raise McpAuthenticationError from None
 
 
@@ -94,8 +115,14 @@ def _rate_limited(user: Any) -> bool:
     minute = int(time.time()) // 60
     key = f'mcp-rate:{user.pk}:{minute}'
     try:
-        count = int(cache.get(key, 0)) + 1
-        cache.set(key, count, timeout=70)
+        # shortcut: FileBasedCache increments are not atomic across workers, so the
+        # budget is approximate; use a shared atomic backend if it must be exact.
+        count = 1 if cache.add(key, 1, timeout=70) else int(cache.incr(key))
+    except ValueError:  # key expired between add and incr
+        try:
+            count = int(cache.incr(key))
+        except ValueError:
+            count = 1
     except Exception:  # noqa: BLE001 - a cache outage must not take the endpoint down
         return False
     return count > limit
@@ -180,11 +207,12 @@ class McpView(View):
         try:
             user = _authenticate(request, correlation_id)
         except McpAuthenticationError as exception:
+            insufficient_scope = exception.code == 'insufficient_scope'
             return _json_rpc_error(
-                401,
+                403 if insufficient_scope else 401,
                 INVALID_REQUEST,
                 exception.description,
-                {'WWW-Authenticate': authentication_challenge()},
+                {'WWW-Authenticate': authentication_challenge(exception.code if insufficient_scope else None)},
             )
         except Exception:  # noqa: BLE001 - never expose authentication internals
             return _json_rpc_error(401, INVALID_REQUEST, 'Authentication failed.')

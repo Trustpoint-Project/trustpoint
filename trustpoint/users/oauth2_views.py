@@ -12,7 +12,6 @@ from django.conf import settings
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import update_last_login
 from django.db import transaction
-from django.utils.crypto import salted_hmac
 from django.utils.translation import gettext as _
 from django.views.decorators.debug import sensitive_variables
 from drf_spectacular.utils import OpenApiExample, extend_schema, extend_schema_view
@@ -422,11 +421,7 @@ class ServiceAccountTokenObtainPairView(TokenObtainPairView):
         # Bind the token to the credential that authenticated this request so
         # disabling or rotating the secret takes effect immediately.
         access_token['svc_client_id'] = client_id
-        access_token['svc_credential_fingerprint'] = salted_hmac(
-            'users.service-account-credential',
-            credential.hashed_secret,
-            algorithm='sha1',
-        ).hexdigest()
+        access_token['svc_credential_fingerprint'] = credential.fingerprint()
         access_token['iss'] = str(getattr(settings, 'TRUSTPOINT_OAUTH_ISSUER', '')).rstrip('/')
         if resource:
             access_token['aud'] = resource

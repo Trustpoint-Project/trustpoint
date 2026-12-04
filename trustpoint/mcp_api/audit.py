@@ -36,6 +36,8 @@ def _operation_type(event: str, outcome: str) -> str:
     """Map an MCP event to its dedicated audit operation type."""
     if event == 'mcp.tool.call':
         return _MCP_TOOL_OPERATION_TYPES[outcome]
+    if event == 'mcp.oauth.authorization' and outcome == 'denied':
+        return AuditLog.OperationType.MCP_AUTHENTICATION_FAILED
     try:
         return _MCP_OPERATION_TYPES[event]
     except KeyError as exception:

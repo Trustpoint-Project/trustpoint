@@ -31,3 +31,4 @@ def default_enabled_categories() -> list[str]:
 MAX_REQUEST_BYTES = 1_048_576
 DEFAULT_PAGE_SIZE = 20
 MAX_PAGE_SIZE = 100
+MAX_PAGE_OFFSET = 1_000_000

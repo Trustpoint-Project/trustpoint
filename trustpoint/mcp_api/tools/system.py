@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from management.models import NotificationModel, NotificationStatus
 from mcp_api.config import enabled_categories, platform_version
-from mcp_api.constants import MAX_PAGE_SIZE, MCP_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS
+from mcp_api.constants import MAX_PAGE_SIZE, MAX_REQUEST_BYTES, MCP_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS
 from mcp_api.models import McpServerConfig
 from mcp_api.registry import Tool, register_tool, tools_for
 from mcp_api.tools.common import iso, page_args, page_result
@@ -38,7 +38,7 @@ _LOG_SECRET_PATTERN = re.compile(
     r"""(?i)["']?([\w.-]*(?:password|passwd|secret|token|api[_-]?key)[\w.-]*)["']?"""
     r"""\s*[=:]\s*("[^"]*"|'[^']*'|[^\s,;]+)"""
 )
-_LOG_BEARER_PATTERN = re.compile(r'(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+')
+_LOG_AUTH_PATTERN = re.compile(r'(?i)\b(?:basic|bearer)\s+[A-Za-z0-9._~+/=-]+')
 
 
 def _database_ok() -> bool:
@@ -54,10 +54,14 @@ def _database_ok() -> bool:
 def get_system_health(_user: TrustpointUser, _arguments: dict[str, Any]) -> dict[str, Any]:
     """Return coarse, non-sensitive health information."""
     database_ok = _database_ok()
+    try:
+        mcp_enabled = McpServerConfig.get().enabled
+    except Exception:  # noqa: BLE001 - this tool only runs while MCP is enabled
+        mcp_enabled = True
     return {
         'status': 'ok' if database_ok else 'degraded',
         'version': platform_version(),
-        'mcp_enabled': True,
+        'mcp_enabled': mcp_enabled,
         'database': 'ok' if database_ok else 'unavailable',
         'timestamp': iso(timezone.now()),
     }
@@ -77,7 +81,7 @@ def get_server_capabilities(user: TrustpointUser, _arguments: dict[str, Any]) ->
         'available_tool_count': len(tools_for(user, categories)),
         'limits': {
             'max_page_size': MAX_PAGE_SIZE,
-            'max_request_bytes': 1_048_576,
+            'max_request_bytes': MAX_REQUEST_BYTES,
         },
     }
 
@@ -133,7 +137,7 @@ def _redact(message: str) -> str:
     """Mask credentials and bound the message length."""
     if 'PRIVATE KEY' in message:
         return '[redacted private key material]'
-    redacted = _LOG_BEARER_PATTERN.sub('Bearer <redacted>', message)
+    redacted = _LOG_AUTH_PATTERN.sub('<redacted>', message)
     redacted = _LOG_SECRET_PATTERN.sub(r'\1=<redacted>', redacted)
     return redacted[:MAX_LOG_MESSAGE_LENGTH]
 

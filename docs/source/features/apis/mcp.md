@@ -82,8 +82,7 @@ accepted by `/mcp`; only tokens issued by the MCP flow carry the MCP audience.
 |---|---|
 | Certificates | `users.issue_certificates` |
 | Devices | `users.manage_devices` |
-| Domains | `users.manage_domains` |
-| Certificate authorities | `users.manage_cas` |
+| Domains and certificate authorities | `users.manage_domains` for domain tools; `users.manage_cas` for CA tools |
 | Workflows | `users.manage_workflows` |
 | System | `users.view_metrics`; logs additionally require `users.view_system_logs`, notifications require `users.manage_notifications` |
 
@@ -201,8 +200,9 @@ from that derived value, for example behind an external reverse proxy:
 |---|---|
 | `TRUSTPOINT_PUBLIC_ORIGIN` | Public HTTPS origin, e.g. `https://trustpoint.example.com`. |
 | `TRUSTPOINT_OAUTH_ISSUER` | OAuth issuer; defaults to the public origin. |
-| `TRUSTPOINT_MCP_RESOURCE_URL` | Protected MCP resource URI; defaults to `<origin>/mcp`. |
-| `TRUSTPOINT_MCP_RATE_PER_MINUTE` | Per-service-account request budget; defaults to 300. |
+| `TRUSTPOINT_MCP_RESOURCE_URL` | Protected MCP resource URI; defaults to `<origin>/mcp`. The path must be `/mcp`. |
+| `TRUSTPOINT_MCP_RATE_PER_MINUTE` | Per-account request budget; defaults to 300. The file cache makes this approximate across workers. |
+| `TRUSTPOINT_MCP_AUTH_FAILURE_RATE_PER_MINUTE` | Per-source-address failed-auth audit budget; defaults to 30. |
 
 Do not derive these values from forwarded host headers.
 
@@ -448,7 +448,7 @@ The following sequence uses placeholders only.
 - Request bodies are capped at 1 MiB. Only `application/json` is accepted for MCP
   requests. Tool argument objects are validated against explicit JSON Schemas with
   additional properties rejected.
-- Per-service-account rate limiting uses Trustpoint's shared cache.
+- Per-account rate limiting uses Trustpoint's shared file cache; the fixed-window counter is approximate across workers. Failed authentication audit writes are separately bounded per source address so unauthenticated traffic cannot fill the permanent audit log.
 - Audit entries use dedicated `MCP_*` operation types and record MCP activation,
   deactivation, configuration changes, role changes that grant or remove MCP access,
   authentication denials, and tool-call outcomes. Tokens, authorization headers, client
@@ -466,10 +466,10 @@ The following sequence uses placeholders only.
 - Only Streamable HTTP with synchronous JSON responses is implemented. SSE streaming,
   legacy HTTP+SSE, stdio, MCP sessions, resources, prompts, sampling, elicitation,
   subscriptions, and long-running tasks are not implemented.
-- Interactive OAuth Authorization Code, browser login, Dynamic Client Registration,
-  refresh tokens, and `private_key_jwt` are not implemented. Clients must support
-  `client_credentials` with `client_secret_basic` or `client_secret_post`; clients that
-  only support interactive OAuth cannot be used.
+- Interactive OAuth is limited to public clients with loopback redirect URIs.
+  Confidential clients, `private_key_jwt`, and non-loopback redirect URIs are not
+  supported. Machine clients can still use `client_credentials` with
+  `client_secret_basic` or `client_secret_post`.
 - Authorization uses Trustpoint's existing global role permissions. Per-object and
   per-domain ACLs are not part of the current authorization model, so any service account
   holding a category permission can read all objects in that category.

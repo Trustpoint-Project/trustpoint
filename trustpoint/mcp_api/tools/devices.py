@@ -47,7 +47,7 @@ def _device_summary(device: DeviceModel) -> dict[str, Any]:
 
 def _device_queryset() -> QuerySet[DeviceModel]:
     return DeviceModel.objects.select_related('domain', 'onboarding_config').annotate(
-        certificate_count=Count('issued_credentials', distinct=True)
+        certificate_count=Count('issued_credentials__credential__certificates', distinct=True)
     )
 
 

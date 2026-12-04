@@ -17,12 +17,13 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import pytest
 from django.contrib.auth.hashers import make_password
 from django.contrib.auth.models import Group, Permission
+from django.core.cache import cache
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
 from management.models import AuditLog, NotificationMessageModel, NotificationModel, NotificationStatus
-from mcp_api.constants import MAX_REQUEST_BYTES
+from mcp_api.constants import MAX_PAGE_OFFSET, MAX_REQUEST_BYTES
 from mcp_api.models import McpOAuthClient, McpServerConfig, McpUserRevocation
 from mcp_api.revocation import is_token_revoked
 from users.models import BuiltinRole, GroupProfile, ServiceAccountCredential, TrustpointUser
@@ -38,6 +39,7 @@ def mcp_settings(settings: Any) -> None:
     settings.TRUSTPOINT_MCP_RESOURCE_URL = RESOURCE
     settings.TRUSTPOINT_OAUTH_ISSUER = ISSUER
     settings.TRUSTPOINT_MCP_RATE_PER_MINUTE = 1000
+    settings.TRUSTPOINT_MCP_AUTH_FAILURE_RATE_PER_MINUTE = 1000
 
 
 @pytest.fixture
@@ -335,7 +337,7 @@ def test_legacy_json_token_still_works_for_rest_but_not_mcp(client: Any, enabled
 
 
 def test_mcp_token_is_rejected_by_rest_api(client: Any, enabled_config: McpServerConfig) -> None:
-    _user, client_id, secret = _service_account({'issue_certificates', 'view_metrics'})
+    _user, client_id, secret = _service_account({'issue_certificates', 'view_metrics', 'use_rest_api'})
     token = _token(client, client_id, secret)
     response = client.get('/api/health/', HTTP_AUTHORIZATION=f'Bearer {token}')
     assert response.status_code == 401
@@ -421,7 +423,8 @@ def test_permission_removal_affects_existing_token(client: Any, enabled_config: 
     token = _token(client, client_id, secret)
     user.role.permissions.remove(Permission.objects.get(codename='access_mcp'))
     response = _mcp(client, token, {'jsonrpc': '2.0', 'id': 1, 'method': 'ping'})
-    assert response.status_code == 401
+    assert response.status_code == 403
+    assert 'insufficient_scope' in response['WWW-Authenticate']
 
 
 def test_disabling_mcp_blocks_existing_tokens(client: Any, enabled_config: McpServerConfig) -> None:
@@ -473,6 +476,18 @@ def test_protocol_errors_and_origin_validation(client: Any, enabled_config: McpS
         },
     ).json()
     assert invalid_arguments['error']['code'] == -32602
+
+    capped = _mcp(
+        client,
+        token,
+        {
+            'jsonrpc': '2.0',
+            'id': 4,
+            'method': 'tools/call',
+            'params': {'name': 'list_certificates', 'arguments': {'offset': 10**9}},
+        },
+    ).json()['result']['structuredContent']
+    assert capped['offset'] == MAX_PAGE_OFFSET
 
 
 def test_missing_token_returns_www_authenticate(client: Any, enabled_config: McpServerConfig) -> None:
@@ -755,6 +770,47 @@ def test_device_domain_and_ca_tools_return_allowlisted_metadata(
     assert certs['items'] == []
 
 
+def test_certificate_tools_return_issued_certificate(
+    client: Any, enabled_config: McpServerConfig, tls_client_credential_instance: dict[str, Any]
+) -> None:
+    issued = tls_client_credential_instance['issued_credential']
+    device = tls_client_credential_instance['device']
+    domain = tls_client_credential_instance['domain']
+    certificate = issued.credential.certificates.first()
+    assert certificate is not None
+
+    _user, client_id, secret = _service_account({'issue_certificates', 'manage_devices'})
+    token = _token(client, client_id, secret)
+
+    def call(name: str, arguments: dict[str, Any], request_id: int) -> dict[str, Any]:
+        return _mcp(
+            client,
+            token,
+            {
+                'jsonrpc': '2.0',
+                'id': request_id,
+                'method': 'tools/call',
+                'params': {'name': name, 'arguments': arguments},
+            },
+        ).json()['result']
+
+    listing = call('list_certificates', {'limit': 10}, 1)['structuredContent']
+    item = next(row for row in listing['items'] if row['fingerprint_sha256'] == certificate.sha256_fingerprint)
+    assert item['subject_common_name'] == certificate.common_name
+    assert item['device'] == device.common_name
+    assert item['domain'] == domain.unique_name
+
+    single = call('get_certificate', {'fingerprint': certificate.sha256_fingerprint}, 2)['structuredContent']
+    assert single['fingerprint_sha256'] == certificate.sha256_fingerprint
+
+    expiring = call('list_expiring_certificates', {'within_days': 30, 'limit': 10}, 3)['structuredContent']
+    assert certificate.sha256_fingerprint in {row['fingerprint_sha256'] for row in expiring['items']}
+
+    devices = call('list_devices', {'limit': 10}, 4)['structuredContent']['items']
+    device_row = next(row for row in devices if row['id'] == device.rfc_4122_uuid_str)
+    assert device_row['certificate_count'] == issued.credential.certificates.count()
+
+
 def test_invalid_token_signature_and_inactive_account_are_rejected(
     client: Any, enabled_config: McpServerConfig
 ) -> None:
@@ -766,6 +822,44 @@ def test_invalid_token_signature_and_inactive_account_are_rejected(
     user.is_active = False
     user.save(update_fields=['is_active'])
     assert _mcp(client, token, {'jsonrpc': '2.0', 'id': 2, 'method': 'ping'}).status_code == 401
+
+
+def test_disabled_or_expired_service_credential_rejects_existing_token(
+    client: Any, enabled_config: McpServerConfig
+) -> None:
+    _user, client_id, secret = _service_account({'issue_certificates'})
+    token = _token(client, client_id, secret)
+    credential = ServiceAccountCredential.objects.get(client_id=client_id)
+
+    credential.is_active = False
+    credential.save(update_fields=['is_active'])
+    assert _mcp(client, token, {'jsonrpc': '2.0', 'id': 1, 'method': 'ping'}).status_code == 401
+
+    credential.is_active = True
+    credential.expires_at = timezone.now() - timedelta(seconds=1)
+    credential.save(update_fields=['is_active', 'expires_at'])
+    assert _mcp(client, token, {'jsonrpc': '2.0', 'id': 2, 'method': 'ping'}).status_code == 401
+
+
+def test_failed_auth_audit_is_bounded_per_source(client: Any, enabled_config: McpServerConfig, settings: Any) -> None:
+    cache.clear()
+    settings.TRUSTPOINT_MCP_AUTH_FAILURE_RATE_PER_MINUTE = 1
+    before = AuditLog.objects.filter(operation_type=AuditLog.OperationType.MCP_AUTHENTICATION_FAILED).count()
+
+    for _ in range(3):
+        response = client.post('/mcp', data='{}', content_type='application/json')
+        assert response.status_code == 401
+
+    after = AuditLog.objects.filter(operation_type=AuditLog.OperationType.MCP_AUTHENTICATION_FAILED).count()
+    assert after - before == 1
+
+
+def test_log_redaction_masks_basic_authorization() -> None:
+    from mcp_api.tools.system import _redact  # noqa: PLC0415
+
+    redacted = _redact('Authorization: Basic c2E6c2VjcmV0')
+    assert 'c2E6c2VjcmV0' not in redacted
+    assert '<redacted>' in redacted
 
 
 def test_human_authorization_code_flow_issues_bound_tokens(client: Any, enabled_config: McpServerConfig) -> None:
@@ -812,6 +906,43 @@ def test_human_authorization_code_flow_issues_bound_tokens(client: Any, enabled_
     user.set_password('changed-pw')
     user.save(update_fields=['password'])
     assert _mcp(client, refreshed_access, {'jsonrpc': '2.0', 'id': 3, 'method': 'ping'}).status_code == 401
+
+
+def test_forced_password_change_blocks_existing_mcp_token_and_refresh(
+    client: Any, enabled_config: McpServerConfig
+) -> None:
+    user = _human({'issue_certificates'})
+    client.force_login(user)
+    registered = _register_client(client)
+    verifier, challenge = _pkce()
+    code = _approve(client, _authorization_params(registered['client_id'], challenge))
+    body = _exchange(client, code, registered['client_id'], verifier).json()
+
+    user.must_change_password = True
+    user.save(update_fields=['must_change_password'])
+
+    response = _mcp(client, body['access_token'], {'jsonrpc': '2.0', 'id': 1, 'method': 'ping'})
+    assert response.status_code == 401
+
+    from mcp_api.oauth import OAuthError, refresh_access_token  # noqa: PLC0415
+
+    with pytest.raises(OAuthError):
+        refresh_access_token(refresh_token=body['refresh_token'])
+
+
+def test_denied_consent_is_audited_as_a_failure(client: Any, enabled_config: McpServerConfig) -> None:
+    client.force_login(_human({'issue_certificates'}))
+    registered = _register_client(client)
+    _verifier, challenge = _pkce()
+    params = _authorization_params(registered['client_id'], challenge)
+
+    response = client.post('/oauth/authorize', {**params, 'decision': 'deny'})
+    assert response.status_code == 302
+    assert AuditLog.objects.filter(
+        operation_type=AuditLog.OperationType.MCP_AUTHENTICATION_FAILED,
+        details__event='mcp.oauth.authorization',
+        details__outcome='denied',
+    ).exists()
 
 
 def test_user_can_revoke_mcp_access_from_profile(client: Any, enabled_config: McpServerConfig) -> None:

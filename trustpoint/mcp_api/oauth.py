@@ -41,14 +41,15 @@ from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from mcp_api.audit import record_mcp_event_safely
-from mcp_api.config import enabled_config, mcp_resource_url, oauth_issuer
+from mcp_api.auth import human_mcp_user
+from mcp_api.config import enabled_config, mcp_resource_url, oauth_issuer, source_address
 from mcp_api.models import McpAuthorizationCode, McpOAuthClient, McpRefreshTokenUse
 from mcp_api.revocation import current_epoch, is_token_revoked
-from users.models import TrustpointUser
-from users.permissions import AppPermissions
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponseBase
+
+    from users.models import TrustpointUser
 
 CODE_TTL = timedelta(minutes=5)
 CLIENT_TTL = timedelta(days=30)
@@ -111,12 +112,7 @@ def redirect_uri_supported(uri: str) -> bool:
 
 def _mcp_users(user: Any) -> bool:
     """Require an active human account that currently holds MCP access."""
-    return bool(
-        user is not None
-        and user.is_active
-        and user.account_type == TrustpointUser.AccountType.HUMAN
-        and user.has_perm(AppPermissions.ACCESS_MCP)
-    )
+    return human_mcp_user(user)
 
 
 def _issue_tokens(user: TrustpointUser, epoch: int | None = None) -> dict[str, Any]:
@@ -192,8 +188,13 @@ def _registration_budget(source: str) -> None:
     """Apply a small per-address budget so anonymous registration cannot flood the table."""
     minute = int(timezone.now().timestamp()) // 60
     key = f'mcp-client-registration:{source or "unknown"}:{minute}'
-    count = int(cache.get(key, 0)) + 1
-    cache.set(key, count, timeout=70)
+    try:
+        # shortcut: FileBasedCache increments are not atomic across workers; the
+        # budget is approximate, which is enough to stop accidental floods.
+        count = 1 if cache.add(key, 1, timeout=70) else int(cache.incr(key))
+    except ValueError:
+        count = int(cache.get(key, 0)) + 1
+        cache.set(key, count, timeout=70)
     if count > REGISTRATIONS_PER_MINUTE:
         raise OAuthError('temporarily_unavailable', _('Too many registration requests.'), 429)
 
@@ -406,10 +407,7 @@ class ClientRegistrationView(View):
         enabled_config()
         try:
             payload = json.loads(request.body or b'{}')
-            # Trust X-Real-IP only from the local nginx; a direct client could spoof it.
-            remote = request.META.get('REMOTE_ADDR', '')
-            source = request.META.get('HTTP_X_REAL_IP') if remote in {'127.0.0.1', '::1'} else remote
-            body = register_client(payload, (source or remote)[:64])
+            body = register_client(payload, source_address(request))
         except OAuthError as exception:
             return _json(
                 {'error': exception.code, 'error_description': exception.description},
