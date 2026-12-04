@@ -7,7 +7,7 @@ Overview
 
 The request pipeline processes incoming PKI requests (EST, CMP) through a series of composable stages, each responsible for a specific aspect of request handling. The architecture uses the **Composite Pattern** throughout to allow flexible composition of validation, parsing, authentication, and authorization logic.
 
-For a comprehensive overview of the credential architecture and component organization, see :doc:`./architecture/credentials`.
+For an overview of the credential architecture and component organization, see :doc:`./architecture/credentials`.
 
 **Pipeline Stages:**
 

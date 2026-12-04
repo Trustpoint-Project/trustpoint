@@ -1,21 +1,10 @@
-<p align="center">
-  <img src="../_static/trustpoint_github_banner.svg" alt="Trustpoint Logo" width="600">
-</p>
+# CRA Readiness and Reference Mapping
 
-# CRA Readiness & Reference Mapping
+**EU Cyber Resilience Act technical reference mapping**
 
+*Voluntary mapping of Trustpoint security features and project artifacts to the EU Cyber Resilience Act.*
 
-<p>
-  <strong>EU Cyber Resilience Act Technical Reference Mapping</strong><br>
-  <em>Voluntary mapping of Trustpoint security features and project artefacts to the EU Cyber Resilience Act</em>
-</p>
-
-<p>
-  <a href="#"><img src="https://img.shields.io/badge/Maintained_by-Trustpoint_Project-0A66C2?style=for-the-badge" alt="Maintained by Trustpoint Project"/></a>
-  <a href="#"><img src="https://img.shields.io/badge/Release-latest-555?style=for-the-badge" alt="Declared release baseline"/></a>
-  <a href="#"><img src="https://img.shields.io/badge/Last_Updated-2026--10--30-success?style=for-the-badge" alt="Last Updated"/></a>
-  <a href="#"><img src="https://img.shields.io/badge/Status-Informational-blue?style=for-the-badge" alt="Informational Status"/></a>
-</p>
+Maintained by the Trustpoint Project · Status: Informational · Release baseline: latest release · Last updated: 2026-10-30
 
 ---
 
@@ -68,7 +57,7 @@ run for every later commit.
 | --- | --- | --- |
 | Software version | `pyproject.toml`, `docs/source/conf.py` and `CHANGELOG.md` identify the current release version; see `CHANGELOG.md` for the exact value. | This establishes declared metadata, not publication or a signed release tag |
 | Compatibility baseline | [Deployment](../features/management/docker_deployment.rst) and changelog specify a fresh installation | No development-database upgrade compatibility is claimed |
-| Supported versions / support period | Root `SECURITY.md` specifies reporting and acknowledgement commitments | It has no supported-version table or defined support duration; these remain open |
+| Supported versions / support period | Root `SECURITY.md` specifies reporting, acknowledgement, and the absence of a long-term support policy | It has no supported-version policy or defined support duration; these remain open |
 | Architecture / risk artefacts | 26 threat entries, 9 risk entries and 25 control entries are present | Counts establish inventory, not completeness, effectiveness or approval |
 | Local verification | Release-readiness report records revision-specific tests, lint, typing, docs and isolated deployment probes | Known audit findings and unexecuted operational/HSM/authenticated checks remain; passing tools do not establish conformity |
 | Release artefacts | Publishing workflows configure image provenance attestations; SBOM workflow generates CycloneDX and SPDX | Exact release image, SBOM, digest and attestation correspondence has not been verified here |
@@ -183,7 +172,7 @@ This section indexes material against the topics of CRA Article 31 and Annex VII
 | **2(b) Vulnerability handling, SBOM and updates** | Partial | Disclosure policy and workflows exist. A release-specific SBOM, support policy and verified update/advisory process are not established by their presence |
 | **2(c) Production, monitoring and validation** | Partial | CI/build/provenance workflows are configured; configuration is not proof of successful execution for the release |
 | **3 Risk assessment and Annex I applicability** | Needs reconciliation | Risk/control catalogue exists but its portfolio totals conflict with the individual entries, and the release audit records security findings requiring disposition |
-| **4 Support-period determination** | Not established | `SECURITY.md` has no support duration or rationale. Recovery targets do not establish a support period |
+| **4 Support-period determination** | Not established | `SECURITY.md` states that no long-term support policy is published and gives no support duration or rationale. Recovery targets do not establish a support period |
 | **5 Standards / technical specifications** | Not established | References are listed, but selected editions, applicability and any resulting assessment have not been verified |
 | **6 Test reports for Annex I requirements** | Partial | Local technical checks are recorded in the release review; they do not constitute tests proving legal conformity or cover every requirement |
 | **7 EU Declaration of Conformity** | Not provided | This mapping is not a declaration. Applicable obligations require a separate determination; absence is not recorded as an exemption |

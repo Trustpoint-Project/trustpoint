@@ -4,18 +4,16 @@
 Test Plan
 *********
 
-This document is providing a test plan for Trustpoint
-using the IEEE 829 standard for structuring this plan.
+This document defines the test plan for Trustpoint, structured after IEEE 829.
 
 ============
 Introduction
 ============
 
-The purpose of this test plan should be to test all required functions which are briefly described
-inside the `GitHub repository <https://github.com/Trustpoint-Project/trustpoint>`_.
-Also, there is a separation between functionality and user experience.
-Since the project is heavily relying on securing networks as simple as possible,
-the user experience should be as important as the functionality.
+The purpose of this test plan is to test all required functions described in the
+`GitHub repository <https://github.com/Trustpoint-Project/trustpoint>`_. It covers
+both functionality and user experience: usability matters as much as functional
+correctness in security-sensitive deployments.
 
 Summarized, this test plan is intended to ensure, through the execution and documentation of all tests, the
 
@@ -184,7 +182,7 @@ System/Integration Testing
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 System/Integration testing will be carried out by the test developer and the full development team.
-The primary goal at this stage is to ensure that all Trustpoint modules work together seamlessly,
+The primary goal at this stage is to ensure that all Trustpoint modules work together,
 emphasizing interoperability, data consistency, and security.
 
 Also, testing the software under high load and in a larger system should be performed. (Scalability)
@@ -221,7 +219,7 @@ Unit Testing
 
 Unit testing for the core functionalities of Trustpoint will be implemented using `pytest <https://docs.pytest.org/en/stable/>`_,
 a widely adopted Python testing framework.
-This ensures comprehensive and automated validation of the smallest testable units.
+This provides automated validation of the smallest testable units.
 Tests will be integrated into the defined GitHub pipelines to enable continuous integration and delivery (CI/CD).
 These pipelines will ensure that any changes to the codebase are thoroughly tested before merging,
 reducing the risk of regressions and enhancing development agility.
@@ -230,7 +228,7 @@ reducing the risk of regressions and enhancing development agility.
 Integration/System Testing
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Integration testing will leverage :term:`behave` to create :term:`BDD` test scenarios.
+Integration testing uses :term:`behave` to create :term:`BDD` test scenarios.
 This approach will allow us to define tests in plain language
 that are easy to understand for both technical and non-technical stakeholders.
 The scenarios will focus on validating the interactions between Trustpoint components,
@@ -265,7 +263,7 @@ The test process for the Trustpoint project will be considered complete once the
     - The core functionalities of Trustpoint, such as certificate issuance, renewal, revocation, and domain validation, must operate reliably without workarounds.
 
 #. Integration Testing Success:
-    - The PKI components must demonstrate seamless interaction, with no critical or major integration issues.
+    - The PKI components must interact without critical or major integration issues.
     - Simulated high-volume certificate management scenarios should execute without performance degradation or system crashes.
 
 #. Acceptance Testing Completion:
@@ -308,7 +306,7 @@ Test Deliverables
 
 The following consolidated deliverable will be provided at the conclusion of the Trustpoint testing process:
 
-*Comprehensive Test Report:*
+*Test Report:*
 
 This single document will include the following components:
 
@@ -334,6 +332,8 @@ This single document will include the following components:
 Remaining Test Tasks
 ====================
 
+The status values below reflect planning state, not current test results.
+
 .. csv-table:: Remaining Test Tasks
    :header: "Task", "Assigned To", "Status"
    :widths: 60, 20, 15
@@ -344,10 +344,10 @@ Remaining Test Tasks
    "Develop unit tests using pytest for core functionalities (e.g., certificate issuance, renewal, and revocation).", ":term:`Dev`", "In Progress"
    "Develop integration tests using :term:`behave` for end-to-end workflows.", ":term:`TM`, :term:`Dev`", "Pending"
    "Execute system/integration tests in the staging environment.", ":term:`TM`, :term:`Dev`", "Not Started"
-   "Document results from unit, integration, and acceptance tests for inclusion in the comprehensive test report.", ":term:`TM`", "Not Started"
+   "Document results from unit, integration, and acceptance tests for inclusion in the test report.", ":term:`TM`", "Not Started"
    "Conduct acceptance testing with end users (e.g., system administrators, security teams).", ":term:`TM`, :term:`Client`", "Not Started"
    "Resolve defects identified during testing and retest as needed.", ":term:`Dev`", "Ongoing"
-   "Finalize and deliver the comprehensive test report (including test results and coverage).", ":term:`TM`", "Not Started"
+   "Finalize and deliver the test report (including test results and coverage).", ":term:`TM`", "Not Started"
 
 ===================
 Environmental Needs
@@ -737,7 +737,7 @@ we will test the following scenarios:
 
 #. Failover Mechanism Activation
     - Simulate a primary server failure.
-    - Verify that the system seamlessly switches to a secondary server.
+    - Verify that the system switches to a secondary server.
     - Ensure no data loss or service interruption.
 
 #. Load Balancing Under High Traffic

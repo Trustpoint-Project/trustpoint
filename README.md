@@ -6,7 +6,7 @@
 
 ### Open-source machine identity management for industrial systems
 
-**Automate certificate onboarding, renewal, and lifecycle management for machines and industrial devices.**
+**Automate certificate enrollment, renewal, and lifecycle management for machines and industrial devices.**
 
 Trustpoint is an open-source PKI and machine identity platform built for operational technology (OT). It helps machine builders, operators, and integrators manage X.509 identities across long-lived, segmented, and heterogeneous industrial environments.
 
@@ -37,11 +37,11 @@ Industrial systems increasingly depend on digital identities, but certificate ma
 
 Machines may remain in service for decades. Networks are segmented. Devices vary widely in capability. Existing IT-centric identity workflows do not always translate cleanly to the factory floor.
 
-Trustpoint provides a unified, open platform for **machine identity and certificate lifecycle management in OT**.
+Trustpoint provides a unified, open platform for **machine identity and certificate lifecycle management in OT**. It targets brownfield and greenfield plants with mixed equipment generations, limited device resources, and existing enterprise PKI infrastructure.
 
 | The challenge | With Trustpoint |
 | --- | --- |
-| Manual certificate provisioning | Automated onboarding, enrollment, renewal, and re-enrollment |
+| Manual certificate provisioning | Automated enrollment and renewal; guided or zero-touch onboarding |
 | Fragmented certificate silos | Centralized identity and certificate lifecycle management |
 | Different device capabilities | Multiple enrollment protocols and authentication methods |
 | Vendor-specific workflows | Open standards, APIs, and an open-source foundation |
@@ -73,7 +73,7 @@ Deploy Trustpoint with **Docker or Podman Compose on a Linux host**. The web set
 > Trustpoint is installed from the current release. Start with a fresh database
 > and installation-specific secrets, or back up the database, keys, and runtime
 > state before upgrading.
-> See the [release notes](CHANGELOG.md) for the version and upgrade notes, and
+> See the [changelog](CHANGELOG.md) for the version and upgrade notes, and
 > [upgrade guide](https://trustpoint.readthedocs.io/en/latest/features/management/upgrading.html).
 
 ```bash
@@ -82,7 +82,7 @@ cd trustpoint
 cp .env.example .env
 # Set database credentials and TLS names in .env.
 sudo python3 docker/init_secret.py --type all
-docker compose up -d --build
+docker compose up -d --build --wait --wait-timeout 300
 ```
 
 For rootless Podman 5 on Linux, set `TP_HTTP_PORT=8080` and `TP_HTTPS_PORT=8443` in
@@ -97,9 +97,11 @@ podman compose up -d --build
 Run these commands on the Linux host. `podman unshare` is unavailable in the
 macOS/Windows remote client used by Podman Machine.
 
-Open `https://<your-server>/`. The shipped application services keep
-`NoNewPrivileges` enabled. See the [deployment guide](https://trustpoint.readthedocs.io/en/latest/features/management/docker_deployment.html)
-for user mappings, SELinux, and startup after reboot.
+Open `https://<your-server>/`. The initial setup wizard generates a TLS
+certificate and asks you to choose the operational administrator credentials.
+
+> [!NOTE]
+> The temporary bootstrap login is printed in `docker compose logs trustpoint`.
 
 The one-time initializer creates an installation-specific Django signing key and
 an independent software database key-encryption key (KEK). Preserve
@@ -109,12 +111,9 @@ alone cannot recover encrypted credentials. PKCS#11 installations instead need
 their original HSM KEK/token, provider configuration, and authentication material;
 SoftHSM also needs its token/configuration volumes and original PIN files.
 
-
-
-The initial setup wizard generates a TLS certificate.
-
-> [!NOTE]
-> The temporary bootstrap login is printed in the Docker logs. The setup wizard then asks you to choose the operational administrator credentials.
+The shipped services keep `NoNewPrivileges` enabled. See the
+[deployment guide](https://trustpoint.readthedocs.io/en/latest/features/management/docker_deployment.html)
+for user mappings, SELinux, and startup after reboot.
 
 Want the full setup flow? See the **[Quickstart Setup Guide](https://trustpoint.readthedocs.io/en/latest/getting_started/quickstart_setup.html)**.
 
@@ -246,20 +245,6 @@ Trustpoint includes:
 - Docker-based deployment, and
 - multi-language support.
 
-## Built for industrial environments
-
-Trustpoint focuses on the realities of operational technology:
-
-- long machine and device lifecycles,
-- segmented or locally connected networks,
-- mixed generations of equipment,
-- limited device resources,
-- different levels of automation,
-- existing enterprise PKI infrastructure, and
-- the need to introduce machine identities without coupling them to a single vendor.
-
-The goal is to make strong machine identities practical across brownfield and greenfield industrial environments.
-
 ## Security and compliance engineering
 
 Security is a core part of the project.
@@ -271,9 +256,7 @@ The repository includes:
 - automated testing and static analysis,
 - HSM integration,
 - audit logging, and
-- documentation related to the EU Cyber Resilience Act, including a [CRA Conformity Assessment](https://trustpoint.readthedocs.io/en/latest/cra/CRA_COMPLIANCE.html), [Threat Model](https://trustpoint.readthedocs.io/en/latest/cra/THREAT_MODEL.html), [Risk Register](https://trustpoint.readthedocs.io/en/latest/cra/RISK_REGISTER.html), and [Security Controls](https://trustpoint.readthedocs.io/en/latest/cra/CONTROLS.html).
-
-
+- documentation related to the EU Cyber Resilience Act, including a [CRA readiness and reference mapping](https://trustpoint.readthedocs.io/en/latest/cra/CRA_COMPLIANCE.html), [Threat Model](https://trustpoint.readthedocs.io/en/latest/cra/THREAT_MODEL.html), [Risk Register](https://trustpoint.readthedocs.io/en/latest/cra/RISK_REGISTER.html), and [Security Controls](https://trustpoint.readthedocs.io/en/latest/cra/CONTROLS.html).
 
 See the **[Trustpoint documentation](https://trustpoint.readthedocs.io/en/latest/)** for the current security architecture and CRA-related material.
 
@@ -281,23 +264,23 @@ See the **[Trustpoint documentation](https://trustpoint.readthedocs.io/en/latest
 
 | Resource | Description |
 | --- | --- |
-| [Documentation](https://trustpoint.readthedocs.io/en/latest/) | Complete Trustpoint documentation |
+| [Documentation](https://trustpoint.readthedocs.io/en/latest/) | Trustpoint documentation |
 | [Quickstart Setup](https://trustpoint.readthedocs.io/en/latest/getting_started/quickstart_setup.html) | Install and start Trustpoint |
 | [Quickstart Operation](https://trustpoint.readthedocs.io/en/latest/getting_started/quickstart_operate.html) | Explore Trustpoint and issue a first certificate |
 | [Trustpoint Agents](https://trustpoint.readthedocs.io/en/latest/features/devices/agents.html) | Automated certificate lifecycle management |
 | [AOKI](https://trustpoint.readthedocs.io/en/latest/features/aoki/index.html) | Zero-touch device onboarding |
 | [Docker Hub](https://hub.docker.com/r/trustpointproject/trustpoint) | Published Trustpoint container images |
-| [Releases](https://github.com/Trustpoint-Project/trustpoint/releases) | Release notes and project milestones |
+| [Releases](https://github.com/Trustpoint-Project/trustpoint/releases) | Published releases and version tags |
 
 ## Current release
 
-The [release notes](CHANGELOG.md) describe the current release's capabilities,
+The [changelog](CHANGELOG.md) describes the latest release's capabilities,
 upgrade notes, key-recovery requirements, and known limitations. See the
 [capability and limitations guide](https://trustpoint.readthedocs.io/en/latest/features/capabilities.html)
 for available operations and backend-specific deployment requirements.
 
 See **[GitHub Releases](https://github.com/Trustpoint-Project/trustpoint/releases)**
-for published version notes.
+for published versions and artifacts.
 
 ## Development
 
@@ -311,7 +294,6 @@ Start with:
 - [Development documentation](https://trustpoint.readthedocs.io/en/latest/)
 
 If you are new to the project, check the current **[issues](https://github.com/Trustpoint-Project/trustpoint/issues)** and **[discussions](https://github.com/orgs/Trustpoint-Project/discussions)**.
-
 
 ## Community and support
 
@@ -333,8 +315,6 @@ Trustpoint is licensed under the **[MIT License](LICENSE)**.
 
 ### Building machine identity infrastructure for the open industrial ecosystem.
 
-If Trustpoint is useful to your work, **[star the repository](https://github.com/Trustpoint-Project/trustpoint)** to help other industrial security developers discover it.
-
-**[⭐ Star Trustpoint](https://github.com/Trustpoint-Project/trustpoint)**
+**[Star Trustpoint](https://github.com/Trustpoint-Project/trustpoint)**
 
 </div>

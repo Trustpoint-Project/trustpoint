@@ -645,8 +645,6 @@ ${concat(vars.prefix, "-", vars.suffix)}
 
 ## Variable Availability Rules
 
-This is one of the most important Workflow 2 rules.
-
 A step may only rely on workflow vars that are guaranteed to exist on every incoming reachable path.
 
 That means:
