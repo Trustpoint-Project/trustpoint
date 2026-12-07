@@ -27,6 +27,7 @@ from rest_framework.response import Response
 
 from management.permissions import IsSuperUser
 from management.serializer.role import PermissionSerializer, RoleSerializer
+from mcp_api.audit import group_has_mcp_access, record_mcp_access_permission_change
 from trustpoint.logger import LoggerMixin
 from trustpoint.views.base import ContextDataMixin, SuperuserRequiredMixin
 from users.form import GroupPermissionForm
@@ -104,6 +105,14 @@ class RoleCreateView(
             raise PermissionDenied
         response = super().form_valid(form)
         name = self.object.name if self.object else ''
+        if self.object is not None:
+            record_mcp_access_permission_change(
+                actor=self.request.user,
+                group=self.object,
+                before=False,
+                after=group_has_mcp_access(self.object),
+                action='created',
+            )
         messages.success(
             self.request,
             _('Role "%(name)s" created successfully.') % {'name': name},
@@ -169,7 +178,15 @@ class RoleEditView(
             )
             return self.render_to_response(self.get_context_data(form=form))
 
+        had_mcp_access = group_has_mcp_access(self.get_object())
         response = super().form_valid(form)
+        record_mcp_access_permission_change(
+            actor=self.request.user,
+            group=self.object,
+            before=had_mcp_access,
+            after=group_has_mcp_access(self.object),
+            action='updated',
+        )
         messages.success(
             self.request,
             _('Role "%(name)s" updated successfully.') % {'name': self.object.name},
@@ -221,17 +238,27 @@ class RoleDeleteView(
         if self.object.trustpoint_users.exists():
             messages.error(
                 self.request,
-                _('Cannot delete "%(name)s": there are still users assigned to this role.') % {
+                _('Cannot delete "%(name)s": there are still users assigned to this role.')
+                % {
                     'name': self.object.name,
                 },
             )
             return HttpResponseRedirect(self.success_url)
 
+        had_mcp_access = group_has_mcp_access(self.object)
+        response = super().form_valid(form)
+        record_mcp_access_permission_change(
+            actor=self.request.user,
+            group=self.object,
+            before=had_mcp_access,
+            after=False,
+            action='deleted',
+        )
         messages.success(
             self.request,
             _('Role "%(name)s" deleted successfully.') % {'name': self.object.name},
         )
-        return super().form_valid(form)
+        return response
 
 
 @extend_schema(tags=['Role Management'])
@@ -241,6 +268,29 @@ class RoleViewSet(viewsets.ModelViewSet[Group]):
     queryset = Group.objects.all()
     serializer_class = RoleSerializer
     permission_classes = (IsSuperUser,)
+
+    def perform_create(self, serializer: Any) -> None:
+        """Create the role and audit any MCP access grant."""
+        group = serializer.save()
+        record_mcp_access_permission_change(
+            actor=self.request.user,
+            group=group,
+            before=False,
+            after=group_has_mcp_access(group),
+            action='created',
+        )
+
+    def perform_update(self, serializer: Any) -> None:
+        """Update the role and audit any MCP access change."""
+        had_mcp_access = group_has_mcp_access(serializer.instance)
+        group = serializer.save()
+        record_mcp_access_permission_change(
+            actor=self.request.user,
+            group=group,
+            before=had_mcp_access,
+            after=group_has_mcp_access(group),
+            action='updated',
+        )
 
     def update(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         """Update the role, refusing changes to fixed built-in roles."""
@@ -269,7 +319,16 @@ class RoleViewSet(viewsets.ModelViewSet[Group]):
                 {'detail': 'Cannot delete this role: there are still users assigned to it.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        return super().destroy(request, *args, **kwargs)
+        had_mcp_access = group_has_mcp_access(instance)
+        response = super().destroy(request, *args, **kwargs)
+        record_mcp_access_permission_change(
+            actor=request.user,
+            group=instance,
+            before=had_mcp_access,
+            after=False,
+            action='deleted',
+        )
+        return response
 
     @action(detail=False, methods=['get'], url_path='available-permissions')
     def available_permissions(self, _request: Request) -> Response:

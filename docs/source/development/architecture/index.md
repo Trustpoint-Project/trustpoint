@@ -117,7 +117,7 @@ This architecture documentation is organized into the following topics:
 ### Deployment and Operations
 
 - **[Deployment Scenarios](deployment_scenarios.md)** - Common deployment patterns and configurations
-- **[Upgrading Trustpoint](../../features/management/upgrading.rst)** - Upgrade compatibility, backups, application replacement, validation, and rollback
+- **[Upgrading Trustpoint](../../features/management/upgrading.md)** - Upgrade compatibility, backups, application replacement, validation, and rollback
 - **[Operations and Maintenance](operations.md)** - Monitoring, logging, troubleshooting, performance tuning
 
 ### Extensibility
@@ -128,6 +128,7 @@ This architecture documentation is organized into the following topics:
 
 ```{toctree}
 :maxdepth: 2
+:caption: Maintained guides
 
 runtime_architecture
 component_structure
@@ -141,12 +142,15 @@ data_management
 deployment_scenarios
 operations
 extensions
-generated/index
-generated/app_dependencies
-generated/model_relationships
-generated/url_routing
 credentials
 backup_restore
 crypto_implementation_plan
 crypto_redesign
+```
+
+```{toctree}
+:maxdepth: 1
+:caption: Generated reference
+
+generated/index
 ```

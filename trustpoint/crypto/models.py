@@ -256,7 +256,7 @@ class CryptoProviderSoftwareConfigModel(models.Model):
     )
     allow_exportable_private_keys = models.BooleanField(
         default=True,
-        help_text='Allow exporting extractable software keys, as e.g.required for the TLS server key.',
+        help_text='Allow exporting extractable software keys, as required for the TLS server key.',
     )
 
     class Meta:

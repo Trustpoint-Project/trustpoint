@@ -75,4 +75,4 @@ curl --cacert /path/to/trustpoint-server-ca.pem \
 ## Related docs
 
 - [Trustpoint APIs Overview](index.md)
-- [Trustpoint Management API](rest_api.rst)
+- [Trustpoint Management API](rest_api.md)

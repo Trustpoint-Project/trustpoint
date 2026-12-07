@@ -1,8 +1,52 @@
 # Changelog
 
-## 1.0.3
+## 1.0.4
 
-Trustpoint 1.0.3 is the current release. It keeps the existing database, keys,
+Trustpoint 1.0.4 is the current release. It keeps the existing database, keys, and
+persistent state. Pending migrations apply at startup.
+
+### Changes
+
+- Added an optional, native, read-only Model Context Protocol (MCP) server at `/mcp`,
+  implemented as a thin Django adapter without new package dependencies.
+- Added MCP configuration to **Management > Settings > MCP Server**. It is disabled by
+  default, and only the existing Admin role can enable, disable, or configure it. An
+  **MCP enabled** badge is shown in the header while the server is active.
+- Added the `users.access_mcp` permission with per-category read-only tools for
+  certificates, devices, domains, CAs, workflows, logs, notifications, and non-sensitive
+  system information.
+- Added interactive OAuth authorization-code authorization with PKCE, dynamic client
+  registration for loopback clients, a browser consent page, and rotating refresh tokens
+  (an old token is rejected if it is replayed), so users can connect clients such as
+  OpenCode with their normal account.
+- Added self-service revocation under **Profile > Account Security > MCP Access**, which
+  invalidates the user's access and refresh tokens and any pending authorization codes.
+- Extended `/api/token/` with form-encoded OAuth Client Credentials, HTTP Basic client
+  authentication, resource indicators, resource-bound JWT audiences, and RFC 8414 /
+  RFC 9728 discovery while preserving the existing JSON request and response format.
+- Added MCP audit events for configuration changes, authentication denials,
+  authorization and revocation, and tool calls, plus request-size, origin, and
+  shared-cache rate limits.
+
+### Upgrade notes
+
+- Apply the new `mcp_api`, `users`, and `management` migrations. MCP remains disabled
+  after upgrading. Released 1.0.3 databases need nothing else.
+- Development builds that already applied the earlier unreleased `mcp_api` migrations
+  must drop the four `mcp_api_*` tables and their `django_migrations` rows
+  (`app = 'mcp_api'`) before upgrading; the squashed initial migration creates them
+  again.
+- Review roles if MCP is enabled. Human users and service accounts need
+  `users.access_mcp` and only the category permissions the client needs.
+- Set `TRUSTPOINT_PUBLIC_ORIGIN`, `TRUSTPOINT_OAUTH_ISSUER`, and
+  `TRUSTPOINT_MCP_RESOURCE_URL` when the public deployment origin differs from the
+  derived TLS host/port configuration.
+- MCP prompts, sampling, elicitation, SSE streaming, and stdio are not implemented.
+  OAuth scopes are not used; permissions come from roles.
+
+## 1.0.3 (2026-12-02)
+
+Trustpoint 1.0.3 was the previous release. It keeps the existing database, keys,
 and persistent state. Pending migrations apply at startup.
 
 ### Changes since 1.0.2
@@ -16,8 +60,8 @@ and persistent state. Pending migrations apply at startup.
   selected by label or slot before the serial is known.
 - Fixed the completed-runtime backend check so a PKCS#11 crypto backend can use
   the software application-secret backend when HSM protection is not enforced.
-- The setup wizard now fails clearly when a PKCS#11 token does not report a
-  serial, instead of deferring the failure to startup.
+- Fixed setup-wizard handling of PKCS#11 tokens without a serial: it now fails
+  clearly instead of deferring the failure to startup.
 - Added regression tests for the app-secret backend selection and probe serial
   persistence.
 - Updated the PKCS#11 documentation with tested devices, deployment options, and
@@ -29,13 +73,14 @@ and persistent state. Pending migrations apply at startup.
   persistent volumes before upgrading. Apply migrations at startup.
 - Existing PKCS#11 profiles and keys are unchanged. The token-serial discovery
   only affects new setup-wizard probes.
-- The PKCS#11 fixes previously applied locally on 1.0.2 are included; remove the
-  local code mounts when upgrading to 1.0.3.
+- The PKCS#11 fixes previously applied locally on 1.0.2 are included. If you
+  applied those fixes as local code mounts, remove the mounts when upgrading to
+  1.0.3.
 - The 1.0.2 upgrade notes still apply.
 
-## 1.0.2
+## 1.0.2 (2026-12-02)
 
-Trustpoint 1.0.2 was the previous release. It keeps the existing database, keys,
+Trustpoint 1.0.2 updates 1.0.1 in place and keeps the existing database, keys,
 and persistent state. Pending migrations apply at startup.
 
 ### Changes since 1.0.1
@@ -81,12 +126,12 @@ and persistent state. Pending migrations apply at startup.
   concept, incomplete SCEP polling operations, PKCS#11 ML-DSA being unavailable,
   and no automatic device trust distribution during CA rollover.
 
-## 1.0.1
+## 1.0.1 (2026-11-26)
 
 Trustpoint 1.0.1 updates 1.0.0 in place and keeps the existing database, keys,
 and persistent state. Pending migrations apply at startup.
 
-### Highlights
+### Changes since 1.0.0
 
 - Audit events form a SHA-256 hash chain with optional signed checkpoints,
   integrity verification, and evidence exports. Traceability Credentials manage
@@ -99,9 +144,12 @@ and persistent state. Pending migrations apply at startup.
   and TLS channel binding. SCEP and AOKI enrollment fixes are included.
 - Notifications add alerts for credential expiry, backend availability, account
   lockouts, workflow failures/overdue approvals, and backup failures.
+- SFTP backups pin a verified server host key, and backup downloads stream.
+
+### Security
+
 - Security hardening covers permission checks, login lockout and OTP for API
   tokens, GDS key handling, enrollment validation, and concurrency.
-- SFTP backups pin a verified server host key, and backup downloads stream.
 
 ### Upgrade notes
 
@@ -124,7 +172,7 @@ and persistent state. Pending migrations apply at startup.
 - The 1.0.0 limitations remain (AOKI proof of concept, incomplete SCEP polling
   operations, PKCS#11 ML-DSA, and CA rollover distribution).
 
-## 1.0.0
+## 1.0.0 (2026-10-30)
 
 Trustpoint 1.0.0 is the first stable release of the platform.
 

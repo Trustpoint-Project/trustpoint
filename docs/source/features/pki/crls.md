@@ -1,4 +1,8 @@
-# Certificate Revocation Lists
+# CRL List, Import, and Download
+
+This page covers listing, inspecting, importing, downloading, and deleting CRLs.
+For generation settings such as the CRL cycle and validity, see
+[CRL configuration](crl_management.md).
 
 Trustpoint lists generated Certificate Revocation Lists under:
 

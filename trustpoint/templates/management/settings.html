@@ -16,6 +16,7 @@
     <a class="tp-settings-tab-link" href="{% url 'management:settings' %}?tab=log" data-settings-tab="panel-log">{% trans "Logging" %}</a>
     <a class="tp-settings-tab-link" href="{% url 'management:settings' %}?tab=notifications" data-settings-tab="panel-notifications">{% trans "Notifications" %}</a>
     <a class="tp-settings-tab-link" href="{% url 'management:settings' %}?tab=metrics" data-settings-tab="panel-metrics">{% trans "Metrics" %}</a>
+    <a class="tp-settings-tab-link" href="{% url 'management:settings' %}?tab=mcp" data-settings-tab="panel-mcp">{% trans "MCP Server" %}</a>
   </div>
 
   <div class="tp-settings-content">
@@ -275,6 +276,10 @@
 
     <div id="panel-metrics" class="tp-settings-panel">
       {% include 'management/includes/metrics_configuration.html' with form=prometheus_form %}
+    </div>
+
+    <div id="panel-mcp" class="tp-settings-panel">
+      {% include 'management/includes/mcp_server_configuration.html' %}
     </div>
 
   </div>
