@@ -72,6 +72,20 @@ def service_credential(db: object, service_account: TrustpointUser) -> tuple[Ser
 
 
 @pytest.mark.django_db
+def test_service_account_create_form_offers_non_admin_roles() -> None:
+    """The create form must allow choosing a narrower role for MCP access."""
+    from users.form import ServiceAccountCreateForm  # noqa: PLC0415
+
+    admin_role, _ = Group.objects.get_or_create(name=BuiltinRole.ADMIN.value)
+    service_role = BuiltinRole.get_service_group()
+    form = ServiceAccountCreateForm()
+
+    assert service_role in form.fields['role'].queryset
+    assert admin_role not in form.fields['role'].queryset
+    assert form.fields['role'].initial == service_role
+
+
+@pytest.mark.django_db
 class TestTrustpointUser:
     """Tests for TrustpointUser model with service accounts."""
 

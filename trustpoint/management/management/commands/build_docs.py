@@ -60,7 +60,7 @@ class Command(BaseCommand):
             try:
                 subprocess.run(['make', 'html'], cwd=docs_dir, check=True)  # noqa: S607
                 build_success = True
-            except subprocess.CalledProcessError as e:
+            except (FileNotFoundError, subprocess.CalledProcessError) as e:
                 self.stdout.write(
                     self.style.WARNING(f"'make html' failed ({e}). Falling back to direct sphinx.cmd.build...")
                 )

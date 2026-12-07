@@ -26,8 +26,10 @@ from management.models import AuditLog, NotificationMessageModel, NotificationMo
 from mcp_api.constants import MAX_PAGE_OFFSET, MAX_REQUEST_BYTES
 from mcp_api.models import McpOAuthClient, McpServerConfig, McpUserRevocation
 from mcp_api.revocation import is_token_revoked
+from pki.models import CertificateModel, RevokedCertificateModel
 from users.models import BuiltinRole, GroupProfile, ServiceAccountCredential, TrustpointUser
 from users.permissions import AppPermissions
+from workflows2.models import Workflow2Definition, Workflow2Instance, Workflow2Run
 
 RESOURCE = 'https://testserver/mcp'
 ISSUER = 'https://testserver'
@@ -36,6 +38,7 @@ ISSUER = 'https://testserver'
 @pytest.fixture(autouse=True)
 def mcp_settings(settings: Any) -> None:
     """Use a deterministic deployment URL independent of the developer host."""
+    cache.clear()
     settings.TRUSTPOINT_MCP_RESOURCE_URL = RESOURCE
     settings.TRUSTPOINT_OAUTH_ISSUER = ISSUER
     settings.TRUSTPOINT_MCP_RATE_PER_MINUTE = 1000
@@ -436,6 +439,71 @@ def test_disabling_mcp_blocks_existing_tokens(client: Any, enabled_config: McpSe
     assert response.status_code == 404
 
 
+def test_disabling_mcp_blocks_new_tokens(client: Any, enabled_config: McpServerConfig) -> None:
+    _user, client_id, secret = _service_account({'issue_certificates'})
+    enabled_config.enabled = False
+    enabled_config.save()
+    response = client.post(
+        reverse('token_obtain_pair'),
+        urlencode(
+            {
+                'grant_type': 'client_credentials',
+                'client_id': client_id,
+                'client_secret': secret,
+                'resource': RESOURCE,
+            }
+        ),
+        content_type='application/x-www-form-urlencoded',
+    )
+    assert response.status_code == 503
+    assert response.json()['error'] == 'temporarily_unavailable'
+
+
+def test_disabling_mcp_blocks_code_and_refresh_grants(client: Any, enabled_config: McpServerConfig) -> None:
+    user = _human({'issue_certificates'})
+    client.force_login(user)
+    registered = _register_client(client)
+    verifier, challenge = _pkce()
+    params = _authorization_params(registered['client_id'], challenge)
+    code = _approve(client, params)
+
+    enabled_config.enabled = False
+    enabled_config.save()
+    blocked = _exchange(client, code, registered['client_id'], verifier)
+    assert blocked.status_code == 503
+    assert blocked.json()['error'] == 'temporarily_unavailable'
+
+    # The gate runs before the code is consumed, so the same code works once MCP returns.
+    enabled_config.enabled = True
+    enabled_config.save()
+    token_response = _exchange(client, code, registered['client_id'], verifier)
+    assert token_response.status_code == 200, token_response.content
+    refresh_token = token_response.json()['refresh_token']
+
+    enabled_config.enabled = False
+    enabled_config.save()
+    blocked = _refresh(client, refresh_token)
+    assert blocked.status_code == 503
+    assert blocked.json()['error'] == 'temporarily_unavailable'
+
+    enabled_config.enabled = True
+    enabled_config.save()
+    assert _refresh(client, refresh_token).status_code == 200
+
+
+def test_disabling_mcp_keeps_rest_client_credentials(client: Any, enabled_config: McpServerConfig) -> None:
+    _user, client_id, secret = _service_account({'use_rest_api'})
+    enabled_config.enabled = False
+    enabled_config.save()
+    response = client.post(
+        reverse('token_obtain_pair'),
+        {'grant_type': 'client_credentials', 'client_id': client_id, 'client_secret': secret},
+        content_type='application/json',
+    )
+    assert response.status_code == 200, response.content
+    assert response.json()['access']
+
+
 def test_protocol_errors_and_origin_validation(client: Any, enabled_config: McpServerConfig) -> None:
     _user, client_id, secret = _service_account({'issue_certificates'})
     token = _token(client, client_id, secret)
@@ -527,6 +595,7 @@ def test_missing_token_returns_www_authenticate(client: Any, enabled_config: Mcp
     response = client.post('/mcp', data='{}', content_type='application/json')
     assert response.status_code == 401
     assert 'resource_metadata=' in response['WWW-Authenticate']
+    assert response['MCP-Protocol-Version'] == '2025-06-18'
     assert AuditLog.objects.filter(operation_type=AuditLog.OperationType.MCP_AUTHENTICATION_FAILED).exists()
 
 
@@ -1168,7 +1237,9 @@ def test_mcp_refresh_token_rotates_and_rejects_reuse(client: Any, enabled_config
     assert _refresh(client, second_refresh).status_code == 200
 
 
-def test_refresh_mints_the_epoch_it_validated(client: Any) -> None:
+def test_refresh_mints_the_epoch_it_validated(  # noqa: ARG001 - fixture enables MCP
+    client: Any, enabled_config: McpServerConfig
+) -> None:
     user = _human({'issue_certificates'})
     refresh = RefreshToken.for_user(user)
     refresh['tp_mcp_epoch'] = 0
@@ -1237,6 +1308,25 @@ def test_registration_rejects_non_loopback_redirects(client: Any, enabled_config
         assert response.json()['error'] == 'invalid_redirect_uri'
 
 
+def test_registration_rejects_oversized_body(client: Any, enabled_config: McpServerConfig) -> None:
+    response = client.post(
+        '/.well-known/oauth-registration',
+        data=b'x' * (MAX_REQUEST_BYTES + 1),
+        content_type='application/json',
+    )
+    assert response.status_code == 413
+
+
+def test_registration_rejects_deeply_nested_json(client: Any, enabled_config: McpServerConfig) -> None:
+    response = client.post(
+        '/.well-known/oauth-registration',
+        data=b'[' * 2000 + b']' * 2000,
+        content_type='application/json',
+    )
+    assert response.status_code == 400
+    assert response.json()['error'] == 'invalid_client_metadata'
+
+
 def test_authorization_rejects_unregistered_redirect_uri(client: Any, enabled_config: McpServerConfig) -> None:
     client.force_login(_human({'issue_certificates'}))
     registered = _register_client(client)
@@ -1256,3 +1346,243 @@ def test_rate_limit_uses_shared_cache(client: Any, enabled_config: McpServerConf
     second = _mcp(client, token, {'jsonrpc': '2.0', 'id': 2, 'method': 'ping'})
     assert first.status_code == 200
     assert second.status_code == 429
+
+
+def test_cache_outage_fails_closed(client: Any, enabled_config: McpServerConfig) -> None:
+    _user, client_id, secret = _service_account({'issue_certificates'})
+    token = _token(client, client_id, secret)
+    with patch('mcp_api.views.cache.add', side_effect=OSError('cache unavailable')):
+        limited = _mcp(client, token, {'jsonrpc': '2.0', 'id': 1, 'method': 'ping'})
+    assert limited.status_code == 429
+
+    before = AuditLog.objects.filter(operation_type=AuditLog.OperationType.MCP_AUTHENTICATION_FAILED).count()
+    with patch('mcp_api.views.cache.add', side_effect=OSError('cache unavailable')):
+        denied = client.post('/mcp', data='{}', content_type='application/json')
+    assert denied.status_code == 401
+    assert AuditLog.objects.filter(operation_type=AuditLog.OperationType.MCP_AUTHENTICATION_FAILED).count() == before
+
+
+def test_successful_reads_are_sampled_per_minute(client: Any, enabled_config: McpServerConfig) -> None:
+    user, client_id, secret = _service_account({'issue_certificates'})
+    token = _token(client, client_id, secret)
+    for request_id in range(3):
+        response = _mcp(
+            client,
+            token,
+            {
+                'jsonrpc': '2.0',
+                'id': request_id,
+                'method': 'tools/call',
+                'params': {'name': 'list_certificates', 'arguments': {}},
+            },
+        )
+        assert response.json()['result']['isError'] is False
+    assert AuditLog.objects.filter(operation_type=AuditLog.OperationType.MCP_TOOL_INVOKED, actor=user).count() == 1
+
+
+def test_failed_tool_call_audits_are_capped_per_minute(client: Any, enabled_config: McpServerConfig) -> None:
+    user, client_id, secret = _service_account({'issue_certificates'})
+    token = _token(client, client_id, secret)
+    for request_id in range(15):
+        _mcp(
+            client,
+            token,
+            {
+                'jsonrpc': '2.0',
+                'id': request_id,
+                'method': 'tools/call',
+                'params': {'name': 'list_devices', 'arguments': {}},
+            },
+        )
+    assert AuditLog.objects.filter(operation_type=AuditLog.OperationType.MCP_TOOL_DENIED, actor=user).count() == 10
+
+
+def test_log_redaction_masks_url_credentials_and_private_keys() -> None:
+    from mcp_api.tools.system import _redact  # noqa: PLC0415
+
+    url = _redact('DATABASE_URL=postgresql://trustpoint:s3cret@db/trustpoint_db')
+    assert 's3cret' not in url
+    assert '<redacted>' in url
+    assert 'AAAA' not in _redact('private_key=AAAA')
+    assert 'pass' not in _redact('see https://user:pass@example.test/path')
+
+
+def test_recent_logs_keeps_multi_line_tracebacks(
+    client: Any, enabled_config: McpServerConfig, settings: Any, tmp_path: Any
+) -> None:
+    log_path = tmp_path / 'trustpoint.log'
+    log_path.write_text(
+        '2026-12-03 10:00:02 - trustpoint.gamma - ERROR - request failed\n'
+        'Traceback (most recent call last):\n'
+        '  File "handler.py", line 1, in <module>\n'
+        'ValueError: bad input\n',
+        encoding='utf-8',
+    )
+    settings.LOG_FILE_PATH = log_path
+    _user, client_id, secret = _service_account({'view_metrics', 'view_system_logs'})
+    token = _token(client, client_id, secret)
+    entries = _mcp(
+        client,
+        token,
+        {
+            'jsonrpc': '2.0',
+            'id': 1,
+            'method': 'tools/call',
+            'params': {'name': 'get_recent_logs', 'arguments': {'level': 'error'}},
+        },
+    ).json()['result']['structuredContent']['entries']
+    assert len(entries) == 1
+    assert 'Traceback' in entries[0]['message']
+    assert 'ValueError: bad input' in entries[0]['message']
+
+
+def _certificate_with_window(
+    common_name: str,
+    not_before: Any,
+    not_after: Any,
+) -> CertificateModel:
+    from cryptography import x509  # noqa: PLC0415
+    from cryptography.hazmat.primitives import hashes  # noqa: PLC0415
+    from cryptography.hazmat.primitives.asymmetric import ec  # noqa: PLC0415
+    from cryptography.x509.oid import NameOID  # noqa: PLC0415
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(not_before)
+        .not_valid_after(not_after)
+        .sign(key, hashes.SHA256())
+    )
+    model = CertificateModel.save_certificate(certificate)
+    CertificateModel.objects.filter(pk=model.pk).update(not_valid_before=not_before, not_valid_after=not_after)
+    model.refresh_from_db()
+    return model
+
+
+def test_certificate_status_filters_and_expiring_window(client: Any, enabled_config: McpServerConfig) -> None:
+    now = timezone.now()
+    valid = _certificate_with_window('filter-valid', now - timedelta(days=1), now + timedelta(days=1))
+    expired = _certificate_with_window('filter-expired', now - timedelta(days=2), now - timedelta(days=1))
+    revoked = _certificate_with_window('filter-revoked', now - timedelta(days=1), now + timedelta(days=1))
+    RevokedCertificateModel.objects.create(certificate=revoked)
+    not_yet = _certificate_with_window('filter-not-yet', now + timedelta(days=1), now + timedelta(days=2))
+
+    _user, client_id, secret = _service_account({'issue_certificates'})
+    token = _token(client, client_id, secret)
+
+    def fingerprints(name: str, arguments: dict[str, Any]) -> set[str]:
+        result = _mcp(
+            client,
+            token,
+            {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': arguments}},
+        ).json()['result']['structuredContent']
+        return {row['fingerprint_sha256'] for row in result['items']}
+
+    assert fingerprints('list_certificates', {'status': 'valid'}) == {valid.sha256_fingerprint}
+    assert fingerprints('list_certificates', {'status': 'expired'}) == {expired.sha256_fingerprint}
+    assert fingerprints('list_certificates', {'status': 'revoked'}) == {revoked.sha256_fingerprint}
+    assert fingerprints('list_certificates', {'status': 'not_yet_valid'}) == {not_yet.sha256_fingerprint}
+    assert fingerprints('list_expiring_certificates', {'within_days': 30}) == {valid.sha256_fingerprint}
+
+
+def test_certificate_list_filters_by_domain_and_device(
+    client: Any, enabled_config: McpServerConfig, tls_client_credential_instance: dict[str, Any]
+) -> None:
+    issued = tls_client_credential_instance['issued_credential']
+    device = tls_client_credential_instance['device']
+    domain = tls_client_credential_instance['domain']
+    certificate = issued.credential.certificates.first()
+    assert certificate is not None
+
+    _user, client_id, secret = _service_account({'issue_certificates'})
+    token = _token(client, client_id, secret)
+
+    def fingerprints(arguments: dict[str, Any]) -> set[str]:
+        result = _mcp(
+            client,
+            token,
+            {
+                'jsonrpc': '2.0',
+                'id': 1,
+                'method': 'tools/call',
+                'params': {'name': 'list_certificates', 'arguments': arguments},
+            },
+        ).json()['result']['structuredContent']
+        return {row['fingerprint_sha256'] for row in result['items']}
+
+    assert certificate.sha256_fingerprint in fingerprints({'domain': domain.unique_name, 'limit': 10})
+    assert certificate.sha256_fingerprint in fingerprints({'device': device.common_name, 'limit': 10})
+
+
+def test_device_domain_ca_search_and_ordering(
+    client: Any, enabled_config: McpServerConfig, device_instance: dict[str, Any]
+) -> None:
+    device = device_instance['device']
+    domain = device_instance['domain']
+    issuing_ca = device_instance['issuing_ca']
+    _user, client_id, secret = _service_account({'manage_devices', 'manage_domains', 'manage_cas'})
+    token = _token(client, client_id, secret)
+
+    def call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        return _mcp(
+            client,
+            token,
+            {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': arguments}},
+        ).json()['result']['structuredContent']
+
+    devices = call('list_devices', {'search': 'test-device', 'sort': '-common_name'})['items']
+    assert devices[0]['common_name'] == device.common_name
+
+    domains = call('list_domains', {'search': domain.unique_name})['items']
+    assert domains[0]['unique_name'] == domain.unique_name
+
+    cas = call('list_cas', {'search': issuing_ca.unique_name})['items']
+    assert cas[0]['unique_name'] == issuing_ca.unique_name
+
+
+def test_workflow_status_returns_run_and_instance(client: Any, enabled_config: McpServerConfig) -> None:
+    definition = Workflow2Definition.objects.create(
+        name='mcp-status',
+        yaml_text='',
+        ir_json={},
+        ir_hash='0' * 64,
+    )
+    run = Workflow2Run.objects.create(trigger_on='manual', event_json={})
+    instance = Workflow2Instance.objects.create(
+        definition=definition,
+        run=run,
+        event_json={},
+        status='running',
+        status_reason='waiting',
+        current_step='approve',
+        run_count=2,
+    )
+    _user, client_id, secret = _service_account({'manage_workflows'})
+    token = _token(client, client_id, secret)
+
+    def call(arguments: dict[str, Any]) -> dict[str, Any]:
+        return _mcp(
+            client,
+            token,
+            {
+                'jsonrpc': '2.0',
+                'id': 1,
+                'method': 'tools/call',
+                'params': {'name': 'get_workflow_status', 'arguments': arguments},
+            },
+        ).json()['result']['structuredContent']
+
+    run_status = call({'run_id': str(run.id)})
+    assert run_status['kind'] == 'run'
+    assert run_status['instance_counts'] == {'running': 1}
+
+    instance_status = call({'instance_id': str(instance.id)})
+    assert instance_status['kind'] == 'instance'
+    assert instance_status['definition']['name'] == 'mcp-status'
+    assert instance_status['current_step'] == 'approve'
+    assert instance_status['run_count'] == 2

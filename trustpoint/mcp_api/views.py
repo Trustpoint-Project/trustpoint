@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 MAX_TOOL_NAME_LENGTH = 100
+MAX_TOOL_FAILURE_AUDITS_PER_MINUTE = 10
 
 
 def _json(payload: object, *, status: int = 200, headers: dict[str, str] | None = None) -> JsonResponse:
@@ -55,7 +56,9 @@ def _json(payload: object, *, status: int = 200, headers: dict[str, str] | None 
 
 
 def _json_rpc_error(status: int, code: int, message: str, headers: dict[str, str] | None = None) -> JsonResponse:
-    return _json(error_response(None, code, message), status=status, headers=headers)
+    response_headers = {'MCP-Protocol-Version': MCP_PROTOCOL_VERSION}
+    response_headers.update(headers or {})
+    return _json(error_response(None, code, message), status=status, headers=response_headers)
 
 
 def _reject_json_constant(value: str) -> None:
@@ -63,22 +66,34 @@ def _reject_json_constant(value: str) -> None:
     raise ValueError(value)
 
 
+def _counter_below(key: str, limit: int, *, timeout: int = 70) -> bool:
+    """Increment a shared fixed-window counter and report whether it is under the limit.
+
+    Fails closed: if the cache cannot count, the caller must not treat the action as allowed.
+    """
+    # shortcut: FileBasedCache increments are not atomic across workers, so the
+    # budget is approximate; use a shared atomic backend if it must be exact.
+    for _attempt in range(2):
+        try:
+            count = 1 if cache.add(key, 1, timeout=timeout) else int(cache.incr(key))
+        except ValueError:  # key expired between add and incr
+            continue
+        except Exception:  # noqa: BLE001 - a cache outage must not remove the limit
+            return False
+        return count <= limit
+    return False
+
+
 def _auth_failure_allowed(source: str) -> bool:
     """Bound failed-auth audit writes per source address.
 
     The per-account budget runs after authentication, so it cannot protect the
-    audit log from unauthenticated garbage tokens. A cache outage must not take
-    the endpoint down, so audit failures stay enabled if the counter cannot run.
+    audit log from unauthenticated garbage tokens. If the cache cannot count,
+    skip the audit write rather than fill the permanent log without a bound.
     """
     limit = int(getattr(settings, 'TRUSTPOINT_MCP_AUTH_FAILURE_RATE_PER_MINUTE', 30))
     minute = int(time.time()) // 60
-    key = f'mcp-auth-fail:{source}:{minute}'
-    try:
-        count = int(cache.get(key, 0)) + 1
-        cache.set(key, count, timeout=70)
-    except Exception:  # noqa: BLE001 - keep auditing rather than fail the request
-        return True
-    return count <= limit
+    return _counter_below(f'mcp-auth-fail:{source}:{minute}', limit)
 
 
 def _authenticate(request: HttpRequest, correlation_id: str) -> Any:
@@ -118,19 +133,7 @@ def _rate_limited(user: Any) -> bool:
     """Apply a shared fixed-window per-request budget using the existing cache."""
     limit = int(getattr(settings, 'TRUSTPOINT_MCP_RATE_PER_MINUTE', 300))
     minute = int(time.time()) // 60
-    key = f'mcp-rate:{user.pk}:{minute}'
-    try:
-        # shortcut: FileBasedCache increments are not atomic across workers, so the
-        # budget is approximate; use a shared atomic backend if it must be exact.
-        count = 1 if cache.add(key, 1, timeout=70) else int(cache.incr(key))
-    except ValueError:  # key expired between add and incr
-        try:
-            count = int(cache.incr(key))
-        except ValueError:
-            count = 1
-    except Exception:  # noqa: BLE001 - a cache outage must not take the endpoint down
-        return False
-    return count > limit
+    return not _counter_below(f'mcp-rate:{user.pk}:{minute}', limit)
 
 
 def _audit_tool_call(
@@ -142,15 +145,22 @@ def _audit_tool_call(
     request_id: object,
 ) -> None:
     name = _tool_name(payload)
-    if name is None:
+    if name is None or response is None:
         return
-    if response is None:
-        outcome = 'accepted'
-    elif 'error' in response:
+    if 'error' in response:
         outcome = 'denied'
     else:
         result = response.get('result')
         outcome = 'error' if isinstance(result, dict) and result.get('isError') else 'success'
+    minute = int(time.time()) // 60
+    if outcome == 'success':
+        # shortcut: successful read calls are sampled once per account and tool per
+        # minute; add a dedicated audit stream if every read must be recorded.
+        allowed = _counter_below(f'mcp-audit-ok:{user.pk}:{name}:{minute}', 1)
+    else:
+        allowed = _counter_below(f'mcp-audit-fail:{user.pk}:{minute}', MAX_TOOL_FAILURE_AUDITS_PER_MINUTE)
+    if not allowed:
+        return
     record_mcp_event_safely(
         event='mcp.tool.call',
         outcome=outcome,

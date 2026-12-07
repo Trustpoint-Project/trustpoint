@@ -294,6 +294,26 @@ class _PermissionMultipleChoiceField(forms.ModelMultipleChoiceField[Permission])
         return f'{obj.name}'
 
 
+class ServiceAccountCreateForm(forms.ModelForm[TrustpointUser]):
+    """Create a service account with an explicit role, excluding the Admin role."""
+
+    class Meta:
+        """Limit the form to the safe account fields."""
+
+        model = TrustpointUser
+        fields = ['username', 'organization', 'role']  # noqa: RUF012
+        widgets = {'role': forms.Select(attrs={'class': 'form-select'})}  # noqa: RUF012
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Offer every non-Admin role and default to the built-in Service role."""
+        super().__init__(*args, **kwargs)
+        self.fields['role'].queryset = (  # type: ignore[attr-defined]
+            Group.objects.exclude(name=BuiltinRole.ADMIN.value).order_by('name')
+        )
+        self.fields['role'].label = _('Role')
+        self.fields['role'].initial = BuiltinRole.get_service_group()
+
+
 class GroupPermissionForm(forms.ModelForm[Group]):
     """Form for creating or editing a Django Group with permissions.
 

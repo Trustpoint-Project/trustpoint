@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.13.0"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -267,7 +267,7 @@ wheels = [
 
 [[package]]
 name = "asyncua"
-version = "2.1.0"
+version = "2.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiosqlite" },
@@ -276,11 +276,10 @@ dependencies = [
     { name = "python-dateutil" },
     { name = "pytz" },
     { name = "sortedcontainers" },
-    { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/c6/90/13c47fa62aa83f2ed98a931aa3a7bcc77a3e7163400eb9f2d9e1d3c9df07/asyncua-2.1.0.tar.gz", hash = "sha256:d741f5e21f189ac0a45b8dda13539c2d49d8d992b9b62d2758efe1bfd3d1454c", size = 795989, upload-time = "2026-10-06T17:15:58.34Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1e/53/cc3a5f62988da737a592e2a89f6666d43cacb67f90afd80eea410619d5c2/asyncua-2.2.0.tar.gz", hash = "sha256:44bd1843ce39cd7bcbcbdf00200560742139a3e411535a5a3cbbe326ea5c43b0", size = 946569, upload-time = "2026-12-06T15:30:17.179Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/de/8e/6077d337d31d784c0267fa685da5840867866c7ca0cb1cbfe31d46af2b5d/asyncua-2.1.0-py3-none-any.whl", hash = "sha256:81d0c66b93b2ffdf97f672572d1ac975cc0b86a62b4c4e67034485dc0a2a2994", size = 890612, upload-time = "2026-10-06T17:15:56.153Z" },
+    { url = "https://files.pythonhosted.org/packages/b6/77/0629e59c2d1904b3120605fe477c38964f6d2530673bdacc6415573e03b6/asyncua-2.2.0-py3-none-any.whl", hash = "sha256:6389d9cbf7408ff578e2deaa6e935a257a028377402d9f93e3598ac4fb7a4c5b", size = 994664, upload-time = "2026-12-06T15:30:15.164Z" },
 ]
 
 [[package]]
@@ -2571,7 +2570,7 @@ docs = [
 requires-dist = [
     { name = "argon2-cffi", specifier = ">=25.1.0" },
     { name = "asn1crypto", specifier = ">=1.5.1" },
-    { name = "asyncua", specifier = "~=2.1.0" },
+    { name = "asyncua", specifier = "~=2.2.0" },
     { name = "crispy-bootstrap5", specifier = "~=2026.3" },
     { name = "cryptography", specifier = ">=50.0.0" },
     { name = "django", specifier = ">=6.1,<7" },

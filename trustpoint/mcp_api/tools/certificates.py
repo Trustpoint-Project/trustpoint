@@ -12,7 +12,7 @@ from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from mcp_api.registry import Tool, ToolError, register_tool
-from mcp_api.tools.common import apply_ordering, certificate_summary, page_args, page_result
+from mcp_api.tools.common import PAGING_PROPERTIES, apply_ordering, certificate_summary, page_args, page_result
 from pki.models import CertificateModel
 from users.permissions import AppPermissions
 
@@ -57,7 +57,8 @@ def list_certificates(_user: TrustpointUser, arguments: dict[str, Any]) -> dict[
     device = arguments.get('device')
     if isinstance(device, str) and device:
         queryset = queryset.filter(credential__issued_credential__device__common_name=device)
-    queryset = apply_ordering(queryset, arguments, '-created_at').distinct()
+    # pk order matches insertion order and uses the primary-key index; created_at is not indexed.
+    queryset = apply_ordering(queryset, arguments, '-pk').distinct()
     total = queryset.count()
     items = [certificate_summary(cert) for cert in queryset[offset : offset + limit]]
     return page_result(items, total, limit, offset)
@@ -77,9 +78,10 @@ def list_expiring_certificates(_user: TrustpointUser, arguments: dict[str, Any])
     limit, offset = page_args(arguments)
     within_days = int(arguments.get('within_days', 30))
     now = timezone.now()
+    window_end = now + timedelta(days=within_days)
     queryset = (
         _base_queryset()
-        .filter(not_valid_after__gt=now, not_valid_after__lte=now + timedelta(days=within_days))
+        .filter(not_valid_before__lte=now, not_valid_after__gt=now, not_valid_after__lte=window_end)
         .exclude(revoked_certificate__isnull=False)
         .order_by('not_valid_after')
         .distinct()
@@ -94,8 +96,7 @@ def list_expiring_certificates(_user: TrustpointUser, arguments: dict[str, Any])
 _LIST_SCHEMA: dict[str, Any] = {
     'type': 'object',
     'properties': {
-        'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100},
-        'offset': {'type': 'integer', 'minimum': 0},
+        **PAGING_PROPERTIES,
         'status': {'type': 'string', 'enum': ['valid', 'expired', 'revoked', 'not_yet_valid']},
         'domain': {'type': 'string', 'maxLength': 100},
         'device': {'type': 'string', 'maxLength': 100},
@@ -146,8 +147,7 @@ register_tool(
             'type': 'object',
             'properties': {
                 'within_days': {'type': 'integer', 'minimum': 1, 'maximum': 365, 'default': 30},
-                'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100},
-                'offset': {'type': 'integer', 'minimum': 0},
+                **PAGING_PROPERTIES,
             },
             'additionalProperties': False,
         },

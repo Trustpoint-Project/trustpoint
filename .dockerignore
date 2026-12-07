@@ -33,6 +33,7 @@ temp.txt
 !**/.env.example
 
 # Runtime credentials, uploads, backups, and generated TLS files.
+/*.pem
 trustpoint/media/
 trustpoint/collected_static/
 # Test code is not part of the deployed application.
@@ -47,6 +48,9 @@ trustpoint/request/gds_push/asyncua-gds-push-test/state/
 ca_workspace/
 
 # Local tooling and generated artifacts.
+/.config/
+/.internal/
+**/.DS_Store
 **/.aws/
 **/.ssh/
 **/.idea/

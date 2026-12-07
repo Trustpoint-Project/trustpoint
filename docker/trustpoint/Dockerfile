@@ -26,7 +26,7 @@ RUN cd /usr/share/nginx/src && \
     rm -rf /tmp/trustpoint-tls-binding /tmp/trustpoint-nginx-module-check.conf
 
 FROM python:3.14-slim-trixie
-COPY --from=ghcr.io/astral-sh/uv:0.13.10 /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /uvx /bin/
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -103,7 +103,7 @@ USER www-data
 # Install dependencies before copying application sources to leverage Docker caching.
 RUN uv sync --no-install-project --no-dev --group docs --group docker --python-preference only-system
 
-COPY --chown=www-data:www-data README.md LICENSE ./
+COPY --chown=www-data:www-data README.md LICENSE CHANGELOG.md ./
 COPY --chown=www-data:www-data THIRD_PARTY_LICENSES/ ./THIRD_PARTY_LICENSES/
 COPY --chown=www-data:www-data trustpoint/ ./trustpoint/
 COPY --chown=www-data:www-data docker/trustpoint/ ./docker/trustpoint/

@@ -12,7 +12,7 @@ Example::
 
     docker exec -u www-data trustpoint sh -lc \\
         'cd /var/www/html/trustpoint && .venv/bin/python trustpoint/manage.py \\
-        perf_seed_est --devices 100 --algorithm ec'
+        perf_seed_est --devices 100 --algorithm ec --password CHANGE_ME'
 """
 
 from __future__ import annotations
@@ -40,7 +40,6 @@ ALGORITHM_DOMAINS = {
 }
 
 DEFAULT_DEVICES = 100
-DEFAULT_PASSWORD = 'perf-est-secret'  # noqa: S105
 CERT_PROFILE = 'tls_server'
 
 
@@ -58,7 +57,7 @@ class Command(BaseCommand):
         parser.add_argument('--devices', type=int, default=DEFAULT_DEVICES, help='Number of devices to create.')
         parser.add_argument('--algorithm', choices=tuple(ALGORITHM_DOMAINS), default='ec', help='CA key algorithm.')
         parser.add_argument('--prefix', default='perf-est', help='Common name prefix for the devices.')
-        parser.add_argument('--password', default=DEFAULT_PASSWORD, help='Shared EST password for all devices.')
+        parser.add_argument('--password', required=True, help='Shared EST password for all devices.')
 
     def handle(self, *_args: Any, **options: Any) -> None:
         """Creates the devices and writes the load test description to stdout.

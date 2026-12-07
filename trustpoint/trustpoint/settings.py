@@ -342,6 +342,26 @@ if _resource_url.path.rstrip('/') != '/mcp' or _resource_url.query or _resource_
     raise RuntimeError(msg)
 
 
+def _allow_public_origin(value: str) -> None:
+    """Trust the configured public origin for Django host and browser CSRF checks."""
+    parts = urlsplit(value)
+    if not parts.hostname or '*' in parts.hostname:
+        return
+    if parts.hostname not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(parts.hostname)
+    origin = f'{parts.scheme}://{parts.netloc}'
+    if origin not in CSRF_TRUSTED_ORIGINS:
+        CSRF_TRUSTED_ORIGINS.append(origin)
+
+
+for _configured_origin in (
+    TRUSTPOINT_PUBLIC_ORIGIN,
+    TRUSTPOINT_OAUTH_ISSUER,
+    TRUSTPOINT_MCP_RESOURCE_URL,
+):
+    _allow_public_origin(_configured_origin)
+
+
 # Settings for postgreql database
 DATABASE_ENGINE = os.environ.get('DATABASE_ENGINE', 'django.db.backends.postgresql')
 DATABASE_HOST = os.environ.get('DATABASE_HOST', 'localhost')

@@ -20,6 +20,14 @@ if TYPE_CHECKING:
     from django.http import HttpRequest
 
 
+def mcp_enabled() -> bool:
+    """Return whether MCP is currently enabled, treating configuration errors as disabled."""
+    try:
+        return bool(McpServerConfig.get().enabled)
+    except Exception:  # noqa: BLE001 - configuration failures must not expose internals
+        return False
+
+
 def enabled_config() -> McpServerConfig:
     """Return the runtime configuration, or fail closed as HTTP 404."""
     try:

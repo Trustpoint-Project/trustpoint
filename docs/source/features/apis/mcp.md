@@ -44,7 +44,8 @@ The setting is stored in the database and takes effect on the next request in ev
 Gunicorn worker; no restart is required. MCP is **disabled by default** on new
 installations and after an upgrade. When disabled, `/mcp` and the OAuth discovery
 documents return HTTP 404. Previously issued access tokens do not bypass the disabled
-state.
+state, and the token endpoint refuses MCP authorization-code, refresh, and
+client-credentials grants until MCP is enabled again.
 
 Only the existing Admin role can enable, disable, or configure MCP. Django
 `is_staff`/`is_superuser` alone is not sufficient, and service accounts can never apply
@@ -194,7 +195,8 @@ from deployment configuration (`TRUSTPOINT_PUBLIC_ORIGIN`,
 
 The defaults derive an HTTPS origin from the configured TLS DNS names/IP addresses and
 the configured HTTPS port. Set these environment variables when the public origin differs
-from that derived value, for example behind an external reverse proxy:
+from that derived value, for example behind an external reverse proxy. These values
+are also added to Django's host and CSRF allowlists:
 
 | Variable | Purpose |
 |---|---|
@@ -449,13 +451,16 @@ The following sequence uses placeholders only.
 - Request bodies are capped at 1 MiB. Only `application/json` is accepted for MCP
   requests. Tool argument objects are validated against explicit JSON Schemas with
   additional properties rejected.
-- Per-account rate limiting uses Trustpoint's shared file cache; the fixed-window counter is approximate across workers. Failed authentication audit writes are separately bounded per source address so unauthenticated traffic cannot fill the permanent audit log.
+- Per-account rate limiting uses Trustpoint's shared file cache; the fixed-window counter is approximate across workers. Failed authentication audit writes are separately bounded per source address so unauthenticated traffic cannot fill the permanent audit log. If the cache cannot count, MCP requests fail closed and unbounded audit writes are skipped.
 - Audit entries use dedicated `MCP_*` operation types and record MCP activation,
   deactivation, configuration changes, role changes that grant or remove MCP access,
-  authentication denials, and tool-call outcomes. Tokens, authorization headers, client
-  secrets, private keys, and unrestricted payloads are never audited.
-- Storage is not changed by read-only tools. No generic ORM, SQL, shell, filesystem, or
-  REST proxy endpoint is exposed.
+  authentication denials, and tool-call outcomes. Successful read calls are sampled once
+  per account and tool per minute; denied and failed calls use a bounded per-minute
+  budget. Tokens, authorization headers, client secrets, private keys, and unrestricted
+  payloads are never audited.
+- No PKI state is changed by read-only tools. Each call produces an audit entry subject
+  to the sampling above. No generic ORM, SQL, shell, filesystem, or REST proxy endpoint
+  is exposed.
 - External MCP clients, and any AI providers they use, may process or transfer returned
   information outside the Trustpoint deployment. Enable MCP only for trusted clients and
   least-privilege service accounts.
@@ -474,9 +479,10 @@ The following sequence uses placeholders only.
 - Authorization uses Trustpoint's existing global role permissions. Per-object and
   per-domain ACLs are not part of the current authorization model, so any service account
   holding a category permission can read all objects in that category.
-- MCP tool calls are audited individually, which increases the chained audit log volume
-  for high-frequency clients. Use dedicated, low-rate service accounts and the rate
-  limit.
+- Successful read calls are audited at most once per account and tool per minute; denied
+  and failed calls use a bounded per-minute budget. There is no separate high-volume audit
+  stream, so very high call rates are not recorded individually. The chained audit log is
+  permanent; use dedicated, low-rate service accounts and the rate limit.
 - No external MCP client interoperability test is part of the default test suite. The
   OAuth and protocol behavior is covered with Django HTTP tests; the SDK example above
   uses the documented v2 machine-auth API but was not executed as part of the repository

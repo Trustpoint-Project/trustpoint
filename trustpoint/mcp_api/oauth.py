@@ -43,7 +43,8 @@ from rest_framework_simplejwt.utils import get_md5_hash_password
 
 from mcp_api.audit import record_mcp_event_safely
 from mcp_api.auth import human_mcp_user
-from mcp_api.config import enabled_config, mcp_resource_url, oauth_issuer, source_address
+from mcp_api.config import enabled_config, mcp_enabled, mcp_resource_url, oauth_issuer, source_address
+from mcp_api.constants import MAX_REQUEST_BYTES
 from mcp_api.models import McpAuthorizationCode, McpOAuthClient, McpRefreshTokenUse
 from mcp_api.revocation import current_epoch, is_token_revoked
 
@@ -109,11 +110,6 @@ def redirect_uri_supported(uri: str) -> bool:
     if parts.username or parts.password:
         return False
     return (parts.hostname or '').lower() in LOOPBACK_HOSTS
-
-
-def _mcp_users(user: Any) -> bool:
-    """Require an active human account that currently holds MCP access."""
-    return human_mcp_user(user)
 
 
 def _issue_tokens(user: TrustpointUser, epoch: int | None = None) -> dict[str, Any]:
@@ -234,6 +230,8 @@ def exchange_authorization_code(
     resource: object = '',
 ) -> dict[str, Any]:
     """Validate a code and PKCE verifier, then issue resource-bound tokens."""
+    if not mcp_enabled():
+        raise OAuthError('temporarily_unavailable', _('The MCP server is disabled.'), 503)
     code = _text(code)
     client_id = _text(client_id, 64)
     redirect_uri = _text(redirect_uri)
@@ -262,7 +260,7 @@ def exchange_authorization_code(
             raise OAuthError('invalid_target', _('The requested resource is not available to this client.'))
         if not constant_time_compare(_pkce_challenge(code_verifier), row.code_challenge):
             raise OAuthError('invalid_grant', _('The PKCE code_verifier does not match.'))
-        if not _mcp_users(row.user):
+        if not human_mcp_user(row.user):
             raise OAuthError('invalid_grant', _('The account is not authorized for MCP.'))
         row.used_at = now
         row.save(update_fields=['used_at'])
@@ -271,6 +269,8 @@ def exchange_authorization_code(
 
 def refresh_access_token(*, refresh_token: object) -> dict[str, Any]:  # noqa: C901 - explicit grant checks
     """Mint a new MCP-bound access token from a valid refresh token."""
+    if not mcp_enabled():
+        raise OAuthError('temporarily_unavailable', _('The MCP server is disabled.'), 503)
     raw = _text(refresh_token, 4096)
     if not raw:
         raise OAuthError('invalid_request', _('refresh_token is required.'))
@@ -287,7 +287,7 @@ def refresh_access_token(*, refresh_token: object) -> dict[str, Any]:  # noqa: C
     except (TypeError, ValueError):
         raise OAuthError('invalid_grant', _('The refresh token is invalid.')) from None
     user = get_user_model().objects.filter(pk=user_id).first()
-    if user is None or not _mcp_users(user):
+    if user is None or not human_mcp_user(user):
         raise OAuthError('invalid_grant', _('The account is not authorized for MCP.'))
     if api_settings.CHECK_REVOKE_TOKEN and token.get(api_settings.REVOKE_TOKEN_CLAIM) != get_md5_hash_password(
         user.password
@@ -387,7 +387,7 @@ def _validate_authorization_request(params: dict[str, str], user: Any) -> tuple[
         raise OAuthError('server_error', _('MCP authentication is not configured.'), 500)
     if params['resource'] and params['resource'].rstrip('/') != resource:
         raise OAuthError('invalid_target', _('The requested resource is not available to this client.'))
-    if not _mcp_users(user):
+    if not human_mcp_user(user):
         raise OAuthError('access_denied', _('Your account is not authorized for MCP.'), 403)
     return client, redirect_uri
 
@@ -415,17 +415,35 @@ class ClientRegistrationView(View):
         from mcp_api.views import _json  # noqa: PLC0415 - avoids import cycles at module load
 
         enabled_config()
+        content_length = request.META.get('CONTENT_LENGTH')
         try:
-            payload = json.loads(request.body or b'{}')
-            body = register_client(payload, source_address(request))
+            if content_length and int(content_length) > MAX_REQUEST_BYTES:
+                return _json(
+                    {'error': 'invalid_client_metadata', 'error_description': 'Request body is too large.'},
+                    status=413,
+                )
+            body = request.body
+        except (ValueError, OSError):
+            return _json(
+                {'error': 'invalid_client_metadata', 'error_description': 'Request body is too large.'},
+                status=413,
+            )
+        if len(body) > MAX_REQUEST_BYTES:
+            return _json(
+                {'error': 'invalid_client_metadata', 'error_description': 'Request body is too large.'},
+                status=413,
+            )
+        try:
+            payload = json.loads(body or b'{}')
+            registration = register_client(payload, source_address(request))
         except OAuthError as exception:
             return _json(
                 {'error': exception.code, 'error_description': exception.description},
                 status=exception.status,
             )
-        except ValueError:
+        except (UnicodeDecodeError, ValueError, RecursionError):
             return _json({'error': 'invalid_client_metadata', 'error_description': 'Invalid JSON.'}, status=400)
-        return _json(body, status=201)
+        return _json(registration, status=201)
 
 
 class AuthorizationView(View):
