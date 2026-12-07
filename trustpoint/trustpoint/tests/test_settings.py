@@ -359,9 +359,41 @@ def test_public_paths():
         '/setup-wizard',
         '/devices/browser',
         '/prometheus/',
+        '/mcp',
+        '/.well-known/oauth-authorization-server',
+        '/.well-known/oauth-protected-resource',
+        '/.well-known/oauth-registration',
+        '/oauth/',
     ]
     assert isinstance(public_paths, list), 'PUBLIC_PATHS should be a list.'
     assert public_paths == expected_paths, 'PUBLIC_PATHS should match the defined values.'
+
+
+def test_https_urls_are_origins_without_paths_or_fragments():
+    """Public URLs are origins; only the MCP resource may carry the /mcp path."""
+    settings._require_https_url('TEST_ORIGIN', 'https://example.com')
+    settings._require_https_url('TEST_ORIGIN', 'https://example.com/')
+    settings._require_https_url('TEST_RESOURCE', 'https://example.com/mcp', allow_path=True)
+
+    for value in (
+        'http://example.com',
+        'https://example.com/trustpoint',
+        'https://example.com/?query=1',
+        'https://example.com/#fragment',
+        'https:///missing-host',
+    ):
+        with pytest.raises(RuntimeError):
+            settings._require_https_url('TEST_ORIGIN', value)
+
+
+def test_public_origin_is_allowed_for_hosts_and_csrf(monkeypatch):
+    """The documented external proxy origin must pass Django host and CSRF checks."""
+    monkeypatch.setenv('TP_TLS_DNS_NAMES', 'localhost')
+    monkeypatch.setenv('TRUSTPOINT_PUBLIC_ORIGIN', 'https://tp.example.com')
+    importlib.reload(settings)
+
+    assert 'tp.example.com' in settings.ALLOWED_HOSTS
+    assert 'https://tp.example.com' in settings.CSRF_TRUSTED_ORIGINS
 
 
 def test_template_context_processors_include_alerts_and_workflow_counts():

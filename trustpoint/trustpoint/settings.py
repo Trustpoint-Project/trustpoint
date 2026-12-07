@@ -19,6 +19,7 @@ import time
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, ClassVar
+from urllib.parse import urlsplit
 
 import django_stubs_ext
 from django.utils.csp import CSP
@@ -104,6 +105,11 @@ PUBLIC_PATHS = [
     '/setup-wizard',
     '/devices/browser',
     '/prometheus/',
+    '/mcp',
+    '/.well-known/oauth-authorization-server',
+    '/.well-known/oauth-protected-resource',
+    '/.well-known/oauth-registration',
+    '/oauth/',
 ]
 
 # Scrapers authenticate with "Authorization: Bearer <token>"; the endpoint
@@ -299,6 +305,63 @@ for dns_name in _tls_dns_names:
 TP_TLS_PUBLIC_HOSTS = [*_tls_ipv4_addrs, *_tls_dns_names, *_tls_ipv6_addrs]
 
 
+def _public_origin() -> str:
+    """Return the configured deployment origin without consulting request headers."""
+    explicit = os.getenv('TRUSTPOINT_PUBLIC_ORIGIN', '').strip().rstrip('/')
+    if explicit:
+        return explicit
+    host = next(iter([*_tls_dns_names, *_tls_ipv4_addrs, *_tls_ipv6_addrs]), 'localhost')
+    host = f'[{host}]' if ':' in host and not host.startswith('[') else host
+    default_port = 443
+    port = '' if _https_port == default_port else f':{_https_port}'
+    return f'https://{host}{port}'
+
+
+def _require_https_url(name: str, value: str, *, allow_path: bool = False) -> None:
+    """Reject URLs that would expose a non-TLS endpoint or an unusable path."""
+    parts = urlsplit(value)
+    if parts.scheme != 'https' or not parts.netloc:
+        msg = f'{name} must be an absolute https:// URL.'
+        raise RuntimeError(msg)
+    if not allow_path and (parts.path not in {'', '/'} or parts.query or parts.fragment):
+        msg = f'{name} must be an origin without a path, query, or fragment.'
+        raise RuntimeError(msg)
+
+
+TRUSTPOINT_PUBLIC_ORIGIN = _public_origin()
+TRUSTPOINT_OAUTH_ISSUER = os.getenv('TRUSTPOINT_OAUTH_ISSUER', '').strip().rstrip('/') or TRUSTPOINT_PUBLIC_ORIGIN
+TRUSTPOINT_MCP_RESOURCE_URL = os.getenv('TRUSTPOINT_MCP_RESOURCE_URL', '').strip() or f'{TRUSTPOINT_PUBLIC_ORIGIN}/mcp'
+TRUSTPOINT_MCP_RATE_PER_MINUTE = int(os.getenv('TRUSTPOINT_MCP_RATE_PER_MINUTE', '300'))
+TRUSTPOINT_MCP_AUTH_FAILURE_RATE_PER_MINUTE = int(os.getenv('TRUSTPOINT_MCP_AUTH_FAILURE_RATE_PER_MINUTE', '30'))
+_require_https_url('TRUSTPOINT_PUBLIC_ORIGIN', TRUSTPOINT_PUBLIC_ORIGIN)
+_require_https_url('TRUSTPOINT_OAUTH_ISSUER', TRUSTPOINT_OAUTH_ISSUER)
+_require_https_url('TRUSTPOINT_MCP_RESOURCE_URL', TRUSTPOINT_MCP_RESOURCE_URL, allow_path=True)
+_resource_url = urlsplit(TRUSTPOINT_MCP_RESOURCE_URL)
+if _resource_url.path.rstrip('/') != '/mcp' or _resource_url.query or _resource_url.fragment:
+    msg = 'TRUSTPOINT_MCP_RESOURCE_URL must use the /mcp path without query or fragment.'
+    raise RuntimeError(msg)
+
+
+def _allow_public_origin(value: str) -> None:
+    """Trust the configured public origin for Django host and browser CSRF checks."""
+    parts = urlsplit(value)
+    if not parts.hostname or '*' in parts.hostname:
+        return
+    if parts.hostname not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(parts.hostname)
+    origin = f'{parts.scheme}://{parts.netloc}'
+    if origin not in CSRF_TRUSTED_ORIGINS:
+        CSRF_TRUSTED_ORIGINS.append(origin)
+
+
+for _configured_origin in (
+    TRUSTPOINT_PUBLIC_ORIGIN,
+    TRUSTPOINT_OAUTH_ISSUER,
+    TRUSTPOINT_MCP_RESOURCE_URL,
+):
+    _allow_public_origin(_configured_origin)
+
+
 # Settings for postgreql database
 DATABASE_ENGINE = os.environ.get('DATABASE_ENGINE', 'django.db.backends.postgresql')
 DATABASE_HOST = os.environ.get('DATABASE_HOST', 'localhost')
@@ -450,6 +513,7 @@ INSTALLED_APPS = [
     'aoki.apps.AokiConfig',
     'crypto.apps.CryptoConfig',
     'management.apps.ManagementConfig',
+    'mcp_api.apps.McpApiConfig',
     'agents.apps.AgentsConfig',
     'trustpoint_core',
     'discovery.apps.DiscoveryConfig',
@@ -538,6 +602,7 @@ TEMPLATE_CONTEXT_PROCESSORS = [
     'trustpoint.settings.app_version',
     'management.context_processors.notification_alerts',
     'management.context_processors.ui_config',
+    'mcp_api.context_processors.mcp_status',
     'workflows2.context_processors.waiting_counts',
 ]
 
@@ -597,8 +662,9 @@ AUTHENTICATION_BACKENDS = [
     'users.authentication.ClientCertificateBackend',  # TLS client certificate sessions
 ]
 
-# Only these direct peers may assert TLS client identity. They must overwrite the
-# SSL-Client-Cert, X-SSL-Client-Verify, and X-Forwarded-Proto request headers.
+# Only these direct peers may assert TLS client identity or the MCP client address.
+# They must overwrite SSL-Client-Cert, X-SSL-Client-Verify, X-Forwarded-Proto, and
+# X-Real-IP; the MCP audit log and failed-auth budget trust X-Real-IP from here.
 # Addresses may be single IPs or CIDR networks.
 TRUSTPOINT_TRUSTED_PROXY_IPS = tuple(
     address.strip()
@@ -786,7 +852,7 @@ SWAGGER_USE_COMPAT_RENDERERS = False
 
 Q_CLUSTER = {
     'name': 'trustpoint',
-    'workers': 2,
+    'workers': int(os.getenv('TRUSTPOINT_QCLUSTER_WORKERS', '2')),
     'recycle': 500,
     'timeout': 120,
     'retry': 360,

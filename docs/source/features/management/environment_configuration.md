@@ -79,7 +79,7 @@ empty, or unreadable. A separate local-development key is cached under the ignor
 Keep the host key across upgrades. Import an existing installation's exact key
 with `sudo python3 docker/init_secret.py --import-from /path/to/saved-key` before
 replacing its containers. A conflicting existing destination is left unchanged
-and reported as an error. See the [Docker deployment guide](docker_deployment.rst)
+and reported as an error. See the [Docker deployment guide](docker_deployment.md)
 for initial installation, updates, and recovery. Importing a Django signing key
 does not restore the separate database KEK or HSM state.
 
@@ -98,7 +98,7 @@ does not restore the separate database KEK or HSM state.
 For rootless Podman on a Linux host, initialize secret files with
 `podman unshare python3 docker/init_secret.py --type all` so ownership matches the
 container user namespace. Use `TP_HTTP_PORT=8080` and `TP_HTTPS_PORT=8443` for
-unprivileged host ports. See the [deployment guide](docker_deployment.rst).
+unprivileged host ports. See the [deployment guide](docker_deployment.md).
 Run the initializer on that Linux host; the macOS/Windows remote Podman client
 does not support `podman unshare`.
 

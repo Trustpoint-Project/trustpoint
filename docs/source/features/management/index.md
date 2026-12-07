@@ -16,6 +16,7 @@ Open it via **Management > Settings**.
 | Logging | Configure application logging behavior. |
 | Notifications | Enable and configure how Trustpoint creates notifications. |
 | Metrics | Enable or disable application metrics. |
+| MCP Server | Enable, disable, and configure the optional read-only MCP endpoint and its tool categories. |
 
 Additional management pages are available directly in the sidebar.
 
@@ -77,6 +78,7 @@ backups
 notifications
 environment_configuration
 docker_deployment
+performance
 upgrading
 
 ```

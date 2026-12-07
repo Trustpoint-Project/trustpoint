@@ -189,7 +189,7 @@ In RA mode, Trustpoint authenticates devices, enforces policies, and orchestrate
 
 ### Advantages of RA Mode
 
-- **Centralized PKI management:** Leverage existing enterprise CA
+- **Centralized PKI management:** Use an existing enterprise CA
 - **Compliance:** Meet requirements for centralized CA control
 - **No HSM required:** Trustpoint doesn't need signing key
 - **Trust simplification:** Devices already trust enterprise CA

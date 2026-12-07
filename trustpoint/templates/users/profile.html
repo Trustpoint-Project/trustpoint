@@ -282,6 +282,19 @@
                             </form>
                         </td>
                     </tr>
+                    {% if can_revoke_mcp %}
+                    <tr>
+                        <th scope="row" class="fw-normal ps-0">{% trans 'MCP Access' %}</th>
+                        <td>{% trans 'Disconnect MCP clients and invalidate the tokens issued to them. Clients must be authorized again.' %}</td>
+                        <td class="text-end">
+                            <form method="post">
+                                {% csrf_token %}
+                                <input type="hidden" name="form_name" value="mcp_revoke">
+                                <button type="submit" class="btn btn-outline-danger btn-sm">{% trans 'Revoke' %}</button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% endif %}
                     {% if certificate_authentication_enabled %}
                     <tr>
                         <th scope="row" class="fw-normal ps-0">{% trans 'Certificate Based Authentication' %}</th>

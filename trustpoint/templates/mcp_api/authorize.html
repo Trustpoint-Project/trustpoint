@@ -1,0 +1,115 @@
+{% extends 'trustpoint/base.html' %}
+{% load i18n %}
+
+{% block title %}{% trans "Authorize MCP Client" %}{% endblock title %}
+
+{% block content %}
+<div class="card">
+    <div class="card-header">
+        <h1 class="mb-1">
+            {% trans "Authorize MCP Client" %}
+        </h1>
+
+        <p class="mb-0 text-muted">
+            {% trans "Approve or deny a client's request to access PKI metadata through the MCP server." %}
+        </p>
+    </div>
+
+    <div class="card-body text-start">
+        {% if error %}
+            <div class="alert alert-danger mb-0" role="alert">
+                <strong>
+                    {% trans "The authorization request could not be processed." %}
+                </strong>
+
+                <div class="mt-1">
+                    {{ error }}
+                </div>
+            </div>
+        {% else %}
+            <div class="tp-card-centered-content">
+                <section>
+                    <div class="mb-3">
+                        <h2 class="h4 mb-1">
+                            {% trans "Authorization Request" %}
+                        </h2>
+
+                        <p class="mb-0 text-muted">
+                            {% trans "Review the client and redirect target before you continue." %}
+                        </p>
+                    </div>
+
+                    <hr class="mb-4">
+
+                    <div class="tp-kvp-list">
+                        <div>
+                            <div>{% trans "Client" %}</div>
+                            <div>{{ client_name }}</div>
+                        </div>
+
+                        <div>
+                            <div>{% trans "Redirect target" %}</div>
+                            <div><code class="text-break">{{ host }}</code></div>
+                        </div>
+                    </div>
+
+                    <div class="alert alert-info mt-4 mb-0" role="alert">
+                        <strong>
+                            {% trans "What approving does" %}
+                        </strong>
+
+                        <div class="mt-1">
+                            {% trans "The client can read only the PKI metadata your account is already allowed to access. Approving grants no additional permissions, and access ends when your role, MCP access, or account changes." %}
+                        </div>
+
+                        <div class="mt-2">
+                            {% trans "Only approve if you started this request from a client on this machine." %}
+                        </div>
+                    </div>
+
+                    <form
+                        id="mcp-authorize-form"
+                        method="post"
+                    >
+                        {% csrf_token %}
+
+                        {% for name, value in params.items %}
+                            {% if value %}
+                                <input
+                                    type="hidden"
+                                    name="{{ name }}"
+                                    value="{{ value }}"
+                                >
+                            {% endif %}
+                        {% endfor %}
+                    </form>
+                </section>
+            </div>
+        {% endif %}
+    </div>
+
+    {% if not error %}
+        <div class="card-footer d-flex justify-content-between align-items-center">
+            <button
+                type="submit"
+                form="mcp-authorize-form"
+                name="decision"
+                value="deny"
+                class="btn btn-secondary"
+            >
+                {% trans "Deny" %}
+            </button>
+
+            <button
+                type="submit"
+                form="mcp-authorize-form"
+                name="decision"
+                value="allow"
+                class="btn btn-primary"
+            >
+                {% trans "Allow" %}
+            </button>
+        </div>
+    {% endif %}
+</div>
+{% endblock content %}

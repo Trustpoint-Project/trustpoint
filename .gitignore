@@ -53,6 +53,9 @@ cover/
 behave-report.html
 **/md-report.md
 
+# Perf load-test inputs contain the generated EST password.
+reports/perf/est-devices.json
+
 # Translations
 *.mo
 *.pot
@@ -208,6 +211,7 @@ trustpoint/request/gds_push/asyncua-gds-push-test/state/*
 /db_password.txt
 /hsm_pin.txt
 /hsm_so_pin.txt
+/mcp_credentials.txt
 
 # Deployment-provided secret files
 /secrets/
@@ -217,3 +221,5 @@ trustpoint/request/gds_push/asyncua-gds-push-test/state/*
 
 # Local internal files must never be committed
 /.internal/
+
+/.config/

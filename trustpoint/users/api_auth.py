@@ -8,7 +8,7 @@ from __future__ import annotations
 import base64
 from typing import TYPE_CHECKING, cast
 
-from django.utils.crypto import constant_time_compare, salted_hmac
+from django.utils.crypto import constant_time_compare
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.extensions import OpenApiAuthenticationExtension
 from rest_framework import exceptions
@@ -23,6 +23,20 @@ if TYPE_CHECKING:
     from rest_framework_simplejwt.tokens import Token
 
 
+def parse_basic_credentials(auth_header: str) -> tuple[str, str] | None:
+    """Return client_id and secret from an HTTP Basic header, or None if malformed."""
+    if not auth_header.lower().startswith('basic '):
+        return None
+    try:
+        decoded = base64.b64decode(auth_header[6:], validate=True).decode('utf-8')
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if ':' not in decoded:
+        return None
+    client_id, secret = decoded.split(':', 1)
+    return client_id.strip(), secret.strip()
+
+
 class EntitledJWTAuthentication(JWTAuthentication):
     """Recheck account policy and REST entitlement on every bearer request."""
 
@@ -31,26 +45,20 @@ class EntitledJWTAuthentication(JWTAuthentication):
         """Retain JWT revocation checks before applying current account policy."""
         from .oauth2_views import api_user_authentication_rule  # noqa: PLC0415
 
+        if validated_token.get('tp_resource_type') == 'mcp' or validated_token.get('tp_resource'):
+            raise exceptions.AuthenticationFailed(_('This token is not valid for the REST API.'))
         user = cast('TrustpointUser', super().get_user(validated_token))
         if not api_user_authentication_rule(user):
             raise exceptions.AuthenticationFailed(_('User is not permitted to use the REST API.'))
         client_id = validated_token.get('svc_client_id')
         if client_id:
-            credential = ServiceAccountCredential.objects.filter(
-                client_id=client_id,
-                service_account=user,
-                is_active=True,
-            ).first()
-            fingerprint = salted_hmac(
-                'users.service-account-credential',
-                credential.hashed_secret if credential is not None else '',
-            ).hexdigest()
+            credential = ServiceAccountCredential.for_token(user, str(client_id))
             if (
                 credential is None
                 or not credential.is_valid()
                 or not constant_time_compare(
                     str(validated_token.get('svc_credential_fingerprint', '')),
-                    fingerprint,
+                    credential.fingerprint(),
                 )
             ):
                 raise exceptions.AuthenticationFailed(_('The service account credential is no longer active.'))
@@ -63,19 +71,11 @@ class ServiceAccountAuthentication(BaseAuthentication):
     @staticmethod
     def _parse_basic_credentials(auth_header: str) -> tuple[str, str]:
         """Parse an HTTP Basic authorization header for client_id:client_secret."""
-        try:
-            credentials = base64.b64decode(auth_header[6:], validate=True).decode('utf-8')
-        except (ValueError, UnicodeDecodeError) as exc:
+        credentials = parse_basic_credentials(auth_header)
+        if credentials is None:
             msg = _('Invalid service account credentials format. Use: Basic base64(client_id:client_secret)')
-            raise exceptions.AuthenticationFailed(msg) from exc
-
-        try:
-            client_id, secret = credentials.split(':', 1)
-        except ValueError as exc:
-            msg = _('Invalid service account credentials format. Use: Basic base64(client_id:client_secret)')
-            raise exceptions.AuthenticationFailed(msg) from exc
-
-        return client_id.strip(), secret.strip()
+            raise exceptions.AuthenticationFailed(msg)
+        return credentials
 
     def _authenticate_credentials(
         self,

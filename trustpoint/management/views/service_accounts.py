@@ -20,7 +20,8 @@ from django.views.decorators.http import require_POST
 from django.views.generic import CreateView, DeleteView, DetailView, ListView
 
 from trustpoint.views.base import UserPermissionRequiredMixin
-from users.models import BuiltinRole, ServiceAccountCredential, TrustpointUser
+from users.form import ServiceAccountCreateForm
+from users.models import ServiceAccountCredential, TrustpointUser
 from users.permissions import AppPermissions
 
 if TYPE_CHECKING:
@@ -79,20 +80,17 @@ class ServiceAccountDetailView(UserPermissionRequiredMixin, LoginRequiredMixin, 
         return context
 
 
-class ServiceAccountCreateView(
-    UserPermissionRequiredMixin, CreateView[TrustpointUser, forms.ModelForm[TrustpointUser]]
-):
+class ServiceAccountCreateView(UserPermissionRequiredMixin, CreateView[TrustpointUser, ServiceAccountCreateForm]):
     """Create a new service account with API credentials."""
 
     model = TrustpointUser
     template_name = 'management/service_accounts/service_account_create.html'
-    fields = ['username', 'organization']  # noqa: RUF012
+    form_class = ServiceAccountCreateForm
     permission_required = AppPermissions.MANAGE_SERVICE_ACCOUNTS
 
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
-        """Add the fixed service role and page context."""
+        """Add page context."""
         context = super().get_context_data(**kwargs)
-        context['default_service_role'] = BuiltinRole.get_service_group()
         context['page_category'] = 'management'
         context['page_name'] = 'service_accounts'
         return context
@@ -105,7 +103,6 @@ class ServiceAccountCreateView(
         # Create the service account
         service_account = form.save(commit=False)
         service_account.account_type = TrustpointUser.AccountType.SERVICE
-        service_account.role = BuiltinRole.get_service_group()
         service_account.set_unusable_password()
         service_account.save()
 

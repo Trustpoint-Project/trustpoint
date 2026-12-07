@@ -1,8 +1,8 @@
-# REST PKI API - Certificate Enrollment
+# REST Enrollment API (`/rest/`)
 
 Trustpoint provides a simplified REST API for certificate enrollment and re-enrollment operations. This is a JSON-based alternative to the standard EST and CMP protocols, designed for ease of integration.
 
-> **Note**: This is the **Certificate Enrollment API** (`/rest/`). For general Trustpoint administration and management, see the [Trustpoint Management API](rest_api.rst) (`/api/`).
+> **Note**: This is the **Certificate Enrollment API** (`/rest/`). For general Trustpoint administration and management, see the [Trustpoint Management API](rest_api.md) (`/api/`).
 
 ## Overview
 

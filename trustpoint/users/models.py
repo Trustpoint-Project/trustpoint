@@ -26,6 +26,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.db import models, transaction
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 from django.utils.translation import gettext_lazy as _
 from django.views.decorators.debug import sensitive_variables
 from django_otp.models import Device, ThrottlingMixin, TimestampMixin
@@ -454,6 +455,7 @@ class AppPermission(models.Model):
                 _('Can manage service accounts'),
             ),
             ('use_rest_api', _('Can use the REST API')),
+            ('access_mcp', _('Can access the MCP server')),
             # -----------------------------------------------------------------
             # PKI configuration
             # -----------------------------------------------------------------
@@ -659,6 +661,23 @@ class ServiceAccountCredential(models.Model):
             return False
 
         return not self.is_expired()
+
+    def fingerprint(self) -> str:
+        """Return the stable token fingerprint bound to this credential."""
+        return salted_hmac(
+            'users.service-account-credential',
+            self.hashed_secret,
+            algorithm='sha1',
+        ).hexdigest()
+
+    @classmethod
+    def for_token(cls, user: TrustpointUser, client_id: str) -> ServiceAccountCredential | None:
+        """Return the active credential named by a token, if it still belongs to the user."""
+        return cls.objects.filter(
+            client_id=client_id,
+            service_account=user,
+            is_active=True,
+        ).first()
 
     def record_usage(self) -> None:
         """Record usage at most once per minute so API polling does not write every request."""
