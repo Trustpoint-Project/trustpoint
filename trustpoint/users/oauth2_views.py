@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import base64
 from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
@@ -27,6 +26,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 
 from management.models import PasswordPolicy
 
+from .api_auth import parse_basic_credentials
 from .models import MAX_TOKEN_LENGTH, ServiceAccountCredential, TrustpointUser, UserOTPDevice
 from .throttling import SafeScopedRateThrottle
 
@@ -288,16 +288,9 @@ class ServiceAccountTokenObtainPairView(TokenObtainPairView):
 
         if grant_type == 'client_credentials':
             if not client_id or not client_secret:
-                auth_header = request.META.get('HTTP_AUTHORIZATION', '')
-                if auth_header.lower().startswith('basic '):
-                    try:
-                        decoded = base64.b64decode(auth_header[6:], validate=True).decode('utf-8')
-                        client_id, client_secret = decoded.split(':', 1)
-                        client_id = client_id.strip()
-                        client_secret = client_secret.strip()
-                    except (ValueError, UnicodeDecodeError):
-                        client_id = ''
-                        client_secret = ''
+                credentials = parse_basic_credentials(request.META.get('HTTP_AUTHORIZATION', ''))
+                if credentials is not None:
+                    client_id, client_secret = credentials
             if not client_id or not client_secret:
                 return self._oauth_error(
                     'invalid_request',
@@ -360,16 +353,10 @@ class ServiceAccountTokenObtainPairView(TokenObtainPairView):
     @staticmethod
     def _basic_client_id(request: Request) -> str:
         """Read the client_id from an HTTP Basic header, if present."""
-        auth_header = request.META.get('HTTP_AUTHORIZATION', '')
-        if not auth_header.lower().startswith('basic '):
-            return ''
-        try:
-            decoded = base64.b64decode(auth_header[6:], validate=True).decode('utf-8')
-        except (ValueError, UnicodeDecodeError):
-            return ''
-        return decoded.split(':', 1)[0].strip()
+        credentials = parse_basic_credentials(request.META.get('HTTP_AUTHORIZATION', ''))
+        return credentials[0] if credentials is not None else ''
 
-    def _handle_service_account(  # noqa: PLR0911 - explicit OAuth error responses
+    def _handle_service_account(  # noqa: C901, PLR0911 - explicit OAuth error responses
         self,
         request: Request,
         client_id: str,
@@ -379,6 +366,15 @@ class ServiceAccountTokenObtainPairView(TokenObtainPairView):
         standard_oauth: bool = False,
     ) -> Response:
         """Handle OAuth 2.0 client credentials grant for service accounts."""
+        if resource:
+            from mcp_api.config import mcp_enabled  # noqa: PLC0415 - keeps the users app independent of MCP modules
+
+            if not mcp_enabled():
+                return self._oauth_error(
+                    'temporarily_unavailable',
+                    'The MCP server is disabled.',
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
         user = authenticate(request=request, client_id=client_id, secret=client_secret)
 
         if user is None:

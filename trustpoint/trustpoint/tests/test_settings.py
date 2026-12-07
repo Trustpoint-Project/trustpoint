@@ -386,6 +386,16 @@ def test_https_urls_are_origins_without_paths_or_fragments():
             settings._require_https_url('TEST_ORIGIN', value)
 
 
+def test_public_origin_is_allowed_for_hosts_and_csrf(monkeypatch):
+    """The documented external proxy origin must pass Django host and CSRF checks."""
+    monkeypatch.setenv('TP_TLS_DNS_NAMES', 'localhost')
+    monkeypatch.setenv('TRUSTPOINT_PUBLIC_ORIGIN', 'https://tp.example.com')
+    importlib.reload(settings)
+
+    assert 'tp.example.com' in settings.ALLOWED_HOSTS
+    assert 'https://tp.example.com' in settings.CSRF_TRUSTED_ORIGINS
+
+
 def test_template_context_processors_include_alerts_and_workflow_counts():
     """Global UI context processors must be registered for templates to receive them."""
     processors = settings.TEMPLATES[0]['OPTIONS']['context_processors']

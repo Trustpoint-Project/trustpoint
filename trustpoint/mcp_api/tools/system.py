@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -20,7 +21,7 @@ from mcp_api.config import enabled_categories, platform_version
 from mcp_api.constants import MAX_PAGE_SIZE, MAX_REQUEST_BYTES, MCP_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS
 from mcp_api.models import McpServerConfig
 from mcp_api.registry import Tool, register_tool, tools_for
-from mcp_api.tools.common import iso, page_args, page_result
+from mcp_api.tools.common import PAGING_PROPERTIES, iso, page_args, page_result
 from users.permissions import AppPermissions
 
 if TYPE_CHECKING:
@@ -35,9 +36,10 @@ LOG_LEVEL_VALUES = frozenset(value.upper() for value in LOG_LEVELS)
 LOG_TIMESTAMP_FORMATS = ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M:%S,%f')
 LOG_PART_COUNT = 4
 _LOG_SECRET_PATTERN = re.compile(
-    r"""(?i)["']?([\w.-]*(?:password|passwd|secret|passphrase|token|api[_-]?key|credential)[\w.-]*)["']?"""
-    r"""\s*[=:]\s*("[^"]*"|'[^']*'|[^\s,;]+)"""
+    r"""(?i)["']?([\w.-]*(?:password|passwd|secret|passphrase|token|api[_-]?key|private[_-]?key|credential)[\w.-]*)"""
+    r"""["']?\s*[=:]\s*("[^"]*"|'[^']*'|[^\s,;]+)"""
 )
+_LOG_URL_CREDENTIAL_PATTERN = re.compile(r'(?i)\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^@\s/]+@')
 _LOG_PIN_PATTERN = re.compile(r"""(?i)["']?([\w.-]*pin)["']?\s*[=:]\s*("[^"]*"|'[^']*'|[^\s,;]+)""")
 _LOG_AUTH_PATTERN = re.compile(r'(?i)\b(?:basic|bearer)\s+[A-Za-z0-9._~+/=-]+')
 
@@ -139,6 +141,7 @@ def _redact(message: str) -> str:
     if 'PRIVATE KEY' in message.upper():
         return '[redacted private key material]'
     redacted = _LOG_AUTH_PATTERN.sub('<redacted>', message)
+    redacted = _LOG_URL_CREDENTIAL_PATTERN.sub(r'\1<redacted>@', redacted)
     redacted = _LOG_SECRET_PATTERN.sub(r'\1=<redacted>', redacted)
     redacted = _LOG_PIN_PATTERN.sub(r'\1=<redacted>', redacted)
     return redacted[:MAX_LOG_MESSAGE_LENGTH]
@@ -169,22 +172,33 @@ def _parse_log_line(line: str) -> dict[str, str] | None:
     }
 
 
-def _tail_log_lines() -> tuple[list[str], bool]:
-    """Return the last bounded chunk of the active log file and whether older lines exist."""
-    path = Path(str(getattr(settings, 'LOG_FILE_PATH', '')))
+@lru_cache(maxsize=1)
+def _read_log_tail(path: str, _mtime_ns: int, _size: int) -> tuple[tuple[str, ...], bool]:
+    """Read one file version once per process; the mtime and size are the cache key."""
     try:
-        with path.open('rb') as handle:
+        with Path(path).open('rb') as handle:
             handle.seek(0, os.SEEK_END)
             size = handle.tell()
             start = max(0, size - MAX_LOG_TAIL_BYTES)
             handle.seek(start)
             data = handle.read()
     except OSError:
-        return [], False
+        return (), False
     lines = data.decode('utf-8', errors='replace').splitlines()
-    if start > 0 and lines:
+    truncated = start > 0
+    if truncated and lines:
         lines = lines[1:]
-    return lines, start > 0
+    return tuple(lines), truncated
+
+
+def _tail_log_lines() -> tuple[tuple[str, ...], bool]:
+    """Return the last bounded chunk of the active log file and whether older lines exist."""
+    path = Path(str(getattr(settings, 'LOG_FILE_PATH', '')))
+    try:
+        stat = path.stat()
+    except OSError:
+        return (), False
+    return _read_log_tail(str(path), stat.st_mtime_ns, stat.st_size)
 
 
 def get_recent_logs(_user: TrustpointUser, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -197,15 +211,22 @@ def get_recent_logs(_user: TrustpointUser, arguments: dict[str, Any]) -> dict[st
     level = str(arguments.get('level', '') or '').upper()
 
     lines, truncated = _tail_log_lines()
-    entries: list[dict[str, str]] = []
-    for line in reversed(lines):
+    all_entries: list[dict[str, str]] = []
+    current: dict[str, str] | None = None
+    for line in lines:
         entry = _parse_log_line(line)
-        if entry is None or (level and entry['level'] != level):
-            continue
-        entries.append(entry)
-        if len(entries) >= limit:
-            break
-    entries.reverse()
+        if entry is not None:
+            if current is not None:
+                all_entries.append(current)
+            current = entry
+        elif current is not None and line.strip():
+            # A traceback or other multi-line message continues the previous record.
+            room = MAX_LOG_MESSAGE_LENGTH - len(current['message'])
+            if room > 0:
+                current['message'] = f'{current["message"]}\n{_redact(line)[:room]}'
+    if current is not None:
+        all_entries.append(current)
+    entries = [entry for entry in all_entries if not level or entry['level'] == level][-limit:]
     return {'entries': entries, 'count': len(entries), 'limit': limit, 'truncated': truncated}
 
 
@@ -272,8 +293,7 @@ register_tool(
         input_schema={
             'type': 'object',
             'properties': {
-                'limit': {'type': 'integer', 'minimum': 1, 'maximum': MAX_PAGE_SIZE},
-                'offset': {'type': 'integer', 'minimum': 0},
+                **PAGING_PROPERTIES,
                 'type': {'type': 'string', 'enum': sorted(NOTIFICATION_TYPE_FILTERS)},
                 'unread_only': {'type': 'boolean', 'default': False},
             },

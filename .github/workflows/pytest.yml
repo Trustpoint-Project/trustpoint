@@ -136,6 +136,7 @@ jobs:
       - name: Run database-sensitive tests on PostgreSQL
         run: |
           uv run pytest \
+            trustpoint/mcp_api/tests/test_mcp.py \
             trustpoint/users/tests/test_service_accounts.py \
             trustpoint/devices/tests/test_gds_push_audit_regressions.py \
             trustpoint/workflows2/tests/test_dispatch.py \

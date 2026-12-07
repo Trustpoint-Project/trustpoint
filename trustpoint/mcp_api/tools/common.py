@@ -18,6 +18,10 @@ if TYPE_CHECKING:
 
 COMMON_NAME_OID = '2.5.4.3'
 SORTABLE_FIELDS = frozenset({'common_name', 'created_at', 'unique_name', 'name'})
+PAGING_PROPERTIES: dict[str, dict[str, Any]] = {
+    'limit': {'type': 'integer', 'minimum': 1, 'maximum': MAX_PAGE_SIZE},
+    'offset': {'type': 'integer', 'minimum': 0},
+}
 
 
 def iso(value: dt.datetime | None) -> str | None:

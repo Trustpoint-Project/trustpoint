@@ -65,6 +65,8 @@ else
     exit 2
 fi
 
+DEVICE_PASSWORD="${DEVICE_PASSWORD:-$(${PYTHON} -c 'import secrets; print(secrets.token_urlsafe(24))')}"
+
 mkdir -p "${OUTPUT_DIR}"
 ENV_FILE="${OUTPUT_DIR}/est-devices.json"
 NGINX_CONFIG=/etc/nginx/sites-available/trustpoint
@@ -88,9 +90,9 @@ echo "Creating ${DEVICES} EST devices (${ALGORITHM})..."
 # The running image contains its own copy of the code, so ship the command in first.
 docker cp trustpoint/pki/management/commands/perf_seed_est.py \
     "${CONTAINER}:/var/www/html/trustpoint/trustpoint/pki/management/commands/perf_seed_est.py"
-docker exec -u www-data "${CONTAINER}" sh -lc \
+docker exec -u www-data -e DEVICE_PASSWORD="${DEVICE_PASSWORD}" "${CONTAINER}" sh -lc \
     "cd /var/www/html/trustpoint && .venv/bin/python trustpoint/manage.py perf_seed_est \
-    --devices ${DEVICES} --algorithm ${ALGORITHM}" > "${ENV_FILE}"
+    --devices ${DEVICES} --algorithm ${ALGORITHM} --password \"\$DEVICE_PASSWORD\"" > "${ENV_FILE}"
 
 if [[ "${RAISE_LIMIT}" == true ]]; then
     echo 'Temporarily raising the Nginx enrollment rate limit...'

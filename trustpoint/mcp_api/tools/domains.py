@@ -11,7 +11,7 @@ from django.db.models import Count
 from django.utils.translation import gettext as _
 
 from mcp_api.registry import Tool, ToolError, register_tool
-from mcp_api.tools.common import apply_ordering, iso, page_args, page_result
+from mcp_api.tools.common import PAGING_PROPERTIES, apply_ordering, iso, page_args, page_result
 from pki.models import DomainModel
 from users.permissions import AppPermissions
 
@@ -87,8 +87,7 @@ register_tool(
         input_schema={
             'type': 'object',
             'properties': {
-                'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100},
-                'offset': {'type': 'integer', 'minimum': 0},
+                **PAGING_PROPERTIES,
                 'is_active': {'type': 'boolean'},
                 'search': {'type': 'string', 'maxLength': 100},
                 'sort': {'type': 'string', 'enum': ['unique_name', '-unique_name', 'created_at', '-created_at']},
