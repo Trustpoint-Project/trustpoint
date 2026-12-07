@@ -20,7 +20,7 @@ out="${OUTDIR:-$script_dir/tls}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-if printf '%s' "$host" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'; then
+if grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' <<< "$host"; then
     alt="IP.1 = $host
 IP.2 = 127.0.0.1"
 else
@@ -30,7 +30,10 @@ IP.1 = 127.0.0.1"
 fi
 
 mkdir -p "$out"
-mkdir -p -m 700 "$out/private"
+(
+    umask 077
+    mkdir -p "$out/private"
+)
 chmod 700 "$out/private"
 
 cat > "$work/ca.cnf" <<'EOF'
