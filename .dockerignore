@@ -60,3 +60,6 @@ docs/_build/
 
 # Deployment-provided secret files
 /secrets/
+
+# Keycloak demo TLS material must never enter the build context
+/docker/keycloak/tls/

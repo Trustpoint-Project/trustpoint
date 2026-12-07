@@ -193,6 +193,11 @@ urlpatterns = [
         name='password_policy',
     ),
     path(
+        'user-authentication/oidc/',
+        user_authentication.OidcAuthenticationConfigureView.as_view(),
+        name='oidc_authentication',
+    ),
+    path(
         'user-authentication/password/list/download/',
         user_authentication.PasswordPolicyListDownloadView.as_view(),
         name='password_policy_list_download',

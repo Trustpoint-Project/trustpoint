@@ -31,6 +31,7 @@ dependencies = [
     "pyasn1>=0.6.1,<0.7",
     "pyasn1-modules>=0.4.1,<0.5",
     "pydantic>=2.13.4",
+    "pyjwt>=2.15.0",
     "python-pkcs11>=0.8.1",
     "requests>=2.32.3",
     "trustpoint-core>=0.4.1",

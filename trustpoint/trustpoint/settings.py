@@ -639,6 +639,7 @@ AUTHENTICATION_BACKENDS = [
     'users.authentication.ServiceAccountBackend',  # Service account authentication
     # TrustpointModelBackend subclasses ModelBackend and adds failed-login lockout.
     'users.management_backend.TrustpointModelBackend',
+    'users.authentication.OidcBackend',  # External identity provider (issuer/subject)
     'users.authentication.ClientCertificateBackend',  # TLS client certificate sessions
 ]
 

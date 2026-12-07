@@ -34,9 +34,9 @@ from trustpoint.settings import UIConfig
 from trustpoint.views.base import ContextDataMixin, SortableTableMixin, SuperuserRequiredMixin
 from users.form import (
     TrustpointUserCreationForm,
-    TrustpointUserDetailsForm,
     TrustpointUserRoleForm,
     TrustpointUserSetPasswordForm,
+    TrustpointUserSsoLinkForm,
 )
 from users.models import BuiltinRole, TrustpointUser, UserOTPDevice, is_last_admin_user, lock_admin_role
 from users.permissions import AppPermissions
@@ -180,9 +180,9 @@ class UserConfigureView(UserConfigurationMixin, DetailView[TrustpointUser]):
 
 
 class UserDetailsView(UserConfigurationMixin, UpdateView[TrustpointUser, BaseModelForm[TrustpointUser]]):
-    """Edit the user's name and email address."""
+    """Edit the user's name, email address, and identity link."""
 
-    form_class = TrustpointUserDetailsForm
+    form_class = TrustpointUserSsoLinkForm
     template_name = 'management/user_edit.html'
     page_title = _('Details')
 
@@ -190,9 +190,14 @@ class UserDetailsView(UserConfigurationMixin, UpdateView[TrustpointUser, BaseMod
         """Save personal details for an authorized administrator."""
         if not self.request.user.has_perm(AppPermissions.MANAGE_USERS):
             raise PermissionDenied
-        response = super().form_valid(form)
+        self.object = form.save(commit=False)
+        update_fields = set(form.changed_data)
+        if 'oidc_subject' in update_fields:
+            # The issuer is updated by form validation, not a form field.
+            update_fields.add('oidc_issuer')
+        self.object.save(update_fields=update_fields)
         messages.success(self.request, _('User details saved.'))
-        return response
+        return HttpResponseRedirect(self.get_success_url())
 
 
 class UserChangeRoleView(
@@ -238,12 +243,13 @@ class UserChangeRoleView(
             )
             return self.render_to_response(self.get_context_data(form=form))
 
-        response = super().form_valid(form)
+        self.object = form.save(commit=False)
+        self.object.save(update_fields=['role', 'organization'])
         messages.success(
             self.request,
             _('Role and organization of "%(username)s" saved.') % {'username': user.username},
         )
-        return response
+        return HttpResponseRedirect(self.get_success_url())
 
 
 class UserChangePasswordView(UserConfigurationMixin, PasswordChangeView):

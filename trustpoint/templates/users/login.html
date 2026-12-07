@@ -66,6 +66,14 @@
                 </div>
             </form>
         </div>
+
+        {% if oidc_login %}
+            <div class="tp-setup-form-panel mt-3">
+                <a class="btn btn-outline-primary w-100" href="{% url 'users:oidc_login' %}{% if request.GET.next %}?next={{ request.GET.next|urlencode }}{% endif %}">
+                    {% trans "Sign in with single sign-on" %}
+                </a>
+            </div>
+        {% endif %}
     </section>
 
 {% endblock content %}

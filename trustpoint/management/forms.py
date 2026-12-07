@@ -33,6 +33,7 @@ from management.models import (
     BackupOptions,
     LoggingConfig,
     NotificationConfig,
+    OidcAuthenticationConfig,
     PasswordPolicy,
     PrometheusConfig,
     SecurityConfig,
@@ -64,6 +65,7 @@ from pki.services.key_generation import supported_key_type_choices
 from pki.services.management_issuance import available_management_cas
 from pki.util.x509 import CertificateVerifier
 from trustpoint.logger import LoggerMixin
+from users import oidc
 
 if TYPE_CHECKING:
     from typing import ClassVar
@@ -1315,6 +1317,49 @@ class CertificateAuthenticationEnabledForm(forms.Form):
 
     enabled = forms.BooleanField(required=False, label=_('Enable certificate authentication'))
     issuing_ca_id = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+
+
+class OidcAuthenticationConfigForm(ReplacementSecretModelForm[OidcAuthenticationConfig]):
+    """Configure the external OpenID Connect identity provider."""
+
+    secret_fields = ('client_secret',)
+
+    class Meta:
+        """Metaclass limiting the form to the provider settings."""
+
+        model = OidcAuthenticationConfig
+        fields: ClassVar[list[str]] = ['enabled', 'issuer', 'client_id', 'client_secret', 'scopes']
+        widgets: ClassVar[dict[str, Any]] = {
+            'client_secret': forms.PasswordInput(attrs={'autocomplete': 'new-password'}),
+        }
+
+    def clean_issuer(self) -> str:
+        """Require an HTTPS issuer identifier, normalised without a trailing slash."""
+        issuer = str(self.cleaned_data.get('issuer') or '').strip()
+        if issuer and not issuer.startswith('https://'):
+            raise forms.ValidationError(_('The issuer must be an HTTPS URL.'))
+        return issuer.rstrip('/')
+
+    def clean(self) -> dict[str, Any]:
+        """Require complete settings and verify the provider configuration before enabling."""
+        cleaned = super().clean() or {}
+        if not cleaned.get('enabled'):
+            return cleaned
+        missing = False
+        for name in ('issuer', 'client_id', 'client_secret'):
+            if not cleaned.get(name):
+                self.add_error(name, _('This field is required when single sign-on is enabled.'))
+                missing = True
+        if 'openid' not in str(cleaned.get('scopes') or '').split():
+            self.add_error('scopes', _('The openid scope is required.'))
+            missing = True
+        issuer = str(cleaned.get('issuer') or '')
+        if issuer and not missing:
+            try:
+                oidc.discover(issuer)
+            except oidc.OidcError as exc:
+                self.add_error('issuer', str(exc))
+        return cleaned
 
 
 class ManagementCASelectionForm(forms.Form):

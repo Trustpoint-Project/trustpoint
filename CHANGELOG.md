@@ -7,6 +7,12 @@ persistent state. Pending migrations apply at startup.
 
 ### Changes
 
+- Added single sign-on for administrators through one external OpenID Connect provider,
+  configured under **Management > User Authentication**. Accounts are linked by issuer
+  and subject; ID tokens are validated against the provider's rotating signing keys,
+  and local password login remains available as a fallback.
+- Added an optional Keycloak demo overlay (`docker-compose.keycloak-demo.yml`) with a
+  preconfigured realm and a TLS helper for local single sign-on testing.
 - Added an optional, native, read-only Model Context Protocol (MCP) server at `/mcp`,
   implemented as a thin Django adapter without new package dependencies.
 - Added MCP configuration to **Management > Settings > MCP Server**. It is disabled by

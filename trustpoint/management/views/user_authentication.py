@@ -15,13 +15,18 @@ from django.contrib.auth.password_validation import CommonPasswordValidator
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.http import FileResponse, Http404
-from django.urls import reverse_lazy
+from django.urls import reverse, reverse_lazy
 from django.utils.translation import gettext as _
 from django.views import View
 from django.views.generic.edit import FormView
 
-from management.forms import CertificateAuthenticationEnabledForm, ManagementCASelectionForm, PasswordPolicyForm
-from management.models import CertificateAuthenticationConfig, PasswordPolicy
+from management.forms import (
+    CertificateAuthenticationEnabledForm,
+    ManagementCASelectionForm,
+    OidcAuthenticationConfigForm,
+    PasswordPolicyForm,
+)
+from management.models import CertificateAuthenticationConfig, OidcAuthenticationConfig, PasswordPolicy
 from management.models.certificate_authentication import default_user_certificate_profile
 from pki.services.management_ca import ManagementCAService
 from pki.services.user_client_certificate import user_client_certificate_request
@@ -69,6 +74,7 @@ class UserAuthenticationView(
             and issuing_ca.credential is not None
             and issuing_ca.ca_certificate_model is not None
         )
+        context['oidc_enabled'] = OidcAuthenticationConfig.enabled_configs().exists()
         return context
 
     def form_valid(self, form: CertificateAuthenticationEnabledForm) -> HttpResponse:
@@ -162,6 +168,63 @@ class CertificateAuthenticationConfigureView(
             )
             return super().form_valid(form)
         return self.form_invalid(form)
+
+
+class OidcAuthenticationConfigureView(
+    ContextDataMixin,
+    LoginRequiredMixin,
+    SuperuserRequiredMixin,
+    FormView[OidcAuthenticationConfigForm],
+):
+    """Configure the external identity provider used for single sign-on."""
+
+    template_name = 'management/oidc_authentication.html'
+    form_class = OidcAuthenticationConfigForm
+    success_url = reverse_lazy('management:user_authentication')
+    context_page_category = 'management'
+    context_page_name = 'user_authentication'
+    http_method_names = ('get', 'post')
+
+    def get_form_kwargs(self) -> dict[str, Any]:
+        """Bind the form to the singleton configuration."""
+        kwargs = super().get_form_kwargs()
+        try:
+            config = OidcAuthenticationConfig.get()
+        except ValidationError:
+            config = OidcAuthenticationConfig.objects.defer('client_secret').get(
+                pk=OidcAuthenticationConfig.SINGLETON_ID,
+            )
+            config.client_secret = ''
+            messages.warning(
+                self.request,
+                _('The stored client secret could not be read. Enter a replacement to enable single sign-on.'),
+            )
+        kwargs['instance'] = config
+        return kwargs
+
+    def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
+        """Show the callback URL that must be registered at the identity provider."""
+        context = super().get_context_data(**kwargs)
+        context['callback_url'] = self.request.build_absolute_uri(reverse('users:oidc_callback'))
+        return context
+
+    def form_valid(self, form: OidcAuthenticationConfigForm) -> HttpResponse:
+        """Persist a validated provider configuration."""
+        if not self.request.user.has_perm(AppPermissions.MANAGE_SECURITY_CONFIGURATION):
+            raise PermissionDenied
+        config = form.save(commit=False)
+        update_fields = {'enabled', 'issuer', 'client_id', 'scopes', 'last_updated'}
+        if {'client_secret', 'clear_client_secret'}.intersection(form.changed_data):
+            update_fields.add('client_secret')
+        try:
+            # Keep the request transaction usable if secret encryption fails during the save.
+            with transaction.atomic():
+                config.save(update_fields=update_fields)
+        except ValidationError:
+            form.add_error('client_secret', _('The replacement client secret could not be stored.'))
+            return self.form_invalid(form)
+        messages.success(self.request, _('Single sign-on configuration saved.'))
+        return super().form_valid(form)
 
 
 class PasswordPolicyConfigureView(

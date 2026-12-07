@@ -25,6 +25,7 @@ from management.models import AccountSecurityConfig, PasswordPolicy
 from .authentication import (
     CERTIFICATE_BACKEND,
     CERTIFICATE_LOGIN_ERROR_SESSION_KEY,
+    OIDC_BACKEND,
     REJECTED_CERTIFICATE_SESSION_KEY,
     ClientCertificateBackend,
 )
@@ -106,6 +107,8 @@ class ClientCertificateAuthenticationMiddleware:
         path = request.path_info
         if settings.TRUSTPOINT_IS_BOOTSTRAP:
             return True
+        if request.user.is_authenticated and request.session.get(BACKEND_SESSION_KEY) == OIDC_BACKEND:
+            return True
         if (
             not certificate_session
             and not request.user.is_authenticated
@@ -185,6 +188,7 @@ class PasswordChangeRequiredMiddleware:
         if (
             not _is_api_request(request.path_info)
             and request.user.is_authenticated
+            and request.session.get(BACKEND_SESSION_KEY) != OIDC_BACKEND
             and (
                 getattr(request.user, 'must_change_password', False)
                 or (

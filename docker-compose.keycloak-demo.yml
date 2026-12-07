@@ -1,0 +1,48 @@
+# Optional Keycloak OpenID Connect demo, layered on docker-compose.yml:
+#
+#   export KEYCLOAK_HOST=192.168.1.10   # address both the browser and Trustpoint can reach
+#   ./docker/keycloak/generate_demo_tls.sh "$KEYCLOAK_HOST"
+#   docker compose -f docker-compose.yml -f docker-compose.keycloak-demo.yml up -d
+#
+# Keycloak serves HTTPS only. The overlay also makes the Trustpoint container
+# trust the demo CA for the OIDC discovery, token, and signing-key requests.
+# This is a local demo: the client secret, user password, and CA are throw-away.
+
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: "${KEYCLOAK_ADMIN:-admin}"
+      KC_BOOTSTRAP_ADMIN_PASSWORD: "${KEYCLOAK_ADMIN_PASSWORD:-trustpoint-demo}"
+      KC_HOSTNAME: "https://${KEYCLOAK_HOST:?Set KEYCLOAK_HOST to an address both the browser and Trustpoint can reach}:${KEYCLOAK_HTTPS_PORT:-8443}"
+      KC_HTTPS_CERTIFICATE_FILE: /run/secrets/keycloak_tls_cert
+      KC_HTTPS_CERTIFICATE_KEY_FILE: /run/secrets/keycloak_tls_key
+      KC_HTTPS_PORT: "8443"
+      KC_HTTP_ENABLED: "false"
+    ports:
+      - "${KEYCLOAK_HTTPS_PORT:-8443}:8443"
+    volumes:
+      - ./docker/keycloak/realm-trustpoint.json:/opt/keycloak/data/import/realm-trustpoint.json:ro
+    secrets:
+      - keycloak_tls_cert
+      - keycloak_tls_key
+
+  trustpoint:
+    environment:
+      # Demo CA only; merge it into your normal bundle if this stack also calls
+      # other private HTTPS services.
+      REQUESTS_CA_BUNDLE: /run/secrets/keycloak_demo_ca
+    secrets:
+      - keycloak_demo_ca
+
+secrets:
+  keycloak_tls_cert:
+    file: ./docker/keycloak/tls/tls.crt
+  keycloak_tls_key:
+    file: ./docker/keycloak/tls/private/tls.key
+  keycloak_demo_ca:
+    file: ./docker/keycloak/tls/ca.crt
