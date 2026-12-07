@@ -112,11 +112,6 @@ def redirect_uri_supported(uri: str) -> bool:
     return (parts.hostname or '').lower() in LOOPBACK_HOSTS
 
 
-def _mcp_users(user: Any) -> bool:
-    """Require an active human account that currently holds MCP access."""
-    return human_mcp_user(user)
-
-
 def _issue_tokens(user: TrustpointUser, epoch: int | None = None) -> dict[str, Any]:
     """Issue a resource-bound access token and a refresh token for a human user."""
     issuer = oauth_issuer()
@@ -265,7 +260,7 @@ def exchange_authorization_code(
             raise OAuthError('invalid_target', _('The requested resource is not available to this client.'))
         if not constant_time_compare(_pkce_challenge(code_verifier), row.code_challenge):
             raise OAuthError('invalid_grant', _('The PKCE code_verifier does not match.'))
-        if not _mcp_users(row.user):
+        if not human_mcp_user(row.user):
             raise OAuthError('invalid_grant', _('The account is not authorized for MCP.'))
         row.used_at = now
         row.save(update_fields=['used_at'])
@@ -292,7 +287,7 @@ def refresh_access_token(*, refresh_token: object) -> dict[str, Any]:  # noqa: C
     except (TypeError, ValueError):
         raise OAuthError('invalid_grant', _('The refresh token is invalid.')) from None
     user = get_user_model().objects.filter(pk=user_id).first()
-    if user is None or not _mcp_users(user):
+    if user is None or not human_mcp_user(user):
         raise OAuthError('invalid_grant', _('The account is not authorized for MCP.'))
     if api_settings.CHECK_REVOKE_TOKEN and token.get(api_settings.REVOKE_TOKEN_CLAIM) != get_md5_hash_password(
         user.password
@@ -392,7 +387,7 @@ def _validate_authorization_request(params: dict[str, str], user: Any) -> tuple[
         raise OAuthError('server_error', _('MCP authentication is not configured.'), 500)
     if params['resource'] and params['resource'].rstrip('/') != resource:
         raise OAuthError('invalid_target', _('The requested resource is not available to this client.'))
-    if not _mcp_users(user):
+    if not human_mcp_user(user):
         raise OAuthError('access_denied', _('Your account is not authorized for MCP.'), 403)
     return client, redirect_uri
 

@@ -35,9 +35,10 @@ LOG_LEVEL_VALUES = frozenset(value.upper() for value in LOG_LEVELS)
 LOG_TIMESTAMP_FORMATS = ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M:%S,%f')
 LOG_PART_COUNT = 4
 _LOG_SECRET_PATTERN = re.compile(
-    r"""(?i)["']?([\w.-]*(?:password|passwd|secret|passphrase|token|api[_-]?key|credential)[\w.-]*)["']?"""
-    r"""\s*[=:]\s*("[^"]*"|'[^']*'|[^\s,;]+)"""
+    r"""(?i)["']?([\w.-]*(?:password|passwd|secret|passphrase|token|api[_-]?key|private[_-]?key|credential)[\w.-]*)"""
+    r"""["']?\s*[=:]\s*("[^"]*"|'[^']*'|[^\s,;]+)"""
 )
+_LOG_URL_CREDENTIAL_PATTERN = re.compile(r'(?i)\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^@\s/]+@')
 _LOG_PIN_PATTERN = re.compile(r"""(?i)["']?([\w.-]*pin)["']?\s*[=:]\s*("[^"]*"|'[^']*'|[^\s,;]+)""")
 _LOG_AUTH_PATTERN = re.compile(r'(?i)\b(?:basic|bearer)\s+[A-Za-z0-9._~+/=-]+')
 _LOG_TAIL_CACHE: tuple[str, int, int, list[str], bool] | None = None
@@ -140,6 +141,7 @@ def _redact(message: str) -> str:
     if 'PRIVATE KEY' in message.upper():
         return '[redacted private key material]'
     redacted = _LOG_AUTH_PATTERN.sub('<redacted>', message)
+    redacted = _LOG_URL_CREDENTIAL_PATTERN.sub(r'\1<redacted>@', redacted)
     redacted = _LOG_SECRET_PATTERN.sub(r'\1=<redacted>', redacted)
     redacted = _LOG_PIN_PATTERN.sub(r'\1=<redacted>', redacted)
     return redacted[:MAX_LOG_MESSAGE_LENGTH]
@@ -209,15 +211,22 @@ def get_recent_logs(_user: TrustpointUser, arguments: dict[str, Any]) -> dict[st
     level = str(arguments.get('level', '') or '').upper()
 
     lines, truncated = _tail_log_lines()
-    entries: list[dict[str, str]] = []
-    for line in reversed(lines):
+    all_entries: list[dict[str, str]] = []
+    current: dict[str, str] | None = None
+    for line in lines:
         entry = _parse_log_line(line)
-        if entry is None or (level and entry['level'] != level):
-            continue
-        entries.append(entry)
-        if len(entries) >= limit:
-            break
-    entries.reverse()
+        if entry is not None:
+            if current is not None:
+                all_entries.append(current)
+            current = entry
+        elif current is not None and line.strip():
+            # A traceback or other multi-line message continues the previous record.
+            room = MAX_LOG_MESSAGE_LENGTH - len(current['message'])
+            if room > 0:
+                current['message'] = f'{current["message"]}\n{_redact(line)[:room]}'
+    if current is not None:
+        all_entries.append(current)
+    entries = [entry for entry in all_entries if not level or entry['level'] == level][-limit:]
     return {'entries': entries, 'count': len(entries), 'limit': limit, 'truncated': truncated}
 
 

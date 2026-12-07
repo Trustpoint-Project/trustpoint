@@ -57,7 +57,8 @@ def list_certificates(_user: TrustpointUser, arguments: dict[str, Any]) -> dict[
     device = arguments.get('device')
     if isinstance(device, str) and device:
         queryset = queryset.filter(credential__issued_credential__device__common_name=device)
-    queryset = apply_ordering(queryset, arguments, '-created_at').distinct()
+    # pk order matches insertion order and uses the primary-key index; created_at is not indexed.
+    queryset = apply_ordering(queryset, arguments, '-pk').distinct()
     total = queryset.count()
     items = [certificate_summary(cert) for cert in queryset[offset : offset + limit]]
     return page_result(items, total, limit, offset)
@@ -77,9 +78,10 @@ def list_expiring_certificates(_user: TrustpointUser, arguments: dict[str, Any])
     limit, offset = page_args(arguments)
     within_days = int(arguments.get('within_days', 30))
     now = timezone.now()
+    window_end = now + timedelta(days=within_days)
     queryset = (
         _base_queryset()
-        .filter(not_valid_after__gt=now, not_valid_after__lte=now + timedelta(days=within_days))
+        .filter(not_valid_before__lte=now, not_valid_after__gt=now, not_valid_after__lte=window_end)
         .exclude(revoked_certificate__isnull=False)
         .order_by('not_valid_after')
         .distinct()
