@@ -223,3 +223,6 @@ trustpoint/request/gds_push/asyncua-gds-push-test/state/*
 /.internal/
 
 /.config/
+
+# Keycloak demo TLS material
+/docker/keycloak/tls/

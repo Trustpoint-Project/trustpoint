@@ -45,6 +45,28 @@
                     </tr>
                     <tr>
                         <th scope="row" class="fw-normal ps-0">
+                            {% trans 'External identity provider (OIDC)' %}
+                            <div class="small text-muted">{% trans 'Sign in with an account from the configured identity provider.' %}</div>
+                        </th>
+                        <td>
+                            <div class="form-check form-switch mb-0">
+                                <input class="form-check-input" type="checkbox" role="switch" id="oidc-enabled" disabled{% if oidc_enabled %} checked{% endif %}>
+                                <label class="visually-hidden" for="oidc-enabled">{% trans 'Single sign-on enabled' %}</label>
+                            </div>
+                        </td>
+                        <td>
+                            {% if oidc_enabled %}
+                                <span class="badge text-bg-success">{% trans 'Ready' %}</span>
+                            {% else %}
+                                <span class="badge text-bg-warning">{% trans 'Setup required' %}</span>
+                            {% endif %}
+                        </td>
+                        <td class="text-end">
+                            <a href="{% url 'management:oidc_authentication' %}" class="btn btn-primary btn-sm">{% trans 'Configure' %}</a>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row" class="fw-normal ps-0">
                             {% trans 'Certificate' %}
                             <div class="small text-muted">{% trans 'Sign in with a certificate associated with your user account.' %}</div>
                         </th>

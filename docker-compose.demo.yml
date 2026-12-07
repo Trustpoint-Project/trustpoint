@@ -6,6 +6,8 @@
 # - SFTPGo: SFTP testing
 # - Webhook Echo: HTTP webhook testing
 # - open62541: OPC UA GDS Push demo (opt-in, builds from source)
+# - Keycloak: OIDC single sign-on demo (separate overlay,
+#   docker-compose.keycloak-demo.yml)
 #
 # START:
 #   docker compose -p trustpoint-demo -f docker-compose.demo.yml up -d

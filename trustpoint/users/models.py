@@ -328,6 +328,21 @@ class TrustpointUser(AbstractUser):
         help_text=_('Require this user to change their password at the next login.'),
     )
 
+    oidc_issuer = models.URLField(
+        max_length=255,
+        blank=True,
+        default='',
+        verbose_name=_('single sign-on issuer'),
+        help_text=_('Issuer of the external identity provider bound to this account.'),
+    )
+    oidc_subject = models.CharField(
+        max_length=255,
+        blank=True,
+        default='',
+        verbose_name=_('single sign-on subject'),
+        help_text=_('Subject identifier the identity provider asserts for this account.'),
+    )
+
     password_changed_at = models.DateTimeField(null=True, blank=True, default=None)
     previous_password = models.CharField(max_length=255, blank=True, default='')
     failed_login_attempts = models.PositiveIntegerField(default=0)
@@ -335,6 +350,19 @@ class TrustpointUser(AbstractUser):
     failed_login_locked_until = models.DateTimeField(null=True, blank=True, default=None)
 
     objects = TrustpointUserManager()  # type: ignore[misc]
+
+    class Meta:
+        """Model metadata."""
+
+        verbose_name = _('user')
+        verbose_name_plural = _('users')
+        constraints = [  # noqa: RUF012
+            models.UniqueConstraint(
+                fields=['oidc_issuer', 'oidc_subject'],
+                condition=models.Q(oidc_subject__gt=''),
+                name='unique_oidc_identity',
+            ),
+        ]
 
     def __str__(self) -> str:
         """Return a human-readable representation of the user."""

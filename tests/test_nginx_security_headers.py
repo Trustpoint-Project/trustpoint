@@ -65,8 +65,8 @@ def test_unauthenticated_enrollment_paths_are_rate_limited(location: str) -> Non
 
 
 def test_login_and_token_paths_are_rate_limited() -> None:
-    """Password and token endpoints get a much stricter limit."""
+    """Password, single sign-on, and token endpoints get a much stricter limit."""
     https_server = CONFIG.read_text().split('# HTTPS server', 1)[1]
-    for location in ('/api/token/', '/users/login/'):
-        body = https_server.split(f'location = {location} {{', 1)[1].split('}', 1)[0]
+    for location in ('= /api/token/', '= /users/login/', '/users/login/oidc/'):
+        body = https_server.split(f'location {location} {{', 1)[1].split('}', 1)[0]
         assert 'limit_req zone=tp_auth' in body

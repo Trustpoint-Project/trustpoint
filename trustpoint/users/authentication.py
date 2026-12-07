@@ -31,8 +31,32 @@ if TYPE_CHECKING:
 
 
 CERTIFICATE_BACKEND = 'users.authentication.ClientCertificateBackend'
+OIDC_BACKEND = 'users.authentication.OidcBackend'
 CERTIFICATE_LOGIN_ERROR_SESSION_KEY = 'certificate_login_error'
 REJECTED_CERTIFICATE_SESSION_KEY = 'rejected_client_certificate'
+
+
+class OidcBackend(ModelBackend):
+    """Resolve an external identity to a pre-provisioned Trustpoint account."""
+
+    def authenticate(
+        self,
+        request: HttpRequest | None = None,  # noqa: ARG002
+        username: str | None = None,  # noqa: ARG002
+        password: str | None = None,  # noqa: ARG002
+        **kwargs: Any,
+    ) -> TrustpointUser | None:
+        """Return the active human account bound to this issuer and subject."""
+        oidc_issuer = kwargs.get('oidc_issuer')
+        oidc_subject = kwargs.get('oidc_subject')
+        if not oidc_issuer or not oidc_subject:
+            return None
+        user = TrustpointUser.objects.filter(oidc_issuer=oidc_issuer, oidc_subject=oidc_subject).first()
+        if user is None or user.account_type != TrustpointUser.AccountType.HUMAN:
+            return None
+        if not self.user_can_authenticate(user):
+            return None
+        return user
 
 
 class ClientCertificateBackend(ModelBackend):

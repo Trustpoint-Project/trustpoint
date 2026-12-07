@@ -1,0 +1,37 @@
+{% extends 'trustpoint/base.html' %}
+{% load i18n crispy_forms_filters %}
+
+{% block content %}
+<div class="tp-full-height-card card" >
+    <div class="card-header">
+        <h1>{% trans 'Configure Single Sign-On' %}</h1>
+    </div>
+
+    <div class="tp-scroll-body card-body text-start" >
+        <form method="post" id="oidc-configuration-form" action="{% url 'management:oidc_authentication' %}">
+            {% csrf_token %}
+            {{ form.non_field_errors }}
+
+            <fieldset class="mb-4">
+                <legend class="float-none h5 border-bottom pb-2 mb-3">{% trans 'Identity provider' %}</legend>
+                {{ form.enabled|as_crispy_field }}
+                {{ form.issuer|as_crispy_field }}
+                {{ form.client_id|as_crispy_field }}
+                {{ form.client_secret|as_crispy_field }}
+                {{ form.clear_client_secret|as_crispy_field }}
+                {{ form.scopes|as_crispy_field }}
+            </fieldset>
+
+            <p class="small text-muted mb-0">
+                {% trans 'Register this redirect URI at the identity provider:' %}
+                <code class="text-break">{{ callback_url }}</code>
+            </p>
+        </form>
+    </div>
+
+    <div class="card-footer d-flex justify-content-between tp-sticky-footer">
+        <a href="{% url 'management:user_authentication' %}" class="btn btn-secondary m-1">{% trans 'Back' %}</a>
+        <button type="submit" form="oidc-configuration-form" class="btn btn-primary m-1">{% trans 'Save changes' %}</button>
+    </div>
+</div>
+{% endblock %}

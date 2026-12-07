@@ -4,6 +4,7 @@ Trustpoint supports multiple authentication methods for human users:
 
 - **Password authentication**, with optional **one-time password (OTP)** verification
 - **Certificate-based authentication** using TLS client certificates
+- **Single sign-on** through an external OpenID Connect provider
 
 If certificate authentication is enabled, users can use either an associated client certificate or the password-based login flow.
 
@@ -65,6 +66,127 @@ A user can:
 The private key is generated in memory during certificate creation and is delivered to the user with the PKCS#12 file. Trustpoint stores the issued certificate and its association with the user.
 
 Generated client certificates are intended for TLS client authentication and are linked to the corresponding Trustpoint user.
+
+## Single Sign-On (OpenID Connect)
+
+Trustpoint can authenticate administrators through one external OpenID Connect
+provider. Local password login stays available as a fallback.
+
+Configure the provider under **Management → User Authentication → External
+identity provider (OIDC)**:
+
+- issuer identifier (exact value, for example `https://idp.example.com/realms/trustpoint`; a trailing slash is ignored)
+- client ID and client secret
+- requested scopes (must contain `openid`)
+
+Register the redirect URI shown on that page at the identity provider. The provider
+must allow the authorization-code flow with PKCE (`S256`) and issue signed ID
+tokens. Use HTTPS for the issuer and all provider endpoints. The discovery,
+token, and signing-key endpoints must respond directly. Trustpoint validates the
+signature against the provider's JWKS endpoint and refreshes the cached signing
+keys. Issuer, audience, expiry, nonce, and authorized party are checked before login.
+
+Accounts are linked explicitly by an administrator on the user's **Details** page
+using the provider's subject identifier. Trustpoint does not create accounts at
+login: an unknown or disabled subject is rejected. To change or remove a link,
+edit or clear the subject on that page. Clearing the link stops new single
+sign-on logins only; an existing session stays valid, so disable the account to
+revoke access immediately.
+
+The identity provider owns multi-factor authentication and the lifecycle of
+single sign-on credentials. An existing Trustpoint session is **not** ended when
+the account is disabled at the provider: disabling the Trustpoint account or
+ending the session is required to revoke access immediately. Trustpoint's OTP
+requirement and password rotation only apply to password logins. A user still
+needs a role and permissions in Trustpoint.
+
+### Local demo with Keycloak
+
+`docker-compose.keycloak-demo.yml` layers a throw-away Keycloak provider on top of
+the normal deployment. It imports the realm `trustpoint` with the demo user
+`alice` / `alice` and the confidential client `trustpoint-web` /
+`trustpoint-demo-secret`.
+
+The issuer must be an HTTPS URL that both the browser and the Trustpoint
+container can reach. On the same Linux host, use the host's LAN address, for
+example `192.168.1.10`; `localhost` only works for the browser, not for the
+container. To run Keycloak on another host, use that host's name or address
+instead and skip this overlay if its certificate is publicly trusted.
+
+1. Pick the address and generate a demo CA and server certificate for it:
+
+   ```bash
+   export KEYCLOAK_HOST=192.168.1.10
+   ./docker/keycloak/generate_demo_tls.sh "$KEYCLOAK_HOST"
+   ```
+
+   Import `docker/keycloak/tls/ca.crt` into the browser's trust store, or accept
+   the certificate warning when the browser first opens Keycloak.
+
+2. Start the stack with the overlay. It also sets `REQUESTS_CA_BUNDLE` in the
+   Trustpoint container to the demo CA, so discovery, token, and signing-key
+   requests accept the Keycloak certificate:
+
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.keycloak-demo.yml up -d
+   ```
+
+3. Wait about 30 seconds and check that discovery answers:
+
+   ```bash
+   curl --cacert docker/keycloak/tls/ca.crt \
+     "https://$KEYCLOAK_HOST:8443/realms/trustpoint/.well-known/openid-configuration"
+   ```
+
+   The Keycloak admin console is `https://$KEYCLOAK_HOST:8443/admin` with
+   `admin` / `trustpoint-demo`, or the values of `KEYCLOAK_ADMIN` and
+   `KEYCLOAK_ADMIN_PASSWORD`.
+
+4. In Trustpoint, open **Management → User Authentication → External identity
+   provider (OIDC)** and enable:
+
+   - issuer `https://$KEYCLOAK_HOST:8443/realms/trustpoint`
+   - client ID `trustpoint-web`
+   - client secret `trustpoint-demo-secret`
+   - scopes `openid email`
+
+5. Link the demo identity on the user's **Details** page using the subject
+   `11111111-1111-4111-8111-111111111111`. If the identity provider generated a
+   different ID, copy it from the user in the Keycloak admin console. Sign out
+   and use **Sign in with single sign-on** as `alice` / `alice`.
+
+The demo realm accepts any redirect URI, and its client secret and user password
+are fixed. Replace the redirect URI with the exact callback shown on the
+configuration page and change the credentials before using this provider for
+anything else. The overlay trusts the demo CA only; merge it into the normal CA
+bundle if the same stack also calls other private HTTPS services.
+
+Stop the demo with:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.keycloak-demo.yml down
+```
+
+If Keycloak runs on another host with a publicly trusted certificate, skip the
+overlay and configure the issuer and client in Trustpoint directly. If that host
+uses a private CA, mount its CA into the Trustpoint container and point both
+`requests` and the signing-key fetch at it:
+
+```yaml
+services:
+  trustpoint:
+    environment:
+      REQUESTS_CA_BUNDLE: /run/secrets/idp_ca
+    secrets:
+      - idp_ca
+secrets:
+  idp_ca:
+    file: /path/to/idp-ca.crt
+```
+
+Save that as an override file, start with
+`docker compose -f docker-compose.yml -f <override>.yml up -d`, and use
+`https://<keycloak-host>:8443/realms/trustpoint` as the issuer.
 
 ## Management CAs
 

@@ -43,7 +43,7 @@ from django_otp.qr import write_qrcode_image
 from trustpoint_core.serializer import CredentialFileFormat, CredentialSerializer
 
 from crypto.domain.errors import CryptoError
-from management.models import CertificateAuthenticationConfig, PasswordPolicy
+from management.models import CertificateAuthenticationConfig, OidcAuthenticationConfig, PasswordPolicy
 from management.notifications import resolve_operational_issue
 from pki.models import CaModel, CertificateModel
 from pki.services.management_ca import ManagementCAService
@@ -210,7 +210,8 @@ class TrustpointProfileView(LoginRequiredMixin, UpdateView[TrustpointUser, Trust
         if is_last_admin_user(original_user, lock=True) and form.cleaned_data['role'].name != BuiltinRole.ADMIN:
             form.add_error('role', _('At least one active administrator must remain.'))
             return self.form_invalid(form)
-        super().form_valid(form)
+        self.object = form.save(commit=False)
+        self.object.save(update_fields=form.changed_data)
         user = cast('TrustpointUser', self.request.user)
         translation.activate(user.language)
         timezone.activate(user.timezone)
@@ -449,9 +450,10 @@ class UserProfileDetailsView(UserProfileMixin, UpdateView[TrustpointUser, Trustp
 
     def form_valid(self, form: TrustpointUserDetailsForm) -> HttpResponse:
         """Save the current user's personal details."""
-        response = super().form_valid(form)
+        self.object = form.save(commit=False)
+        self.object.save(update_fields=form.fields)
         messages.success(self.request, _('Your details have been saved.'))
-        return response
+        return redirect(self.get_success_url())
 
 
 class UserProfileRoleView(UserProfileMixin, TemplateView):
@@ -569,6 +571,7 @@ class TrustpointLoginView(LoginView):
         """Add context about initial bootstrap login if applicable."""
         context = super().get_context_data(**kwargs)
         context['certificate_login_error'] = self.request.session.pop(CERTIFICATE_LOGIN_ERROR_SESSION_KEY, None)
+        context['oidc_login'] = OidcAuthenticationConfig.enabled_configs().exists()
 
         username = getattr(settings, 'TRUSTPOINT_BOOTSTRAP_USERNAME', 'admin')
         user_model = get_user_model()

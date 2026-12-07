@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
@@ -12,7 +14,12 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APIClient
 
+from management.views.user_management import UserViewSet
 from users.models import GroupProfile
+
+if TYPE_CHECKING:
+    from management.serializer.user import UserSerializer
+    from users.models import TrustpointUser
 
 User = get_user_model()
 
@@ -147,7 +154,10 @@ class TestUserViewSetUpdate:
     """Tests for PATCH /api/users/{id}/."""
 
     def test_update_role_success(
-        self, superuser_client: APIClient, regular_user, admin_group: Group,
+        self,
+        superuser_client: APIClient,
+        regular_user,
+        admin_group: Group,
     ) -> None:
         """A superuser can change another user's role."""
         url = reverse('users-detail', args=[regular_user.pk])
@@ -157,8 +167,42 @@ class TestUserViewSetUpdate:
         assert regular_user.role_id == admin_group.pk
         assert regular_user.is_superuser is True
 
+    def test_update_preserves_concurrent_sso_unlink(
+        self,
+        superuser_client: APIClient,
+        regular_user: TrustpointUser,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A user update must preserve an unlink made after the API loaded the user."""
+        User.objects.filter(pk=regular_user.pk).update(oidc_issuer='https://idp.example.com', oidc_subject='subject')
+        previous_hash = regular_user.password
+        previous_change = regular_user.password_changed_at
+        perform_update = UserViewSet.perform_update
+
+        def unlink_before_save(view: UserViewSet, serializer: UserSerializer) -> None:
+            User.objects.filter(pk=regular_user.pk).update(oidc_issuer='', oidc_subject='')
+            perform_update(view, serializer)
+
+        monkeypatch.setattr(UserViewSet, 'perform_update', unlink_before_save)
+        url = reverse('users-detail', args=[regular_user.pk])
+        new_password = 'NewTestPass456!'  # noqa: S105 - test fixture
+        response = superuser_client.patch(url, {'first_name': 'Alice', 'password': new_password}, format='json')
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        regular_user.refresh_from_db()
+        assert regular_user.first_name == 'Alice'
+        assert regular_user.check_password(new_password)
+        assert regular_user.previous_password == previous_hash
+        assert regular_user.password_changed_at is not None
+        assert previous_change is not None
+        assert regular_user.password_changed_at > previous_change
+        assert (regular_user.oidc_issuer, regular_user.oidc_subject) == ('', '')
+
     def test_downgrade_last_admin_is_blocked(
-        self, superuser_client: APIClient, superuser, plain_group: Group,
+        self,
+        superuser_client: APIClient,
+        superuser,
+        plain_group: Group,
     ) -> None:
         """Changing the sole admin's role away from Admin is rejected."""
         url = reverse('users-detail', args=[superuser.pk])

@@ -3,7 +3,7 @@
 
 """Forms for creating and updating Trustpoint users and managing groups."""
 
-from typing import Any, ClassVar, cast
+from typing import Any, ClassVar, cast, override
 from zoneinfo import available_timezones
 
 from django import forms
@@ -12,6 +12,7 @@ from django.contrib.auth.models import Group, Permission
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 
+from management.models import OidcAuthenticationConfig
 from management.models.organization import OrganizationModel
 
 from .models import BuiltinRole, GroupProfile, TrustpointUser, UserClientCertificate, is_last_admin_user
@@ -151,6 +152,14 @@ class TrustpointPasswordChangeForm(PasswordChangeForm):
             raise forms.ValidationError(_('The new password must differ from the current password.'))
         return new_password
 
+    @override
+    def save(self, commit: bool = True) -> TrustpointUser:
+        """Persist only the password and its rotation history."""
+        user = super().save(commit=False)
+        if commit:
+            user.save(update_fields=['password', 'previous_password', 'password_changed_at'])
+        return user
+
 
 class TrustpointPasswordSetForm(SetPasswordForm[TrustpointUser]):
     """Form for authorized managers to set another user's password."""
@@ -170,6 +179,44 @@ class TrustpointUserDetailsForm(forms.ModelForm[TrustpointUser]):
 
         model = TrustpointUser
         fields: ClassVar = ['first_name', 'last_name', 'email']
+
+
+class TrustpointUserSsoLinkForm(TrustpointUserDetailsForm):
+    """Admin form that binds a user to the configured external identity provider."""
+
+    oidc_subject = forms.CharField(
+        required=False,
+        max_length=255,
+        label=_('Single sign-on subject'),
+        help_text=_('Subject identifier from the configured identity provider. Leave empty to unlink single sign-on.'),
+    )
+
+    class Meta(TrustpointUserDetailsForm.Meta):
+        """Add the identity link to the personal details."""
+
+        fields: ClassVar = [*TrustpointUserDetailsForm.Meta.fields, 'oidc_subject']
+
+    def clean_oidc_subject(self) -> str:
+        """Keep an unchanged link, otherwise validate it against the enabled provider."""
+        subject = str(self.cleaned_data.get('oidc_subject') or '').strip()
+        if not subject:
+            self.instance.oidc_issuer = ''
+            return subject
+        if subject == str(self.instance.oidc_subject or '') and self.instance.oidc_issuer:
+            # An unrelated edit must not move the account to a newly configured issuer.
+            return subject
+        config = OidcAuthenticationConfig.enabled_configs().only('issuer').first()
+        if config is None:
+            raise forms.ValidationError(_('Enable single sign-on before linking a subject.'))
+        duplicate = (
+            TrustpointUser.objects.filter(oidc_issuer=config.issuer, oidc_subject=subject)
+            .exclude(pk=self.instance.pk)
+            .exists()
+        )
+        if duplicate:
+            raise forms.ValidationError(_('This subject is already linked to another account.'))
+        self.instance.oidc_issuer = config.issuer
+        return subject
 
 
 class UserClientCertificateForm(forms.ModelForm[UserClientCertificate]):

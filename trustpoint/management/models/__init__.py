@@ -20,6 +20,7 @@ from management.models.notifications import (
     WeakECCCurve,
     WeakSignatureAlgorithm,
 )
+from management.models.oidc_authentication import OidcAuthenticationConfig
 from management.models.organization import OrganizationModel
 from management.models.password_policy import PasswordPolicy
 from management.models.prometheus import PrometheusConfig
@@ -45,6 +46,7 @@ __all__ = [
     'NotificationMessageModel',
     'NotificationModel',
     'NotificationStatus',
+    'OidcAuthenticationConfig',
     'OrganizationModel',
     'PasswordPolicy',
     'PrometheusConfig',
