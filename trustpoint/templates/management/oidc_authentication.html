@@ -22,6 +22,12 @@
                 {{ form.scopes|as_crispy_field }}
             </fieldset>
 
+            <fieldset class="mb-4">
+                <legend class="float-none h5 border-bottom pb-2 mb-3">{% trans 'Role mapping' %}</legend>
+                {{ form.groups_claim|as_crispy_field }}
+                {{ form.role_mapping|as_crispy_field }}
+            </fieldset>
+
             <p class="small text-muted mb-0">
                 {% trans 'Register this redirect URI at the identity provider:' %}
                 <code class="text-break">{{ callback_url }}</code>

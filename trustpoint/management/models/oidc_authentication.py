@@ -41,6 +41,22 @@ class OidcAuthenticationConfig(models.Model):
         verbose_name=_('Scopes'),
         help_text=_('OpenID Connect scopes requested at login. Must contain openid.'),
     )
+    groups_claim = models.CharField(
+        max_length=255,
+        default='groups',
+        blank=True,
+        verbose_name=_('Groups claim'),
+        help_text=_('ID token claim that carries the identity provider group names.'),
+    )
+    role_mapping = models.JSONField(
+        default=dict,
+        blank=True,
+        verbose_name=_('Role mapping'),
+        help_text=_(
+            'Identity provider group name to Trustpoint role name. An empty mapping keeps the role assigned in '
+            'Trustpoint; otherwise a login must match exactly one mapped role.'
+        ),
+    )
     last_updated = models.DateTimeField(auto_now=True)
 
     class Meta:

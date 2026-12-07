@@ -75,7 +75,8 @@ provider. Local password login stays available as a fallback.
 Configure the provider under **Management → User Authentication → External
 identity provider (OIDC)**:
 
-- issuer identifier (exact value, for example `https://idp.example.com/realms/trustpoint`; a trailing slash is ignored)
+- issuer identifier (exact value, for example `https://idp.example.com/realms/trustpoint`; enter it
+  exactly as the provider publishes it, including any trailing slash)
 - client ID and client secret
 - requested scopes (must contain `openid`)
 
@@ -99,6 +100,32 @@ the account is disabled at the provider: disabling the Trustpoint account or
 ending the session is required to revoke access immediately. Trustpoint's OTP
 requirement and password rotation only apply to password logins. A user still
 needs a role and permissions in Trustpoint.
+
+### Role mapping
+
+Optionally, the identity provider's group claim can assign a Trustpoint role for
+the single sign-on session. On the same configuration page, enter the claim
+name (default `groups`) and a JSON object that maps provider group names to
+Trustpoint role names, for example:
+
+```json
+{"trustpoint-admins": "Admin", "trustpoint-auditors": "Security Auditor"}
+```
+
+With a mapping configured, the claim must match exactly one eligible role.
+Trustpoint rejects a missing, malformed, unmapped, or ambiguous claim at the
+next single sign-on attempt. Password and client certificate sign-ins continue
+to use the role assigned in Trustpoint, as do single sign-on sessions created
+without a mapping. The Service Account role is reserved for service accounts.
+A mapped Admin is a full administrator for the session and can create or
+promote persistent accounts; only map the Admin role to provider groups whose
+members are trusted with that.
+
+The claim name must be a top-level key of the signed ID token whose value is a
+string or a list of strings. Nested claims such as Keycloak's
+`realm_access.roles` are not read: add a group or role mapper at the provider
+that emits a top-level claim. If the provider only exposes groups through a
+userinfo endpoint, put them into the ID token or leave role mapping disabled.
 
 ### Local demo with Keycloak
 
@@ -131,6 +158,11 @@ instead and skip this overlay if its certificate is publicly trusted.
    docker compose -f docker-compose.yml -f docker-compose.keycloak-demo.yml up -d
    ```
 
+   If the demo already ran before, recreate the Keycloak container so the changed
+   realm is imported again (the dev database lives inside the container and an
+   existing realm is not overwritten):
+   `docker compose -f docker-compose.yml -f docker-compose.keycloak-demo.yml up -d --force-recreate keycloak`.
+
 3. Wait about 30 seconds and check that discovery answers:
 
    ```bash
@@ -149,6 +181,11 @@ instead and skip this overlay if its certificate is publicly trusted.
    - client ID `trustpoint-web`
    - client secret `trustpoint-demo-secret`
    - scopes `openid email`
+
+   To try role mapping, also set the groups claim to `trustpoint_groups` and the
+   role mapping to `{"trustpoint-admins": "Admin"}`. The demo user is a member of
+   that group, so single sign-on grants the Admin role instead of the role
+   assigned in Trustpoint.
 
 5. Link the demo identity on the user's **Details** page using the subject
    `11111111-1111-4111-8111-111111111111`. If the identity provider generated a

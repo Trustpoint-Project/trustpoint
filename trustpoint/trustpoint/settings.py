@@ -574,7 +574,7 @@ MIDDLEWARE = [
     'django.middleware.locale.LocaleMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
-    'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'users.middleware.TrustpointAuthenticationMiddleware',
     'users.middleware.ClientCertificateAuthenticationMiddleware',
     'users.middleware.UserPreferencesMiddleware',
     'users.middleware.IdleSessionTimeoutMiddleware',

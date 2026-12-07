@@ -32,6 +32,8 @@ if TYPE_CHECKING:
 
 CERTIFICATE_BACKEND = 'users.authentication.ClientCertificateBackend'
 OIDC_BACKEND = 'users.authentication.OidcBackend'
+OIDC_ISSUER_SESSION_KEY = 'oidc_issuer'
+OIDC_ROLE_SESSION_KEY = 'oidc_role_id'
 CERTIFICATE_LOGIN_ERROR_SESSION_KEY = 'certificate_login_error'
 REJECTED_CERTIFICATE_SESSION_KEY = 'rejected_client_certificate'
 

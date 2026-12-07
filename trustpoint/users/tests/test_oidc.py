@@ -14,13 +14,15 @@ from urllib.parse import parse_qs, urlsplit
 
 import jwt as pyjwt
 import pytest
+from asgiref.sync import async_to_sync
 from cryptography.hazmat.primitives.asymmetric import rsa
 from django.contrib.auth import BACKEND_SESSION_KEY, SESSION_KEY
+from django.contrib.auth.models import Group, Permission
 from django.urls import reverse
 
 from management.models import OidcAuthenticationConfig
 from users import oidc
-from users.authentication import OIDC_BACKEND, OidcBackend
+from users.authentication import OIDC_BACKEND, OIDC_ISSUER_SESSION_KEY, OIDC_ROLE_SESSION_KEY, OidcBackend
 from users.form import (
     TrustpointPasswordChangeForm,
     TrustpointUserDetailsForm,
@@ -28,8 +30,9 @@ from users.form import (
     TrustpointUserRoleForm,
     TrustpointUserSsoLinkForm,
 )
-from users.models import TrustpointUser
+from users.models import BuiltinRole, GroupProfile, TrustpointUser
 from users.oidc_views import OIDC_SESSION_KEY
+from users.permissions import AppPermissions
 from util import encrypted_fields
 
 if TYPE_CHECKING:
@@ -183,7 +186,7 @@ def test_removed_signing_key_is_rejected_after_cache_refresh(
     signing_key: rsa.RSAPrivateKey,
 ) -> None:
     """A previously used key must follow the lifetime of the key-set cache."""
-    monkeypatch.setattr(oidc, '_jwk_clients', {})
+    oidc._jwk_client.cache_clear()  # noqa: SLF001 - exercise the production key cache
     client = oidc._jwk_client(JWKS_URI)  # noqa: SLF001 - exercise the production key cache
     key = pyjwt.algorithms.RSAAlgorithm.to_jwk(signing_key.public_key(), as_dict=True)
     fetch = Mock(return_value={'keys': [{**key, 'kid': 'key-1'}]})
@@ -672,11 +675,11 @@ def test_configuration_page_enables_a_provider_after_discovery(
     client: Client,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Enabling verifies discovery and stores the issuer without a trailing slash."""
+    """Enabling verifies discovery and stores the issuer exactly as entered."""
     client.force_login(
         TrustpointUser.objects.create_superuser('admin', password='admin-password'),  # noqa: S106 - test fixture
     )
-    monkeypatch.setattr(oidc, 'discover', lambda _issuer: _metadata())
+    monkeypatch.setattr(oidc, 'discover', lambda issuer: {**_metadata(), 'issuer': issuer})
 
     response = client.post(
         reverse('management:oidc_authentication'),
@@ -692,7 +695,7 @@ def test_configuration_page_enables_a_provider_after_discovery(
     assert response.status_code == REDIRECT_STATUS
     config = OidcAuthenticationConfig.objects.get(pk=1)
     assert config.enabled is True
-    assert config.issuer == ISSUER
+    assert config.issuer == ISSUER + '/'
     assert config.client_secret == 'client-secret'  # noqa: S105 - test fixture
 
 
@@ -847,3 +850,371 @@ def test_ssl_context_falls_back_to_the_system_store(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(oidc.ssl, 'create_default_context', lambda cafile=None: cafile)
 
     assert oidc._ssl_context() is None  # noqa: SLF001 - test the trust configuration
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('groups', 'maps'),
+    [('auditors', True), (['auditors'], True), (['auditors', 1], False), (['other'], False), ({'auditors'}, False)],
+)
+def test_role_from_claims_requires_one_mapped_group(groups: object, *, maps: bool) -> None:
+    """Only group claims naming exactly one mapped Trustpoint role grant that role."""
+    config = _config()
+    config.role_mapping = {'auditors': 'Security Auditor'}
+    role = Group.objects.create(name='Security Auditor')
+
+    if maps:
+        assert oidc.role_from_claims(config, {'groups': groups}) == role
+    else:
+        with pytest.raises(oidc.OidcError):
+            oidc.role_from_claims(config, {'groups': groups})
+
+
+@pytest.mark.django_db
+def test_role_from_claims_denies_two_matched_roles() -> None:
+    """An ambiguous mapping must not pick a privilege level on its own."""
+    config = _config()
+    config.role_mapping = {'auditors': 'Security Auditor', 'admins': 'Admin'}
+    Group.objects.create(name='Security Auditor')
+    Group.objects.create(name='Admin')
+
+    with pytest.raises(oidc.OidcError):
+        oidc.role_from_claims(config, {'groups': ['auditors', 'admins']})
+
+
+@pytest.mark.parametrize('mapping', [False, ['auditors'], {'auditors': ['Admin']}])
+def test_role_from_claims_denies_a_malformed_mapping(mapping: object) -> None:
+    """A malformed stored mapping must deny sign-in."""
+    config = _config()
+    config.role_mapping = mapping
+
+    with pytest.raises(oidc.OidcError):
+        oidc.role_from_claims(config, {'groups': ['auditors']})
+
+
+@pytest.mark.django_db
+def test_role_from_claims_denies_service_account_role() -> None:
+    """A stored mapping cannot grant the reserved service account role."""
+    config = _config()
+    config.role_mapping = {'operators': BuiltinRole.get_service_group().name}
+
+    with pytest.raises(oidc.OidcError):
+        oidc.role_from_claims(config, {'groups': ['operators']})
+
+
+def test_role_from_claims_is_optional_without_a_mapping() -> None:
+    """Without a mapping the administrator-assigned Trustpoint role stays in force."""
+    assert oidc.role_from_claims(_config(), {'groups': ['auditors']}) is None
+
+
+@pytest.mark.django_db
+def test_callback_grants_admin_only_in_the_sso_session(client: Client, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A lost provider group cannot leave the password sign-in with the mapped privileges."""
+    OidcAuthenticationConfig.objects.create(
+        pk=1,
+        enabled=True,
+        issuer=ISSUER,
+        client_id=CLIENT_ID,
+        role_mapping={'admins': 'Admin'},
+    )
+    role = Group.objects.create(name='Admin')
+    GroupProfile.objects.create(group=role, grants_staff=True, grants_superuser=True)
+    user = TrustpointUser.objects.create_user(
+        'alice',
+        password='local-password',  # noqa: S106 - test fixture
+        oidc_issuer=ISSUER,
+        oidc_subject='subject-1',
+    )
+    monkeypatch.setattr(oidc, 'discover', lambda _issuer: _metadata())
+    monkeypatch.setattr(oidc, 'fetch_id_token', lambda *_args, **_kwargs: 'id-token')
+    groups = ['admins']
+    monkeypatch.setattr(oidc, 'validate_id_token', lambda *_args, **_kwargs: {'sub': 'subject-1', 'groups': groups})
+    assert client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
+    state = client.session[OIDC_SESSION_KEY]['state']
+    response = client.get(reverse('users:oidc_callback'), {'state': state, 'code': 'code'})
+
+    assert response.status_code == REDIRECT_STATUS
+    assert client.session[SESSION_KEY] == str(user.pk)
+    user.refresh_from_db()
+    assert user.role.name == BuiltinRole.DEVICE_OPERATOR
+    assert not user.is_superuser
+    assert client.get(reverse('management:oidc_authentication')).status_code == OK_STATUS
+
+    client.logout()
+    groups.clear()
+    assert client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
+    state = client.session[OIDC_SESSION_KEY]['state']
+    response = client.get(reverse('users:oidc_callback'), {'state': state, 'code': 'code'})
+    assert response['Location'] == reverse('users:login')
+    assert SESSION_KEY not in client.session
+
+    response = client.post(reverse('users:login'), {'username': user.username, 'password': 'local-password'})
+    assert response.status_code == REDIRECT_STATUS
+    assert client.session[SESSION_KEY] == str(user.pk)
+    response = client.get(reverse('management:oidc_authentication'))
+    assert response.status_code == REDIRECT_STATUS
+    assert not response.wsgi_request.user.is_superuser
+
+
+@pytest.mark.django_db
+def test_callback_denies_a_login_without_a_mapped_group(client: Client, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With a mapping configured, an unmapped identity gets no session."""
+    OidcAuthenticationConfig.objects.create(
+        pk=1,
+        enabled=True,
+        issuer=ISSUER,
+        client_id=CLIENT_ID,
+        role_mapping={'auditors': 'Security Auditor'},
+    )
+    Group.objects.create(name='Security Auditor')
+    TrustpointUser.objects.create_user('alice', oidc_issuer=ISSUER, oidc_subject='subject-1')
+    monkeypatch.setattr(oidc, 'discover', lambda _issuer: _metadata())
+    monkeypatch.setattr(oidc, 'fetch_id_token', lambda *_args, **_kwargs: 'id-token')
+    monkeypatch.setattr(oidc, 'validate_id_token', lambda *_args, **_kwargs: {'sub': 'subject-1', 'groups': ['other']})
+    assert client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
+    state = client.session[OIDC_SESSION_KEY]['state']
+    response = client.get(reverse('users:oidc_callback'), {'state': state, 'code': 'code'})
+
+    assert response['Location'] == reverse('users:login')
+    assert SESSION_KEY not in client.session
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    'role_mapping',
+    ['{"auditors": "Nope"}', '["auditors"]', '{"auditors": 1}', 'false', 'null', '[]', '{"g": "Service Account"}'],
+)
+def test_configuration_rejects_an_invalid_role_mapping(client: Client, role_mapping: str) -> None:
+    """Only a JSON object of group names to existing Trustpoint roles may be saved."""
+    client.force_login(
+        TrustpointUser.objects.create_superuser('admin', password='admin-password'),  # noqa: S106 - test fixture
+    )
+    BuiltinRole.get_service_group()
+
+    response = client.post(
+        reverse('management:oidc_authentication'),
+        {'issuer': ISSUER, 'client_id': CLIENT_ID, 'scopes': 'openid email', 'role_mapping': role_mapping},
+    )
+
+    assert response.status_code == OK_STATUS
+    assert 'role_mapping' in response.context['form'].errors
+
+
+@pytest.mark.django_db
+def test_configuration_page_saves_a_valid_role_mapping(client: Client) -> None:
+    """The provider page must persist the group claim and a valid role mapping."""
+    client.force_login(
+        TrustpointUser.objects.create_superuser('admin', password='admin-password'),  # noqa: S106 - test fixture
+    )
+    Group.objects.create(name='Security Auditor')
+
+    response = client.post(
+        reverse('management:oidc_authentication'),
+        {
+            'issuer': ISSUER,
+            'client_id': CLIENT_ID,
+            'scopes': 'openid email',
+            'groups_claim': 'roles',
+            'role_mapping': '{"auditors": "Security Auditor"}',
+        },
+    )
+
+    assert response.status_code == REDIRECT_STATUS
+    config = OidcAuthenticationConfig.objects.get(pk=1)
+    assert config.groups_claim == 'roles'
+    assert config.role_mapping == {'auditors': 'Security Auditor'}
+
+
+@pytest.mark.django_db
+def test_callback_limits_the_sso_session_without_demoting_the_last_admin(
+    client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lower mapped role replaces the session grants and preserves local administrator access."""
+    OidcAuthenticationConfig.objects.create(
+        pk=1,
+        enabled=True,
+        issuer=ISSUER,
+        client_id=CLIENT_ID,
+        role_mapping={'operators': 'Device Operator'},
+    )
+    role = Group.objects.create(name='Device Operator')
+    role.permissions.add(Permission.objects.get(content_type__app_label='users', codename='view_audit_log'))
+    admin = TrustpointUser.objects.create_superuser('admin', password='admin-password')  # noqa: S106 - test fixture
+    admin.oidc_issuer = ISSUER
+    admin.oidc_subject = 'subject-admin'
+    admin.save()
+    admin.role.permissions.add(Permission.objects.get(content_type__app_label='users', codename='manage_users'))
+    monkeypatch.setattr(oidc, 'discover', lambda _issuer: _metadata())
+    monkeypatch.setattr(oidc, 'fetch_id_token', lambda *_args, **_kwargs: 'id-token')
+    monkeypatch.setattr(
+        oidc, 'validate_id_token', lambda *_args, **_kwargs: {'sub': 'subject-admin', 'groups': ['operators']}
+    )
+    assert client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
+    state = client.session[OIDC_SESSION_KEY]['state']
+    response = client.get(reverse('users:oidc_callback'), {'state': state, 'code': 'code'})
+
+    assert response.status_code == REDIRECT_STATUS
+    response = client.get(reverse('users:profile_role'))
+    assert response.status_code == OK_STATUS
+    assert role.name.encode() in response.content
+    session_user = response.wsgi_request.user
+    assert async_to_sync(response.wsgi_request.auser)() is session_user
+    assert session_user.is_authenticated
+    assert not session_user.is_superuser
+    assert not session_user.is_staff
+    assert session_user.has_perm(AppPermissions.VIEW_AUDIT_LOG)
+    assert not session_user.has_perm(AppPermissions.MANAGE_USERS)
+    admin.refresh_from_db()
+    assert admin.role.name == BuiltinRole.ADMIN
+    assert admin.is_superuser
+
+    role.delete()
+    response = client.get(reverse('users:profile_role'))
+    assert response.status_code == REDIRECT_STATUS
+    assert SESSION_KEY not in client.session
+
+
+@pytest.mark.django_db
+def test_admin_details_handles_a_concurrent_duplicate_subject(client: Client, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The database constraint backstop must show a form error, not a 500."""
+    OidcAuthenticationConfig.objects.create(pk=1, enabled=True, issuer=ISSUER, client_id=CLIENT_ID)
+    admin = TrustpointUser.objects.create_superuser('admin', password='admin-password')  # noqa: S106 - test fixture
+    TrustpointUser.objects.create_user('first', oidc_issuer=ISSUER, oidc_subject='taken')
+    second = TrustpointUser.objects.create_user('second')
+    client.force_login(admin)
+
+    def skip_the_form_check(form: TrustpointUserSsoLinkForm) -> str:
+        form.instance.oidc_issuer = ISSUER
+        return 'taken'
+
+    monkeypatch.setattr(TrustpointUserSsoLinkForm, 'clean_oidc_subject', skip_the_form_check)
+    response = client.post(
+        reverse('management:user_details', kwargs={'pk': second.pk}),
+        {'first_name': '', 'last_name': '', 'email': '', 'oidc_subject': 'taken'},
+    )
+
+    assert response.status_code == OK_STATUS
+    assert 'oidc_subject' in response.context['form'].errors
+    second.refresh_from_db()
+    assert second.oidc_subject == ''
+
+
+@pytest.mark.django_db
+def test_mapped_session_role_cannot_be_persisted_from_the_profile(client: Client) -> None:
+    """The profile form must not turn a session-only SSO role into a stored role."""
+    role = Group.objects.create(name='Admin')
+    GroupProfile.objects.create(group=role, grants_staff=True, grants_superuser=True)
+    config = _config()
+    config.role_mapping = {'admins': 'Admin'}
+    config.save()
+    user = TrustpointUser.objects.create_user('alice', password='local-password')  # noqa: S106 - test fixture
+    stored_role_id = user.role_id
+    client.force_login(user, backend=OIDC_BACKEND)
+    session = client.session
+    session[OIDC_ISSUER_SESSION_KEY] = ISSUER
+    session[OIDC_ROLE_SESSION_KEY] = role.pk
+    session.save()
+
+    response = client.post(
+        reverse('users:profile'),
+        {
+            'first_name': 'Alice',
+            'last_name': '',
+            'email': '',
+            'role': str(role.pk),
+            'organization': '',
+            'language': 'en',
+            'timezone': 'UTC',
+            'date_format': '6',
+            'theme': 'dark',
+            'view_mode': 'standard',
+        },
+    )
+
+    assert response.status_code == REDIRECT_STATUS
+    user.refresh_from_db()
+    assert user.role_id == stored_role_id
+    assert not user.is_superuser
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    'change',
+    [{'enabled': False}, {'issuer': 'https://new-idp.example.com'}, {'role_mapping': {}}],
+)
+def test_existing_sso_session_requires_the_current_configuration(
+    client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+    change: dict[str, object],
+) -> None:
+    """Disabling SSO or removing the mapped role ends an existing SSO session."""
+    role = Group.objects.create(name='Admin')
+    GroupProfile.objects.create(group=role, grants_staff=True, grants_superuser=True)
+    config = _config()
+    config.role_mapping = {'admins': 'Admin'}
+    config.save()
+    user = TrustpointUser.objects.create_user('alice', oidc_issuer=ISSUER, oidc_subject='subject-1')
+    monkeypatch.setattr(oidc, 'discover', lambda _issuer: _metadata())
+    monkeypatch.setattr(oidc, 'fetch_id_token', lambda *_args, **_kwargs: 'id-token')
+    monkeypatch.setattr(
+        oidc,
+        'validate_id_token',
+        lambda *_args, **_kwargs: {'sub': 'subject-1', 'groups': ['admins']},
+    )
+    assert client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
+    state = client.session[OIDC_SESSION_KEY]['state']
+    response = client.get(reverse('users:oidc_callback'), {'state': state, 'code': 'code'})
+    assert response.status_code == REDIRECT_STATUS
+    assert client.session[SESSION_KEY] == str(user.pk)
+
+    OidcAuthenticationConfig.objects.filter(pk=1).update(**change)
+
+    response = client.get(reverse('users:profile'))
+    assert response.status_code == REDIRECT_STATUS
+    assert SESSION_KEY not in client.session
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('next_url', 'expected'),
+    [('https://evil.example/', reverse('home:index')), ('/users/profile/', '/users/profile/')],
+)
+def test_callback_restricts_the_post_login_redirect(
+    client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+    next_url: str,
+    expected: str,
+) -> None:
+    """A hostile next value is dropped; a local one is kept."""
+    OidcAuthenticationConfig.objects.create(pk=1, enabled=True, issuer=ISSUER, client_id=CLIENT_ID)
+    TrustpointUser.objects.create_user('alice', oidc_issuer=ISSUER, oidc_subject='subject-1')
+    monkeypatch.setattr(oidc, 'discover', lambda _issuer: _metadata())
+    monkeypatch.setattr(oidc, 'fetch_id_token', lambda *_args, **_kwargs: 'id-token')
+    monkeypatch.setattr(oidc, 'validate_id_token', lambda *_args, **_kwargs: {'sub': 'subject-1'})
+
+    assert client.get(reverse('users:oidc_login'), {'next': next_url}).status_code == REDIRECT_STATUS
+    state = client.session[OIDC_SESSION_KEY]['state']
+    response = client.get(reverse('users:oidc_callback'), {'state': state, 'code': 'code'})
+
+    assert response['Location'] == expected
+
+
+@pytest.mark.usefixtures('patch_jwks')
+def test_unsigned_token_is_rejected() -> None:
+    """An alg=none token must never be accepted."""
+    token = pyjwt.encode(_claims(), key='', algorithm='none')
+
+    with pytest.raises(oidc.OidcError):
+        oidc.validate_id_token(_config(), _metadata(), token, NONCE)
+
+
+def test_missing_ca_bundle_is_reported_as_a_login_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A broken TLS trust path must not surface as a server error."""
+    monkeypatch.setattr(oidc.requests, 'get', Mock(side_effect=OSError('missing bundle')))
+    with pytest.raises(oidc.OidcError):
+        oidc.discover(ISSUER)
+
+    monkeypatch.setattr(oidc, '_jwk_client', Mock(side_effect=OSError('missing bundle')))
+    with pytest.raises(oidc.OidcError):
+        oidc.validate_id_token(_config(), _metadata(), 'token', NONCE)

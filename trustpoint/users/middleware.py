@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.contrib.auth import BACKEND_SESSION_KEY, REDIRECT_FIELD_NAME, login, logout
+from django.contrib.auth.middleware import AuthenticationMiddleware
+from django.contrib.auth.models import Group
 from django.contrib.auth.views import redirect_to_login
 from django.core.exceptions import ValidationError
 from django.shortcuts import redirect, resolve_url
@@ -20,17 +22,19 @@ from django.utils.translation import gettext as _
 from django_otp import DEVICE_ID_SESSION_KEY
 
 from management.i18n_context import reset_current_user, set_current_user
-from management.models import AccountSecurityConfig, PasswordPolicy
+from management.models import AccountSecurityConfig, OidcAuthenticationConfig, PasswordPolicy
 
 from .authentication import (
     CERTIFICATE_BACKEND,
     CERTIFICATE_LOGIN_ERROR_SESSION_KEY,
     OIDC_BACKEND,
+    OIDC_ISSUER_SESSION_KEY,
+    OIDC_ROLE_SESSION_KEY,
     REJECTED_CERTIFICATE_SESSION_KEY,
     ClientCertificateBackend,
 )
 from .management_backend import INTERACTIVE_BACKEND
-from .models import TrustpointUser, UserOTPDevice
+from .models import BuiltinRole, TrustpointUser, UserOTPDevice
 
 SESSION_ACTIVITY_WRITE_INTERVAL_SECONDS = 60
 API_PATH_PREFIXES = ('/api/', '/mcp', '/.well-known/oauth-')
@@ -46,6 +50,45 @@ if TYPE_CHECKING:
 
     from django.contrib.auth.models import AnonymousUser
     from django.http import HttpRequest, HttpResponse
+
+
+class TrustpointAuthenticationMiddleware(AuthenticationMiddleware):
+    """Resolve the Django session and apply any OIDC role to its request user."""
+
+    def process_request(self, request: HttpRequest) -> None:
+        """Keep the same effective permissions for synchronous and asynchronous views."""
+        super().process_request(request)
+        if request.session.get(BACKEND_SESSION_KEY) != OIDC_BACKEND:
+            return
+        mapped_roles: set[str] | None = None
+        issuer = request.session.get(OIDC_ISSUER_SESSION_KEY)
+        if issuer is not None:
+            config = (
+                OidcAuthenticationConfig.enabled_configs().only('issuer', 'role_mapping').filter(issuer=issuer).first()
+            )
+            if config is None or not isinstance(config.role_mapping, dict):
+                logout(request)
+                return
+            mapped_roles = {name for name in config.role_mapping.values() if isinstance(name, str)}
+        role_id = request.session.get(OIDC_ROLE_SESSION_KEY)
+        if role_id is None:
+            if mapped_roles:
+                # A mapping was enabled after this session started; require a fresh sign-in.
+                logout(request)
+            return
+        user = request.user
+        if not isinstance(user, TrustpointUser):
+            return
+        role = Group.objects.exclude(name=BuiltinRole.SERVICE).select_related('profile').filter(pk=role_id).first()
+        if role is None or (mapped_roles is not None and role.name not in mapped_roles):
+            logout(request)
+            return
+        user.apply_oidc_role(role)
+
+        async def session_user() -> TrustpointUser:
+            return user
+
+        request.auser = session_user
 
 
 class ClientCertificateAuthenticationMiddleware:

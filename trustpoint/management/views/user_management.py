@@ -11,7 +11,7 @@ from django.contrib.auth.forms import PasswordChangeForm
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.views import PasswordChangeView
 from django.core.exceptions import PermissionDenied
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import QuerySet
 from django.forms import BaseModelForm
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
@@ -195,7 +195,14 @@ class UserDetailsView(UserConfigurationMixin, UpdateView[TrustpointUser, BaseMod
         if 'oidc_subject' in update_fields:
             # The issuer is updated by form validation, not a form field.
             update_fields.add('oidc_issuer')
-        self.object.save(update_fields=update_fields)
+        try:
+            self.object.save(update_fields=update_fields)
+        except IntegrityError:
+            if 'oidc_subject' not in update_fields:
+                raise
+            # The form check is not atomic; the database constraint is the backstop.
+            form.add_error('oidc_subject', _('This subject is already linked to another account.'))
+            return self.form_invalid(form)
         messages.success(self.request, _('User details saved.'))
         return HttpResponseRedirect(self.get_success_url())
 

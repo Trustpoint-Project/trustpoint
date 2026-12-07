@@ -24,6 +24,7 @@ from django.views.decorators.cache import never_cache
 
 from management.models import OidcAuthenticationConfig
 from users import oidc
+from users.authentication import OIDC_ISSUER_SESSION_KEY, OIDC_ROLE_SESSION_KEY
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
@@ -118,6 +119,7 @@ class OidcCallbackView(View):
                 code_verifier=str(pending['verifier']),
             )
             claims = oidc.validate_id_token(config, metadata, id_token, str(pending['nonce']))
+            role = oidc.role_from_claims(config, claims)
         except oidc.OidcError as exc:
             return self._fail(request, str(exc))
 
@@ -125,6 +127,8 @@ class OidcCallbackView(View):
         if user is None:
             return self._fail(request, _('No active Trustpoint account is linked to this identity.'))
         login(request, user)
+        request.session[OIDC_ISSUER_SESSION_KEY] = config.issuer
+        request.session[OIDC_ROLE_SESSION_KEY] = role.pk if role is not None else None
 
         next_url = str(pending.get('next') or '')
         if not url_has_allowed_host_and_scheme(

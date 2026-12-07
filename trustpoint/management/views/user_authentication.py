@@ -213,7 +213,7 @@ class OidcAuthenticationConfigureView(
         if not self.request.user.has_perm(AppPermissions.MANAGE_SECURITY_CONFIGURATION):
             raise PermissionDenied
         config = form.save(commit=False)
-        update_fields = {'enabled', 'issuer', 'client_id', 'scopes', 'last_updated'}
+        update_fields = {'enabled', 'issuer', 'client_id', 'scopes', 'groups_claim', 'role_mapping', 'last_updated'}
         if {'client_secret', 'clear_client_secret'}.intersection(form.changed_data):
             update_fields.add('client_secret')
         try:

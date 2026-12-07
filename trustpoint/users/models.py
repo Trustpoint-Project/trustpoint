@@ -350,6 +350,8 @@ class TrustpointUser(AbstractUser):
     failed_login_locked_until = models.DateTimeField(null=True, blank=True, default=None)
 
     objects = TrustpointUserManager()  # type: ignore[misc]
+    oidc_role: Group | None = None
+    _group_perm_cache: set[str]
 
     class Meta:
         """Model metadata."""
@@ -384,6 +386,19 @@ class TrustpointUser(AbstractUser):
         if self.account_type == self.AccountType.SERVICE and (self.is_staff or self.is_superuser):
             msg = _('Service accounts cannot be staff or superusers.')
             raise ValidationError(msg)
+
+    def apply_oidc_role(self, role: Group) -> None:
+        """Use the mapped role's grants for this request while retaining the account's stored role."""
+        self.oidc_role = role
+        profile = getattr(role, 'profile', None)
+        self.is_staff = bool(profile and profile.grants_staff)
+        self.is_superuser = bool(profile and profile.grants_superuser)
+        if not self.is_superuser:
+            # Django's model backends share this cache, so none can add the stored role's permissions.
+            self._group_perm_cache = {
+                f'{app}.{codename}'
+                for app, codename in role.permissions.values_list('content_type__app_label', 'codename')
+            }
 
     @transaction.atomic
     def save(self, *args: Any, **kwargs: Any) -> None:
