@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -41,7 +42,6 @@ _LOG_SECRET_PATTERN = re.compile(
 _LOG_URL_CREDENTIAL_PATTERN = re.compile(r'(?i)\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^@\s/]+@')
 _LOG_PIN_PATTERN = re.compile(r"""(?i)["']?([\w.-]*pin)["']?\s*[=:]\s*("[^"]*"|'[^']*'|[^\s,;]+)""")
 _LOG_AUTH_PATTERN = re.compile(r'(?i)\b(?:basic|bearer)\s+[A-Za-z0-9._~+/=-]+')
-_LOG_TAIL_CACHE: tuple[str, int, int, list[str], bool] | None = None
 
 
 def _database_ok() -> bool:
@@ -172,33 +172,33 @@ def _parse_log_line(line: str) -> dict[str, str] | None:
     }
 
 
-def _tail_log_lines() -> tuple[list[str], bool]:
-    """Return the last bounded chunk of the active log file and whether older lines exist."""
-    global _LOG_TAIL_CACHE  # noqa: PLW0603 - one process-local cache for the active log tail
-
-    path = Path(str(getattr(settings, 'LOG_FILE_PATH', '')))
+@lru_cache(maxsize=1)
+def _read_log_tail(path: str, _mtime_ns: int, _size: int) -> tuple[tuple[str, ...], bool]:
+    """Read one file version once per process; the mtime and size are the cache key."""
     try:
-        stat = path.stat()
-    except OSError:
-        return [], False
-    cache_key = (str(path), stat.st_mtime_ns, stat.st_size)
-    if _LOG_TAIL_CACHE is not None and _LOG_TAIL_CACHE[:3] == cache_key:
-        return _LOG_TAIL_CACHE[3], _LOG_TAIL_CACHE[4]
-    try:
-        with path.open('rb') as handle:
+        with Path(path).open('rb') as handle:
             handle.seek(0, os.SEEK_END)
             size = handle.tell()
             start = max(0, size - MAX_LOG_TAIL_BYTES)
             handle.seek(start)
             data = handle.read()
     except OSError:
-        return [], False
+        return (), False
     lines = data.decode('utf-8', errors='replace').splitlines()
     truncated = start > 0
     if truncated and lines:
         lines = lines[1:]
-    _LOG_TAIL_CACHE = (*cache_key, lines, truncated)
-    return lines, truncated
+    return tuple(lines), truncated
+
+
+def _tail_log_lines() -> tuple[tuple[str, ...], bool]:
+    """Return the last bounded chunk of the active log file and whether older lines exist."""
+    path = Path(str(getattr(settings, 'LOG_FILE_PATH', '')))
+    try:
+        stat = path.stat()
+    except OSError:
+        return (), False
+    return _read_log_tail(str(path), stat.st_mtime_ns, stat.st_size)
 
 
 def get_recent_logs(_user: TrustpointUser, arguments: dict[str, Any]) -> dict[str, Any]:

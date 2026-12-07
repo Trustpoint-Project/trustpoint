@@ -80,9 +80,7 @@ class ServiceAccountDetailView(UserPermissionRequiredMixin, LoginRequiredMixin, 
         return context
 
 
-class ServiceAccountCreateView(
-    UserPermissionRequiredMixin, CreateView[TrustpointUser, ServiceAccountCreateForm]
-):
+class ServiceAccountCreateView(UserPermissionRequiredMixin, CreateView[TrustpointUser, ServiceAccountCreateForm]):
     """Create a new service account with API credentials."""
 
     model = TrustpointUser
