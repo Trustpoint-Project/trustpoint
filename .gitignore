@@ -53,6 +53,9 @@ cover/
 behave-report.html
 **/md-report.md
 
+# Perf load-test inputs contain the generated EST password.
+reports/perf/est-devices.json
+
 # Translations
 *.mo
 *.pot

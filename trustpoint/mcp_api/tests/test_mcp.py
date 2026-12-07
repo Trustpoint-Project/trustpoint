@@ -456,6 +456,51 @@ def test_disabling_mcp_blocks_new_tokens(client: Any, enabled_config: McpServerC
     assert response.json()['error'] == 'temporarily_unavailable'
 
 
+def test_disabling_mcp_blocks_code_and_refresh_grants(client: Any, enabled_config: McpServerConfig) -> None:
+    user = _human({'issue_certificates'})
+    client.force_login(user)
+    registered = _register_client(client)
+    verifier, challenge = _pkce()
+    params = _authorization_params(registered['client_id'], challenge)
+    code = _approve(client, params)
+
+    enabled_config.enabled = False
+    enabled_config.save()
+    blocked = _exchange(client, code, registered['client_id'], verifier)
+    assert blocked.status_code == 503
+    assert blocked.json()['error'] == 'temporarily_unavailable'
+
+    # The gate runs before the code is consumed, so the same code works once MCP returns.
+    enabled_config.enabled = True
+    enabled_config.save()
+    token_response = _exchange(client, code, registered['client_id'], verifier)
+    assert token_response.status_code == 200, token_response.content
+    refresh_token = token_response.json()['refresh_token']
+
+    enabled_config.enabled = False
+    enabled_config.save()
+    blocked = _refresh(client, refresh_token)
+    assert blocked.status_code == 503
+    assert blocked.json()['error'] == 'temporarily_unavailable'
+
+    enabled_config.enabled = True
+    enabled_config.save()
+    assert _refresh(client, refresh_token).status_code == 200
+
+
+def test_disabling_mcp_keeps_rest_client_credentials(client: Any, enabled_config: McpServerConfig) -> None:
+    _user, client_id, secret = _service_account({'use_rest_api'})
+    enabled_config.enabled = False
+    enabled_config.save()
+    response = client.post(
+        reverse('token_obtain_pair'),
+        {'grant_type': 'client_credentials', 'client_id': client_id, 'client_secret': secret},
+        content_type='application/json',
+    )
+    assert response.status_code == 200, response.content
+    assert response.json()['access']
+
+
 def test_protocol_errors_and_origin_validation(client: Any, enabled_config: McpServerConfig) -> None:
     _user, client_id, secret = _service_account({'issue_certificates'})
     token = _token(client, client_id, secret)

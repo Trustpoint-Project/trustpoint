@@ -27,6 +27,12 @@ The default role is **Service Account**. Initialize built-in groups during setup
 before running the command. To select another existing role, pass
 `--role '<role-name>'` and review its permissions; `Default` is not a built-in role.
 
+The management UI offers every role except Admin when creating a service account. The
+page requires only `users.manage_service_accounts`, so treat that permission as the
+power to grant a new non-interactive account any non-Admin role, including permissions
+the acting user does not hold themselves. Choose a role that contains only what the
+automation needs.
+
 ## Request an access token
 
 Use the OAuth 2.0 client credentials grant against the token endpoint:

@@ -105,7 +105,6 @@ class ServiceAccountCreateView(
         # Create the service account
         service_account = form.save(commit=False)
         service_account.account_type = TrustpointUser.AccountType.SERVICE
-        service_account.role = form.cleaned_data['role']
         service_account.set_unusable_password()
         service_account.save()
 

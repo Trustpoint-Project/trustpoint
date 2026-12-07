@@ -26,7 +26,6 @@ _MCP_OPERATION_TYPES = {
 
 _MCP_TOOL_OPERATION_TYPES = {
     'success': AuditLog.OperationType.MCP_TOOL_INVOKED,
-    'accepted': AuditLog.OperationType.MCP_TOOL_INVOKED,
     'denied': AuditLog.OperationType.MCP_TOOL_DENIED,
     'error': AuditLog.OperationType.MCP_TOOL_FAILED,
 }
