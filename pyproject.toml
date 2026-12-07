@@ -34,7 +34,7 @@ dependencies = [
     "python-pkcs11>=0.8.1",
     "requests>=2.32.3",
     "trustpoint-core>=0.4.1",
-    "asyncua~=2.1.0",
+    "asyncua~=2.2.0",
     "django-q2>=1.9.0",
     "drf-yasg>=1.21.15",
 ]
