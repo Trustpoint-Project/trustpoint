@@ -208,7 +208,7 @@ extract_rest_certificate() {
 }
 
 assert_tls_server_cert() {
-    local cert="$1" label="$2" ca_name="$3" algorithm="$4" subject issuer expected_algorithm
+    local cert="$1" label="$2" ca_name="$3" algorithm="$4" subject issuer expected_algorithm cert_text
 
     if [[ ! -s "${cert}" ]]; then
         fail "${label}: no certificate was written"
@@ -235,17 +235,18 @@ assert_tls_server_cert() {
         fail "${label}: unexpected issuer: ${issuer}"
         return 1
     fi
-    if ! grep -q "Public Key Algorithm: ${expected_algorithm}" < <(openssl x509 -in "${cert}" -noout -text); then
+    if ! cert_text="$(openssl x509 -in "${cert}" -noout -text)" ||
+        ! grep -q "Public Key Algorithm: ${expected_algorithm}" <<< "${cert_text}"; then
         fail "${label}: expected a ${expected_algorithm} key, got: $(
-            grep -m1 'Public Key Algorithm:' < <(openssl x509 -in "${cert}" -noout -text)
+            grep -m1 'Public Key Algorithm:' <<< "${cert_text}"
         )"
         return 1
     fi
-    if ! grep -q 'TLS Web Server Authentication' < <(openssl x509 -in "${cert}" -noout -ext extendedKeyUsage 2>/dev/null); then
+    if ! openssl x509 -in "${cert}" -noout -ext extendedKeyUsage 2>/dev/null | grep 'TLS Web Server Authentication' >/dev/null; then
         fail "${label}: missing serverAuth extended key usage"
         return 1
     fi
-    if ! grep -q 'DNS:localhost' < <(openssl x509 -in "${cert}" -noout -ext subjectAltName 2>/dev/null); then
+    if ! openssl x509 -in "${cert}" -noout -ext subjectAltName 2>/dev/null | grep 'DNS:localhost' >/dev/null; then
         fail "${label}: missing subject alternative name"
         return 1
     fi
@@ -421,7 +422,7 @@ test_cmp_ca_certificates() {
             fail "CMP CA retrieval / ${label}: returned ${role} differs from the enrollment CA"
             return 1
         fi
-        if ! grep -q 'CA:TRUE' < <(openssl x509 -in "${p}-${role}.pem" -noout -ext basicConstraints); then
+        if ! openssl x509 -in "${p}-${role}.pem" -noout -ext basicConstraints | grep 'CA:TRUE' >/dev/null; then
             fail "CMP CA retrieval / ${label}: ${role} is not a CA certificate"
             return 1
         fi
