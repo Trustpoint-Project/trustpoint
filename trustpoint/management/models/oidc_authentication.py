@@ -24,7 +24,9 @@ class OidcAuthenticationConfig(models.Model):
         max_length=255,
         blank=True,
         verbose_name=_('Issuer'),
-        help_text=_('Exact issuer identifier of the identity provider, for example https://idp.example.com/realms/trustpoint.'),
+        help_text=_(
+            'Exact issuer identifier of the identity provider, for example https://idp.example.com/realms/trustpoint.'
+        ),
     )
     client_id = models.CharField(max_length=255, blank=True, verbose_name=_('Client ID'))
     client_secret = EncryptedTextField(

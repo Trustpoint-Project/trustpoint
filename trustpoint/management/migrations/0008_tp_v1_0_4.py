@@ -7,7 +7,6 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
         ('management', '0007_tp_v1_0_4'),
     ]
@@ -18,10 +17,34 @@ class Migration(migrations.Migration):
             fields=[
                 ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
                 ('enabled', models.BooleanField(default=False, verbose_name='Enable single sign-on')),
-                ('issuer', models.URLField(blank=True, help_text='Exact issuer identifier of the identity provider, for example https://idp.example.com/realms/trustpoint.', max_length=255, verbose_name='Issuer')),
+                (
+                    'issuer',
+                    models.URLField(
+                        blank=True,
+                        help_text='Exact issuer identifier of the identity provider, for example https://idp.example.com/realms/trustpoint.',
+                        max_length=255,
+                        verbose_name='Issuer',
+                    ),
+                ),
                 ('client_id', models.CharField(blank=True, max_length=255, verbose_name='Client ID')),
-                ('client_secret', util.encrypted_fields.EncryptedTextField(blank=True, max_length=1024, validators=[django.core.validators.MaxLengthValidator(1024)], verbose_name='Client secret')),
-                ('scopes', models.CharField(default='openid email', help_text='OpenID Connect scopes requested at login. Must contain openid.', max_length=255, verbose_name='Scopes')),
+                (
+                    'client_secret',
+                    util.encrypted_fields.EncryptedTextField(
+                        blank=True,
+                        max_length=1024,
+                        validators=[django.core.validators.MaxLengthValidator(1024)],
+                        verbose_name='Client secret',
+                    ),
+                ),
+                (
+                    'scopes',
+                    models.CharField(
+                        default='openid email',
+                        help_text='OpenID Connect scopes requested at login. Must contain openid.',
+                        max_length=255,
+                        verbose_name='Scopes',
+                    ),
+                ),
                 ('last_updated', models.DateTimeField(auto_now=True)),
             ],
             options={
