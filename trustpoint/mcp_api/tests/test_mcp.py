@@ -436,6 +436,26 @@ def test_disabling_mcp_blocks_existing_tokens(client: Any, enabled_config: McpSe
     assert response.status_code == 404
 
 
+def test_disabling_mcp_blocks_new_tokens(client: Any, enabled_config: McpServerConfig) -> None:
+    _user, client_id, secret = _service_account({'issue_certificates'})
+    enabled_config.enabled = False
+    enabled_config.save()
+    response = client.post(
+        reverse('token_obtain_pair'),
+        urlencode(
+            {
+                'grant_type': 'client_credentials',
+                'client_id': client_id,
+                'client_secret': secret,
+                'resource': RESOURCE,
+            }
+        ),
+        content_type='application/x-www-form-urlencoded',
+    )
+    assert response.status_code == 503
+    assert response.json()['error'] == 'temporarily_unavailable'
+
+
 def test_protocol_errors_and_origin_validation(client: Any, enabled_config: McpServerConfig) -> None:
     _user, client_id, secret = _service_account({'issue_certificates'})
     token = _token(client, client_id, secret)
@@ -1168,7 +1188,9 @@ def test_mcp_refresh_token_rotates_and_rejects_reuse(client: Any, enabled_config
     assert _refresh(client, second_refresh).status_code == 200
 
 
-def test_refresh_mints_the_epoch_it_validated(client: Any) -> None:
+def test_refresh_mints_the_epoch_it_validated(  # noqa: ARG001 - fixture enables MCP
+    client: Any, enabled_config: McpServerConfig
+) -> None:
     user = _human({'issue_certificates'})
     refresh = RefreshToken.for_user(user)
     refresh['tp_mcp_epoch'] = 0
@@ -1235,6 +1257,25 @@ def test_registration_rejects_non_loopback_redirects(client: Any, enabled_config
         )
         assert response.status_code == 400, uri
         assert response.json()['error'] == 'invalid_redirect_uri'
+
+
+def test_registration_rejects_oversized_body(client: Any, enabled_config: McpServerConfig) -> None:
+    response = client.post(
+        '/.well-known/oauth-registration',
+        data=b'x' * (MAX_REQUEST_BYTES + 1),
+        content_type='application/json',
+    )
+    assert response.status_code == 413
+
+
+def test_registration_rejects_deeply_nested_json(client: Any, enabled_config: McpServerConfig) -> None:
+    response = client.post(
+        '/.well-known/oauth-registration',
+        data=b'[' * 2000 + b']' * 2000,
+        content_type='application/json',
+    )
+    assert response.status_code == 400
+    assert response.json()['error'] == 'invalid_client_metadata'
 
 
 def test_authorization_rejects_unregistered_redirect_uri(client: Any, enabled_config: McpServerConfig) -> None:

@@ -16,7 +16,7 @@ from jsonschema.exceptions import ValidationError as JsonSchemaValidationError
 
 from mcp_api.config import platform_version
 from mcp_api.constants import MCP_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS
-from mcp_api.registry import ToolError, get_tool, tool_descriptor, tools_for
+from mcp_api.registry import Tool, ToolError, get_tool, tool_descriptor, tools_for
 
 if TYPE_CHECKING:
     from users.models import TrustpointUser
@@ -84,10 +84,21 @@ def _initialize(params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _validate_tool_arguments(schema: dict[str, Any], arguments: dict[str, Any]) -> None:
-    validator = Draft202012Validator(schema, format_checker=Draft202012Validator.FORMAT_CHECKER)
+_VALIDATORS: dict[str, Draft202012Validator] = {}
+
+
+def _validator_for(tool: Tool) -> Draft202012Validator:
+    """Return the cached validator for a statically registered tool."""
+    validator = _VALIDATORS.get(tool.name)
+    if validator is None:
+        validator = Draft202012Validator(tool.input_schema, format_checker=Draft202012Validator.FORMAT_CHECKER)
+        _VALIDATORS[tool.name] = validator
+    return validator
+
+
+def _validate_tool_arguments(tool: Tool, arguments: dict[str, Any]) -> None:
     try:
-        validator.validate(arguments)
+        _validator_for(tool).validate(arguments)
     except JsonSchemaValidationError as exception:
         path = '.'.join(str(part) for part in exception.absolute_path) or 'arguments'
         message = f'Invalid tool arguments at {path}.'
@@ -104,7 +115,7 @@ def _tool_call(user: TrustpointUser, params: dict[str, Any], categories: frozens
     if tool is None or tool.category not in categories or not user.has_perm(tool.permission):
         message = 'Unknown or unavailable tool.'
         raise LookupError(message)
-    _validate_tool_arguments(tool.input_schema, arguments)
+    _validate_tool_arguments(tool, arguments)
     try:
         result = tool.handler(user, arguments)
     except ToolError as exception:

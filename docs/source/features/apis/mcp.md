@@ -44,7 +44,8 @@ The setting is stored in the database and takes effect on the next request in ev
 Gunicorn worker; no restart is required. MCP is **disabled by default** on new
 installations and after an upgrade. When disabled, `/mcp` and the OAuth discovery
 documents return HTTP 404. Previously issued access tokens do not bypass the disabled
-state.
+state, and the token endpoint refuses MCP authorization-code, refresh, and
+client-credentials grants until MCP is enabled again.
 
 Only the existing Admin role can enable, disable, or configure MCP. Django
 `is_staff`/`is_superuser` alone is not sufficient, and service accounts can never apply
@@ -194,7 +195,8 @@ from deployment configuration (`TRUSTPOINT_PUBLIC_ORIGIN`,
 
 The defaults derive an HTTPS origin from the configured TLS DNS names/IP addresses and
 the configured HTTPS port. Set these environment variables when the public origin differs
-from that derived value, for example behind an external reverse proxy:
+from that derived value, for example behind an external reverse proxy. These values
+are also added to Django's host and CSRF allowlists:
 
 | Variable | Purpose |
 |---|---|

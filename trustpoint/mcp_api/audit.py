@@ -101,7 +101,7 @@ def record_mcp_access_permission_change(
     """Audit role changes that alter MCP access without logging the full role."""
     if before == after:
         return
-    record_mcp_event(
+    record_mcp_event_safely(
         event='mcp.access_permission.changed',
         outcome='success',
         actor=actor,

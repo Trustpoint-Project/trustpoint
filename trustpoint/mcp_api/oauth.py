@@ -43,7 +43,8 @@ from rest_framework_simplejwt.utils import get_md5_hash_password
 
 from mcp_api.audit import record_mcp_event_safely
 from mcp_api.auth import human_mcp_user
-from mcp_api.config import enabled_config, mcp_resource_url, oauth_issuer, source_address
+from mcp_api.config import enabled_config, mcp_enabled, mcp_resource_url, oauth_issuer, source_address
+from mcp_api.constants import MAX_REQUEST_BYTES
 from mcp_api.models import McpAuthorizationCode, McpOAuthClient, McpRefreshTokenUse
 from mcp_api.revocation import current_epoch, is_token_revoked
 
@@ -234,6 +235,8 @@ def exchange_authorization_code(
     resource: object = '',
 ) -> dict[str, Any]:
     """Validate a code and PKCE verifier, then issue resource-bound tokens."""
+    if not mcp_enabled():
+        raise OAuthError('temporarily_unavailable', _('The MCP server is disabled.'), 503)
     code = _text(code)
     client_id = _text(client_id, 64)
     redirect_uri = _text(redirect_uri)
@@ -271,6 +274,8 @@ def exchange_authorization_code(
 
 def refresh_access_token(*, refresh_token: object) -> dict[str, Any]:  # noqa: C901 - explicit grant checks
     """Mint a new MCP-bound access token from a valid refresh token."""
+    if not mcp_enabled():
+        raise OAuthError('temporarily_unavailable', _('The MCP server is disabled.'), 503)
     raw = _text(refresh_token, 4096)
     if not raw:
         raise OAuthError('invalid_request', _('refresh_token is required.'))
@@ -415,17 +420,35 @@ class ClientRegistrationView(View):
         from mcp_api.views import _json  # noqa: PLC0415 - avoids import cycles at module load
 
         enabled_config()
+        content_length = request.META.get('CONTENT_LENGTH')
         try:
-            payload = json.loads(request.body or b'{}')
-            body = register_client(payload, source_address(request))
+            if content_length and int(content_length) > MAX_REQUEST_BYTES:
+                return _json(
+                    {'error': 'invalid_client_metadata', 'error_description': 'Request body is too large.'},
+                    status=413,
+                )
+            body = request.body
+        except (ValueError, OSError):
+            return _json(
+                {'error': 'invalid_client_metadata', 'error_description': 'Request body is too large.'},
+                status=413,
+            )
+        if len(body) > MAX_REQUEST_BYTES:
+            return _json(
+                {'error': 'invalid_client_metadata', 'error_description': 'Request body is too large.'},
+                status=413,
+            )
+        try:
+            payload = json.loads(body or b'{}')
+            registration = register_client(payload, source_address(request))
         except OAuthError as exception:
             return _json(
                 {'error': exception.code, 'error_description': exception.description},
                 status=exception.status,
             )
-        except ValueError:
+        except (UnicodeDecodeError, ValueError, RecursionError):
             return _json({'error': 'invalid_client_metadata', 'error_description': 'Invalid JSON.'}, status=400)
-        return _json(body, status=201)
+        return _json(registration, status=201)
 
 
 class AuthorizationView(View):

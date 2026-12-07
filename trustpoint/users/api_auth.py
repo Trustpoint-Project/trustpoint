@@ -23,6 +23,20 @@ if TYPE_CHECKING:
     from rest_framework_simplejwt.tokens import Token
 
 
+def parse_basic_credentials(auth_header: str) -> tuple[str, str] | None:
+    """Return client_id and secret from an HTTP Basic header, or None if malformed."""
+    if not auth_header.lower().startswith('basic '):
+        return None
+    try:
+        decoded = base64.b64decode(auth_header[6:], validate=True).decode('utf-8')
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if ':' not in decoded:
+        return None
+    client_id, secret = decoded.split(':', 1)
+    return client_id.strip(), secret.strip()
+
+
 class EntitledJWTAuthentication(JWTAuthentication):
     """Recheck account policy and REST entitlement on every bearer request."""
 
@@ -57,19 +71,11 @@ class ServiceAccountAuthentication(BaseAuthentication):
     @staticmethod
     def _parse_basic_credentials(auth_header: str) -> tuple[str, str]:
         """Parse an HTTP Basic authorization header for client_id:client_secret."""
-        try:
-            credentials = base64.b64decode(auth_header[6:], validate=True).decode('utf-8')
-        except (ValueError, UnicodeDecodeError) as exc:
+        credentials = parse_basic_credentials(auth_header)
+        if credentials is None:
             msg = _('Invalid service account credentials format. Use: Basic base64(client_id:client_secret)')
-            raise exceptions.AuthenticationFailed(msg) from exc
-
-        try:
-            client_id, secret = credentials.split(':', 1)
-        except ValueError as exc:
-            msg = _('Invalid service account credentials format. Use: Basic base64(client_id:client_secret)')
-            raise exceptions.AuthenticationFailed(msg) from exc
-
-        return client_id.strip(), secret.strip()
+            raise exceptions.AuthenticationFailed(msg)
+        return credentials
 
     def _authenticate_credentials(
         self,

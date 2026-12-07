@@ -7,10 +7,19 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from mcp_api.models import McpServerConfig
+from django.core.cache import cache
+
+from mcp_api.models import MCP_ENABLED_CACHE_KEY, McpServerConfig
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
+
+
+def _mcp_enabled() -> bool:
+    try:
+        return bool(McpServerConfig.get().enabled)
+    except Exception:  # noqa: BLE001 - the indicator must never break page rendering
+        return False
 
 
 def mcp_status(request: HttpRequest) -> dict[str, Any]:
@@ -19,6 +28,7 @@ def mcp_status(request: HttpRequest) -> dict[str, Any]:
     if not getattr(user, 'is_authenticated', False):
         return {}
     try:
-        return {'mcp_enabled': McpServerConfig.get().enabled}
+        enabled = cache.get_or_set(MCP_ENABLED_CACHE_KEY, _mcp_enabled, 30)
     except Exception:  # noqa: BLE001 - the indicator must never break page rendering
-        return {'mcp_enabled': False}
+        enabled = _mcp_enabled()
+    return {'mcp_enabled': enabled}

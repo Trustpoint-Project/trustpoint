@@ -142,11 +142,9 @@ def _audit_tool_call(
     request_id: object,
 ) -> None:
     name = _tool_name(payload)
-    if name is None:
+    if name is None or response is None:
         return
-    if response is None:
-        outcome = 'accepted'
-    elif 'error' in response:
+    if 'error' in response:
         outcome = 'denied'
     else:
         result = response.get('result')

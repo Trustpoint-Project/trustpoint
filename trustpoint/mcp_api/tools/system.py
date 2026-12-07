@@ -20,7 +20,7 @@ from mcp_api.config import enabled_categories, platform_version
 from mcp_api.constants import MAX_PAGE_SIZE, MAX_REQUEST_BYTES, MCP_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS
 from mcp_api.models import McpServerConfig
 from mcp_api.registry import Tool, register_tool, tools_for
-from mcp_api.tools.common import iso, page_args, page_result
+from mcp_api.tools.common import PAGING_PROPERTIES, iso, page_args, page_result
 from users.permissions import AppPermissions
 
 if TYPE_CHECKING:
@@ -40,6 +40,7 @@ _LOG_SECRET_PATTERN = re.compile(
 )
 _LOG_PIN_PATTERN = re.compile(r"""(?i)["']?([\w.-]*pin)["']?\s*[=:]\s*("[^"]*"|'[^']*'|[^\s,;]+)""")
 _LOG_AUTH_PATTERN = re.compile(r'(?i)\b(?:basic|bearer)\s+[A-Za-z0-9._~+/=-]+')
+_LOG_TAIL_CACHE: tuple[str, int, int, list[str], bool] | None = None
 
 
 def _database_ok() -> bool:
@@ -171,7 +172,16 @@ def _parse_log_line(line: str) -> dict[str, str] | None:
 
 def _tail_log_lines() -> tuple[list[str], bool]:
     """Return the last bounded chunk of the active log file and whether older lines exist."""
+    global _LOG_TAIL_CACHE  # noqa: PLW0603 - one process-local cache for the active log tail
+
     path = Path(str(getattr(settings, 'LOG_FILE_PATH', '')))
+    try:
+        stat = path.stat()
+    except OSError:
+        return [], False
+    cache_key = (str(path), stat.st_mtime_ns, stat.st_size)
+    if _LOG_TAIL_CACHE is not None and _LOG_TAIL_CACHE[:3] == cache_key:
+        return _LOG_TAIL_CACHE[3], _LOG_TAIL_CACHE[4]
     try:
         with path.open('rb') as handle:
             handle.seek(0, os.SEEK_END)
@@ -182,9 +192,11 @@ def _tail_log_lines() -> tuple[list[str], bool]:
     except OSError:
         return [], False
     lines = data.decode('utf-8', errors='replace').splitlines()
-    if start > 0 and lines:
+    truncated = start > 0
+    if truncated and lines:
         lines = lines[1:]
-    return lines, start > 0
+    _LOG_TAIL_CACHE = (*cache_key, lines, truncated)
+    return lines, truncated
 
 
 def get_recent_logs(_user: TrustpointUser, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -272,8 +284,7 @@ register_tool(
         input_schema={
             'type': 'object',
             'properties': {
-                'limit': {'type': 'integer', 'minimum': 1, 'maximum': MAX_PAGE_SIZE},
-                'offset': {'type': 'integer', 'minimum': 0},
+                **PAGING_PROPERTIES,
                 'type': {'type': 'string', 'enum': sorted(NOTIFICATION_TYPE_FILTERS)},
                 'unread_only': {'type': 'boolean', 'default': False},
             },

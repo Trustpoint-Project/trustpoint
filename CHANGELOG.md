@@ -27,6 +27,12 @@ persistent state. Pending migrations apply at startup.
 - Added MCP audit events for configuration changes, authentication denials,
   authorization and revocation, and tool calls, plus request-size, origin, and
   shared-cache rate limits.
+- Added a role selector to service-account creation so an account can receive
+  `users.access_mcp` without granting it to every service account.
+- MCP token grants (authorization code, refresh, and client credentials) are now
+  refused while the MCP server is disabled.
+- Public MCP origins configured for an external reverse proxy are now also added
+  to Django's host and CSRF allowlists.
 
 ### Upgrade notes
 

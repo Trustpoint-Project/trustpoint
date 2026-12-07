@@ -13,7 +13,7 @@ from django.utils.translation import gettext as _
 
 from devices.models import DeviceModel
 from mcp_api.registry import Tool, ToolError, register_tool
-from mcp_api.tools.common import apply_ordering, certificate_summary, iso, page_args, page_result
+from mcp_api.tools.common import PAGING_PROPERTIES, apply_ordering, certificate_summary, iso, page_args, page_result
 from onboarding.enums import OnboardingProtocol, OnboardingStatus
 from pki.models import CertificateModel, IssuedCredentialModel
 from users.permissions import AppPermissions
@@ -133,11 +133,6 @@ def list_device_certificates(_user: TrustpointUser, arguments: dict[str, Any]) -
     return result
 
 
-_PAGING = {
-    'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100},
-    'offset': {'type': 'integer', 'minimum': 0},
-}
-
 register_tool(
     Tool(
         name='list_devices',
@@ -150,7 +145,7 @@ register_tool(
         input_schema={
             'type': 'object',
             'properties': {
-                **_PAGING,
+                **PAGING_PROPERTIES,
                 'domain': {'type': 'string', 'maxLength': 100},
                 'search': {'type': 'string', 'maxLength': 100},
                 'sort': {'type': 'string', 'enum': ['common_name', '-common_name', 'created_at', '-created_at']},
@@ -188,7 +183,7 @@ register_tool(
             'type': 'object',
             'properties': {
                 'identifier': {'type': 'string', 'minLength': 1, 'maxLength': 128},
-                **_PAGING,
+                **PAGING_PROPERTIES,
             },
             'required': ['identifier'],
             'additionalProperties': False,

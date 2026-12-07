@@ -12,7 +12,7 @@ from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from mcp_api.registry import Tool, ToolError, register_tool
-from mcp_api.tools.common import apply_ordering, certificate_summary, page_args, page_result
+from mcp_api.tools.common import PAGING_PROPERTIES, apply_ordering, certificate_summary, page_args, page_result
 from pki.models import CertificateModel
 from users.permissions import AppPermissions
 
@@ -94,8 +94,7 @@ def list_expiring_certificates(_user: TrustpointUser, arguments: dict[str, Any])
 _LIST_SCHEMA: dict[str, Any] = {
     'type': 'object',
     'properties': {
-        'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100},
-        'offset': {'type': 'integer', 'minimum': 0},
+        **PAGING_PROPERTIES,
         'status': {'type': 'string', 'enum': ['valid', 'expired', 'revoked', 'not_yet_valid']},
         'domain': {'type': 'string', 'maxLength': 100},
         'device': {'type': 'string', 'maxLength': 100},
@@ -146,8 +145,7 @@ register_tool(
             'type': 'object',
             'properties': {
                 'within_days': {'type': 'integer', 'minimum': 1, 'maximum': 365, 'default': 30},
-                'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100},
-                'offset': {'type': 'integer', 'minimum': 0},
+                **PAGING_PROPERTIES,
             },
             'additionalProperties': False,
         },

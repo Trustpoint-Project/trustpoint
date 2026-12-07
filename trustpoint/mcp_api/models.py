@@ -5,13 +5,17 @@
 
 from __future__ import annotations
 
-from typing import ClassVar
+from contextlib import suppress
+from typing import Any, ClassVar
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 
 from mcp_api.constants import default_enabled_categories
+
+MCP_ENABLED_CACHE_KEY = 'mcp:enabled'
 
 
 class McpServerConfig(models.Model):
@@ -42,6 +46,12 @@ class McpServerConfig(models.Model):
     def __str__(self) -> str:
         """Return a stable display name."""
         return str(self._meta.verbose_name)
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        """Persist the configuration and invalidate the UI status cache."""
+        super().save(*args, **kwargs)
+        with suppress(Exception):  # a cache outage must not block an emergency disable
+            cache.delete(MCP_ENABLED_CACHE_KEY)
 
     @classmethod
     def get(cls) -> McpServerConfig:
