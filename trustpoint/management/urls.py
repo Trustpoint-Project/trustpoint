@@ -181,6 +181,11 @@ urlpatterns = [
         user_management.UserResetOTPView.as_view(),
         name='reset_otp',
     ),
+    path(
+        'user-management/<int:pk>/revoke-oidc-sessions/',
+        user_management.UserRevokeOidcSessionsView.as_view(),
+        name='revoke_oidc_sessions',
+    ),
     path('user-authentication/', user_authentication.UserAuthenticationView.as_view(), name='user_authentication'),
     path(
         'user-authentication/certificate/',

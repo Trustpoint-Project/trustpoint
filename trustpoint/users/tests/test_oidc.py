@@ -6,12 +6,12 @@
 from __future__ import annotations
 
 import time
+from datetime import timedelta
 from http import HTTPStatus
 from json import JSONDecodeError
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
 from unittest.mock import Mock
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import jwt as pyjwt
 import pytest
@@ -19,11 +19,19 @@ from asgiref.sync import async_to_sync
 from cryptography.hazmat.primitives.asymmetric import rsa
 from django.contrib.auth import BACKEND_SESSION_KEY, SESSION_KEY
 from django.contrib.auth.models import Group, Permission
+from django.test import Client
 from django.urls import reverse
+from django.utils import timezone
 
 from management.models import OidcAuthenticationConfig
 from users import oidc
-from users.authentication import OIDC_BACKEND, OIDC_CONFIGURATION_SESSION_KEY, OIDC_ROLE_SESSION_KEY, OidcBackend
+from users.authentication import (
+    OIDC_BACKEND,
+    OIDC_BROWSER_SESSION_KEY,
+    OIDC_CONFIGURATION_SESSION_KEY,
+    OIDC_ROLE_SESSION_KEY,
+    OidcBackend,
+)
 from users.form import (
     TrustpointPasswordChangeForm,
     TrustpointUserDetailsForm,
@@ -31,13 +39,11 @@ from users.form import (
     TrustpointUserRoleForm,
     TrustpointUserSsoLinkForm,
 )
-from users.models import BuiltinRole, GroupProfile, TrustpointUser
+from users.models import BuiltinRole, GroupProfile, OidcBrowserSession, TrustpointUser
+from users.oidc_sessions import authorize_browser_session
 from users.oidc_views import OIDC_SESSION_KEY
 from users.permissions import AppPermissions
 from util import encrypted_fields
-
-if TYPE_CHECKING:
-    from django.test import Client
 
 ISSUER = 'https://idp.example.com/realms/trustpoint'
 CLIENT_ID = 'trustpoint-web'
@@ -118,11 +124,53 @@ def _force_oidc_login(
     client: Client, user: TrustpointUser, config: OidcAuthenticationConfig, role: Group | None = None
 ) -> None:
     """Set the authenticated session state normally written by the callback."""
+    user.oidc_issuer = config.issuer
+    user.oidc_subject = 'subject-1'
+    user.save(update_fields=['oidc_issuer', 'oidc_subject'])
+    _, browser_session = authorize_browser_session(config, _claims(), timezone.now())
     client.force_login(user, backend=OIDC_BACKEND)
     session = client.session
+    session[OIDC_BROWSER_SESSION_KEY] = browser_session.pk
     session[OIDC_CONFIGURATION_SESSION_KEY] = oidc.session_configuration(config)
     session[OIDC_ROLE_SESSION_KEY] = role.pk if role is not None else None
     session.save()
+
+
+def _finish_oidc_login(client: Client) -> None:
+    """Complete the pending login through the browser callback."""
+    response = client.get(reverse('users:oidc_callback'), {'state': _pending_state(client), 'code': 'code'})
+    assert response.status_code == REDIRECT_STATUS
+
+
+@pytest.fixture
+def provider_claims(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    """Allow browser tests to change the IdP response between authorizations."""
+    monkeypatch.setattr(oidc, 'discover', lambda _issuer: _metadata())
+    monkeypatch.setattr(oidc, 'fetch_id_token', Mock(return_value='id-token'))
+    validate = Mock(side_effect=lambda *_args: _claims())
+    monkeypatch.setattr(oidc, 'validate_id_token', validate)
+    return validate
+
+
+def _logout_token(signing_key: rsa.RSAPrivateKey, **overrides: object) -> str:
+    """Sign a provider logout notification with optional claim overrides."""
+    claims: dict[str, object] = {
+        'nonce': None,
+        'events': {oidc.BACKCHANNEL_LOGOUT_EVENT: {}},
+        'jti': 'event-1',
+        **overrides,
+    }
+    return _token(signing_key, _claims(**claims))
+
+
+def _post_logout_token(token: str) -> int:
+    """Send the provider notification without a Trustpoint cookie or CSRF token."""
+    client = Client(enforce_csrf_checks=True)
+    return client.post(
+        reverse('users:oidc_backchannel_logout'),
+        urlencode({'logout_token': token}),
+        content_type='application/x-www-form-urlencoded',
+    ).status_code
 
 
 @pytest.mark.django_db
@@ -362,7 +410,7 @@ def test_callback_rejects_an_unlinked_subject(client: Client, monkeypatch: pytes
     OidcAuthenticationConfig.objects.create(pk=1, enabled=True, issuer=ISSUER, client_id=CLIENT_ID)
     monkeypatch.setattr(oidc, 'discover', lambda _issuer: _metadata())
     monkeypatch.setattr(oidc, 'fetch_id_token', lambda *_args, **_kwargs: 'id-token')
-    monkeypatch.setattr(oidc, 'validate_id_token', lambda *_args, **_kwargs: {'sub': 'unknown'})
+    monkeypatch.setattr(oidc, 'validate_id_token', lambda *_args, **_kwargs: _claims(sub='unknown'))
     assert client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
     state = _pending_state(client)
     response = client.get(reverse('users:oidc_callback'), {'state': state, 'code': 'code'})
@@ -381,7 +429,7 @@ def test_callback_logs_in_a_linked_subject(client: Client, monkeypatch: pytest.M
     user.save()
     monkeypatch.setattr(oidc, 'discover', lambda _issuer: _metadata())
     monkeypatch.setattr(oidc, 'fetch_id_token', lambda *_args, **_kwargs: 'id-token')
-    monkeypatch.setattr(oidc, 'validate_id_token', lambda *_args, **_kwargs: {'sub': 'subject-1'})
+    monkeypatch.setattr(oidc, 'validate_id_token', lambda *_args, **_kwargs: _claims())
     assert client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
     state = _pending_state(client)
     response = client.get(reverse('users:oidc_callback'), {'state': state, 'code': 'code'})
@@ -1046,7 +1094,7 @@ def test_callback_grants_admin_only_in_the_sso_session(client: Client, monkeypat
     monkeypatch.setattr(oidc, 'discover', lambda _issuer: _metadata())
     monkeypatch.setattr(oidc, 'fetch_id_token', lambda *_args, **_kwargs: 'id-token')
     groups = ['admins']
-    monkeypatch.setattr(oidc, 'validate_id_token', lambda *_args, **_kwargs: {'sub': 'subject-1', 'groups': groups})
+    monkeypatch.setattr(oidc, 'validate_id_token', lambda *_args, **_kwargs: _claims(groups=groups))
     assert client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
     state = _pending_state(client)
     response = client.get(reverse('users:oidc_callback'), {'state': state, 'code': 'code'})
@@ -1088,7 +1136,7 @@ def test_callback_denies_a_login_without_a_mapped_group(client: Client, monkeypa
     TrustpointUser.objects.create_user('alice', oidc_issuer=ISSUER, oidc_subject='subject-1')
     monkeypatch.setattr(oidc, 'discover', lambda _issuer: _metadata())
     monkeypatch.setattr(oidc, 'fetch_id_token', lambda *_args, **_kwargs: 'id-token')
-    monkeypatch.setattr(oidc, 'validate_id_token', lambda *_args, **_kwargs: {'sub': 'subject-1', 'groups': ['other']})
+    monkeypatch.setattr(oidc, 'validate_id_token', lambda *_args, **_kwargs: _claims(groups=['other']))
     assert client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
     state = _pending_state(client)
     response = client.get(reverse('users:oidc_callback'), {'state': state, 'code': 'code'})
@@ -1167,7 +1215,7 @@ def test_callback_limits_the_sso_session_without_demoting_the_last_admin(
     monkeypatch.setattr(oidc, 'discover', lambda _issuer: _metadata())
     monkeypatch.setattr(oidc, 'fetch_id_token', lambda *_args, **_kwargs: 'id-token')
     monkeypatch.setattr(
-        oidc, 'validate_id_token', lambda *_args, **_kwargs: {'sub': 'subject-admin', 'groups': ['operators']}
+        oidc, 'validate_id_token', lambda *_args, **_kwargs: _claims(sub='subject-admin', groups=['operators'])
     )
     assert client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
     state = _pending_state(client)
@@ -1283,7 +1331,7 @@ def test_existing_sso_session_requires_the_current_configuration(
     monkeypatch.setattr(
         oidc,
         'validate_id_token',
-        lambda *_args, **_kwargs: {'sub': 'subject-1', 'groups': ['admins']},
+        lambda *_args, **_kwargs: _claims(groups=['admins']),
     )
     assert client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
     state = _pending_state(client)
@@ -1314,7 +1362,7 @@ def test_callback_restricts_the_post_login_redirect(
     TrustpointUser.objects.create_user('alice', oidc_issuer=ISSUER, oidc_subject='subject-1')
     monkeypatch.setattr(oidc, 'discover', lambda _issuer: _metadata())
     monkeypatch.setattr(oidc, 'fetch_id_token', lambda *_args, **_kwargs: 'id-token')
-    monkeypatch.setattr(oidc, 'validate_id_token', lambda *_args, **_kwargs: {'sub': 'subject-1'})
+    monkeypatch.setattr(oidc, 'validate_id_token', lambda *_args, **_kwargs: _claims())
 
     assert client.get(reverse('users:oidc_login'), {'next': next_url}).status_code == REDIRECT_STATUS
     state = _pending_state(client)
@@ -1341,3 +1389,245 @@ def test_missing_ca_bundle_is_reported_as_a_login_error(monkeypatch: pytest.Monk
     monkeypatch.setattr(oidc, '_jwk_client', Mock(side_effect=OSError('missing bundle')))
     with pytest.raises(oidc.OidcError):
         oidc.validate_id_token(_config(), _metadata(), 'token', NONCE)
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures('provider_claims')
+def test_admin_revokes_active_and_pending_sso_sessions(client: Client) -> None:
+    """Revocation affects all SSO browsers and leaves local sign-in available."""
+    _config().save()
+    user = TrustpointUser.objects.create_user('alice', oidc_issuer=ISSUER, oidc_subject='subject-1')
+    revoke_url = reverse('management:revoke_oidc_sessions', args=[user.pk])
+    browser, another_browser, pending, local = (Client() for _ in range(4))
+    for session_client in (browser, another_browser, pending):
+        assert session_client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
+        if session_client is not pending:
+            _finish_oidc_login(session_client)
+            assert session_client.session[SESSION_KEY] == str(user.pk)
+    local.force_login(user)
+    unauthorized = browser.post(revoke_url)
+    assert unauthorized['Location'] == reverse('management:index')
+    assert OidcBrowserSession.objects.filter(user=user).count() == 2
+
+    client.force_login(TrustpointUser.objects.create_superuser('admin'))
+    assert client.get(revoke_url).status_code == HTTPStatus.METHOD_NOT_ALLOWED
+    assert client.post(revoke_url).status_code == REDIRECT_STATUS
+    user.save()
+
+    for session_client in (browser, another_browser):
+        assert session_client.get(reverse('users:profile')).status_code == REDIRECT_STATUS
+        assert SESSION_KEY not in session_client.session
+    _finish_oidc_login(pending)
+    assert SESSION_KEY not in pending.session
+    assert local.get(reverse('users:profile')).status_code == OK_STATUS
+
+    assert browser.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
+    _finish_oidc_login(browser)
+    assert browser.session[SESSION_KEY] == str(user.pk)
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures('patch_jwks')
+def test_backchannel_logout_revokes_matching_session_and_blocks_late_callback(
+    client: Client, signing_key: rsa.RSAPrivateKey, provider_claims: Mock
+) -> None:
+    """A session logout affects only the matching IdP session, including callbacks in flight."""
+    _config().save()
+    user = TrustpointUser.objects.create_user('alice', oidc_issuer=ISSUER, oidc_subject='subject-1')
+    other, pending = Client(), Client()
+    provider_claims.side_effect = [_claims(sid='first'), _claims(sid='second'), _claims(sid='first')]
+    for browser in (client, other, pending):
+        assert browser.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
+        if browser is not pending:
+            _finish_oidc_login(browser)
+            assert browser.session[SESSION_KEY] == str(user.pk)
+
+    token = _logout_token(signing_key, sid='first', sub=None)
+    assert _post_logout_token(token) == OK_STATUS
+    assert _post_logout_token(token) == OK_STATUS
+    assert client.get(reverse('users:profile')).status_code == REDIRECT_STATUS
+    assert SESSION_KEY not in client.session
+    assert other.get(reverse('users:profile')).status_code == OK_STATUS
+    _finish_oidc_login(pending)
+    assert SESSION_KEY not in pending.session
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures('patch_jwks', 'provider_claims')
+def test_backchannel_subject_logout_preserves_newer_sign_ins(client: Client, signing_key: rsa.RSAPrivateKey) -> None:
+    """Subject-only logout covers the user's earlier sessions across browser instances."""
+    _config().save()
+    TrustpointUser.objects.create_user('alice', oidc_issuer=ISSUER, oidc_subject='subject-1')
+    other, newer = Client(), Client()
+    for browser in (client, other):
+        assert browser.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
+        _finish_oidc_login(browser)
+        assert SESSION_KEY in browser.session
+
+    token = _logout_token(signing_key)
+    assert _post_logout_token(token) == OK_STATUS
+    for browser in (client, other):
+        assert browser.get(reverse('users:profile')).status_code == REDIRECT_STATUS
+        assert SESSION_KEY not in browser.session
+    assert newer.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
+    _finish_oidc_login(newer)
+    assert _post_logout_token(token) == OK_STATUS
+    assert newer.get(reverse('users:profile')).status_code == OK_STATUS
+
+
+@pytest.mark.usefixtures('patch_jwks')
+@pytest.mark.parametrize(
+    'overrides',
+    [
+        {'nonce': NONCE},
+        {'aud': 'other-client'},
+        {'iss': 'https://other.example'},
+        {'exp': None},
+        {'iat': int(time.time()) - 3600},
+        {'jti': None},
+        {'sub': None},
+        {'sid': ''},
+        {'events': {oidc.BACKCHANNEL_LOGOUT_EVENT: []}},
+    ],
+)
+def test_invalid_logout_claims_are_rejected(signing_key: rsa.RSAPrivateKey, overrides: dict[str, object]) -> None:
+    """Only a current logout token for this client can revoke access."""
+    with pytest.raises(oidc.OidcError):
+        oidc.validate_logout_token(_config(), _metadata(), _logout_token(signing_key, **overrides))
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('denial', ['group-removed', 'account-disabled'])
+def test_expired_sso_access_is_rechecked_before_serving_a_page(
+    client: Client, provider_claims: Mock, denial: str
+) -> None:
+    """A provider denial or changed group prevents access after the 15-minute window."""
+    admin = Group.objects.create(name='Admin')
+    GroupProfile.objects.create(group=admin, grants_staff=True, grants_superuser=True)
+    config = _config()
+    config.role_mapping = {'admins': 'Admin'}
+    config.save()
+    TrustpointUser.objects.create_user('alice', oidc_issuer=ISSUER, oidc_subject='subject-1')
+    provider_claims.side_effect = [_claims(groups=['admins']), _claims(groups=['operators'])]
+    assert client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
+    _finish_oidc_login(client)
+    profile_url = reverse('users:profile')
+    assert client.get(profile_url).wsgi_request.user.is_superuser
+    OidcBrowserSession.objects.filter(pk=client.session[OIDC_BROWSER_SESSION_KEY]).update(
+        expires_at=timezone.now() - timedelta(seconds=1)
+    )
+
+    response = client.get(profile_url)
+    assert response.status_code == REDIRECT_STATUS
+    assert urlsplit(response['Location']).path == reverse('users:oidc_login')
+    assert SESSION_KEY not in client.session
+    assert client.get(response['Location']).status_code == REDIRECT_STATUS
+    if denial == 'account-disabled':
+        callback = client.get(
+            reverse('users:oidc_callback'), {'state': _pending_state(client), 'error': 'login_required'}
+        )
+        assert callback.status_code == REDIRECT_STATUS
+    else:
+        _finish_oidc_login(client)
+    assert SESSION_KEY not in client.session
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('returning_subject', ['subject-1', 'subject-2'])
+def test_expired_sso_access_requires_a_fresh_decision_for_the_same_account(
+    client: Client, provider_claims: Mock, returning_subject: str
+) -> None:
+    """Automatic renewal requires the same linked account even when both hold the mapped role."""
+    admin = Group.objects.create(name='Admin')
+    GroupProfile.objects.create(group=admin, grants_staff=True, grants_superuser=True)
+    config = _config()
+    config.role_mapping = {'admins': 'Admin'}
+    config.save()
+    alice = TrustpointUser.objects.create_user('alice', oidc_issuer=ISSUER, oidc_subject='subject-1')
+    bob = TrustpointUser.objects.create_user('bob', oidc_issuer=ISSUER, oidc_subject='subject-2')
+    provider_claims.side_effect = [_claims(groups=['admins']), _claims(groups=['admins'], sub=returning_subject)]
+    assert client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
+    _finish_oidc_login(client)
+    profile_url = reverse('users:profile')
+    assert client.get(profile_url).status_code == OK_STATUS
+    OidcBrowserSession.objects.filter(pk=client.session[OIDC_BROWSER_SESSION_KEY]).update(
+        expires_at=timezone.now() - timedelta(seconds=1)
+    )
+
+    response = client.get(profile_url)
+    assert response.status_code == REDIRECT_STATUS
+    assert urlsplit(response['Location']).path == reverse('users:oidc_login')
+    assert SESSION_KEY not in client.session
+    assert client.get(response['Location']).status_code == REDIRECT_STATUS
+    _finish_oidc_login(client)
+    if returning_subject == alice.oidc_subject:
+        assert client.session[SESSION_KEY] == str(alice.pk)
+        assert client.get(profile_url).status_code == OK_STATUS
+    else:
+        assert SESSION_KEY not in client.session
+        assert not OidcBrowserSession.objects.filter(user=bob).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures('provider_claims')
+def test_expired_sso_form_returns_to_sign_in_with_retry_notice(client: Client) -> None:
+    """An expired form submission leads to a usable page without replaying the action."""
+    config = _config()
+    config.save()
+    admin = TrustpointUser.objects.create_superuser('admin')
+    target = TrustpointUser.objects.create_user('target')
+    _force_oidc_login(client, admin, config)
+    OidcBrowserSession.objects.filter(pk=client.session[OIDC_BROWSER_SESSION_KEY]).update(expires_at=timezone.now())
+
+    response = client.post(reverse('management:revoke_oidc_sessions', args=[target.pk]), follow=True)
+
+    assert response.status_code == OK_STATUS
+    assert response.redirect_chain == [(f'{reverse("users:login")}?oidc_retry=1', REDIRECT_STATUS)]
+    assert b'Sign in again and retry the action.' in response.content
+    target.refresh_from_db()
+    assert target.oidc_sessions_revoked_at is None
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures('provider_claims')
+def test_pending_sso_renewal_cannot_replace_a_new_explicit_sign_in(client: Client) -> None:
+    """Finishing a renewal from another tab cannot switch the browser's active account."""
+    config = _config()
+    config.save()
+    alice = TrustpointUser.objects.create_user('alice')
+    bob = TrustpointUser.objects.create_user('bob')
+    _force_oidc_login(client, alice, config)
+    OidcBrowserSession.objects.filter(pk=client.session[OIDC_BROWSER_SESSION_KEY]).update(expires_at=timezone.now())
+    renewal = client.get(reverse('users:profile'))
+    client.get(renewal['Location'])
+    state = _pending_state(client)
+    client.force_login(bob)
+
+    client.get(reverse('users:oidc_callback'), {'state': state, 'code': 'code'})
+
+    assert client.session[SESSION_KEY] == str(bob.pk)
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures('patch_jwks')
+@pytest.mark.parametrize('callback_first', [False, True])
+def test_backchannel_subject_logout_blocks_a_late_callback(
+    signing_key: rsa.RSAPrivateKey, provider_claims: Mock, callback_first: bool
+) -> None:
+    """A subject-only logout covers a previously started sign-in on either side of commit."""
+    _config().save()
+    TrustpointUser.objects.create_user('alice', oidc_issuer=ISSUER, oidc_subject='subject-1')
+    pending = Client()
+    assert pending.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
+    token = _logout_token(signing_key, sub='subject-1', iat=int(time.time()) - 1)
+    # The token exchange mints a newer iat, but the login itself started before the logout.
+    provider_claims.side_effect = [_claims(sub='subject-1', iat=int(time.time()))]
+    if callback_first:
+        _finish_oidc_login(pending)
+        assert SESSION_KEY in pending.session
+    assert _post_logout_token(token) == OK_STATUS
+    if callback_first:
+        assert pending.get(reverse('users:profile')).status_code == REDIRECT_STATUS
+    else:
+        _finish_oidc_login(pending)
+    assert SESSION_KEY not in pending.session

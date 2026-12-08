@@ -28,9 +28,13 @@
                 {{ form.role_mapping|as_crispy_field }}
             </fieldset>
 
-            <p class="small text-muted mb-0">
+            <p class="small text-muted">
                 {% trans 'Register this redirect URI at the identity provider:' %}
                 <code class="text-break">{{ callback_url }}</code>
+            </p>
+            <p class="small text-muted mb-0">
+                {% trans 'If the provider supports back-channel logout, register this logout URI:' %}
+                <code class="text-break">{{ backchannel_logout_url }}</code>
             </p>
         </form>
     </div>

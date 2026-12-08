@@ -206,6 +206,7 @@ class OidcAuthenticationConfigureView(
         """Show the callback URL that must be registered at the identity provider."""
         context = super().get_context_data(**kwargs)
         context['callback_url'] = self.request.build_absolute_uri(reverse('users:oidc_callback'))
+        context['backchannel_logout_url'] = self.request.build_absolute_uri(reverse('users:oidc_backchannel_logout'))
         return context
 
     def form_valid(self, form: OidcAuthenticationConfigForm) -> HttpResponse:

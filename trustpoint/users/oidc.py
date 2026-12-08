@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import ssl
+import time
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, TypeIs
 from urllib.parse import urlencode, urlsplit
@@ -31,6 +32,8 @@ REQUEST_TIMEOUT_SECONDS = 5
 DISCOVERY_CACHE_SECONDS = 3600
 JWKS_CACHE_SECONDS = 300
 LEEWAY_SECONDS = 60
+LOGOUT_TOKEN_MAX_AGE_SECONDS = 300
+BACKCHANNEL_LOGOUT_EVENT = 'http://schemas.openid.net/event/backchannel-logout'
 # Asymmetric algorithms only; an IdP must not be able to downgrade us to a shared secret.
 ALLOWED_ALGORITHMS = (
     'RS256',
@@ -47,6 +50,10 @@ ALLOWED_ALGORITHMS = (
 
 class OidcError(Exception):
     """An OIDC failure that is safe to show in a login error message."""
+
+
+class OidcSigningKeysUnavailableError(OidcError):
+    """A transient failure to fetch the provider's signing keys."""
 
 
 def _discovery_cache_key(issuer: str) -> str:
@@ -227,6 +234,34 @@ def _jwk_client(jwks_uri: str) -> pyjwt.PyJWKClient:
     )
 
 
+def _decode_signed_token(
+    config: OidcAuthenticationConfig,
+    metadata: dict[str, Any],
+    token: str,
+    required_claims: list[str],
+) -> dict[str, Any]:
+    """Verify the signature, issuer, audience and time claims for either token type."""
+    try:
+        signing_key = _jwk_client(metadata['jwks_uri']).get_signing_key_from_jwt(token)
+        claims = pyjwt.decode(
+            token,
+            signing_key.key,
+            algorithms=list(ALLOWED_ALGORITHMS),
+            audience=config.client_id,
+            issuer=config.issuer,
+            leeway=LEEWAY_SECONDS,
+            options={'require': ['exp', 'iat', 'aud', 'iss', *required_claims]},
+        )
+    except pyjwt.PyJWKClientConnectionError as exc:
+        raise OidcSigningKeysUnavailableError(_('The identity provider signing keys could not be loaded.')) from exc
+    except (pyjwt.PyJWTError, OSError, ValueError) as exc:
+        raise OidcError(_('The identity token is invalid.')) from exc
+    audience = claims['aud']
+    if isinstance(audience, list) and audience != [config.client_id]:
+        raise OidcError(_('The identity token includes an unexpected audience.'))
+    return claims
+
+
 def validate_id_token(
     config: OidcAuthenticationConfig,
     metadata: dict[str, Any],
@@ -234,29 +269,36 @@ def validate_id_token(
     nonce: str,
 ) -> dict[str, Any]:
     """Verify the ID token signature and claims and return its claims."""
-    try:
-        signing_key = _jwk_client(metadata['jwks_uri']).get_signing_key_from_jwt(id_token)
-        claims = pyjwt.decode(
-            id_token,
-            signing_key.key,
-            algorithms=list(ALLOWED_ALGORITHMS),
-            audience=config.client_id,
-            issuer=config.issuer,
-            leeway=LEEWAY_SECONDS,
-            options={'require': ['exp', 'iat', 'aud', 'iss', 'sub']},
-        )
-    except (pyjwt.PyJWTError, OSError, ValueError) as exc:
-        raise OidcError(_('The identity token is invalid.')) from exc
-
+    claims = _decode_signed_token(config, metadata, id_token, ['sub'])
     if not constant_time_compare(str(claims.get('nonce') or ''), nonce):
         raise OidcError(_('The identity token does not belong to this sign-in request.'))
     authorized_party = claims.get('azp')
     if authorized_party is not None and authorized_party != config.client_id:
         raise OidcError(_('The identity token was issued to a different client.'))
-    audience = claims.get('aud')
-    if isinstance(audience, list) and audience != [config.client_id]:
-        raise OidcError(_('The identity token includes an unexpected audience.'))
     subject = claims.get('sub')
     if not isinstance(subject, str) or not subject:
         raise OidcError(_('The identity token has no subject.'))
+    if 'sid' in claims and (not isinstance(claims['sid'], str) or not claims['sid']):
+        raise OidcError(_('The identity token contains an invalid session identifier.'))
+    return claims
+
+
+def validate_logout_token(
+    config: OidcAuthenticationConfig, metadata: dict[str, Any], logout_token: str
+) -> dict[str, Any]:
+    """Verify a recent signed back-channel logout notification from the configured IdP."""
+    claims = _decode_signed_token(config, metadata, logout_token, ['events', 'jti'])
+    events = claims.get('events')
+    subject = claims.get('sub')
+    sid = claims.get('sid')
+    if (
+        not isinstance(events, dict)
+        or not isinstance(events.get(BACKCHANNEL_LOGOUT_EVENT), dict)
+        or 'nonce' in claims
+        or not claims['jti']
+        or any(key in claims and (not isinstance(claims[key], str) or not claims[key]) for key in ('sub', 'sid'))
+        or not (subject or sid)
+        or int(claims['iat']) < time.time() - LOGOUT_TOKEN_MAX_AGE_SECONDS
+    ):
+        raise OidcError(_('The logout token is invalid.'))
     return claims

@@ -375,7 +375,15 @@ class OpcUaGdsPushConfigSerializer(serializers.ModelSerializer[OpcUaGdsPushConfi
 
         model = OpcUaGdsPushConfig
         exclude = ('id', 'device')
-        read_only_fields = ('opc_gds_push_last_update_scheduled_at', 'opc_gds_push_domain_credential_next_renewal_at')
+        read_only_fields = (
+            'opc_gds_push_last_update_scheduled_at',
+            'opc_gds_push_domain_credential_next_renewal_at',
+            # Readback and discovery results are evidence; only the device-facing tasks may write them.
+            'opc_gds_push_certificate_inventory',
+            'opc_gds_push_certificate_inventory_updated_at',
+            'opc_gds_push_certificate_groups',
+            'opc_gds_push_managed_trustlist_state',
+        )
         extra_kwargs: ClassVar[dict[str, dict[str, Any]]] = {
             'opc_password': {'write_only': True},
             'opc_gds_push_renewal_interval': {'min_value': 1},

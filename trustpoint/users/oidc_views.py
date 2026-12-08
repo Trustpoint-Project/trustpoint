@@ -6,31 +6,41 @@
 from __future__ import annotations
 
 import secrets
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth import authenticate, login
+from django.contrib.auth import login
 from django.core.exceptions import ValidationError
-from django.http import Http404, HttpResponseRedirect
+from django.http import Http404, HttpResponse, HttpResponseRedirect, QueryDict
 from django.shortcuts import redirect, resolve_url
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 from django.utils.decorators import method_decorator
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext as _
 from django.views import View
 from django.views.decorators.cache import never_cache
+from django.views.decorators.csrf import csrf_exempt
 
 from management.models import OidcAuthenticationConfig
 from users import oidc
-from users.authentication import OIDC_CONFIGURATION_SESSION_KEY, OIDC_ROLE_SESSION_KEY
+from users.authentication import (
+    OIDC_BROWSER_SESSION_KEY,
+    OIDC_CONFIGURATION_SESSION_KEY,
+    OIDC_REAUTHENTICATION_KEY,
+    OIDC_ROLE_SESSION_KEY,
+)
+from users.oidc_sessions import LOGIN_TIMEOUT_SECONDS, authorize_browser_session, revoke_provider_sessions
 
 if TYPE_CHECKING:
-    from django.http import HttpRequest, HttpResponse
+    from django.http import HttpRequest
 
 OIDC_SESSION_KEY = 'oidc_login_requests'
 PENDING_LOGIN_LIMIT = 3
+MAX_LOGOUT_BODY_BYTES = 16_384
 
 
 @method_decorator(never_cache, name='dispatch')
@@ -41,6 +51,11 @@ class OidcLoginView(View):
 
     def get(self, request: HttpRequest) -> HttpResponse:
         """Redirect the browser to the provider with a fresh state, nonce, and PKCE verifier."""
+        expected_identity = None
+        if request.GET.get('renew') == '1':
+            expected_identity = request.session.get(OIDC_REAUTHENTICATION_KEY)
+            if expected_identity is None:
+                return redirect('users:login')
         config = OidcAuthenticationConfig.enabled_configs().defer('client_secret').first()
         if config is None:
             raise Http404
@@ -72,6 +87,8 @@ class OidcLoginView(View):
             'verifier': code_verifier,
             'redirect_uri': redirect_uri,
             'next': next_url,
+            'started_at': timezone.now().timestamp(),
+            'expected_identity': expected_identity,
         }
         # A second tab must not cancel an attempt already in flight.
         for stale_state in list(pending)[:-PENDING_LOGIN_LIMIT]:
@@ -100,14 +117,22 @@ class OidcCallbackView(View):
         state = request.GET.get('state', '')
         pending_requests = request.session.get(OIDC_SESSION_KEY)
         pending = pending_requests.get(state) if isinstance(pending_requests, dict) else None
-        if not isinstance(pending, dict) or not all(
-            isinstance(pending.get(key), str) for key in ('state', 'nonce', 'verifier', 'redirect_uri')
+        started = pending.get('started_at') if isinstance(pending, dict) else None
+        if (
+            not isinstance(pending, dict)
+            or not all(isinstance(pending.get(key), str) for key in ('state', 'nonce', 'verifier', 'redirect_uri'))
+            or not isinstance(started, (float, int))
+            or not 0 <= timezone.now().timestamp() - started < LOGIN_TIMEOUT_SECONDS
         ):
             return self._fail(request, _('The sign-in request has expired. Try again.'))
         if not constant_time_compare(state, str(pending['state'])):
             return self._fail(request, _('The sign-in response is invalid. Try again.'))
         self._consume(request, state)
-        if request.GET.get('error'):
+        expected_identity = pending.get('expected_identity')
+        if request.GET.get('error') or (
+            expected_identity is not None
+            and (request.user.is_authenticated or expected_identity != request.session.get(OIDC_REAUTHENTICATION_KEY))
+        ):
             return self._fail(request, _('Single sign-on was cancelled or rejected.'))
         code = request.GET.get('code', '')
         if not code:
@@ -131,13 +156,19 @@ class OidcCallbackView(View):
             )
             claims = oidc.validate_id_token(config, metadata, id_token, str(pending['nonce']))
             role = oidc.role_from_claims(config, claims)
+            user, session = authorize_browser_session(
+                config,
+                claims,
+                datetime.fromtimestamp(started, tz=UTC),
+                request,
+                expected_identity=expected_identity,
+            )
         except oidc.OidcError as exc:
             return self._fail(request, str(exc))
 
-        user = authenticate(request, oidc_issuer=config.issuer, oidc_subject=claims['sub'])
-        if user is None:
-            return self._fail(request, _('No active Trustpoint account is linked to this identity.'))
         login(request, user)
+        request.session.pop(OIDC_REAUTHENTICATION_KEY, None)
+        request.session[OIDC_BROWSER_SESSION_KEY] = session.pk
         request.session[OIDC_CONFIGURATION_SESSION_KEY] = oidc.session_configuration(config)
         request.session[OIDC_ROLE_SESSION_KEY] = role.pk if role is not None else None
 
@@ -167,3 +198,36 @@ class OidcCallbackView(View):
         """Show a safe error on the login page without revealing provider details."""
         messages.error(request, message)
         return redirect('users:login')
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+@method_decorator(never_cache, name='dispatch')
+class OidcBackchannelLogoutView(View):
+    """Accept signed logout notifications directly from the configured provider."""
+
+    http_method_names = ('post',)
+
+    def post(self, request: HttpRequest) -> HttpResponse:
+        """Validate the notification before selecting any sessions to revoke."""
+        if request.content_type != 'application/x-www-form-urlencoded':
+            return HttpResponse(status=400)
+        body = request.read(MAX_LOGOUT_BODY_BYTES + 1)
+        if len(body) > MAX_LOGOUT_BODY_BYTES:
+            return HttpResponse(status=413)
+        tokens = QueryDict(body, encoding='utf-8').getlist('logout_token')
+        if len(tokens) != 1 or not tokens[0]:
+            return HttpResponse(status=400)
+
+        config = OidcAuthenticationConfig.enabled_configs().only('issuer', 'client_id').first()
+        if config is None:
+            raise Http404
+        try:
+            metadata = oidc.discover(config.issuer)
+        except oidc.OidcError:
+            return HttpResponse(status=503)
+        try:
+            claims = oidc.validate_logout_token(config, metadata, tokens[0])
+        except oidc.OidcError as exc:
+            return HttpResponse(status=503 if isinstance(exc, oidc.OidcSigningKeysUnavailableError) else 400)
+        revoke_provider_sessions(config, claims)
+        return HttpResponse(status=200)

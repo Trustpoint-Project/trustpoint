@@ -93,15 +93,41 @@ Accounts are linked explicitly by an administrator on the user's **Details** pag
 using the provider's subject identifier. Trustpoint does not create accounts at
 login: an unknown or disabled subject is rejected. To change or remove a link,
 edit or clear the subject on that page. Clearing the link stops new single
-sign-on logins only; an existing session stays valid, so disable the account to
-revoke access immediately.
+sign-on logins and revokes existing SSO sessions for that account.
 
 The identity provider owns multi-factor authentication and the lifecycle of
-single sign-on credentials. An existing Trustpoint session is **not** ended when
-the account is disabled at the provider: disabling the Trustpoint account or
-ending the session is required to revoke access immediately. Trustpoint's OTP
-requirement and password rotation only apply to password logins. A user still
-needs a role and permissions in Trustpoint.
+single sign-on credentials. Trustpoint's OTP requirement and password rotation
+only apply to password logins. A user still needs a Trustpoint role.
+
+### Ending sessions and rechecking access
+
+Use **Management → Users → Configure → Single Sign-On Sessions → Revoke sessions**
+to end a user’s Trustpoint SSO sessions and cancel their pending sign-in attempts.
+The user can start a new sign-in if their account and provider still allow access.
+For offboarding, also disable the account or remove its access at the provider.
+
+If the identity provider supports OpenID Connect Back-Channel Logout, register
+the logout URI shown on the Trustpoint SSO configuration page. Trustpoint ends
+the matching browser sessions when it receives a valid signed logout token
+issued within the last five minutes. With Keycloak, configure the client’s
+**Backchannel logout URL** and enable
+**Backchannel logout session required** to identify individual provider sessions.
+If the provider identifies only the user, Trustpoint revokes every matching
+session and sign-in attempt that was already in progress when Trustpoint processed
+the notification.
+
+Trustpoint lets an SSO session use its last verified access decision for up to
+15 minutes. After that, an active browser is redirected to the provider on its
+next page navigation. Trustpoint needs a fresh authorization response before
+granting access again, and it recalculates the role from the new ID token. If
+the provider denies access, returns a different account, or is unavailable, the
+old session cannot continue. A form submitted after expiry returns to the sign-in
+page with a message to sign in and retry. The recheck respects the idle timeout.
+
+Verify at the target provider that disabling a user blocks authorization and
+that new ID tokens reflect group removals. The 15-minute limit applies to a
+previous Trustpoint access decision. It does not shorten any claim caching at
+the provider. API and MCP bearer tokens have separate revocation controls.
 
 ### Role mapping
 

@@ -70,3 +70,13 @@ def test_login_and_token_paths_are_rate_limited() -> None:
     for location in ('= /api/token/', '= /users/login/', '/users/login/oidc/'):
         body = https_server.split(f'location {location} {{', 1)[1].split('}', 1)[0]
         assert 'limit_req zone=tp_auth' in body
+
+
+def test_oidc_logout_has_a_separate_provider_burst_limit() -> None:
+    """Provider notifications do not share the interactive sign-in request budget."""
+    config = CONFIG.read_text()
+    https_server = config.split('# HTTPS server', 1)[1]
+    body = https_server.split('location = /users/login/oidc/backchannel-logout/ {', 1)[1].split('}', 1)[0]
+    assert 'limit_req_zone $binary_remote_addr zone=tp_oidc_logout:10m rate=20r/s;' in config
+    assert 'limit_req zone=tp_oidc_logout burst=40 nodelay;' in body
+    assert 'proxy_pass http://127.0.0.1:8000;' in body

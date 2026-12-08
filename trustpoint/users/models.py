@@ -342,6 +342,7 @@ class TrustpointUser(AbstractUser):
         verbose_name=_('single sign-on subject'),
         help_text=_('Subject identifier the identity provider asserts for this account.'),
     )
+    oidc_sessions_revoked_at = models.DateTimeField(null=True, editable=False)
 
     password_changed_at = models.DateTimeField(null=True, blank=True, default=None)
     previous_password = models.CharField(max_length=255, blank=True, default='')
@@ -418,7 +419,12 @@ class TrustpointUser(AbstractUser):
         if sync_role:
             existing_user = None
             if self.pk:
-                existing_user = type(self).objects.select_for_update().filter(pk=self.pk).only('pk').first()
+                existing_user = (
+                    type(self).objects.select_for_update().filter(pk=self.pk).only('oidc_sessions_revoked_at').first()
+                )
+            if existing_user is not None and update_fields is None:
+                # A stale full save must preserve an administrator's session revocation.
+                self.oidc_sessions_revoked_at = existing_user.oidc_sessions_revoked_at
             if self.account_type == self.AccountType.SERVICE:
                 self.is_staff = False
                 self.is_superuser = False
@@ -452,6 +458,50 @@ class TrustpointUser(AbstractUser):
         policy_model = apps.get_model('management', 'PasswordPolicy')
         policy = policy_model.objects.filter(pk=1).first() or policy_model()
         return policy.password_expired(self.password_changed_at or self.date_joined)
+
+
+class OidcBrowserSession(models.Model):
+    """Authorize one browser session until its next IdP check or revocation."""
+
+    user = models.ForeignKey(TrustpointUser, on_delete=models.CASCADE)
+    provider = models.CharField(max_length=64)
+    subject = models.CharField(max_length=64)
+    sid = models.CharField(max_length=64, blank=True)
+    expires_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        """Index provider logout selectors."""
+
+        indexes: ClassVar[list[models.Index]] = [
+            models.Index(fields=['provider', 'sid']),
+            models.Index(fields=['provider', 'subject']),
+        ]
+
+    def __str__(self) -> str:
+        """Identify the local browser session."""
+        return f'OIDC browser session {self.pk}'
+
+
+class OidcLogoutEvent(models.Model):
+    """Remember recent provider logouts so retries and late callbacks are safe."""
+
+    provider = models.CharField(max_length=64)
+    token_id = models.CharField(max_length=64)
+    subject = models.CharField(max_length=64, blank=True)
+    sid = models.CharField(max_length=64, blank=True)
+    received_at = models.DateTimeField(default=timezone.now)
+    expires_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        """Limit each provider logout token to one recorded event."""
+
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(fields=['provider', 'token_id'], name='unique_oidc_logout_event'),
+        ]
+
+    def __str__(self) -> str:
+        """Identify the recorded logout notification."""
+        return f'OIDC logout event {self.pk}'
 
 
 def is_last_admin_user(user: TrustpointUser, *, lock: bool = False) -> bool:

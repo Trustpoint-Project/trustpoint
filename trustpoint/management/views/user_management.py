@@ -39,6 +39,7 @@ from users.form import (
     TrustpointUserSsoLinkForm,
 )
 from users.models import BuiltinRole, TrustpointUser, UserOTPDevice, is_last_admin_user, lock_admin_role
+from users.oidc_sessions import revoke_user_sessions
 from users.permissions import AppPermissions
 
 
@@ -196,7 +197,10 @@ class UserDetailsView(UserConfigurationMixin, UpdateView[TrustpointUser, BaseMod
             # The issuer is updated by form validation, not a form field.
             update_fields.add('oidc_issuer')
         try:
-            self.object.save(update_fields=update_fields)
+            with transaction.atomic():
+                self.object.save(update_fields=update_fields)
+                if 'oidc_subject' in update_fields:
+                    revoke_user_sessions(self.object)
         except IntegrityError:
             if 'oidc_subject' not in update_fields:
                 raise
@@ -316,6 +320,22 @@ class UserResetOTPView(UserConfigurationMixin, View):
             self.object = get_object_or_404(self.get_user_queryset().select_for_update(), pk=self.kwargs['pk'])
             _reset_user_otp(self.object)
         messages.success(request, _('Authenticator reset. The user will need to set it up again when signing in.'))
+        return HttpResponseRedirect(self.get_success_url())
+
+
+class UserRevokeOidcSessionsView(UserConfigurationMixin, View):
+    """Allow an administrator to end a human user's active SSO sessions."""
+
+    http_method_names = ('post',)
+
+    def post(self, request: HttpRequest, *_args: Any, **_kwargs: Any) -> HttpResponse:
+        """Revoke browser access and pending SSO attempts for this account."""
+        if not request.user.has_perm(AppPermissions.MANAGE_USERS):
+            raise PermissionDenied
+        with transaction.atomic():
+            self.object = get_object_or_404(self.get_user_queryset().select_for_update(), pk=self.kwargs['pk'])
+            revoke_user_sessions(self.object)
+        messages.success(request, _('Single sign-on sessions revoked for this user.'))
         return HttpResponseRedirect(self.get_success_url())
 
 

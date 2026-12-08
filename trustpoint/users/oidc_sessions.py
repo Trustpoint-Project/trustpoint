@@ -55,7 +55,12 @@ def _lock_provider(config: OidcAuthenticationConfig) -> OidcAuthenticationConfig
 
 @transaction.atomic
 def authorize_browser_session(
-    config: OidcAuthenticationConfig, claims: dict[str, Any], started_at: datetime, request: HttpRequest | None = None
+    config: OidcAuthenticationConfig,
+    claims: dict[str, Any],
+    started_at: datetime,
+    request: HttpRequest | None = None,
+    *,
+    expected_identity: list[int | str] | None = None,
 ) -> tuple[TrustpointUser, OidcBrowserSession]:
     """Register a verified login while accounting for any concurrent revocation."""
     current = _lock_provider(config)
@@ -64,6 +69,8 @@ def authorize_browser_session(
     user = authenticate(request, oidc_issuer=config.issuer, oidc_subject=claims['sub'])
     if user is None:
         raise oidc.OidcError(_('No active Trustpoint account is linked to this identity.'))
+    if expected_identity is not None and expected_identity != [user.pk, config.issuer, claims['sub']]:
+        raise oidc.OidcError(_('The identity provider returned a different account. Sign in again to switch accounts.'))
     account = (
         TrustpointUser.objects.select_for_update()
         .filter(
@@ -84,7 +91,6 @@ def authorize_browser_session(
     raw_sid = claims.get('sid')
     sid = claim_digest(raw_sid) if isinstance(raw_sid, str) and raw_sid else ''
     now = timezone.now()
-    issued_at = int(claims['iat'])
     revoked = Q(sid='', subject=subject, received_at__gte=started_at)
     if sid:
         revoked |= Q(sid=sid, subject__in=('', subject))
@@ -93,7 +99,7 @@ def authorize_browser_session(
 
     OidcBrowserSession.objects.filter(expires_at__lte=now - RECHECK_INTERVAL).delete()
     return user, OidcBrowserSession.objects.create(
-        user=user, provider=provider, subject=subject, sid=sid, issued_at=issued_at, expires_at=now + RECHECK_INTERVAL
+        user=user, provider=provider, subject=subject, sid=sid, expires_at=now + RECHECK_INTERVAL
     )
 
 
@@ -106,18 +112,18 @@ def revoke_provider_sessions(config: OidcAuthenticationConfig, claims: dict[str,
     provider = claim_digest(json.dumps([config.issuer, config.client_id]))
     subject = claim_digest(claims['sub']) if 'sub' in claims else ''
     sid = claim_digest(claims['sid']) if 'sid' in claims else ''
-    issued_at = int(claims['iat'])
     OidcLogoutEvent.objects.filter(expires_at__lte=now).delete()
     _event, created = OidcLogoutEvent.objects.get_or_create(
         provider=provider,
         token_id=claim_digest(claims['jti']),
-        defaults={'subject': subject, 'sid': sid, 'issued_at': issued_at, 'expires_at': now + LOGOUT_EVENT_LIFETIME},
+        defaults={'subject': subject, 'sid': sid, 'received_at': now, 'expires_at': now + LOGOUT_EVENT_LIFETIME},
     )
     if not created:
         return
     sessions = OidcBrowserSession.objects.filter(provider=provider)
-    # A delayed subject-wide logout must preserve newer IdP sign-ins.
-    sessions = sessions.filter(sid=sid) if sid else sessions.filter(issued_at__lte=issued_at)
+    # The provider lock makes all existing sessions older than this notification's receipt.
+    if sid:
+        sessions = sessions.filter(sid=sid)
     if subject:
         sessions = sessions.filter(subject=subject)
     sessions.delete()
