@@ -24,7 +24,7 @@ from django.views.decorators.cache import never_cache
 
 from management.models import OidcAuthenticationConfig
 from users import oidc
-from users.authentication import OIDC_ISSUER_SESSION_KEY, OIDC_ROLE_SESSION_KEY
+from users.authentication import OIDC_CONFIGURATION_SESSION_KEY, OIDC_ROLE_SESSION_KEY
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
@@ -138,7 +138,7 @@ class OidcCallbackView(View):
         if user is None:
             return self._fail(request, _('No active Trustpoint account is linked to this identity.'))
         login(request, user)
-        request.session[OIDC_ISSUER_SESSION_KEY] = config.issuer
+        request.session[OIDC_CONFIGURATION_SESSION_KEY] = oidc.session_configuration(config)
         request.session[OIDC_ROLE_SESSION_KEY] = role.pk if role is not None else None
 
         next_url = str(pending.get('next') or '')

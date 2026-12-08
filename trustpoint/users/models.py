@@ -352,6 +352,8 @@ class TrustpointUser(AbstractUser):
     objects = TrustpointUserManager()  # type: ignore[misc]
     oidc_role: Group | None = None
     _group_perm_cache: set[str]
+    _user_perm_cache: set[str]
+    _perm_cache: set[str]
 
     class Meta:
         """Model metadata."""
@@ -394,11 +396,13 @@ class TrustpointUser(AbstractUser):
         self.is_staff = bool(profile and profile.grants_staff)
         self.is_superuser = bool(profile and profile.grants_superuser)
         if not self.is_superuser:
-            # Django's model backends share this cache, so none can add the stored role's permissions.
+            # Django's model backends share these caches across permission checks.
             self._group_perm_cache = {
                 f'{app}.{codename}'
                 for app, codename in role.permissions.values_list('content_type__app_label', 'codename')
             }
+            self._user_perm_cache = set()
+            self._perm_cache = self._group_perm_cache
 
     @transaction.atomic
     def save(self, *args: Any, **kwargs: Any) -> None:

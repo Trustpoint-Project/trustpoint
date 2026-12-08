@@ -24,11 +24,12 @@ from django_otp import DEVICE_ID_SESSION_KEY
 from management.i18n_context import reset_current_user, set_current_user
 from management.models import AccountSecurityConfig, OidcAuthenticationConfig, PasswordPolicy
 
+from . import oidc
 from .authentication import (
     CERTIFICATE_BACKEND,
     CERTIFICATE_LOGIN_ERROR_SESSION_KEY,
     OIDC_BACKEND,
-    OIDC_ISSUER_SESSION_KEY,
+    OIDC_CONFIGURATION_SESSION_KEY,
     OIDC_ROLE_SESSION_KEY,
     REJECTED_CERTIFICATE_SESSION_KEY,
     ClientCertificateBackend,
@@ -60,27 +61,28 @@ class TrustpointAuthenticationMiddleware(AuthenticationMiddleware):
         super().process_request(request)
         if request.session.get(BACKEND_SESSION_KEY) != OIDC_BACKEND:
             return
-        mapped_roles: set[str] | None = None
-        issuer = request.session.get(OIDC_ISSUER_SESSION_KEY)
-        if issuer is not None:
-            config = (
-                OidcAuthenticationConfig.enabled_configs().only('issuer', 'role_mapping').filter(issuer=issuer).first()
-            )
-            if config is None or not isinstance(config.role_mapping, dict):
-                logout(request)
-                return
-            mapped_roles = {name for name in config.role_mapping.values() if isinstance(name, str)}
+        config = (
+            OidcAuthenticationConfig.enabled_configs()
+            .only('issuer', 'client_id', 'groups_claim', 'role_mapping')
+            .first()
+        )
+        if (
+            config is None
+            or not oidc.is_role_mapping(config.role_mapping)
+            or request.session.get(OIDC_CONFIGURATION_SESSION_KEY) != oidc.session_configuration(config)
+        ):
+            logout(request)
+            return
         role_id = request.session.get(OIDC_ROLE_SESSION_KEY)
         if role_id is None:
-            if mapped_roles:
-                # A mapping was enabled after this session started; require a fresh sign-in.
+            if config.role_mapping:
                 logout(request)
             return
         user = request.user
         if not isinstance(user, TrustpointUser):
             return
         role = Group.objects.exclude(name=BuiltinRole.SERVICE).select_related('profile').filter(pk=role_id).first()
-        if role is None or (mapped_roles is not None and role.name not in mapped_roles):
+        if role is None or role.name not in config.role_mapping.values():
             logout(request)
             return
         user.apply_oidc_role(role)

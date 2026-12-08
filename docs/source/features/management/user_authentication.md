@@ -77,11 +77,13 @@ identity provider (OIDC)**:
 
 - issuer identifier (exact value, for example `https://idp.example.com/realms/trustpoint`; enter it
   exactly as the provider publishes it, including any trailing slash)
-- client ID and client secret
+- client ID and client secret. Replace the secret when changing the issuer or
+  client ID, or clear it while single sign-on is disabled.
 - requested scopes (must contain `openid`)
 
 Register the redirect URI shown on that page at the identity provider. The provider
-must allow the authorization-code flow with PKCE (`S256`) and issue signed ID
+must allow the authorization-code flow with PKCE (`S256`), advertise
+`client_secret_post` for token endpoint authentication, and issue signed ID
 tokens. Use HTTPS for the issuer and all provider endpoints. The discovery,
 token, and signing-key endpoints must respond directly. Trustpoint validates the
 signature against the provider's JWKS endpoint and refreshes the cached signing
@@ -113,8 +115,9 @@ Trustpoint role names, for example:
 ```
 
 With a mapping configured, the claim must match exactly one eligible role.
-Trustpoint rejects a missing, malformed, unmapped, or ambiguous claim at the
-next single sign-on attempt. Password and client certificate sign-ins continue
+Trustpoint rejects a missing, malformed, unmapped, or ambiguous claim at sign-in.
+Changing the groups claim or role mapping requires existing single sign-on
+sessions to sign in again. Password and client certificate sign-ins continue
 to use the role assigned in Trustpoint, as do single sign-on sessions created
 without a mapping. The Service Account role is reserved for service accounts.
 A mapped Admin is a full administrator for the session and can create or

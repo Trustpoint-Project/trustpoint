@@ -219,6 +219,10 @@ class OidcAuthenticationConfigureView(
         try:
             # Keep the request transaction usable if secret encryption fails during the save.
             with transaction.atomic():
+                current = OidcAuthenticationConfig.objects.select_for_update().only('last_updated').get(pk=config.pk)
+                if config.last_updated != current.last_updated:
+                    form.add_error(None, _('The single sign-on configuration changed. Reload the page and try again.'))
+                    return self.form_invalid(form)
                 config.save(update_fields=update_fields)
         except ValidationError:
             form.add_error('client_secret', _('The replacement client secret could not be stored.'))

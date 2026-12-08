@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import os
 import ssl
 from functools import lru_cache
@@ -50,7 +51,7 @@ class OidcError(Exception):
 
 def _discovery_cache_key(issuer: str) -> str:
     """Hash the issuer so the cache key stays inside backend limits."""
-    return 'trustpoint.oidc.https_discovery.' + hashlib.sha256(issuer.encode()).hexdigest()
+    return 'trustpoint.oidc.client_secret_post_discovery.' + hashlib.sha256(issuer.encode()).hexdigest()
 
 
 def _is_https_url(value: object) -> bool:
@@ -94,6 +95,9 @@ def discover(issuer: str) -> dict[str, Any]:
         )
     ):
         raise OidcError(_('The identity provider must supply HTTPS authorization, token, and signing-key endpoints.'))
+    auth_methods = metadata.get('token_endpoint_auth_methods_supported')
+    if not isinstance(auth_methods, list) or 'client_secret_post' not in auth_methods:
+        raise OidcError(_('The identity provider must support client_secret_post for the token endpoint.'))
     cache.set(_discovery_cache_key(issuer), metadata, DISCOVERY_CACHE_SECONDS)
     return metadata
 
@@ -173,6 +177,12 @@ def is_role_mapping(mapping: object) -> TypeIs[dict[str, str]]:
     )
 
 
+def session_configuration(config: OidcAuthenticationConfig) -> str:
+    """Identify the client and group policy that authorized a browser session."""
+    policy = json.dumps([config.issuer, config.client_id, config.groups_claim, config.role_mapping], sort_keys=True)
+    return hashlib.sha256(policy.encode()).hexdigest()
+
+
 def role_from_claims(config: OidcAuthenticationConfig, claims: dict[str, Any]) -> Group | None:
     """Return the Trustpoint role the provider grants, or ``None`` when no mapping is configured.
 
@@ -235,7 +245,7 @@ def validate_id_token(
             leeway=LEEWAY_SECONDS,
             options={'require': ['exp', 'iat', 'aud', 'iss', 'sub']},
         )
-    except (pyjwt.PyJWTError, OSError) as exc:
+    except (pyjwt.PyJWTError, OSError, ValueError) as exc:
         raise OidcError(_('The identity token is invalid.')) from exc
 
     if not constant_time_compare(str(claims.get('nonce') or ''), nonce):
@@ -244,8 +254,8 @@ def validate_id_token(
     if authorized_party is not None and authorized_party != config.client_id:
         raise OidcError(_('The identity token was issued to a different client.'))
     audience = claims.get('aud')
-    if isinstance(audience, list) and len(audience) > 1 and not authorized_party:
-        raise OidcError(_('The identity token has multiple audiences without an authorized party.'))
+    if isinstance(audience, list) and audience != [config.client_id]:
+        raise OidcError(_('The identity token includes an unexpected audience.'))
     subject = claims.get('sub')
     if not isinstance(subject, str) or not subject:
         raise OidcError(_('The identity token has no subject.'))

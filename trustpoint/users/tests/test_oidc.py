@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import time
 from http import HTTPStatus
+from json import JSONDecodeError
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import Mock
@@ -22,7 +23,7 @@ from django.urls import reverse
 
 from management.models import OidcAuthenticationConfig
 from users import oidc
-from users.authentication import OIDC_BACKEND, OIDC_ISSUER_SESSION_KEY, OIDC_ROLE_SESSION_KEY, OidcBackend
+from users.authentication import OIDC_BACKEND, OIDC_CONFIGURATION_SESSION_KEY, OIDC_ROLE_SESSION_KEY, OidcBackend
 from users.form import (
     TrustpointPasswordChangeForm,
     TrustpointUserDetailsForm,
@@ -60,12 +61,13 @@ def _config() -> OidcAuthenticationConfig:
     )
 
 
-def _metadata() -> dict[str, str]:
+def _metadata() -> dict[str, object]:
     """Return the subset of discovery metadata the flow uses."""
     return {
         'issuer': ISSUER,
         'authorization_endpoint': f'{ISSUER}/authorize',
         'token_endpoint': f'{ISSUER}/token',
+        'token_endpoint_auth_methods_supported': ['client_secret_post'],
         'jwks_uri': JWKS_URI,
     }
 
@@ -112,6 +114,17 @@ def _pending_state(client: Client) -> str:
     return next(reversed(client.session[OIDC_SESSION_KEY].values()))['state']
 
 
+def _force_oidc_login(
+    client: Client, user: TrustpointUser, config: OidcAuthenticationConfig, role: Group | None = None
+) -> None:
+    """Set the authenticated session state normally written by the callback."""
+    client.force_login(user, backend=OIDC_BACKEND)
+    session = client.session
+    session[OIDC_CONFIGURATION_SESSION_KEY] = oidc.session_configuration(config)
+    session[OIDC_ROLE_SESSION_KEY] = role.pk if role is not None else None
+    session.save()
+
+
 @pytest.mark.django_db
 def test_backend_resolves_only_the_bound_active_human_account() -> None:
     """Issuer and subject must both match, and the account must be usable."""
@@ -144,9 +157,10 @@ def test_backend_ignores_password_and_service_account_credentials() -> None:
 
 
 @pytest.mark.usefixtures('patch_jwks')
-def test_valid_id_token_is_accepted(signing_key: rsa.RSAPrivateKey) -> None:
+@pytest.mark.parametrize('audience', [CLIENT_ID, [CLIENT_ID]])
+def test_valid_id_token_is_accepted(signing_key: rsa.RSAPrivateKey, audience: str | list[str]) -> None:
     """A correctly signed token for this client and login request is accepted."""
-    claims = oidc.validate_id_token(_config(), _metadata(), _token(signing_key, _claims()), NONCE)
+    claims = oidc.validate_id_token(_config(), _metadata(), _token(signing_key, _claims(aud=audience)), NONCE)
 
     assert claims['sub'] == 'subject-1'
 
@@ -162,8 +176,18 @@ def test_valid_id_token_is_accepted(signing_key: rsa.RSAPrivateKey) -> None:
         {'nonce': None},
         {'azp': 'another-client'},
         {'aud': [CLIENT_ID, 'another-client']},
+        {'aud': [CLIENT_ID, 'another-client'], 'azp': CLIENT_ID},
     ],
-    ids=['wrong-issuer', 'wrong-audience', 'expired', 'wrong-nonce', 'missing-nonce', 'wrong-azp', 'multi-audience'],
+    ids=[
+        'wrong-issuer',
+        'wrong-audience',
+        'expired',
+        'wrong-nonce',
+        'missing-nonce',
+        'wrong-azp',
+        'multi-audience',
+        'multi-audience-with-azp',
+    ],
 )
 def test_invalid_claims_are_rejected(
     signing_key: rsa.RSAPrivateKey,
@@ -205,6 +229,16 @@ def test_removed_signing_key_is_rejected_after_cache_refresh(
 
     with pytest.raises(oidc.OidcError):
         oidc.validate_id_token(_config(), _metadata(), token, NONCE)
+
+
+def test_invalid_signing_key_response_is_reported_as_a_login_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A provider response that cannot be parsed becomes a handled sign-in failure."""
+    client = Mock()
+    client.get_signing_key_from_jwt.side_effect = JSONDecodeError('Expecting value', '<html>', 0)
+    monkeypatch.setattr(oidc, '_jwk_client', Mock(return_value=client))
+
+    with pytest.raises(oidc.OidcError, match='identity token is invalid'):
+        oidc.validate_id_token(_config(), _metadata(), 'token', NONCE)
 
 
 def test_discovery_rejects_a_different_issuer(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -254,6 +288,17 @@ def test_discovery_requires_all_endpoints(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(oidc.requests, 'get', lambda *_args, **_kwargs: _response(payload))
 
     with pytest.raises(oidc.OidcError):
+        oidc.discover(ISSUER)
+
+
+@pytest.mark.parametrize('methods', [{}, {'token_endpoint_auth_methods_supported': ['client_secret_basic']}])
+def test_discovery_requires_client_secret_post(monkeypatch: pytest.MonkeyPatch, methods: dict[str, object]) -> None:
+    """Missing discovery metadata defaults to Basic auth, which Trustpoint cannot use."""
+    metadata = _metadata()
+    del metadata['token_endpoint_auth_methods_supported']
+    monkeypatch.setattr(oidc.requests, 'get', Mock(return_value=_response({**metadata, **methods})))
+
+    with pytest.raises(oidc.OidcError, match='client_secret_post'):
         oidc.discover(ISSUER)
 
 
@@ -461,6 +506,61 @@ def test_configuration_page_saves_a_disabled_provider(client: Client) -> None:
     assert response.status_code == REDIRECT_STATUS
     config.refresh_from_db()
     assert config.client_secret == ''
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('change', [{'issuer': 'https://other.example'}, {'client_id': 'other-client'}])
+def test_configuration_cannot_carry_a_secret_to_another_client(client: Client, change: dict[str, str]) -> None:
+    """Changing the provider binding requires an explicit secret action even while disabled."""
+    config = _config()
+    config.save()
+    client.force_login(
+        TrustpointUser.objects.create_superuser('admin', password='admin-password'),  # noqa: S106 - test fixture
+    )
+    url = reverse('management:oidc_authentication')
+    data = {'issuer': ISSUER, 'client_id': CLIENT_ID, 'scopes': 'openid email', **change}
+
+    response = client.post(url, data)
+
+    assert response.status_code == OK_STATUS
+    assert 'client_secret' in response.context['form'].errors
+    config.refresh_from_db()
+    assert (config.issuer, config.client_id) == (ISSUER, CLIENT_ID)
+
+    assert client.post(url, {**data, 'clear_client_secret': 'on'}).status_code == REDIRECT_STATUS
+    config.refresh_from_db()
+    assert (config.issuer, config.client_id) == (data['issuer'], data['client_id'])
+    assert config.client_secret == ''
+
+
+@pytest.mark.django_db
+def test_stale_configuration_form_cannot_overwrite_a_new_client(
+    client: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep the new client and its secret together when an older save finishes later."""
+    config = _config()
+    config.save()
+    client.force_login(
+        TrustpointUser.objects.create_superuser('admin', password='admin-password'),  # noqa: S106 - test fixture
+    )
+
+    def discover_after_client_change(_issuer: str) -> dict[str, object]:
+        config.client_id = 'new-client'
+        config.client_secret = 'new-secret'  # noqa: S105 - test fixture
+        config.save(update_fields=['client_id', 'client_secret', 'last_updated'])
+        return _metadata()
+
+    monkeypatch.setattr(oidc, 'discover', discover_after_client_change)
+    response = client.post(
+        reverse('management:oidc_authentication'),
+        {'enabled': 'on', 'issuer': ISSUER, 'client_id': CLIENT_ID, 'scopes': 'openid email'},
+    )
+
+    assert response.status_code == OK_STATUS
+    assert response.context['form'].non_field_errors()
+    config.refresh_from_db()
+    assert config.client_id == 'new-client'
+    assert config.client_secret == 'new-secret'  # noqa: S105 - test fixture
 
 
 @pytest.mark.django_db
@@ -751,7 +851,9 @@ def test_oidc_session_is_not_forced_to_change_a_password(client: Client) -> None
     user = TrustpointUser.objects.create_user('alice', password='local-password')  # noqa: S106 - test fixture
     user.must_change_password = True
     user.save(update_fields=['must_change_password'])
-    client.force_login(user, backend=OIDC_BACKEND)
+    config = _config()
+    config.save()
+    _force_oidc_login(client, user, config)
 
     assert client.get(reverse('users:profile')).status_code == OK_STATUS
 
@@ -763,7 +865,9 @@ def test_oidc_session_is_not_sent_to_the_otp_page(
 ) -> None:
     """The identity provider owns the second factor for single sign-on sessions."""
     user = TrustpointUser.objects.create_user('alice', password='local-password')  # noqa: S106 - test fixture
-    client.force_login(user, backend=OIDC_BACKEND)
+    config = _config()
+    config.save()
+    _force_oidc_login(client, user, config)
     monkeypatch.setattr('users.middleware.PasswordPolicy.is_otp_required', staticmethod(lambda: True))
 
     assert client.get(reverse('users:profile')).status_code == OK_STATUS
@@ -1059,6 +1163,7 @@ def test_callback_limits_the_sso_session_without_demoting_the_last_admin(
     admin.oidc_subject = 'subject-admin'
     admin.save()
     admin.role.permissions.add(Permission.objects.get(content_type__app_label='users', codename='manage_users'))
+    admin.user_permissions.add(Permission.objects.get(content_type__app_label='users', codename='manage_cas'))
     monkeypatch.setattr(oidc, 'discover', lambda _issuer: _metadata())
     monkeypatch.setattr(oidc, 'fetch_id_token', lambda *_args, **_kwargs: 'id-token')
     monkeypatch.setattr(
@@ -1079,6 +1184,7 @@ def test_callback_limits_the_sso_session_without_demoting_the_last_admin(
     assert not session_user.is_staff
     assert session_user.has_perm(AppPermissions.VIEW_AUDIT_LOG)
     assert not session_user.has_perm(AppPermissions.MANAGE_USERS)
+    assert not session_user.has_perm(AppPermissions.MANAGE_CAS)
     admin.refresh_from_db()
     assert admin.role.name == BuiltinRole.ADMIN
     assert admin.is_superuser
@@ -1124,11 +1230,7 @@ def test_mapped_session_role_cannot_be_persisted_from_the_profile(client: Client
     config.save()
     user = TrustpointUser.objects.create_user('alice', password='local-password')  # noqa: S106 - test fixture
     stored_role_id = user.role_id
-    client.force_login(user, backend=OIDC_BACKEND)
-    session = client.session
-    session[OIDC_ISSUER_SESSION_KEY] = ISSUER
-    session[OIDC_ROLE_SESSION_KEY] = role.pk
-    session.save()
+    _force_oidc_login(client, user, config, role)
 
     response = client.post(
         reverse('users:profile'),
@@ -1155,18 +1257,25 @@ def test_mapped_session_role_cannot_be_persisted_from_the_profile(client: Client
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     'change',
-    [{'enabled': False}, {'issuer': 'https://new-idp.example.com'}, {'role_mapping': {}}],
+    [
+        {'enabled': False},
+        {'issuer': 'https://new-idp.example.com'},
+        {'client_id': 'other-client'},
+        {'groups_claim': 'different_groups'},
+        {'role_mapping': {}},
+        {'role_mapping': {'other-admins': 'Admin'}},
+    ],
 )
 def test_existing_sso_session_requires_the_current_configuration(
     client: Client,
     monkeypatch: pytest.MonkeyPatch,
     change: dict[str, object],
 ) -> None:
-    """Disabling SSO or removing the mapped role ends an existing SSO session."""
+    """Changes to the client or group policy end existing SSO sessions."""
     role = Group.objects.create(name='Admin')
     GroupProfile.objects.create(group=role, grants_staff=True, grants_superuser=True)
     config = _config()
-    config.role_mapping = {'admins': 'Admin'}
+    config.role_mapping = {'admins': 'Admin', 'other-admins': 'Admin'}
     config.save()
     user = TrustpointUser.objects.create_user('alice', oidc_issuer=ISSUER, oidc_subject='subject-1')
     monkeypatch.setattr(oidc, 'discover', lambda _issuer: _metadata())

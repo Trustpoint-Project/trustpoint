@@ -1370,6 +1370,14 @@ class OidcAuthenticationConfigForm(ReplacementSecretModelForm[OidcAuthentication
     def clean(self) -> dict[str, Any]:
         """Require complete settings and verify the provider configuration before enabling."""
         cleaned = super().clean() or {}
+        if (
+            (self.initial.get('issuer') or self.initial.get('client_id'))
+            and {'issuer', 'client_id'}.intersection(self.changed_data)
+            and not {'client_secret', 'clear_client_secret'}.intersection(self.changed_data)
+        ):
+            self.add_error(
+                'client_secret', _('Replace or clear the stored secret when changing the issuer or client ID.')
+            )
         if not cleaned.get('enabled'):
             return cleaned
         missing = False
