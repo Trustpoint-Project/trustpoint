@@ -107,6 +107,11 @@ def _token(signing_key: rsa.RSAPrivateKey, claims: dict[str, object]) -> str:
     return pyjwt.encode(claims, signing_key, algorithm='RS256', headers={'kid': 'key-1'})
 
 
+def _pending_state(client: Client) -> str:
+    """Return the state of the newest pending single sign-on request."""
+    return next(reversed(client.session[OIDC_SESSION_KEY].values()))['state']
+
+
 @pytest.mark.django_db
 def test_backend_resolves_only_the_bound_active_human_account() -> None:
     """Issuer and subject must both match, and the account must be usable."""
@@ -277,17 +282,23 @@ def _response(payload: dict[str, object], status_code: HTTPStatus = HTTPStatus.O
 
 
 @pytest.mark.django_db
-def test_callback_rejects_a_mismatched_state(client: Client) -> None:
+def test_callback_rejects_a_mismatched_state(client: Client, monkeypatch: pytest.MonkeyPatch) -> None:
     """A response must belong to the session that started the flow."""
     OidcAuthenticationConfig.objects.create(pk=1, enabled=True, issuer=ISSUER, client_id=CLIENT_ID)
+    exchange = Mock()
+    monkeypatch.setattr(oidc, 'fetch_id_token', exchange)
     client.get(reverse('users:login'))
     session = client.session
     session[OIDC_SESSION_KEY] = {
-        'state': STATE,
-        'nonce': NONCE,
-        'verifier': VERIFIER,
-        'redirect_uri': 'https://testserver/users/login/oidc/callback/',
-        'next': '',
+        STATE: {
+            'issuer': ISSUER,
+            'client_id': CLIENT_ID,
+            'state': STATE,
+            'nonce': NONCE,
+            'verifier': VERIFIER,
+            'redirect_uri': 'https://testserver/users/login/oidc/callback/',
+            'next': '',
+        },
     }
     session.save()
 
@@ -295,6 +306,9 @@ def test_callback_rejects_a_mismatched_state(client: Client) -> None:
 
     assert response.status_code == REDIRECT_STATUS
     assert '_auth_user_id' not in client.session
+    exchange.assert_not_called()
+    # A forged callback must not cancel the attempt that is still in flight.
+    assert STATE in client.session[OIDC_SESSION_KEY]
 
 
 @pytest.mark.django_db
@@ -305,7 +319,7 @@ def test_callback_rejects_an_unlinked_subject(client: Client, monkeypatch: pytes
     monkeypatch.setattr(oidc, 'fetch_id_token', lambda *_args, **_kwargs: 'id-token')
     monkeypatch.setattr(oidc, 'validate_id_token', lambda *_args, **_kwargs: {'sub': 'unknown'})
     assert client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
-    state = client.session[OIDC_SESSION_KEY]['state']
+    state = _pending_state(client)
     response = client.get(reverse('users:oidc_callback'), {'state': state, 'code': 'code'})
 
     assert response.status_code == REDIRECT_STATUS
@@ -324,7 +338,7 @@ def test_callback_logs_in_a_linked_subject(client: Client, monkeypatch: pytest.M
     monkeypatch.setattr(oidc, 'fetch_id_token', lambda *_args, **_kwargs: 'id-token')
     monkeypatch.setattr(oidc, 'validate_id_token', lambda *_args, **_kwargs: {'sub': 'subject-1'})
     assert client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
-    state = client.session[OIDC_SESSION_KEY]['state']
+    state = _pending_state(client)
     response = client.get(reverse('users:oidc_callback'), {'state': state, 'code': 'code'})
 
     assert response.status_code == REDIRECT_STATUS
@@ -352,7 +366,7 @@ def test_callback_requires_the_original_provider_configuration(
     exchange = Mock()
     monkeypatch.setattr(oidc, 'fetch_id_token', exchange)
     assert client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
-    state = client.session[OIDC_SESSION_KEY]['state']
+    state = _pending_state(client)
     OidcAuthenticationConfig.objects.filter(pk=1).update(**change)
 
     response = client.get(reverse('users:oidc_callback'), {'state': state, 'code': 'code'})
@@ -393,7 +407,7 @@ def test_password_login_survives_an_unreadable_oidc_secret(client: Client, monke
     assert client.get(reverse('users:login')).status_code == OK_STATUS
     assert client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
     decrypt.assert_not_called()
-    state = client.session[OIDC_SESSION_KEY]['state']
+    state = _pending_state(client)
     response = client.get(reverse('users:oidc_callback'), {'state': state, 'code': 'code'})
     assert response['Location'] == reverse('users:login')
     decrypt.assert_called_once()
@@ -843,13 +857,13 @@ def test_ssl_context_uses_the_requests_ca_bundle(monkeypatch: pytest.MonkeyPatch
     assert oidc._ssl_context() == '/run/secrets/demo-ca.pem'  # noqa: SLF001 - test the trust configuration
 
 
-def test_ssl_context_falls_back_to_the_system_store(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Without a bundle override the default trust store is used."""
+def test_ssl_context_falls_back_to_the_requests_bundle(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without a bundle override the CA store of requests is used, not the OS store."""
     monkeypatch.delenv('REQUESTS_CA_BUNDLE', raising=False)
     monkeypatch.delenv('CURL_CA_BUNDLE', raising=False)
     monkeypatch.setattr(oidc.ssl, 'create_default_context', lambda cafile=None: cafile)
 
-    assert oidc._ssl_context() is None  # noqa: SLF001 - test the trust configuration
+    assert oidc._ssl_context() == oidc.DEFAULT_CA_BUNDLE_PATH  # noqa: SLF001 - test the trust configuration
 
 
 @pytest.mark.django_db
@@ -930,7 +944,7 @@ def test_callback_grants_admin_only_in_the_sso_session(client: Client, monkeypat
     groups = ['admins']
     monkeypatch.setattr(oidc, 'validate_id_token', lambda *_args, **_kwargs: {'sub': 'subject-1', 'groups': groups})
     assert client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
-    state = client.session[OIDC_SESSION_KEY]['state']
+    state = _pending_state(client)
     response = client.get(reverse('users:oidc_callback'), {'state': state, 'code': 'code'})
 
     assert response.status_code == REDIRECT_STATUS
@@ -943,7 +957,7 @@ def test_callback_grants_admin_only_in_the_sso_session(client: Client, monkeypat
     client.logout()
     groups.clear()
     assert client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
-    state = client.session[OIDC_SESSION_KEY]['state']
+    state = _pending_state(client)
     response = client.get(reverse('users:oidc_callback'), {'state': state, 'code': 'code'})
     assert response['Location'] == reverse('users:login')
     assert SESSION_KEY not in client.session
@@ -972,7 +986,7 @@ def test_callback_denies_a_login_without_a_mapped_group(client: Client, monkeypa
     monkeypatch.setattr(oidc, 'fetch_id_token', lambda *_args, **_kwargs: 'id-token')
     monkeypatch.setattr(oidc, 'validate_id_token', lambda *_args, **_kwargs: {'sub': 'subject-1', 'groups': ['other']})
     assert client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
-    state = client.session[OIDC_SESSION_KEY]['state']
+    state = _pending_state(client)
     response = client.get(reverse('users:oidc_callback'), {'state': state, 'code': 'code'})
 
     assert response['Location'] == reverse('users:login')
@@ -1051,7 +1065,7 @@ def test_callback_limits_the_sso_session_without_demoting_the_last_admin(
         oidc, 'validate_id_token', lambda *_args, **_kwargs: {'sub': 'subject-admin', 'groups': ['operators']}
     )
     assert client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
-    state = client.session[OIDC_SESSION_KEY]['state']
+    state = _pending_state(client)
     response = client.get(reverse('users:oidc_callback'), {'state': state, 'code': 'code'})
 
     assert response.status_code == REDIRECT_STATUS
@@ -1163,7 +1177,7 @@ def test_existing_sso_session_requires_the_current_configuration(
         lambda *_args, **_kwargs: {'sub': 'subject-1', 'groups': ['admins']},
     )
     assert client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
-    state = client.session[OIDC_SESSION_KEY]['state']
+    state = _pending_state(client)
     response = client.get(reverse('users:oidc_callback'), {'state': state, 'code': 'code'})
     assert response.status_code == REDIRECT_STATUS
     assert client.session[SESSION_KEY] == str(user.pk)
@@ -1194,7 +1208,7 @@ def test_callback_restricts_the_post_login_redirect(
     monkeypatch.setattr(oidc, 'validate_id_token', lambda *_args, **_kwargs: {'sub': 'subject-1'})
 
     assert client.get(reverse('users:oidc_login'), {'next': next_url}).status_code == REDIRECT_STATUS
-    state = client.session[OIDC_SESSION_KEY]['state']
+    state = _pending_state(client)
     response = client.get(reverse('users:oidc_callback'), {'state': state, 'code': 'code'})
 
     assert response['Location'] == expected

@@ -29,7 +29,8 @@ from users.authentication import OIDC_ISSUER_SESSION_KEY, OIDC_ROLE_SESSION_KEY
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
 
-OIDC_SESSION_KEY = 'oidc_login_request'
+OIDC_SESSION_KEY = 'oidc_login_requests'
+PENDING_LOGIN_LIMIT = 3
 
 
 @method_decorator(never_cache, name='dispatch')
@@ -60,7 +61,10 @@ class OidcLoginView(View):
         ):
             next_url = ''
         redirect_uri = request.build_absolute_uri(reverse('users:oidc_callback'))
-        request.session[OIDC_SESSION_KEY] = {
+        pending = request.session.get(OIDC_SESSION_KEY)
+        if not isinstance(pending, dict):
+            pending = {}
+        pending[state] = {
             'issuer': config.issuer,
             'client_id': config.client_id,
             'state': state,
@@ -69,6 +73,10 @@ class OidcLoginView(View):
             'redirect_uri': redirect_uri,
             'next': next_url,
         }
+        # A second tab must not cancel an attempt already in flight.
+        for stale_state in list(pending)[:-PENDING_LOGIN_LIMIT]:
+            del pending[stale_state]
+        request.session[OIDC_SESSION_KEY] = pending
         return HttpResponseRedirect(
             oidc.authorization_url(
                 config,
@@ -89,13 +97,16 @@ class OidcCallbackView(View):
 
     def get(self, request: HttpRequest) -> HttpResponse:  # noqa: PLR0911 - one early exit per invalid response
         """Complete the flow only for the session that started it."""
-        pending = request.session.pop(OIDC_SESSION_KEY, None)
+        state = request.GET.get('state', '')
+        pending_requests = request.session.get(OIDC_SESSION_KEY)
+        pending = pending_requests.get(state) if isinstance(pending_requests, dict) else None
         if not isinstance(pending, dict) or not all(
             isinstance(pending.get(key), str) for key in ('state', 'nonce', 'verifier', 'redirect_uri')
         ):
             return self._fail(request, _('The sign-in request has expired. Try again.'))
-        if not constant_time_compare(request.GET.get('state', ''), str(pending['state'])):
+        if not constant_time_compare(state, str(pending['state'])):
             return self._fail(request, _('The sign-in response is invalid. Try again.'))
+        self._consume(request, state)
         if request.GET.get('error'):
             return self._fail(request, _('Single sign-on was cancelled or rejected.'))
         code = request.GET.get('code', '')
@@ -138,6 +149,18 @@ class OidcCallbackView(View):
         ):
             next_url = resolve_url(settings.LOGIN_REDIRECT_URL)
         return redirect(next_url)
+
+    @staticmethod
+    def _consume(request: HttpRequest, state: str) -> None:
+        """Drop the used attempt and keep other tabs' attempts in flight."""
+        pending_requests = request.session.get(OIDC_SESSION_KEY)
+        if not isinstance(pending_requests, dict):
+            return
+        pending_requests.pop(state, None)
+        if pending_requests:
+            request.session[OIDC_SESSION_KEY] = pending_requests
+        else:
+            del request.session[OIDC_SESSION_KEY]
 
     @staticmethod
     def _fail(request: HttpRequest, message: str) -> HttpResponse:

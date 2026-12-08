@@ -451,7 +451,7 @@ class UserProfileDetailsView(UserProfileMixin, UpdateView[TrustpointUser, Trustp
     def form_valid(self, form: TrustpointUserDetailsForm) -> HttpResponse:
         """Save the current user's personal details."""
         self.object = form.save(commit=False)
-        self.object.save(update_fields=form.fields)
+        self.object.save(update_fields=set(form.changed_data))
         messages.success(self.request, _('Your details have been saved.'))
         return redirect(self.get_success_url())
 

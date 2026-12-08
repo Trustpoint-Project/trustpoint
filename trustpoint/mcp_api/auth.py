@@ -39,25 +39,35 @@ def _fail(code: str, description: str) -> NoReturn:
 
 
 def is_admin_user(user: object) -> bool:
-    """Require the existing Admin role and a human account, not only staff flags."""
+    """Require the effective Admin role and a human account, not only staff flags."""
     if not getattr(user, 'is_authenticated', False) or not getattr(user, 'is_active', False):
         return False
     if getattr(user, 'account_type', None) != TrustpointUser.AccountType.HUMAN:
         return False
-    role = getattr(user, 'role', None)
+    # A mapped single sign-on role replaces the stored role for the session.
+    role = getattr(user, 'oidc_role', None) or getattr(user, 'role', None)
     return bool(role is not None and getattr(role, 'name', None) == BuiltinRole.ADMIN)
 
 
 def human_mcp_user(user: TrustpointUser | None) -> bool:
-    """Require an active human account with current credentials and MCP access."""
-    return bool(
+    """Require an active human account with current credentials and MCP access.
+
+    A mapped single sign-on role is session-only, but the token exchange and
+    every MCP request recheck the stored role, so consent must require it too.
+    """
+    if not (
         user is not None
         and user.is_active
         and user.account_type == TrustpointUser.AccountType.HUMAN
         and not user.must_change_password
         and not user.password_is_expired()
         and user.has_perm(AppPermissions.ACCESS_MCP)
-    )
+    ):
+        return False
+    if user.oidc_role is None:
+        return True
+    stored = TrustpointUser.objects.select_related('role').filter(pk=user.pk).first()
+    return bool(stored is not None and stored.has_perm(AppPermissions.ACCESS_MCP))
 
 
 def origin_allowed(origin: str | None) -> bool:

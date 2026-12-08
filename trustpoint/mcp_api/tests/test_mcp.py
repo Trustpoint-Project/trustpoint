@@ -243,6 +243,35 @@ def test_non_admin_system_administrator_cannot_enable_mcp(client: Any) -> None:
     assert McpServerConfig.get().enabled is False
 
 
+def test_admin_check_follows_the_mapped_role() -> None:
+    """A mapped single sign-on role replaces the stored role for the MCP admin check."""
+    from mcp_api.auth import is_admin_user  # noqa: PLC0415
+
+    admin_role = _role(BuiltinRole.ADMIN.value, set())
+    system_admin = _role(BuiltinRole.SYSTEM_ADMIN.value, set())
+    user = TrustpointUser.objects.create_user(username='mapped-admin', password='pw', role=admin_role)
+    assert is_admin_user(user) is True
+
+    user.apply_oidc_role(system_admin)
+    assert is_admin_user(user) is False
+
+    user = TrustpointUser.objects.create_user(username='mapped-second-admin', password='pw')
+    user.apply_oidc_role(admin_role)
+    assert is_admin_user(user) is True
+
+
+def test_mapped_role_cannot_grant_mcp_access() -> None:
+    """MCP tokens recheck the stored role, so consent must require access there too."""
+    from mcp_api.auth import human_mcp_user  # noqa: PLC0415
+
+    mcp_role = _role('MCP Mapped Access', {'access_mcp'})
+    user = TrustpointUser.objects.create_user(username='mapped-mcp', password='pw')
+    user.apply_oidc_role(mcp_role)
+
+    assert user.has_perm(AppPermissions.ACCESS_MCP)
+    assert human_mcp_user(user) is False
+
+
 def test_service_account_cannot_configure_mcp(client: Any) -> None:
     user, _client_id, _secret = _service_account(set())
     assert user.account_type == TrustpointUser.AccountType.SERVICE

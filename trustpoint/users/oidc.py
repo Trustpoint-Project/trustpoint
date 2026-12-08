@@ -19,6 +19,7 @@ from django.contrib.auth.models import Group
 from django.core.cache import cache
 from django.utils.crypto import constant_time_compare
 from django.utils.translation import gettext as _
+from requests.utils import DEFAULT_CA_BUNDLE_PATH
 
 from users.models import BuiltinRole
 
@@ -201,8 +202,8 @@ def role_from_claims(config: OidcAuthenticationConfig, claims: dict[str, Any]) -
 
 def _ssl_context() -> ssl.SSLContext:
     """Trust the same CA bundle as requests, so private-CA providers also work for JWKS."""
-    cafile = os.environ.get('REQUESTS_CA_BUNDLE') or os.environ.get('CURL_CA_BUNDLE')
-    return ssl.create_default_context(cafile=cafile or None)
+    cafile = os.environ.get('REQUESTS_CA_BUNDLE') or os.environ.get('CURL_CA_BUNDLE') or DEFAULT_CA_BUNDLE_PATH
+    return ssl.create_default_context(cafile=cafile)
 
 
 @lru_cache(maxsize=4)

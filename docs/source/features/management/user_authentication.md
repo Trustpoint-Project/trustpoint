@@ -127,6 +127,10 @@ string or a list of strings. Nested claims such as Keycloak's
 that emits a top-level claim. If the provider only exposes groups through a
 userinfo endpoint, put them into the ID token or leave role mapping disabled.
 
+MCP tokens outlive the browser session, so MCP access is always checked against
+the role stored on the account. A mapped role that grants MCP access does not by
+itself allow authorizing an MCP client.
+
 ### Local demo with Keycloak
 
 `docker-compose.keycloak-demo.yml` layers a throw-away Keycloak provider on top of
