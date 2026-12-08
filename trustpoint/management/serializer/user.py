@@ -10,6 +10,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
+from users import oidc
 from users.models import TrustpointUser
 
 
@@ -34,6 +35,14 @@ class UserSerializer(serializers.ModelSerializer[TrustpointUser]):
 
         if self.instance is None and not password:
             raise serializers.ValidationError({'password': 'missing password'})
+
+        if (
+            isinstance(self.instance, TrustpointUser)
+            and 'username' in attrs
+            and attrs['username'] != self.instance.username
+            and oidc.protects_local_emergency_account(self.instance)
+        ):
+            raise serializers.ValidationError({'username': 'Cannot rename the local emergency account.'})
 
         if password:
             user = get_user_model()(

@@ -70,7 +70,8 @@ Generated client certificates are intended for TLS client authentication and are
 ## Single Sign-On (OpenID Connect)
 
 Trustpoint can authenticate administrators through one external OpenID Connect
-provider. Local password login stays available as a fallback.
+provider. Local password login stays available as a fallback unless the
+deployment requires single sign-on for administrators.
 
 Configure the provider under **Management → User Authentication → External
 identity provider (OIDC)**:
@@ -128,6 +129,40 @@ Verify at the target provider that disabling a user blocks authorization and
 that new ID tokens reflect group removals. The 15-minute limit applies to a
 previous Trustpoint access decision. It does not shorten any claim caching at
 the provider. API and MCP bearer tokens have separate revocation controls.
+
+### Auditing federated sign-in
+
+Successful and failed single sign-on attempts are appended to the signed audit
+log. A successful entry records the provider issuer, a hash of the subject, the
+effective role used for the session, the stored role, and whether the role came
+from the provider mapping. Failed entries record a bounded reason and never
+store credentials, tokens, or the raw provider subject. Linking, changing, or
+removing an identity on the user's **Details** page is audited with the acting
+administrator. Administrator-initiated revocation, identity-link revocation,
+and provider back-channel logout also record the affected account and the
+number of ended browser sessions.
+
+### Restricting administrators to single sign-on
+
+A deployment can require single sign-on for administrator accounts. On the
+**External identity provider (OIDC)** page, enable **Require single sign-on for
+administrators** and name one active human superuser as the **Local emergency
+account**. Routine administrators are then refused local password and
+client-certificate sign-in, while the emergency account keeps local access.
+The emergency account needs superuser access to repair the SSO configuration.
+While the requirement is active, that account cannot be renamed, deleted, or
+assigned another role through user management.
+
+The deployment environment can also enforce the requirement. `TRUSTPOINT_SSO_REQUIRED_FOR_ADMINS=true`
+turns it on regardless of the stored setting. `TRUSTPOINT_LOCAL_EMERGENCY_ACCOUNT`
+supplies the exempt username when the stored emergency account is empty. Keep
+an emergency account with a strong local password and protect its recovery
+material; single sign-on and the local account are independent ways to recover
+administrative access.
+
+While the requirement is active, administrator accounts cannot obtain or use
+human API bearer tokens; use a service account for automation. Existing password
+sessions of affected administrators end on their next request.
 
 ### Role mapping
 

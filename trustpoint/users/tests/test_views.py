@@ -15,7 +15,7 @@ from django.template import Context, Template
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 
-from management.models import PasswordPolicy
+from management.models import OidcAuthenticationConfig, PasswordPolicy
 from users.form import TrustpointPasswordChangeForm, TrustpointUserProfileForm
 from users.models import BuiltinRole, UserOTPDevice, UserOTPRecoveryCode
 from users.views import OTP_LOGIN_TIMEOUT, PENDING_OTP_SESSION_KEY, TrustpointLoginView
@@ -529,6 +529,27 @@ class TrustpointOTPLoginSecurityTest(TestCase):
         assert PENDING_OTP_SESSION_KEY not in self.client.session
         assert self.client.session[BACKEND_SESSION_KEY] == expected_backend
         assert int(self.client.session['_auth_user_id']) == self.user.pk
+
+    def test_pending_otp_cannot_complete_after_sso_becomes_required(self) -> None:
+        """Enabling the SSO policy between password and OTP must end the pending login."""
+        admin = User.objects.create_superuser('otp-admin', password='StrongPass123!')
+        UserOTPDevice.objects.create(user=admin, confirmed=True, last_t=0)
+        pending = self.client.post(
+            self.login_url,
+            {'username': admin.username, 'password': 'StrongPass123!'},
+        )
+        self.assertRedirects(pending, self.otp_url, fetch_redirect_response=False)
+        OidcAuthenticationConfig.objects.create(
+            pk=1,
+            require_sso_for_admins=True,
+            local_emergency_account='breakglass',
+        )
+
+        response = self.client.post(self.otp_url, {'token': '123456'})
+
+        self.assertRedirects(response, self.login_url, fetch_redirect_response=False)
+        assert PENDING_OTP_SESSION_KEY not in self.client.session
+        assert '_auth_user_id' not in self.client.session
 
     @patch('users.models.UserOTPDevice.verify_token', return_value=True)
     def test_manipulated_external_next_url_is_not_followed_after_otp(self, _verify_token: Mock) -> None:

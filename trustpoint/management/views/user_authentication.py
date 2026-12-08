@@ -31,6 +31,7 @@ from management.models.certificate_authentication import default_user_certificat
 from pki.services.management_ca import ManagementCAService
 from pki.services.user_client_certificate import user_client_certificate_request
 from trustpoint.views.base import ContextDataMixin, SuperuserRequiredMixin
+from users.models import lock_admin_role
 from users.permissions import AppPermissions
 
 if TYPE_CHECKING:
@@ -214,15 +215,28 @@ class OidcAuthenticationConfigureView(
         if not self.request.user.has_perm(AppPermissions.MANAGE_SECURITY_CONFIGURATION):
             raise PermissionDenied
         config = form.save(commit=False)
-        update_fields = {'enabled', 'issuer', 'client_id', 'scopes', 'groups_claim', 'role_mapping', 'last_updated'}
+        update_fields = {
+            'enabled',
+            'issuer',
+            'client_id',
+            'scopes',
+            'groups_claim',
+            'role_mapping',
+            'require_sso_for_admins',
+            'local_emergency_account',
+            'last_updated',
+        }
         if {'client_secret', 'clear_client_secret'}.intersection(form.changed_data):
             update_fields.add('client_secret')
         try:
             # Keep the request transaction usable if secret encryption fails during the save.
             with transaction.atomic():
+                lock_admin_role()
                 current = OidcAuthenticationConfig.objects.select_for_update().only('last_updated').get(pk=config.pk)
                 if config.last_updated != current.last_updated:
                     form.add_error(None, _('The single sign-on configuration changed. Reload the page and try again.'))
+                    return self.form_invalid(form)
+                if not form.validate_emergency_account():
                     return self.form_invalid(form)
                 config.save(update_fields=update_fields)
         except ValidationError:

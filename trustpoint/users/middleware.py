@@ -68,8 +68,22 @@ class TrustpointAuthenticationMiddleware(AuthenticationMiddleware):
 
     def _authorize_request(self, request: HttpRequest) -> HttpResponse:
         """Check SSO authorization before reaching downstream middleware or views."""
+        self._authorize_local_session(request)
         response = self._authorize_oidc_request(request)
         return response if response is not None else self.downstream(request)
+
+    @staticmethod
+    def _authorize_local_session(request: HttpRequest) -> None:
+        """End password or certificate sessions that the administrator SSO policy now refuses."""
+        if (
+            settings.TRUSTPOINT_IS_BOOTSTRAP
+            or _is_api_request(request.path_info)
+            or request.session.get(BACKEND_SESSION_KEY) not in (INTERACTIVE_BACKEND, CERTIFICATE_BACKEND)
+        ):
+            return
+        user = request.user
+        if isinstance(user, TrustpointUser) and user.is_authenticated and not oidc.local_login_allowed(user):
+            logout(request)
 
     def _authorize_oidc_request(self, request: HttpRequest) -> HttpResponse | None:  # noqa: PLR0911 - fail closed
         """Apply the mapped role only while the linked account and grant are active."""

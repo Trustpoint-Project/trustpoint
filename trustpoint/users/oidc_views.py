@@ -26,7 +26,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 
 from management.models import OidcAuthenticationConfig
-from users import oidc
+from users import audit, oidc
 from users.authentication import (
     OIDC_BROWSER_SESSION_KEY,
     OIDC_CONFIGURATION_SESSION_KEY,
@@ -112,7 +112,7 @@ class OidcCallbackView(View):
 
     http_method_names = ('get',)
 
-    def get(self, request: HttpRequest) -> HttpResponse:  # noqa: PLR0911 - one early exit per invalid response
+    def get(self, request: HttpRequest) -> HttpResponse:  # noqa: C901, PLR0911 - one early exit per invalid response
         """Complete the flow only for the session that started it."""
         state = request.GET.get('state', '')
         pending_requests = request.session.get(OIDC_SESSION_KEY)
@@ -129,15 +129,6 @@ class OidcCallbackView(View):
             return self._fail(request, _('The sign-in response is invalid. Try again.'))
         self._consume(request, state)
         expected_identity = pending.get('expected_identity')
-        if request.GET.get('error') or (
-            expected_identity is not None
-            and (request.user.is_authenticated or expected_identity != request.session.get(OIDC_REAUTHENTICATION_KEY))
-        ):
-            return self._fail(request, _('Single sign-on was cancelled or rejected.'))
-        code = request.GET.get('code', '')
-        if not code:
-            return self._fail(request, _('The identity provider did not return an authorization code.'))
-
         try:
             config = OidcAuthenticationConfig.enabled_configs().first()
         except ValidationError:
@@ -145,6 +136,24 @@ class OidcCallbackView(View):
         if config is None or (config.issuer, config.client_id) != (pending.get('issuer'), pending.get('client_id')):
             return self._fail(request, _('The single sign-on configuration changed. Try again.'))
 
+        claims = None
+
+        def reject(reason: object) -> HttpResponse:
+            """Audit and show a safe sign-in failure."""
+            audit.record_sign_in_failed(config=config, claims=claims, reason=reason)
+            return self._fail(request, str(reason))
+
+        if request.GET.get('error'):
+            # A cancelled consent or provider error carries no identity; do not let
+            # anonymous callers append permanent audit rows.
+            return self._fail(request, _('Single sign-on was cancelled or rejected.'))
+        if expected_identity is not None and (
+            request.user.is_authenticated or expected_identity != request.session.get(OIDC_REAUTHENTICATION_KEY)
+        ):
+            return reject(_('Single sign-on was cancelled or rejected.'))
+        code = request.GET.get('code', '')
+        if not code:
+            return self._fail(request, _('The identity provider did not return an authorization code.'))
         try:
             metadata = oidc.discover(config.issuer)
             id_token = oidc.fetch_id_token(
@@ -156,12 +165,17 @@ class OidcCallbackView(View):
             )
             claims = oidc.validate_id_token(config, metadata, id_token, str(pending['nonce']))
             role = oidc.role_from_claims(config, claims)
+        except oidc.OidcError as exc:
+            return reject(exc)
+
+        try:
             user, session = authorize_browser_session(
                 config,
                 claims,
                 datetime.fromtimestamp(started, tz=UTC),
                 request,
                 expected_identity=expected_identity,
+                role=role,
             )
         except oidc.OidcError as exc:
             return self._fail(request, str(exc))

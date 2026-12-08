@@ -269,6 +269,7 @@ Trustpoint records audit events for changes such as:
 - TLS certificate changes
 - signing operations
 - crypto backend operations such as key generation, signing, verification, and key destruction
+- single sign-on outcomes, effective session roles, identity-link changes, session revocations, and blocked local administrator sign-ins
 
 ## Writing audit events
 

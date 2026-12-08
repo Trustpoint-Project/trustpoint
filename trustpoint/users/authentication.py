@@ -24,6 +24,7 @@ from management.models import CertificateAuthenticationConfig
 from pki.models import CaModel, CertificateModel
 from pki.util.x509 import ClientCertificateAuthenticationError, NginxTLSClientCertExtractor
 
+from . import oidc
 from .models import ServiceAccountCredential, TrustpointUser, UserClientCertificate
 
 if TYPE_CHECKING:
@@ -106,6 +107,8 @@ class ClientCertificateBackend(ModelBackend):
             raise ValidationError(_('The account associated with the client certificate is disabled.'))
         if user.account_type != TrustpointUser.AccountType.HUMAN:
             raise ValidationError(_('Service accounts cannot sign in to the web interface.'))
+        if not oidc.local_login_allowed(user):
+            raise ValidationError(_('Administrators must sign in with single sign-on.'))
 
         try:
             self._validate_registered_fingerprint(certificate, association.certificate)

@@ -19,11 +19,14 @@ from asgiref.sync import async_to_sync
 from cryptography.hazmat.primitives.asymmetric import rsa
 from django.contrib.auth import BACKEND_SESSION_KEY, SESSION_KEY
 from django.contrib.auth.models import Group, Permission
+from django.db import connection
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
+from rest_framework.test import APIClient
 
-from management.models import OidcAuthenticationConfig
+from management.models import AuditLog, OidcAuthenticationConfig
 from users import oidc
 from users.authentication import (
     OIDC_BACKEND,
@@ -39,6 +42,7 @@ from users.form import (
     TrustpointUserRoleForm,
     TrustpointUserSsoLinkForm,
 )
+from users.management_backend import INTERACTIVE_BACKEND
 from users.models import BuiltinRole, GroupProfile, OidcBrowserSession, TrustpointUser
 from users.oidc_sessions import authorize_browser_session
 from users.oidc_views import OIDC_SESSION_KEY
@@ -554,6 +558,31 @@ def test_configuration_page_saves_a_disabled_provider(client: Client) -> None:
     assert response.status_code == REDIRECT_STATUS
     config.refresh_from_db()
     assert config.client_secret == ''
+
+
+@pytest.mark.django_db
+def test_environment_enforcement_validates_the_effective_emergency_account(
+    client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stored override must allow recovery even when the deployment sets the policy."""
+    admin = TrustpointUser.objects.create_superuser('breakglass')
+    staff_role = Group.objects.create(name='Staff without superuser access')
+    GroupProfile.objects.create(group=staff_role, grants_staff=True)
+    TrustpointUser.objects.create_user('staff', role=staff_role)
+    client.force_login(admin)
+    monkeypatch.setattr(oidc.settings, 'TRUSTPOINT_SSO_REQUIRED_FOR_ADMINS', True)
+    monkeypatch.setattr(oidc.settings, 'TRUSTPOINT_LOCAL_EMERGENCY_ACCOUNT', admin.username)
+    url = reverse('management:oidc_authentication')
+
+    for username in ('missing', 'staff'):
+        response = client.post(url, {'local_emergency_account': username, 'scopes': 'openid'})
+        assert response.status_code == OK_STATUS
+        assert 'active human superuser' in str(response.context['form'].errors['local_emergency_account'])
+        assert OidcAuthenticationConfig.get().local_emergency_account == ''
+
+    assert client.post(url, {'scopes': 'openid'}).status_code == REDIRECT_STATUS
+    assert oidc.local_emergency_account() == admin.username
 
 
 @pytest.mark.django_db
@@ -1631,3 +1660,335 @@ def test_backchannel_subject_logout_blocks_a_late_callback(
     else:
         _finish_oidc_login(pending)
     assert SESSION_KEY not in pending.session
+
+
+@pytest.mark.django_db
+def test_sign_in_audit_records_outcome_and_effective_role(client: Client, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A successful federated login records the outcome and both stored and effective roles."""
+    OidcAuthenticationConfig.objects.create(
+        pk=1,
+        enabled=True,
+        issuer=ISSUER,
+        client_id=CLIENT_ID,
+        role_mapping={'admins': 'Admin'},
+    )
+    Group.objects.create(name='Admin')
+    user = TrustpointUser.objects.create_user('alice', oidc_issuer=ISSUER, oidc_subject='subject-1')
+    monkeypatch.setattr(oidc, 'discover', lambda _issuer: _metadata())
+    monkeypatch.setattr(oidc, 'fetch_id_token', lambda *_args, **_kwargs: 'id-token')
+    monkeypatch.setattr(oidc, 'validate_id_token', lambda *_args, **_kwargs: _claims(groups=['admins']))
+    assert client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
+    state = _pending_state(client)
+
+    client.get(reverse('users:oidc_callback'), {'state': state, 'code': 'code'})
+
+    sign_in = AuditLog.objects.get(operation_type=AuditLog.OperationType.OIDC_SIGN_IN_SUCCEEDED)
+    assert sign_in.actor == user
+    assert sign_in.details['outcome'] == 'success'
+    assert sign_in.details['subject'] != 'subject-1'
+    assert sign_in.details['effective_role'] == 'Admin'
+    assert sign_in.details['stored_role'] == BuiltinRole.DEVICE_OPERATOR
+    assert sign_in.details['role_source'] == 'identity_provider'
+    assert AuditLog.objects.filter(target_object_id=str(user.pk), details__issuer=ISSUER).count() == 1
+
+
+@pytest.mark.django_db
+def test_failed_sign_in_audit_records_the_reason(client: Client, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An unlinked identity is recorded as a failed sign-in without storing the raw subject."""
+    issuer_limit = OidcAuthenticationConfig._meta.get_field('issuer').max_length
+    assert issuer_limit is not None
+    issuer = ISSUER + '/' + 'x' * (issuer_limit - len(ISSUER) - 1)
+    OidcAuthenticationConfig.objects.create(pk=1, enabled=True, issuer=issuer, client_id=CLIENT_ID)
+    monkeypatch.setattr(oidc, 'discover', lambda _issuer: _metadata())
+    monkeypatch.setattr(oidc, 'fetch_id_token', lambda *_args, **_kwargs: 'id-token')
+    monkeypatch.setattr(oidc, 'validate_id_token', lambda *_args, **_kwargs: _claims(sub='unknown'))
+    assert client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
+    state = _pending_state(client)
+
+    assert client.get(reverse('users:oidc_callback'), {'state': state, 'code': 'code'}).status_code == REDIRECT_STATUS
+
+    entry = AuditLog.objects.get(operation_type=AuditLog.OperationType.OIDC_SIGN_IN_FAILED)
+    assert entry.actor is None
+    assert entry.details['issuer'] == issuer
+    assert len(entry.target_display) == AuditLog._meta.get_field('target_display').max_length
+    assert entry.details['outcome'] == 'failure'
+    assert 'No active Trustpoint account' in entry.details['reason']
+    assert entry.details['subject'] != 'unknown'
+
+
+@pytest.mark.django_db
+def test_identity_link_change_is_audited_and_revokes_sessions(client: Client) -> None:
+    """Linking an identity records the administrator, the change, and the resulting revocation."""
+    OidcAuthenticationConfig.objects.create(pk=1, enabled=True, issuer=ISSUER, client_id=CLIENT_ID)
+    admin = TrustpointUser.objects.create_superuser('admin', password='admin-password')  # noqa: S106 - test fixture
+    user = TrustpointUser.objects.create_user('alice')
+    client.force_login(admin)
+
+    client.post(
+        reverse('management:user_details', kwargs={'pk': user.pk}),
+        {'first_name': '', 'last_name': '', 'email': '', 'oidc_subject': 'subject-1'},
+    )
+
+    link = AuditLog.objects.get(operation_type=AuditLog.OperationType.OIDC_IDENTITY_LINK_CHANGED)
+    assert link.actor == admin
+    assert link.target_object_id == str(user.pk)
+    assert link.details['action'] == 'linked'
+    assert link.details['subject_after'] != 'subject-1'
+    revocation = AuditLog.objects.get(operation_type=AuditLog.OperationType.OIDC_SESSION_REVOKED)
+    assert revocation.sequence < link.sequence
+    assert revocation.details['reason'] == 'identity_link_changed'
+    assert revocation.actor == admin
+
+
+@pytest.mark.django_db
+def test_profile_details_do_not_audit_a_concurrent_identity_edit(
+    client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Saving unrelated details preserves the identity written after the form loaded."""
+    admin = TrustpointUser.objects.create_superuser('admin')
+    user = TrustpointUser.objects.create_user('alice', oidc_issuer=ISSUER, oidc_subject='original')
+    client.force_login(admin)
+    clean_subject = TrustpointUserSsoLinkForm.clean_oidc_subject
+
+    def update_link_while_cleaning(form: TrustpointUserSsoLinkForm) -> str:
+        """Simulate another save after the form has read the original identity."""
+        subject = clean_subject(form)
+        TrustpointUser.objects.filter(pk=user.pk).update(oidc_subject='new')
+        return subject
+
+    monkeypatch.setattr(TrustpointUserSsoLinkForm, 'clean_oidc_subject', update_link_while_cleaning)
+    response = client.post(
+        reverse('management:user_details', kwargs={'pk': user.pk}),
+        {'first_name': 'Alice', 'oidc_subject': 'original'},
+    )
+
+    assert response.status_code == REDIRECT_STATUS
+    user.refresh_from_db()
+    assert user.first_name == 'Alice'
+    assert user.oidc_subject == 'new'
+    assert not AuditLog.objects.filter(operation_type=AuditLog.OperationType.OIDC_IDENTITY_LINK_CHANGED).exists()
+
+
+@pytest.mark.django_db
+def test_admin_session_revocation_is_audited(client: Client) -> None:
+    """An administrator ending a user's SSO sessions leaves an audit entry with the actor."""
+    OidcAuthenticationConfig.objects.create(pk=1, enabled=True, issuer=ISSUER, client_id=CLIENT_ID)
+    admin = TrustpointUser.objects.create_superuser('admin', password='admin-password')  # noqa: S106 - test fixture
+    user = TrustpointUser.objects.create_user('alice', oidc_issuer=ISSUER, oidc_subject='subject-1')
+    client.force_login(admin)
+
+    client.post(reverse('management:revoke_oidc_sessions', args=[user.pk]))
+
+    entry = AuditLog.objects.get(operation_type=AuditLog.OperationType.OIDC_SESSION_REVOKED)
+    assert entry.actor == admin
+    assert entry.target_object_id == str(user.pk)
+    assert entry.details['reason'] == 'administrator'
+
+
+@pytest.mark.django_db
+def test_administrators_need_sso_except_for_the_local_emergency_account(client: Client) -> None:
+    """Local password login is limited to the designated emergency administrator."""
+    OidcAuthenticationConfig.objects.create(
+        pk=1,
+        enabled=True,
+        issuer=ISSUER,
+        client_id=CLIENT_ID,
+        require_sso_for_admins=True,
+        local_emergency_account='breakglass',
+    )
+    TrustpointUser.objects.create_superuser('admin', password='admin-password')  # noqa: S106 - test fixture
+    TrustpointUser.objects.create_superuser('breakglass', password='local-password')  # noqa: S106 - test fixture
+    TrustpointUser.objects.create_user('operator', password='local-password')  # noqa: S106 - test fixture
+
+    blocked = Client().post(reverse('users:login'), {'username': 'admin', 'password': 'admin-password'})  # noqa: S106
+    assert blocked.status_code == OK_STATUS
+    assert SESSION_KEY not in blocked.client.session
+    assert 'single sign-on' in str(blocked.context['form'].non_field_errors())
+
+    emergency = Client().post(
+        reverse('users:login'),
+        {'username': 'breakglass', 'password': 'local-password'},  # noqa: S106
+    )
+    assert emergency.status_code == REDIRECT_STATUS
+    assert emergency.client.session[SESSION_KEY]
+
+    operator = Client().post(
+        reverse('users:login'),
+        {'username': 'operator', 'password': 'local-password'},  # noqa: S106
+    )
+    assert operator.status_code == REDIRECT_STATUS
+    assert operator.client.session[SESSION_KEY]
+
+
+@pytest.mark.django_db
+def test_user_api_protects_the_emergency_username() -> None:
+    """Ordinary account updates remain available without letting the emergency name drift."""
+    admin = TrustpointUser.objects.create_superuser('admin')
+    emergency = TrustpointUser.objects.create_superuser('breakglass')
+    OidcAuthenticationConfig.objects.create(require_sso_for_admins=True, local_emergency_account=emergency.username)
+    client = APIClient()
+    client.force_authenticate(admin)
+    url = reverse('users-detail', args=[emergency.pk])
+
+    response = client.patch(url, {'username': 'renamed'}, format='json')
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert 'username' in response.data
+    assert client.patch(url, {'first_name': 'Emergency'}, format='json').status_code == OK_STATUS
+    emergency.refresh_from_db()
+    assert emergency.username == 'breakglass'
+    assert emergency.first_name == 'Emergency'
+
+
+@pytest.mark.django_db
+def test_emergency_account_cannot_be_removed_from_its_profile(client: Client) -> None:
+    """Self-service account deletion must preserve the same local fallback."""
+    TrustpointUser.objects.create_superuser('admin')
+    emergency = TrustpointUser.objects.create_superuser('breakglass')
+    OidcAuthenticationConfig.objects.create(require_sso_for_admins=True, local_emergency_account=emergency.username)
+    client.force_login(emergency)
+
+    response = client.post(reverse('users:profile_delete'))
+
+    assert response.url == reverse('users:profile')
+    assert TrustpointUser.objects.filter(pk=emergency.pk).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures('patch_jwks', 'provider_claims')
+def test_backchannel_logout_is_audited(signing_key: rsa.RSAPrivateKey) -> None:
+    """A verified provider logout records the affected account and ended session count."""
+    _config().save()
+    user = TrustpointUser.objects.create_user('alice', oidc_issuer=ISSUER, oidc_subject='subject-1')
+    browsers = (Client(), Client())
+    for browser in browsers:
+        assert browser.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
+        _finish_oidc_login(browser)
+
+    with CaptureQueriesContext(connection) as queries:
+        assert _post_logout_token(_logout_token(signing_key)) == OK_STATUS
+
+    if connection.features.has_select_for_update:
+        table = OidcBrowserSession._meta.db_table
+        assert any(table in query['sql'] and 'FOR UPDATE' in query['sql'] for query in queries)
+
+    entry = AuditLog.objects.get(operation_type=AuditLog.OperationType.OIDC_SESSION_REVOKED)
+    assert entry.actor is None
+    assert entry.target_object_id == str(user.pk)
+    assert entry.details['reason'] == 'provider_backchannel_logout'
+    assert entry.details['revoked_sessions'] == len(browsers)
+    assert not OidcBrowserSession.objects.filter(user=user).exists()
+
+
+@pytest.mark.django_db
+def test_reauthorization_does_not_add_a_sign_in_entry() -> None:
+    """A 15-minute access recheck is not a new sign-in and must not fill the audit log."""
+    config = _config()
+    config.save()
+    user = TrustpointUser.objects.create_user('alice', oidc_issuer=ISSUER, oidc_subject='subject-1')
+
+    authorize_browser_session(config, _claims(), timezone.now())
+    assert AuditLog.objects.filter(operation_type=AuditLog.OperationType.OIDC_SIGN_IN_SUCCEEDED).count() == 1
+
+    authorize_browser_session(
+        config,
+        _claims(),
+        timezone.now(),
+        expected_identity=[user.pk, ISSUER, 'subject-1'],
+    )
+
+    assert AuditLog.objects.filter(operation_type=AuditLog.OperationType.OIDC_SIGN_IN_SUCCEEDED).count() == 1
+
+
+@pytest.mark.django_db
+def test_bootstrap_mode_does_not_query_the_operational_sso_schema(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bootstrap database has no SSO columns, so setup logins must not query them."""
+    admin = TrustpointUser.objects.create_superuser('bootstrap-admin')
+    monkeypatch.setattr(oidc.settings, 'TRUSTPOINT_IS_BOOTSTRAP', True)
+
+    with CaptureQueriesContext(connection) as queries:
+        assert oidc.local_login_allowed(admin)
+
+    assert not queries
+
+
+@pytest.mark.django_db
+def test_administrators_cannot_obtain_or_use_human_api_tokens() -> None:
+    """The shared password path and every bearer request enforce the SSO requirement."""
+    admin = TrustpointUser.objects.create_superuser('admin', password='admin-password')  # noqa: S106 - test fixture
+    emergency = TrustpointUser.objects.create_superuser(
+        'breakglass',
+        password='local-password',  # noqa: S106 - test fixture
+    )
+    client = APIClient()
+    token_url = reverse('token_obtain_pair')
+    before = client.post(token_url, {'username': admin.username, 'password': 'admin-password'}, format='json')
+    assert before.status_code == OK_STATUS
+
+    OidcAuthenticationConfig.objects.create(
+        pk=1,
+        require_sso_for_admins=True,
+        local_emergency_account=emergency.username,
+    )
+
+    blocked = client.post(token_url, {'username': admin.username, 'password': 'admin-password'}, format='json')
+    assert blocked.status_code == HTTPStatus.UNAUTHORIZED
+    client.credentials(HTTP_AUTHORIZATION=f'Bearer {before.data["access"]}')
+    assert client.get(reverse('users-list')).status_code == HTTPStatus.UNAUTHORIZED
+
+    client.credentials()
+    allowed = client.post(token_url, {'username': emergency.username, 'password': 'local-password'}, format='json')
+    assert allowed.status_code == OK_STATUS
+
+
+@pytest.mark.django_db
+def test_existing_local_administrator_session_ends_when_sso_becomes_required(client: Client) -> None:
+    """Enabling the requirement also ends password sessions that predate it."""
+    admin = TrustpointUser.objects.create_superuser('admin', password='admin-password')  # noqa: S106 - test fixture
+    emergency = TrustpointUser.objects.create_superuser(
+        'breakglass',
+        password='local-password',  # noqa: S106 - test fixture
+    )
+    client.force_login(admin, backend=INTERACTIVE_BACKEND)
+    OidcAuthenticationConfig.objects.create(
+        pk=1,
+        require_sso_for_admins=True,
+        local_emergency_account=emergency.username,
+    )
+
+    response = client.get(reverse('users:profile'))
+
+    assert response.status_code == REDIRECT_STATUS
+    assert SESSION_KEY not in client.session
+
+    client.force_login(emergency, backend=INTERACTIVE_BACKEND)
+    assert client.get(reverse('users:profile')).status_code == OK_STATUS
+
+
+@pytest.mark.django_db
+def test_management_views_protect_the_emergency_account(client: Client) -> None:
+    """Deletion and role changes through user management keep the local fallback."""
+    admin = TrustpointUser.objects.create_superuser('admin', password='admin-password')  # noqa: S106 - test fixture
+    emergency = TrustpointUser.objects.create_superuser(
+        'breakglass',
+        password='local-password',  # noqa: S106 - test fixture
+    )
+    OidcAuthenticationConfig.objects.create(
+        pk=1,
+        require_sso_for_admins=True,
+        local_emergency_account=emergency.username,
+    )
+    client.force_login(admin)
+    other_role = Group.objects.create(name='Operator')
+
+    assert client.post(reverse('management:delete_user', args=[emergency.pk])).status_code == REDIRECT_STATUS
+    assert TrustpointUser.objects.filter(pk=emergency.pk).exists()
+    assert (
+        client.post(
+            reverse('management:change_role', args=[emergency.pk]),
+            {'role': str(other_role.pk), 'organization': ''},
+        ).status_code
+        == OK_STATUS
+    )
+    emergency.refresh_from_db()
+    assert emergency.role.name == BuiltinRole.ADMIN

@@ -18,7 +18,7 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model, login, logout, update_session_auth_hash
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.views import LoginView, PasswordChangeView
-from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.exceptions import NON_FIELD_ERRORS, PermissionDenied, ValidationError
 from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models import ProtectedError
 from django.http import FileResponse, Http404, HttpResponseBase
@@ -51,6 +51,7 @@ from pki.services.user_client_certificate import create_user_client_certificate
 from setup_wizard.models import SetupWizardCompletedModel
 from trustpoint.logger import LoggerMixin
 from trustpoint.views.base import ContextDataMixin
+from users import audit, oidc
 from users.authentication import CERTIFICATE_LOGIN_ERROR_SESSION_KEY, REJECTED_CERTIFICATE_SESSION_KEY
 from users.form import TrustpointUserDetailsForm, UserClientCertificateForm
 from users.models import (
@@ -206,7 +207,17 @@ class TrustpointProfileView(LoginRequiredMixin, UpdateView[TrustpointUser, Trust
     @transaction.atomic
     def form_valid(self, form: TrustpointUserProfileForm) -> HttpResponse:
         """Persist the user and apply the chosen language/timezone immediately."""
+        role_changed = 'role' in form.changed_data
+        if role_changed:
+            lock_admin_role()
         original_user = TrustpointUser.objects.get(pk=form.instance.pk)
+        if (
+            role_changed
+            and form.cleaned_data['role'].pk != original_user.role_id
+            and oidc.protects_local_emergency_account(original_user)
+        ):
+            form.add_error('role', _('Cannot change the role of the local emergency account.'))
+            return self.form_invalid(form)
         if is_last_admin_user(original_user, lock=True) and form.cleaned_data['role'].name != BuiltinRole.ADMIN:
             form.add_error('role', _('At least one active administrator must remain.'))
             return self.form_invalid(form)
@@ -256,8 +267,14 @@ class UserProfileDeleteView(LoginRequiredMixin, DeleteView[TrustpointUser, forms
         self.object = self.get_object()
         self.object.refresh_from_db()
         is_self_delete = self.object.pk == self.request.user.pk
-        if is_last_admin_user(self.object, lock=True):
-            messages.error(self.request, _('The default administrator account cannot be deleted.'))
+        emergency = oidc.protects_local_emergency_account(self.object)
+        if emergency or is_last_admin_user(self.object, lock=True):
+            message = (
+                _('The local emergency account cannot be deleted.')
+                if emergency
+                else _('The default administrator account cannot be deleted.')
+            )
+            messages.error(self.request, message)
             if is_self_delete:
                 return redirect('users:profile')
             return redirect('users:user-profile', pk=self.object.pk)
@@ -550,6 +567,12 @@ class UserProfileResetOTPView(UserProfileMixin, View):
         return redirect('users:profile')
 
 
+SSO_REQUIRED_MESSAGE = _(
+    'Administrators must sign in with single sign-on. Use the local emergency account only '
+    'when single sign-on is unavailable.'
+)
+
+
 class TrustpointLoginView(LoginView):
     """Login view for the trustpoint application."""
 
@@ -560,6 +583,10 @@ class TrustpointLoginView(LoginView):
         user = form.get_user()
         if user.account_type != 'HUMAN':
             form.add_error(None, _('Service accounts cannot sign in to the web interface.'))
+            return self.form_invalid(form)
+        if not oidc.local_login_allowed(user):
+            audit.record_local_sign_in_blocked(user=user)
+            form.add_error(None, SSO_REQUIRED_MESSAGE)
             return self.form_invalid(form)
         if PasswordPolicy.is_otp_required():
             return begin_otp_login(self.request, user, self.get_success_url())
@@ -621,6 +648,19 @@ class TrustpointLoginView(LoginView):
             pass
 
         return super().post(request, *args, **kwargs)
+
+    def form_invalid(self, form: AuthenticationForm) -> HttpResponse:
+        """Explain the administrator SSO policy instead of a generic credential error."""
+        username = str(form.data.get('username') or '')
+        user = (
+            TrustpointUser.objects.filter(username=username, account_type=TrustpointUser.AccountType.HUMAN).first()
+            if username
+            else None
+        )
+        if user is not None and not oidc.local_login_allowed(user):
+            form.errors.pop(NON_FIELD_ERRORS, None)
+            form.add_error(None, SSO_REQUIRED_MESSAGE)
+        return super().form_invalid(form)
 
 
 PENDING_OTP_SESSION_KEY = 'pending_password_otp'
@@ -759,6 +799,11 @@ class OTPLoginView(FormView[OTPTokenForm]):
     @sensitive_variables()
     def form_valid(self, form: OTPTokenForm) -> HttpResponse:
         """Consume the code, confirm enrollment if needed, and establish the authenticated session."""
+        if not oidc.local_login_allowed(self.user):
+            self.request.session.pop(PENDING_OTP_SESSION_KEY, None)
+            audit.record_local_sign_in_blocked(user=self.user)
+            messages.error(self.request, SSO_REQUIRED_MESSAGE)
+            return cast('HttpResponse', redirect('users:login'))
         if not self.device.verify_token(form.cleaned_data['token']):
             form.add_error('token', _('Invalid or already used code. Wait briefly, then try a new code.'))
             return self.form_invalid(form)

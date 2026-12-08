@@ -28,6 +28,12 @@
                 {{ form.role_mapping|as_crispy_field }}
             </fieldset>
 
+            <fieldset class="mb-4">
+                <legend class="float-none h5 border-bottom pb-2 mb-3">{% trans 'Administrator enforcement' %}</legend>
+                {{ form.require_sso_for_admins|as_crispy_field }}
+                {{ form.local_emergency_account|as_crispy_field }}
+            </fieldset>
+
             <p class="small text-muted">
                 {% trans 'Register this redirect URI at the identity provider:' %}
                 <code class="text-break">{{ callback_url }}</code>

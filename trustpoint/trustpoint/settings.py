@@ -663,6 +663,11 @@ AUTHENTICATION_BACKENDS = [
     'users.authentication.ClientCertificateBackend',  # TLS client certificate sessions
 ]
 
+# Deployment-level override for the single sign-on administrator requirement.
+# The account named here keeps password and client-certificate access locally.
+TRUSTPOINT_SSO_REQUIRED_FOR_ADMINS = _env_bool('TRUSTPOINT_SSO_REQUIRED_FOR_ADMINS', default=False)
+TRUSTPOINT_LOCAL_EMERGENCY_ACCOUNT = os.getenv('TRUSTPOINT_LOCAL_EMERGENCY_ACCOUNT', '').strip()
+
 # Only these direct peers may assert TLS client identity or the MCP client address.
 # They must overwrite SSL-Client-Cert, X-SSL-Client-Verify, X-Forwarded-Proto, and
 # X-Real-IP; the MCP audit log and failed-auth budget trust X-Real-IP from here.

@@ -26,6 +26,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 
 from management.models import PasswordPolicy
 
+from . import oidc
 from .api_auth import parse_basic_credentials
 from .models import MAX_TOKEN_LENGTH, ServiceAccountCredential, TrustpointUser, UserOTPDevice
 from .throttling import SafeScopedRateThrottle
@@ -41,6 +42,9 @@ def api_user_authentication_rule(user: TrustpointUser | None) -> bool:
     if not user.has_perm('users.use_rest_api'):
         msg = 'User is not permitted to use the REST API.'
         raise PermissionDenied(msg)
+    if user.account_type == TrustpointUser.AccountType.HUMAN and not oidc.local_login_allowed(user):
+        msg = 'Administrators must sign in with single sign-on.'
+        raise AuthenticationFailed(msg, code='sso_required')
     if user.account_type == TrustpointUser.AccountType.HUMAN and (
         user.must_change_password or user.password_is_expired()
     ):

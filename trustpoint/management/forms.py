@@ -67,7 +67,7 @@ from pki.services.management_issuance import available_management_cas
 from pki.util.x509 import CertificateVerifier
 from trustpoint.logger import LoggerMixin
 from users import oidc
-from users.models import BuiltinRole
+from users.models import BuiltinRole, TrustpointUser
 
 if TYPE_CHECKING:
     from typing import ClassVar
@@ -1338,6 +1338,8 @@ class OidcAuthenticationConfigForm(ReplacementSecretModelForm[OidcAuthentication
             'scopes',
             'groups_claim',
             'role_mapping',
+            'require_sso_for_admins',
+            'local_emergency_account',
         ]
         widgets: ClassVar[dict[str, Any]] = {
             'client_secret': forms.PasswordInput(attrs={'autocomplete': 'new-password'}),
@@ -1367,6 +1369,20 @@ class OidcAuthenticationConfigForm(ReplacementSecretModelForm[OidcAuthentication
             raise forms.ValidationError(_('The issuer must be an HTTPS URL.'))
         return issuer
 
+    def validate_emergency_account(self) -> bool:
+        """Check the effective fallback under the lock shared with account updates."""
+        if not oidc.sso_required_for_administrators(self.instance):
+            return True
+        if TrustpointUser.objects.filter(
+            username=oidc.local_emergency_account(self.instance),
+            is_active=True,
+            is_superuser=True,
+            account_type=TrustpointUser.AccountType.HUMAN,
+        ).exists():
+            return True
+        self.add_error('local_emergency_account', _('The local emergency account must be an active human superuser.'))
+        return False
+
     def clean(self) -> dict[str, Any]:
         """Require complete settings and verify the provider configuration before enabling."""
         cleaned = super().clean() or {}
@@ -1379,6 +1395,8 @@ class OidcAuthenticationConfigForm(ReplacementSecretModelForm[OidcAuthentication
                 'client_secret', _('Replace or clear the stored secret when changing the issuer or client ID.')
             )
         if not cleaned.get('enabled'):
+            if cleaned.get('require_sso_for_admins'):
+                self.add_error('enabled', _('Enable single sign-on before requiring it for administrators.'))
             return cleaned
         missing = False
         for name in ('issuer', 'client_id', 'client_secret'):

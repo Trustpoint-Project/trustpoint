@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -17,12 +18,13 @@ from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from management.models import OidcAuthenticationConfig
-from users import oidc
+from users import audit, oidc
 from users.models import OidcBrowserSession, OidcLogoutEvent, TrustpointUser
 
 if TYPE_CHECKING:
     from datetime import datetime
 
+    from django.contrib.auth.models import Group
     from django.http import HttpRequest
 
 RECHECK_INTERVAL = timedelta(minutes=15)
@@ -36,10 +38,16 @@ def claim_digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def revoke_user_sessions(user: TrustpointUser) -> None:
+def revoke_user_sessions(
+    user: TrustpointUser,
+    *,
+    actor: TrustpointUser | None = None,
+    reason: str = 'administrator',
+) -> None:
     """Clear the user's browser grants while the caller holds the user row lock."""
     TrustpointUser.objects.filter(pk=user.pk).update(oidc_sessions_revoked_at=timezone.now())
-    OidcBrowserSession.objects.filter(user=user).delete()
+    revoked, _details = OidcBrowserSession.objects.filter(user=user).delete()
+    audit.record_session_revoked(user=user, actor=actor, reason=reason, sessions=revoked)
 
 
 def _lock_provider(config: OidcAuthenticationConfig) -> OidcAuthenticationConfig | None:
@@ -53,14 +61,39 @@ def _lock_provider(config: OidcAuthenticationConfig) -> OidcAuthenticationConfig
     )
 
 
-@transaction.atomic
-def authorize_browser_session(
+def authorize_browser_session(  # noqa: PLR0913 - mirrors the persisted login inputs
     config: OidcAuthenticationConfig,
     claims: dict[str, Any],
     started_at: datetime,
     request: HttpRequest | None = None,
     *,
     expected_identity: list[int | str] | None = None,
+    role: Group | None = None,
+) -> tuple[TrustpointUser, OidcBrowserSession]:
+    """Register a verified login and audit its outcome outside the rolled-back transaction."""
+    try:
+        return _authorize_browser_session(
+            config,
+            claims,
+            started_at,
+            request,
+            expected_identity=expected_identity,
+            role=role,
+        )
+    except oidc.OidcError as exc:
+        audit.record_sign_in_failed(config=config, claims=claims, reason=str(exc))
+        raise
+
+
+@transaction.atomic
+def _authorize_browser_session(  # noqa: PLR0913 - mirrors the public function
+    config: OidcAuthenticationConfig,
+    claims: dict[str, Any],
+    started_at: datetime,
+    request: HttpRequest | None = None,
+    *,
+    expected_identity: list[int | str] | None = None,
+    role: Group | None = None,
 ) -> tuple[TrustpointUser, OidcBrowserSession]:
     """Register a verified login while accounting for any concurrent revocation."""
     current = _lock_provider(config)
@@ -98,9 +131,13 @@ def authorize_browser_session(
         raise oidc.OidcError(_('The identity provider has ended this sign-in session.'))
 
     OidcBrowserSession.objects.filter(expires_at__lte=now - RECHECK_INTERVAL).delete()
-    return user, OidcBrowserSession.objects.create(
+    session = OidcBrowserSession.objects.create(
         user=user, provider=provider, subject=subject, sid=sid, expires_at=now + RECHECK_INTERVAL
     )
+    # A 15-minute recheck is not a new sign-in; auditing it would add noise and permanent rows.
+    if expected_identity is None:
+        audit.record_sign_in_succeeded(user=user, config=config, claims=claims, role=role)
+    return user, session
 
 
 @transaction.atomic
@@ -126,4 +163,13 @@ def revoke_provider_sessions(config: OidcAuthenticationConfig, claims: dict[str,
         sessions = sessions.filter(sid=sid)
     if subject:
         sessions = sessions.filter(subject=subject)
+    # An administrator can revoke the same grants without the provider lock.
+    affected = Counter(sessions.select_for_update().order_by('pk').values_list('user_id', flat=True))
     sessions.delete()
+    for user in TrustpointUser.objects.filter(pk__in=affected):
+        audit.record_session_revoked(
+            user=user,
+            reason='provider_backchannel_logout',
+            sessions=affected[user.pk],
+            issuer=config.issuer,
+        )

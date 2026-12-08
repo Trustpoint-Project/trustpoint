@@ -17,16 +17,18 @@ from urllib.parse import urlencode, urlsplit
 
 import jwt as pyjwt
 import requests
+from django.conf import settings
 from django.contrib.auth.models import Group
 from django.core.cache import cache
 from django.utils.crypto import constant_time_compare
 from django.utils.translation import gettext as _
 from requests.utils import DEFAULT_CA_BUNDLE_PATH
 
+from management.models import OidcAuthenticationConfig
 from users.models import BuiltinRole
 
 if TYPE_CHECKING:
-    from management.models import OidcAuthenticationConfig
+    from users.models import TrustpointUser
 
 REQUEST_TIMEOUT_SECONDS = 5
 DISCOVERY_CACHE_SECONDS = 3600
@@ -182,6 +184,59 @@ def is_role_mapping(mapping: object) -> TypeIs[dict[str, str]]:
     return isinstance(mapping, dict) and all(
         isinstance(group, str) and group and isinstance(role, str) and role for group, role in mapping.items()
     )
+
+
+def is_administrator(user: TrustpointUser) -> bool:
+    """Return whether the account carries administrator-level access."""
+    return bool(user.is_superuser or user.is_staff or user.role.name == BuiltinRole.ADMIN)
+
+
+def local_emergency_account(config: OidcAuthenticationConfig | None = None) -> str:
+    """Return the account allowed to bypass the single sign-on requirement."""
+    if config is None:
+        config = (
+            OidcAuthenticationConfig.objects.filter(pk=OidcAuthenticationConfig.SINGLETON_ID)
+            .only('local_emergency_account')
+            .first()
+        )
+    return (config.local_emergency_account if config else '') or str(
+        getattr(settings, 'TRUSTPOINT_LOCAL_EMERGENCY_ACCOUNT', '')
+    )
+
+
+def is_local_emergency_account(user: TrustpointUser) -> bool:
+    """Return whether this account is the designated local emergency login."""
+    emergency = local_emergency_account()
+    return bool(emergency and user.get_username() == emergency)
+
+
+def sso_required_for_administrators(config: OidcAuthenticationConfig | None = None) -> bool:
+    """Return whether deployments require administrators to use single sign-on."""
+    # The bootstrap database has no OIDC schema; setup logins must stay local.
+    if getattr(settings, 'TRUSTPOINT_IS_BOOTSTRAP', False):
+        return False
+    if config is None:
+        config = (
+            OidcAuthenticationConfig.objects.filter(pk=OidcAuthenticationConfig.SINGLETON_ID)
+            .only('require_sso_for_admins')
+            .first()
+        )
+    return bool(
+        getattr(settings, 'TRUSTPOINT_SSO_REQUIRED_FOR_ADMINS', False)
+        or (config is not None and config.require_sso_for_admins)
+    )
+
+
+def protects_local_emergency_account(user: TrustpointUser) -> bool:
+    """Return whether removing the account would remove the enforced local fallback."""
+    return sso_required_for_administrators() and is_local_emergency_account(user)
+
+
+def local_login_allowed(user: TrustpointUser) -> bool:
+    """Return whether local credentials may sign in this account."""
+    if not sso_required_for_administrators() or not is_administrator(user):
+        return True
+    return is_local_emergency_account(user)
 
 
 def session_configuration(config: OidcAuthenticationConfig) -> str:

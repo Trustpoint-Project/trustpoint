@@ -32,6 +32,7 @@ from management.serializer.user import UserSerializer
 from trustpoint.logger import LoggerMixin
 from trustpoint.settings import UIConfig
 from trustpoint.views.base import ContextDataMixin, SortableTableMixin, SuperuserRequiredMixin
+from users import audit, oidc
 from users.form import (
     TrustpointUserCreationForm,
     TrustpointUserRoleForm,
@@ -145,6 +146,14 @@ class UserDeleteView(
         lock_admin_role()
         self.object = self.get_object()
 
+        if oidc.protects_local_emergency_account(self.object):
+            messages.error(
+                self.request,
+                _('Cannot delete "%(username)s": it is the local emergency account.')
+                % {'username': self.object.username},
+            )
+            return HttpResponseRedirect(self.success_url)
+
         if is_last_admin_user(self.object, lock=True):
             messages.error(
                 self.request,
@@ -191,6 +200,7 @@ class UserDetailsView(UserConfigurationMixin, UpdateView[TrustpointUser, BaseMod
         """Save personal details for an authorized administrator."""
         if not self.request.user.has_perm(AppPermissions.MANAGE_USERS):
             raise PermissionDenied
+        actor = cast('TrustpointUser', self.request.user)
         self.object = form.save(commit=False)
         update_fields = set(form.changed_data)
         if 'oidc_subject' in update_fields:
@@ -198,9 +208,27 @@ class UserDetailsView(UserConfigurationMixin, UpdateView[TrustpointUser, BaseMod
             update_fields.add('oidc_issuer')
         try:
             with transaction.atomic():
-                self.object.save(update_fields=update_fields)
+                persisted = None
                 if 'oidc_subject' in update_fields:
-                    revoke_user_sessions(self.object)
+                    persisted = (
+                        TrustpointUser.objects.select_for_update()
+                        .only('oidc_issuer', 'oidc_subject')
+                        .get(pk=self.object.pk)
+                    )
+                self.object.save(update_fields=update_fields)
+                if persisted is not None and (persisted.oidc_issuer, persisted.oidc_subject) != (
+                    self.object.oidc_issuer,
+                    self.object.oidc_subject,
+                ):
+                    revoke_user_sessions(self.object, actor=actor, reason='identity_link_changed')
+                    audit.record_identity_link_changed(
+                        actor=actor,
+                        user=self.object,
+                        issuer_before=persisted.oidc_issuer,
+                        subject_before=persisted.oidc_subject,
+                        issuer_after=self.object.oidc_issuer,
+                        subject_after=self.object.oidc_subject,
+                    )
         except IntegrityError:
             if 'oidc_subject' not in update_fields:
                 raise
@@ -245,6 +273,14 @@ class UserChangeRoleView(
         lock_admin_role()
         user: TrustpointUser = self.get_object()
         new_role = form.cleaned_data['role']
+
+        if new_role.pk != user.role_id and oidc.protects_local_emergency_account(user):
+            messages.error(
+                self.request,
+                _('Cannot change role of "%(username)s": it is the local emergency account.')
+                % {'username': user.username},
+            )
+            return self.render_to_response(self.get_context_data(form=form))
 
         if is_last_admin_user(user, lock=True) and new_role.name != BuiltinRole.ADMIN:
             messages.error(
@@ -332,9 +368,10 @@ class UserRevokeOidcSessionsView(UserConfigurationMixin, View):
         """Revoke browser access and pending SSO attempts for this account."""
         if not request.user.has_perm(AppPermissions.MANAGE_USERS):
             raise PermissionDenied
+        actor = cast('TrustpointUser', request.user)
         with transaction.atomic():
             self.object = get_object_or_404(self.get_user_queryset().select_for_update(), pk=self.kwargs['pk'])
-            revoke_user_sessions(self.object)
+            revoke_user_sessions(self.object, actor=actor, reason='administrator')
         messages.success(request, _('Single sign-on sessions revoked for this user.'))
         return HttpResponseRedirect(self.get_success_url())
 
@@ -358,6 +395,11 @@ class UserViewSet(viewsets.ModelViewSet[TrustpointUser]):
             raise PermissionDenied
         lock_admin_role()
         instance = self.get_object()
+        if oidc.protects_local_emergency_account(instance):
+            return Response(
+                {'detail': 'Cannot delete the local emergency account while single sign-on is required.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         if is_last_admin_user(instance, lock=True):
             return Response(
                 {'detail': 'Cannot delete this user: at least one admin must remain.'},
@@ -377,6 +419,15 @@ class UserViewSet(viewsets.ModelViewSet[TrustpointUser]):
         lock_admin_role()
         instance = self.get_object()
         new_role = request.data.get('role') if isinstance(request.data, dict) else None
+        if (
+            new_role is not None
+            and str(new_role) != str(instance.role_id)
+            and oidc.protects_local_emergency_account(instance)
+        ):
+            return Response(
+                {'detail': 'Cannot change the role of the local emergency account while single sign-on is required.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         if is_last_admin_user(instance, lock=True) and new_role is not None and str(new_role) != str(instance.role_id):
             return Response(
                 {'detail': 'Cannot change role of this user: at least one admin must remain.'},

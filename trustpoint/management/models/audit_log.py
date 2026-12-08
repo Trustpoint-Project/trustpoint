@@ -158,6 +158,11 @@ class AuditLog(models.Model):
         MCP_TOOL_INVOKED = 'MCP_TOOL_INVOKED', _('MCP Tool Invoked')
         MCP_TOOL_DENIED = 'MCP_TOOL_DENIED', _('MCP Tool Denied')
         MCP_TOOL_FAILED = 'MCP_TOOL_FAILED', _('MCP Tool Failed')
+        OIDC_SIGN_IN_SUCCEEDED = 'OIDC_SIGN_IN_SUCCEEDED', _('OIDC Sign-In Succeeded')
+        OIDC_SIGN_IN_FAILED = 'OIDC_SIGN_IN_FAILED', _('OIDC Sign-In Failed')
+        OIDC_IDENTITY_LINK_CHANGED = 'OIDC_IDENTITY_LINK_CHANGED', _('OIDC Identity Link Changed')
+        OIDC_SESSION_REVOKED = 'OIDC_SESSION_REVOKED', _('OIDC Session Revoked')
+        LOCAL_SIGN_IN_BLOCKED = 'LOCAL_SIGN_IN_BLOCKED', _('Local Sign-In Blocked')
         EXTERNAL_EVENT = 'EXTERNAL_EVENT', _('External Event')
 
     timestamp = models.DateTimeField(
