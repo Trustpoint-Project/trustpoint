@@ -180,10 +180,12 @@ Content-Type: application/json
 {"trust_store": 5}
 ```
 
-The truststore's intended usage is validated. EST uses a TLS truststore; CMP
-uses an Issuing CA Chain truststore. An EST RA first associates an Issuing CA
-Chain, then a TLS truststore. The CA-chain step populates the RA certificate
-and chain relationships.
+The truststore's intended usage is validated. CMP and external-CSR CAs use an
+Issuing CA Chain truststore; EST uses a TLS truststore. An EST RA can associate
+an Issuing CA Chain truststore, a TLS truststore, or both, in any order. The
+CA-chain association populates the RA certificate and chain relationships from
+the chain's issuing CA, independent of the certificate order in the uploaded
+bundle.
 
 `POST /api/issuing-cas/{id}/enroll/` requests the configured upstream EST or
 CMP CA certificate. Certificate content is validated against the selected

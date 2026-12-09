@@ -31,16 +31,22 @@ __all__ = ['enroll_cmp']
 
 
 def _recipient_name(truststore: TruststoreModel | None) -> str:
-    """Extract the CMP recipient name from the trust store's first certificate."""
+    """Extract the CMP recipient name from the issuing CA certificate in the trust store."""
     if truststore is None:
         msg = 'No truststore configured for CMP - recipient name cannot be determined'
         raise ValueError(msg)
-    first_cert_order = truststore.truststoreordermodel_set.order_by('order').first()
-    if first_cert_order is None:
-        msg = 'Truststore contains no certificates - cannot determine recipient name'
+
+    from pki.forms.truststores import _sort_certificate_chain  # noqa: PLC0415
+
+    certificates = [
+        order.certificate.get_certificate_serializer().as_crypto()
+        for order in truststore.truststoreordermodel_set.order_by('order')
+    ]
+    sorted_certs = _sort_certificate_chain(certificates)
+    if not sorted_certs:
+        msg = 'Truststore does not contain a single valid certificate chain - cannot determine recipient name'
         raise ValueError(msg)
-    ca_cert = first_cert_order.certificate.get_certificate_serializer().as_crypto()
-    return ca_cert.subject.rfc4514_string()
+    return sorted_certs[0].subject.rfc4514_string()
 
 
 def _signing_private_key(credential: CredentialModel | None) -> Any:

@@ -17,7 +17,7 @@ from rest_framework.test import APIClient
 
 from management.models import SecurityConfig
 from management.models.audit_log import AuditLog
-from pki.models import CaModel, CrlModel
+from pki.models import CaModel, CertificateModel, CrlModel, TruststoreModel, TruststoreOrderModel
 from pki.util.x509 import CertificateGenerator
 from pki.models.ca_rollover import CaRolloverModel, CaRolloverState, CaRolloverStrategyType
 from pki.services.ca_rollover import CaRolloverError
@@ -372,6 +372,56 @@ def test_remote_ca_configuration(api, ca, lab_config, protocol, is_ra_mode):
     assert 'est_password' not in response.data
     assert 'cmp_shared_secret' not in response.data
     assert api.post(f'/api/issuing-cas/{created.pk}/enroll/', {}, format='json').status_code == 400
+
+
+def test_est_ra_truststore_association_derives_leaf_from_chain(api, lab_config):
+    """The API accepts a root-first chain and still selects the issuing CA as RA certificate."""
+    response = api.post(
+        '/api/issuing-cas/configure-est/',
+        {
+            'unique_name': 'api-est-ra',
+            'key_type': 'RSA-2048',
+            'remote_host': 'localhost',
+            'remote_port': 443,
+            'remote_path': '/.well-known/est/enroll',
+            'est_username': 'operator',
+            'est_password': 'a-remote-password',
+            'is_ra_mode': True,
+        },
+        format='json',
+    )
+    assert response.status_code == 201, response.data
+    ra = CaModel.objects.get(pk=response.data['id'])
+
+    root, root_key = CertificateGenerator.create_root_ca('Root CA')
+    issuing, _ = CertificateGenerator.create_issuing_ca(root_key, 'Root CA', 'Issuing CA')
+    chain = TruststoreModel.objects.create(
+        unique_name='api-root-first-chain', intended_usage=TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN
+    )
+    TruststoreOrderModel.objects.create(
+        trust_store=chain, certificate=CertificateModel.save_certificate(root), order=0
+    )
+    TruststoreOrderModel.objects.create(
+        trust_store=chain, certificate=CertificateModel.save_certificate(issuing), order=1
+    )
+
+    response = api.post(f'/api/issuing-cas/{ra.pk}/truststore/', {'trust_store': chain.pk}, format='json')
+    assert response.status_code == 200, response.data
+    ra.refresh_from_db()
+    assert ra.chain_truststore == chain
+    assert ra.certificate is not None
+    assert ra.certificate.common_name == 'Issuing CA'
+    assert ra.no_onboarding_config.trust_store is None
+
+    tls = TruststoreModel.objects.create(unique_name='api-tls', intended_usage=TruststoreModel.IntendedUsage.TLS)
+    TruststoreOrderModel.objects.create(
+        trust_store=tls, certificate=CertificateModel.save_certificate(root), order=0
+    )
+    response = api.post(f'/api/issuing-cas/{ra.pk}/truststore/', {'trust_store': tls.pk}, format='json')
+    assert response.status_code == 200, response.data
+    ra.refresh_from_db()
+    assert ra.no_onboarding_config.trust_store == tls
+    assert ra.chain_truststore == chain
 
 
 def test_pkcs12_import_and_legacy_pem_import(api, ca, lab_config):

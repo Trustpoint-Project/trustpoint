@@ -399,12 +399,16 @@ class IssuingCaTruststoreAssociationView(IssuingCaContextMixin, FormView[Issuing
         if import_form.is_valid():
             truststore = import_form.cleaned_data['truststore']
 
-            expected_usage = self._get_expected_truststore_usage(ca)
-            if truststore.intended_usage != expected_usage:
-                usage_name = TruststoreModel.IntendedUsage(expected_usage).label
+            allowed_usages = self._get_allowed_truststore_usages(ca)
+            if truststore.intended_usage not in allowed_usages:
+                usage_names = ', '.join(
+                    str(TruststoreModel.IntendedUsage(usage).label) for usage in allowed_usages
+                )
                 import_form.add_error(
                     'intended_usage',
-                    _('For this CA configuration, only "{usage}" truststores are allowed.').format(usage=usage_name),
+                    _('For this CA configuration, only these truststore usages are allowed: {usages}.').format(
+                        usages=usage_names
+                    ),
                 )
                 context = self.get_context_data()
                 context['import_form'] = import_form
@@ -423,30 +427,19 @@ class IssuingCaTruststoreAssociationView(IssuingCaContextMixin, FormView[Issuing
         context['import_form'] = import_form
         return self.render_to_response(context)
 
-    def _get_expected_truststore_usage(self, ca: CaModel) -> int:
-        """Get the expected truststore intended_usage for the given CA type and state.
+    def _get_allowed_truststore_usages(self, ca: CaModel) -> list[TruststoreModel.IntendedUsage]:
+        """Get the truststore usages this CA accepts, independent of association order."""
+        if ca.ca_type == CaModel.CaTypeChoice.REMOTE_EST_RA:
+            return [TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN, TruststoreModel.IntendedUsage.TLS]
 
-        Args:
-            ca: The CA model instance
-
-        Returns:
-            The expected IntendedUsage value
-        """
         if ca.ca_type in [
             CaModel.CaTypeChoice.REMOTE_ISSUING_CMP,
             CaModel.CaTypeChoice.REMOTE_ISSUING_CSR,
             CaModel.CaTypeChoice.REMOTE_CMP_RA,
         ]:
-            return TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN
+            return [TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN]
 
-        if ca.ca_type == CaModel.CaTypeChoice.REMOTE_EST_RA:
-            # Step 1: CA chain, Step 2: TLS cert
-            if not ca.certificate:
-                return TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN
-            return TruststoreModel.IntendedUsage.TLS
-
-        # Default for other EST CAs
-        return TruststoreModel.IntendedUsage.TLS
+        return [TruststoreModel.IntendedUsage.TLS]
 
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         """Add the CA and import form to the context."""
@@ -456,40 +449,24 @@ class IssuingCaTruststoreAssociationView(IssuingCaContextMixin, FormView[Issuing
         import_form = TruststoreAddForm()
         intended_usage_field = cast('ChoiceField', import_form.fields['intended_usage'])
 
-        # Filter choices based on CA type
-        if ca.ca_type in [
-            CaModel.CaTypeChoice.REMOTE_ISSUING_CMP,
-            CaModel.CaTypeChoice.REMOTE_ISSUING_CSR,
-            CaModel.CaTypeChoice.REMOTE_CMP_RA,
-        ]:
-            # Only allow ISSUING_CA_CHAIN for CMP-like or CSR-based remote issuing CAs
-            intended_usage_field.choices = [
-                choice
-                for choice in intended_usage_field.choices  # type: ignore[union-attr]
-                if isinstance(choice, tuple) and choice[0] == TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN
-            ]
-        elif ca.ca_type == CaModel.CaTypeChoice.REMOTE_EST_RA:
-            if not ca.certificate:
-                # Step 1: CA chain
-                intended_usage_field.choices = [
-                    choice
-                    for choice in intended_usage_field.choices  # type: ignore[union-attr]
-                    if isinstance(choice, tuple) and choice[0] == TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN
-                ]
-            else:
-                # Step 2: TLS cert
-                intended_usage_field.choices = [
-                    choice
-                    for choice in intended_usage_field.choices  # type: ignore[union-attr]
-                    if isinstance(choice, tuple) and choice[0] == TruststoreModel.IntendedUsage.TLS
-                ]
+        allowed_usages = set(self._get_allowed_truststore_usages(ca))
+        intended_usage_field.choices = [
+            choice
+            for choice in intended_usage_field.choices  # type: ignore[union-attr]
+            if isinstance(choice, tuple) and choice[0] in allowed_usages
+        ]
 
         context['import_form'] = import_form
         # Add flags to differentiate truststore guidance by protocol.
         context['is_csr'] = ca.ca_type == CaModel.CaTypeChoice.REMOTE_ISSUING_CSR
         context['is_cmp'] = ca.ca_type in [CaModel.CaTypeChoice.REMOTE_ISSUING_CMP, CaModel.CaTypeChoice.REMOTE_CMP_RA]
         context['is_est_ra'] = ca.ca_type == CaModel.CaTypeChoice.REMOTE_EST_RA
-        context['est_ra_step'] = 1 if (context['is_est_ra'] and not ca.certificate) else 2
+        context['est_ra_has_chain'] = bool(ca.chain_truststore)
+        context['est_ra_has_tls'] = bool(
+            ca.no_onboarding_config
+            and ca.no_onboarding_config.trust_store
+            and ca.no_onboarding_config.trust_store.intended_usage == TruststoreModel.IntendedUsage.TLS
+        )
         # Defaults for the shared protocol-aware info alert (else/EST branch).
         context['truststore_info_label'] = 'EST:'
         context['truststore_info_text'] = (
@@ -498,75 +475,57 @@ class IssuingCaTruststoreAssociationView(IssuingCaContextMixin, FormView[Issuing
         )
         return context
 
-    def _handle_ra_certificate_extraction(self, ca: CaModel) -> bool:
-        """Extract RA certificate and parent from CA chain truststore.
-
-        Args:
-            ca: The CA model instance (must be an RA type)
-
-        Returns:
-            True if this was a CA chain association (requiring TLS cert next for EST RA), False otherwise
-        """
-        if not (ca.no_onboarding_config and ca.no_onboarding_config.trust_store):
-            return False
-
-        truststore = ca.no_onboarding_config.trust_store
-
-        if truststore.intended_usage != TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN:
-            return False
-
-        if not truststore.truststoreordermodel_set.exists():
-            return False
-
-        first_cert_order = truststore.truststoreordermodel_set.order_by('order').first()
-        if not first_cert_order:
-            return False
-
-        ca.certificate = first_cert_order.certificate
-
-        cert_orders = list(truststore.truststoreordermodel_set.order_by('order'))
-        if len(cert_orders) >= 2:  # noqa: PLR2004
-            issuer_cert = cert_orders[1].certificate
-            issuer_ca = CaModel.objects.filter(certificate=issuer_cert).first()
-            if issuer_ca:
-                ca.parent_ca = issuer_ca
-
-        ca.chain_truststore = truststore
-
-        ca.save(update_fields=['certificate', 'parent_ca', 'chain_truststore'])
-        return True
-
     def form_valid(self, form: IssuingCaTruststoreAssociationForm) -> HttpResponse:
         """Handle successful form submission."""
         if not self.request.user.has_perm(AppPermissions.MANAGE_CAS):
             raise PermissionDenied
         ca = self.get_ca()
-        with security_change(target=ca, actor=self.request.user):
-            form.save()
+        try:
+            with security_change(target=ca, actor=self.request.user):
+                form.save()
+        except ValidationError as exc:
+            form.add_error(None, exc)
+            return self.form_invalid(form)
 
-            if ca.ca_type in [CaModel.CaTypeChoice.REMOTE_EST_RA, CaModel.CaTypeChoice.REMOTE_CMP_RA]:
-                is_ca_chain = self._handle_ra_certificate_extraction(ca)
+        if ca.ca_type == CaModel.CaTypeChoice.REMOTE_EST_RA:
+            return self._handle_est_ra_association(ca, form.cleaned_data['trust_store'])
 
-                if ca.ca_type == CaModel.CaTypeChoice.REMOTE_EST_RA and is_ca_chain:
-                    messages.success(
-                        self.request,
-                        _('Successfully associated CA chain. Now please associate the TLS server certificate.'),
-                    )
-                    return redirect('pki:issuing_cas-truststore-association', pk=ca.pk)
+        messages.success(
+            self.request,
+            _('Successfully associated truststore with Issuing CA {name}.').format(name=ca.unique_name),
+        )
+        if ca.ca_type == CaModel.CaTypeChoice.REMOTE_ISSUING_EST:
+            return redirect('pki:issuing_cas-define-cert-content-est', pk=ca.pk)
+        if ca.ca_type == CaModel.CaTypeChoice.REMOTE_ISSUING_CSR:
+            return redirect('pki:issuing_cas-define-cert-content-csr', pk=ca.pk)
+        if ca.ca_type == CaModel.CaTypeChoice.REMOTE_CMP_RA:
+            return redirect('pki:issuing_cas-config', pk=ca.pk)
+        return redirect('pki:issuing_cas-define-cert-content-cmp', pk=ca.pk)
 
+    def _handle_est_ra_association(self, ca: CaModel, store: TruststoreModel) -> HttpResponse:
+        """Report what is still missing and keep the user on the association page when needed."""
+        if store.intended_usage == TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN:
             messages.success(
                 self.request,
-                _('Successfully associated truststore with Issuing CA {name}.').format(name=ca.unique_name),
+                _('Successfully associated the CA chain. You can now optionally associate a TLS trust store.'),
             )
-            if ca.ca_type == CaModel.CaTypeChoice.REMOTE_ISSUING_EST:
-                return redirect('pki:issuing_cas-define-cert-content-est', pk=ca.pk)
-            if ca.ca_type == CaModel.CaTypeChoice.REMOTE_ISSUING_CSR:
-                return redirect('pki:issuing_cas-define-cert-content-csr', pk=ca.pk)
-            if ca.ca_type == CaModel.CaTypeChoice.REMOTE_EST_RA:
-                return redirect('pki:issuing_cas-config', pk=ca.pk)
-            if ca.ca_type == CaModel.CaTypeChoice.REMOTE_CMP_RA:
-                return redirect('pki:issuing_cas-config', pk=ca.pk)
-            return redirect('pki:issuing_cas-define-cert-content-cmp', pk=ca.pk)
+            config = ca.no_onboarding_config
+            has_tls = bool(
+                config
+                and config.trust_store
+                and config.trust_store.intended_usage == TruststoreModel.IntendedUsage.TLS
+            )
+            if not has_tls:
+                return redirect('pki:issuing_cas-truststore-association', pk=ca.pk)
+        else:
+            messages.success(self.request, _('Successfully associated the TLS trust store.'))
+            if not ca.chain_truststore:
+                messages.info(
+                    self.request,
+                    _('Associate an Issuing CA Chain trust store to establish the RA certificate.'),
+                )
+                return redirect('pki:issuing_cas-truststore-association', pk=ca.pk)
+        return redirect('pki:issuing_cas-config', pk=ca.pk)
 
 
 class IssuingCaDefineCertContentMixin(
@@ -900,9 +859,10 @@ class RemoteRaAddRequestEstMixin(IssuingCaContextMixin):
         ca = form.save(is_ra_mode=True)
         messages.success(
             self.request,
-            _('Successfully configured EST RA {name}. Please associate the CA chain trust store.').format(
-                name=ca.unique_name
-            ),
+            _(
+                'Successfully configured EST RA {name}. Associate the CA chain trust store to establish '
+                'the RA certificate, then optionally a TLS trust store.'
+            ).format(name=ca.unique_name),
         )
         actor = self.request.user if self.request.user.is_authenticated else None
         audit_security_change(target=ca, actor=actor, before=None, action='created')

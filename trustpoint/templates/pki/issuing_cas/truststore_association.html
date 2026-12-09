@@ -53,19 +53,27 @@
 
             {% elif is_est_ra %}
                 <div class="alert alert-info mb-4" role="alert">
-                    {% if est_ra_step == 1 %}
-                        <strong>
-                            {% trans 'EST RA – Step 1 of 2: CA Chain' %}
-                        </strong>
-                        <br>
-                        {% trans 'Select or import the Issuing CA chain. This establishes the trusted CA hierarchy for the remote EST service.' %}
-                    {% else %}
-                        <strong>
-                            {% trans 'EST RA – Step 2 of 2: TLS Certificate' %}
-                        </strong>
-                        <br>
-                        {% trans 'Select or import the TLS server certificate used to secure the HTTPS connection to the remote EST server.' %}
-                    {% endif %}
+                    <strong>{% trans 'EST RA trust stores' %}</strong>
+                    <br>
+                    {% trans 'Associate an "Issuing CA Chain" trust store to establish the RA certificate and trusted hierarchy. Optionally associate a "TLS" trust store to validate the HTTPS connection. Both can be associated in any order.' %}
+                    <ul class="mb-0 mt-2">
+                        <li>
+                            {% trans 'CA chain:' %}
+                            {% if est_ra_has_chain %}
+                                {% trans 'associated' %}
+                            {% else %}
+                                {% trans 'not associated' %}
+                            {% endif %}
+                        </li>
+                        <li>
+                            {% trans 'TLS trust store:' %}
+                            {% if est_ra_has_tls %}
+                                {% trans 'associated' %}
+                            {% else %}
+                                {% trans 'not associated' %}
+                            {% endif %}
+                        </li>
+                    </ul>
                 </div>
 
             {% else %}
@@ -116,12 +124,21 @@
     {# ============================================================ #}
     <div class="card-footer d-flex justify-content-between align-items-center">
 
-        <a
-            href="{% url 'pki:issuing_cas' %}"
-            class="btn btn-secondary"
-        >
-            {% trans 'Cancel' %}
-        </a>
+        {% if is_est_ra and est_ra_has_chain %}
+            <a
+                href="{% url 'pki:issuing_cas-config' pk=ca.pk %}"
+                class="btn btn-secondary"
+            >
+                {% trans 'Done' %}
+            </a>
+        {% else %}
+            <a
+                href="{% url 'pki:issuing_cas' %}"
+                class="btn btn-secondary"
+            >
+                {% trans 'Cancel' %}
+            </a>
+        {% endif %}
 
         <button
             type="submit"
