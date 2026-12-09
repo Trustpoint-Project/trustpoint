@@ -1224,6 +1224,7 @@ def test_configuration_page_saves_a_valid_role_mapping(client: Client) -> None:
             'scopes': 'openid email',
             'groups_claim': 'roles',
             'role_mapping': '{"auditors": "Security Auditor"}',
+            'sync_mapped_role': 'on',
         },
     )
 
@@ -1231,6 +1232,35 @@ def test_configuration_page_saves_a_valid_role_mapping(client: Client) -> None:
     config = OidcAuthenticationConfig.objects.get(pk=1)
     assert config.groups_claim == 'roles'
     assert config.role_mapping == {'auditors': 'Security Auditor'}
+    assert config.sync_mapped_role is True
+
+
+@pytest.mark.django_db
+def test_configuration_requires_a_mapping_when_syncing_the_stored_role(
+    client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Stored-role sync requires at least one group-to-role mapping."""
+    client.force_login(
+        TrustpointUser.objects.create_superuser('admin', password='admin-password'),  # noqa: S106 - test fixture
+    )
+    monkeypatch.setattr(oidc, 'discover', lambda _issuer: _metadata())
+
+    response = client.post(
+        reverse('management:oidc_authentication'),
+        {
+            'enabled': 'on',
+            'issuer': ISSUER,
+            'client_id': CLIENT_ID,
+            'client_secret': 'client-secret',
+            'scopes': 'openid email',
+            'role_mapping': '{}',
+            'sync_mapped_role': 'on',
+        },
+    )
+
+    assert response.status_code == OK_STATUS
+    assert 'sync_mapped_role' in response.context['form'].errors
 
 
 @pytest.mark.django_db

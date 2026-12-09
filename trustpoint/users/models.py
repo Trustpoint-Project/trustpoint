@@ -343,6 +343,8 @@ class TrustpointUser(AbstractUser):
         help_text=_('Subject identifier the identity provider asserts for this account.'),
     )
     oidc_sessions_revoked_at = models.DateTimeField(null=True, editable=False)
+    oidc_lifecycle_observed_at = models.DateTimeField(null=True, editable=False)
+    api_token_version = models.PositiveIntegerField(default=0, editable=False)
 
     password_changed_at = models.DateTimeField(null=True, blank=True, default=None)
     previous_password = models.CharField(max_length=255, blank=True, default='')
@@ -467,6 +469,7 @@ class OidcBrowserSession(models.Model):
     provider = models.CharField(max_length=64)
     subject = models.CharField(max_length=64)
     sid = models.CharField(max_length=64, blank=True)
+    mapped_role = models.ForeignKey(Group, on_delete=models.SET_NULL, null=True, related_name='+')
     expires_at = models.DateTimeField(db_index=True)
 
     class Meta:

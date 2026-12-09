@@ -1,0 +1,74 @@
+# Optional Rauthy OpenID Connect demo. See the user authentication guide for setup.
+services:
+  rauthy:
+    image: ghcr.io/sebadob/rauthy:0.38.2
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    env_file: ./docker/rauthy/tls/demo.env
+    environment:
+      PUB_URL: "${RAUTHY_HOST:?Set RAUTHY_HOST to a DNS hostname both the browser and Trustpoint can reach}:${RAUTHY_HTTPS_PORT:-8443}"
+      RP_ID: "${RAUTHY_HOST}"
+      RP_ORIGIN: "https://${RAUTHY_HOST}:${RAUTHY_HTTPS_PORT:-8443}"
+      LISTEN_SCHEME: https
+      LISTEN_PORT_HTTPS: "8443"
+      TLS_CERT: /run/secrets/rauthy_tls_cert
+      TLS_KEY: /run/secrets/rauthy_tls_key
+      HIQLITE: "true"
+      HQL_NODE_ID: "1"
+      HTTP_WORKERS: "1"
+      ADMIN_FORCE_MFA: "false"
+      BOOTSTRAP_GENERATED_SECRETS_TTL: "0s"
+    ports:
+      - "${RAUTHY_HTTPS_PORT:-8443}:8443"
+    volumes:
+      - rauthy_demo_data:/app/data
+      - ./docker/rauthy/groups.json:/app/bootstrap/groups.json:ro
+      - ./docker/rauthy/users.json:/app/bootstrap/users.json:ro
+    configs:
+      - source: rauthy_demo_clients
+        target: /app/bootstrap/clients.json
+        # Rauthy runs unprivileged and the bootstrap JSON contains no credentials.
+        mode: 0444
+    secrets:
+      - rauthy_tls_cert
+      - rauthy_tls_key
+
+  trustpoint:
+    extra_hosts:
+      - "${RAUTHY_HOST}:host-gateway"
+    environment:
+      REQUESTS_CA_BUNDLE: /run/secrets/rauthy_demo_ca
+    secrets:
+      - rauthy_demo_ca
+
+configs:
+  rauthy_demo_clients:
+    content: |
+      [{
+        "id": "trustpoint-web",
+        "name": "Trustpoint",
+        "secret": "generate",
+        "redirect_uris": ["${RAUTHY_TRUSTPOINT_CALLBACK:?Set RAUTHY_TRUSTPOINT_CALLBACK to the exact Trustpoint OIDC callback URI}"],
+        "enabled": true,
+        "flows_enabled": ["authorization_code"],
+        "access_token_alg": "RS256",
+        "id_token_alg": "RS256",
+        "auth_code_lifetime": 60,
+        "access_token_lifetime": 900,
+        "scopes": ["openid", "email", "groups"],
+        "default_scopes": ["openid"],
+        "challenges": ["S256"],
+        "force_mfa": false
+      }]
+
+volumes:
+  rauthy_demo_data:
+
+secrets:
+  rauthy_tls_cert:
+    file: ./docker/rauthy/tls/tls.crt
+  rauthy_tls_key:
+    file: ./docker/rauthy/tls/private/tls.key
+  rauthy_demo_ca:
+    file: ./docker/rauthy/tls/ca.crt

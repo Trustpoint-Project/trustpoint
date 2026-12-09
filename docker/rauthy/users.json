@@ -1,0 +1,12 @@
+[
+  {
+    "id": "trustpointDemoAlice00001",
+    "email": "alice@example.test",
+    "given_name": "Alice",
+    "password": "generate",
+    "roles": ["user"],
+    "groups": ["trustpoint-admins"],
+    "enabled": true,
+    "email_verified": true
+  }
+]

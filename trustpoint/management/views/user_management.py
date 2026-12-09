@@ -17,6 +17,7 @@ from django.forms import BaseModelForm
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
 from django.urls import reverse, reverse_lazy
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django.views import View
 from django.views.generic.detail import DetailView
@@ -356,6 +357,45 @@ class UserResetOTPView(UserConfigurationMixin, View):
             self.object = get_object_or_404(self.get_user_queryset().select_for_update(), pk=self.kwargs['pk'])
             _reset_user_otp(self.object)
         messages.success(request, _('Authenticator reset. The user will need to set it up again when signing in.'))
+        return HttpResponseRedirect(self.get_success_url())
+
+
+class UserEnableView(UserConfigurationMixin, View):
+    """Allow an administrator to re-enable a human account."""
+
+    http_method_names = ('post',)
+
+    def post(self, request: HttpRequest, *_args: Any, **_kwargs: Any) -> HttpResponse:
+        """Enable the account unless it is already active."""
+        if not request.user.has_perm(AppPermissions.MANAGE_USERS):
+            raise PermissionDenied
+        actor = cast('TrustpointUser', request.user)
+        with transaction.atomic():
+            self.object = get_object_or_404(self.get_user_queryset().select_for_update(), pk=self.kwargs['pk'])
+            if self.object.is_active:
+                messages.info(request, _('The user is already active.'))
+            else:
+                from mcp_api.revocation import revoke_user_access  # noqa: PLC0415 - keeps MCP imports out of user setup
+
+                self.object.is_active = True
+                self.object.api_token_version += 1
+                self.object.oidc_lifecycle_observed_at = timezone.now()
+                self.object.save(
+                    update_fields=['is_active', 'api_token_version', 'oidc_lifecycle_observed_at'],
+                )
+                if self.object.oidc_subject:
+                    revoke_user_sessions(self.object, actor=actor, reason='account_enabled')
+                revoke_user_access(self.object, self_service=False, actor=actor)
+                audit.record_account_state_changed(
+                    user=self.object,
+                    enabled=True,
+                    actor=actor,
+                    reason='administrator',
+                )
+                messages.success(
+                    request,
+                    _('User "%(username)s" enabled.') % {'username': self.object.username},
+                )
         return HttpResponseRedirect(self.get_success_url())
 
 

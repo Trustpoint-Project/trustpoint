@@ -12,13 +12,13 @@ from typing import TYPE_CHECKING, Any
 
 from django.contrib.auth import authenticate
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from management.models import OidcAuthenticationConfig
 from users import audit, oidc
-from users.models import OidcBrowserSession, OidcLogoutEvent, TrustpointUser
+from users.models import OidcBrowserSession, OidcLogoutEvent, TrustpointUser, is_last_admin_user, lock_admin_role
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -131,12 +131,172 @@ def _authorize_browser_session(  # noqa: PLR0913 - mirrors the public function
 
     OidcBrowserSession.objects.filter(expires_at__lte=now - RECHECK_INTERVAL).delete()
     session = OidcBrowserSession.objects.create(
-        user=user, provider=provider, subject=subject, sid=sid, expires_at=now + RECHECK_INTERVAL
+        user=user, provider=provider, subject=subject, sid=sid, mapped_role=role, expires_at=now + RECHECK_INTERVAL
     )
     # A 15-minute recheck is not a new sign-in; auditing it would add noise and permanent rows.
     if expected_identity is None:
         audit.record_sign_in_succeeded(user=user, config=config, claims=claims, role=role)
     return user, session
+
+
+def _reconcile_stored_role(
+    current: OidcAuthenticationConfig,
+    user: TrustpointUser,
+    mapped_role: Group | None,
+    *,
+    eligible: bool,
+) -> tuple[bool, bool, str, bool]:
+    """Return deactivation, role change, previous role, and whether the change was blocked."""
+    role_before = user.role.name
+    if not eligible or mapped_role is None:
+        if is_last_admin_user(user):
+            # Same lockout guard as a role change: keep the last admin usable.
+            # shortcut: repeated blocked observations are audited again; deduplicate if needed.
+            audit.record_role_changed(
+                user=user,
+                role_before=role_before,
+                role_after='',
+                reason='provider_lifecycle_reconciliation_blocked',
+                issuer=current.issuer,
+                blocked=True,
+            )
+            return False, False, role_before, True
+        return user.is_active and not oidc.is_local_emergency_account(user), False, role_before, False
+    if mapped_role.pk == user.role_id:
+        return False, False, role_before, False
+    if oidc.is_local_emergency_account(user) or is_last_admin_user(user):
+        # shortcut: each repeated blocked observation is audited; deduplicate if a
+        # high-frequency connector creates excessive review noise.
+        audit.record_role_changed(
+            user=user,
+            role_before=role_before,
+            role_after=mapped_role.name,
+            reason='provider_lifecycle_reconciliation_blocked',
+            issuer=current.issuer,
+            blocked=True,
+        )
+        return False, False, role_before, True
+    user.role = mapped_role
+    user.save(update_fields=['role'])
+    return False, True, role_before, False
+
+
+@transaction.atomic
+def record_lifecycle_observation(
+    config: OidcAuthenticationConfig,
+    candidate: TrustpointUser,
+    observed_at: datetime,
+) -> None:
+    """Record a status-only observation without changing access."""
+    if _lock_provider(config) is None:
+        return
+    user = (
+        TrustpointUser.objects.select_for_update()
+        .filter(
+            pk=candidate.pk,
+            oidc_issuer=config.issuer,
+            oidc_subject=candidate.oidc_subject,
+        )
+        .only('oidc_lifecycle_observed_at', 'oidc_sessions_revoked_at')
+        .first()
+    )
+    if user is None or (
+        (user.oidc_lifecycle_observed_at and user.oidc_lifecycle_observed_at >= observed_at)
+        or (user.oidc_sessions_revoked_at and user.oidc_sessions_revoked_at >= observed_at)
+    ):
+        return
+    TrustpointUser.objects.filter(pk=user.pk).update(oidc_lifecycle_observed_at=observed_at)
+
+
+@transaction.atomic
+def reconcile_browser_sessions(  # noqa: C901, PLR0913 - explicit lifecycle branches
+    config: OidcAuthenticationConfig,
+    candidate: TrustpointUser,
+    observed_at: datetime,
+    *,
+    active: bool,
+    eligible: bool,
+    mapped_role: Group | None,
+) -> int:
+    """Deactivate a disabled account, sync its mapped role, and revoke stale grants."""
+    # Match the configuration and role views: lock the Admin role before the config and user rows.
+    lock_admin_role()
+    current = _lock_provider(config)
+    if current is None or oidc.session_configuration(current) != oidc.session_configuration(config):
+        return 0
+    subject = candidate.oidc_subject
+    user = (
+        TrustpointUser.objects.select_for_update()
+        .filter(
+            pk=candidate.pk,
+            oidc_issuer=config.issuer,
+            oidc_subject=subject,
+        )
+        .first()
+    )
+    if user is None or (
+        (user.oidc_lifecycle_observed_at and user.oidc_lifecycle_observed_at >= observed_at)
+        or (user.oidc_sessions_revoked_at and user.oidc_sessions_revoked_at >= observed_at)
+    ):
+        return 0
+
+    deactivated = False
+    role_changed = False
+    blocked = False
+    role_before = user.role.name
+    if not active:
+        deactivated = user.is_active and not oidc.is_local_emergency_account(user)
+    elif current.sync_mapped_role and current.role_mapping:
+        deactivated, role_changed, role_before, blocked = _reconcile_stored_role(
+            current,
+            user,
+            mapped_role,
+            eligible=eligible,
+        )
+
+    sessions = OidcBrowserSession.objects.filter(
+        user=user,
+        provider=_provider_key(config),
+        subject=oidc.claim_digest(subject),
+        expires_at__gt=observed_at,
+        expires_at__lte=observed_at + RECHECK_INTERVAL,
+    )
+    if eligible:
+        sessions = sessions.exclude(mapped_role_id=mapped_role.pk if mapped_role else None)
+    revoked, _details = sessions.delete()
+    updates: dict[str, object] = {'oidc_lifecycle_observed_at': observed_at}
+    if revoked or deactivated or role_changed or blocked or not eligible:
+        updates['oidc_sessions_revoked_at'] = observed_at
+    if deactivated:
+        updates['is_active'] = False
+        updates['api_token_version'] = F('api_token_version') + 1
+    # A response to an earlier request must not invalidate sessions started after that request.
+    TrustpointUser.objects.filter(pk=user.pk).update(**updates)
+    if deactivated:
+        audit.record_account_state_changed(
+            user=user,
+            enabled=False,
+            reason='provider_lifecycle_reconciliation',
+            issuer=config.issuer,
+            sessions=revoked,
+        )
+    elif role_changed:
+        audit.record_role_changed(
+            user=user,
+            role_before=role_before,
+            role_after=user.role.name,
+            reason='provider_lifecycle_reconciliation',
+            issuer=config.issuer,
+            sessions=revoked,
+        )
+    elif revoked:
+        audit.record_session_revoked(
+            user=user,
+            reason='provider_lifecycle_reconciliation',
+            sessions=revoked,
+            issuer=config.issuer,
+        )
+    return revoked
 
 
 @transaction.atomic

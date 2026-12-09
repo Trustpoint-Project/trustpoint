@@ -156,3 +156,64 @@ def record_session_revoked(
         actor=actor,
         details=details,
     )
+
+
+def record_account_state_changed(  # noqa: PLR0913 - one explicit value per audit field
+    *,
+    user: TrustpointUser,
+    enabled: bool,
+    reason: str,
+    actor: TrustpointUser | None = None,
+    issuer: str = '',
+    sessions: int = 0,
+) -> None:
+    """Record an account enablement or disablement and any sessions it ended."""
+    details: dict[str, object] = {
+        'event': 'user.account_state',
+        'enabled': enabled,
+        'reason': _bounded(reason),
+    }
+    if issuer:
+        details['issuer'] = issuer
+    if sessions:
+        details['revoked_sessions'] = sessions
+    AuditLog.create_entry(
+        operation_type=AuditLog.OperationType.USER_ENABLED if enabled else AuditLog.OperationType.USER_DISABLED,
+        target=user,
+        target_display=_user_label(user),
+        actor=actor,
+        details=details,
+    )
+
+
+def record_role_changed(  # noqa: PLR0913 - one explicit value per audit field
+    *,
+    user: TrustpointUser,
+    role_before: str,
+    role_after: str,
+    reason: str,
+    actor: TrustpointUser | None = None,
+    issuer: str = '',
+    sessions: int = 0,
+    blocked: bool = False,
+) -> None:
+    """Record a stored role change or a refused change that would break recovery."""
+    details: dict[str, object] = {
+        'event': 'user.role_changed',
+        'reason': _bounded(reason),
+        'role_before': _bounded(role_before),
+        'role_after': _bounded(role_after),
+    }
+    if issuer:
+        details['issuer'] = issuer
+    if sessions:
+        details['revoked_sessions'] = sessions
+    if blocked:
+        details['blocked'] = True
+    AuditLog.create_entry(
+        operation_type=AuditLog.OperationType.USER_ROLE_CHANGED,
+        target=user,
+        target_display=_user_label(user),
+        actor=actor,
+        details=details,
+    )

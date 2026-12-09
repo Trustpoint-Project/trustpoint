@@ -20,8 +20,19 @@ persistent state. Pending migrations apply at startup.
   Deployments can enforce the same requirement with `TRUSTPOINT_SSO_REQUIRED_FOR_ADMINS`
   and `TRUSTPOINT_LOCAL_EMERGENCY_ACCOUNT`. Affected accounts cannot obtain human API
   bearer tokens, and their existing local sessions end on the next request.
-- Added an optional Keycloak demo overlay (`docker-compose.keycloak-demo.yml`) with a
-  preconfigured realm and a TLS helper for local single sign-on testing.
+- Added an optional Rauthy demo overlay (`docker-compose.rauthy-demo.yml`) with embedded
+  SQLite, a preconfigured OIDC client and demo user, and a TLS helper.
+- Added an optional OIDC lifecycle interface for external connectors to deactivate
+  a linked account on disablement or removal and to revoke browser SSO grants when
+  mapped roles change. Deactivation ends browser, password, certificate, REST and
+  MCP access; the local emergency account is exempt. Administrators can re-enable
+  the account from user management; re-enabling revokes surviving browser grants
+  and MCP tokens and invalidates existing REST access and refresh tokens. An
+  optional **Sync mapped role to account** setting persists connector-reported
+  roles for stored REST and MCP permissions, deactivates users without a mapped
+  role, and protects the last active administrator. Accepted observations are
+  timestamped so a delayed update cannot overwrite a newer decision. The Rauthy
+  demo includes a separate connector.
 - Added an optional, native, read-only Model Context Protocol (MCP) server at `/mcp`,
   implemented as a thin Django adapter without new package dependencies.
 - Added MCP configuration to **Management > Settings > MCP Server**. It is disabled by

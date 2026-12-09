@@ -3,14 +3,19 @@
 
 """Tests for the User Management views."""
 
+from datetime import timedelta
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.contrib.messages import get_messages
 from django.test import Client, TestCase
 from django.urls import reverse
+from django.utils import timezone
 
+from management.models import AuditLog
 from management.models.organization import OrganizationModel
-from users.models import BuiltinRole, GroupProfile
+from mcp_api.models import McpUserRevocation
+from users.models import BuiltinRole, GroupProfile, OidcBrowserSession
 
 User = get_user_model()
 
@@ -105,12 +110,15 @@ class UserCreateViewTest(TestCase):
         """A crafted submission cannot assign the service-account role to a human user."""
         service_group = BuiltinRole.get_service_group()
 
-        response = self.client.post(self.url, {
-            'username': 'not-a-service-account',
-            'password1': 'StrongPass123!',
-            'password2': 'StrongPass123!',
-            'role': service_group.pk,
-        })
+        response = self.client.post(
+            self.url,
+            {
+                'username': 'not-a-service-account',
+                'password1': 'StrongPass123!',
+                'password2': 'StrongPass123!',
+                'role': service_group.pk,
+            },
+        )
 
         self.assertEqual(response.status_code, 200)
         self.assertFalse(User.objects.filter(username='not-a-service-account').exists())
@@ -118,12 +126,15 @@ class UserCreateViewTest(TestCase):
     def test_create_user_success(self) -> None:
         """A valid POST creates the user and shows a success message."""
         plain_group = _create_plain_group()
-        response = self.client.post(self.url, {
-            'username': 'newuser',
-            'password1': 'StrongPass123!',
-            'password2': 'StrongPass123!',
-            'role': plain_group.pk,
-        })
+        response = self.client.post(
+            self.url,
+            {
+                'username': 'newuser',
+                'password1': 'StrongPass123!',
+                'password2': 'StrongPass123!',
+                'role': plain_group.pk,
+            },
+        )
         self.assertEqual(response.status_code, 302)
         self.assertTrue(User.objects.filter(username='newuser').exists())
         messages = list(get_messages(response.wsgi_request))
@@ -132,13 +143,16 @@ class UserCreateViewTest(TestCase):
     def test_create_user_can_require_password_change_on_next_login(self) -> None:
         """The creation form persists the next-login password requirement."""
         plain_group = _create_plain_group()
-        response = self.client.post(self.url, {
-            'username': 'forced-change-user',
-            'password1': 'StrongPass123!',
-            'password2': 'StrongPass123!',
-            'role': plain_group.pk,
-            'must_change_password': 'on',
-        })
+        response = self.client.post(
+            self.url,
+            {
+                'username': 'forced-change-user',
+                'password1': 'StrongPass123!',
+                'password2': 'StrongPass123!',
+                'role': plain_group.pk,
+                'must_change_password': 'on',
+            },
+        )
 
         self.assertEqual(response.status_code, 302)
         created = User.objects.get(username='forced-change-user')
@@ -148,12 +162,15 @@ class UserCreateViewTest(TestCase):
         """Duplicate username re-renders the form without creating a second user."""
         plain_group = _create_plain_group()
         User.objects.create_user(username='existing', password='pass', role=plain_group)
-        response = self.client.post(self.url, {
-            'username': 'existing',
-            'password1': 'StrongPass123!',
-            'password2': 'StrongPass123!',
-            'role': plain_group.pk,
-        })
+        response = self.client.post(
+            self.url,
+            {
+                'username': 'existing',
+                'password1': 'StrongPass123!',
+                'password2': 'StrongPass123!',
+                'role': plain_group.pk,
+            },
+        )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(User.objects.filter(username='existing').count(), 1)
 
@@ -161,13 +178,16 @@ class UserCreateViewTest(TestCase):
         """A valid POST can assign an organization during user creation."""
         plain_group = _create_plain_group()
         org = OrganizationModel.objects.create(name='Example Org', organization='Example Org', country='DE')
-        response = self.client.post(self.url, {
-            'username': 'newuser2',
-            'password1': 'StrongPass123!',
-            'password2': 'StrongPass123!',
-            'role': plain_group.pk,
-            'organization': org.pk,
-        })
+        response = self.client.post(
+            self.url,
+            {
+                'username': 'newuser2',
+                'password1': 'StrongPass123!',
+                'password2': 'StrongPass123!',
+                'role': plain_group.pk,
+                'organization': org.pk,
+            },
+        )
         self.assertEqual(response.status_code, 302)
         created = User.objects.get(username='newuser2')
         self.assertEqual(created.organization_id, org.pk)
@@ -201,6 +221,58 @@ class UserDeleteViewTest(TestCase):
         self.assertTrue(User.objects.filter(pk=self.admin_user.pk).exists())
         messages = list(get_messages(response.wsgi_request))
         self.assertTrue(any('admin' in str(m).lower() for m in messages))
+
+
+class UserEnableViewTest(TestCase):
+    """Tests for re-enabling a lifecycle-deactivated account."""
+
+    def setUp(self) -> None:
+        self.client = Client()
+        self.admin_group = _create_admin_group()
+        self.plain_group = _create_plain_group()
+        self.admin_user = User.objects.create_user(username='admin', password='pass', role=self.admin_group)
+        self.other_user = User.objects.create_user(
+            username='other',
+            password='pass',
+            role=self.plain_group,
+            is_active=False,
+            oidc_subject='other:id',
+        )
+        self.client.force_login(self.admin_user)
+
+    def test_enable_inactive_user(self) -> None:
+        """Enabling an inactive human account restores it and revokes surviving grants."""
+        OidcBrowserSession.objects.create(
+            user=self.other_user,
+            provider='provider',
+            subject='subject-digest',
+            expires_at=timezone.now() + timedelta(minutes=10),
+        )
+        response = self.client.post(reverse('management:enable_user', kwargs={'pk': self.other_user.pk}))
+
+        self.assertEqual(response.status_code, 302)
+        self.other_user.refresh_from_db()
+        self.assertTrue(self.other_user.is_active)
+        self.assertEqual(self.other_user.api_token_version, 1)
+        self.assertIsNotNone(self.other_user.oidc_sessions_revoked_at)
+        self.assertFalse(OidcBrowserSession.objects.filter(user=self.other_user).exists())
+        self.assertEqual(McpUserRevocation.objects.get(user=self.other_user).epoch, 1)
+        self.assertTrue(
+            AuditLog.objects.filter(
+                operation_type=AuditLog.OperationType.USER_ENABLED,
+                target_object_id=str(self.other_user.pk),
+            ).exists()
+        )
+
+    def test_enable_active_user_is_a_noop(self) -> None:
+        """An already active account is not written or audited again."""
+        self.other_user.is_active = True
+        self.other_user.save(update_fields=['is_active'])
+
+        response = self.client.post(reverse('management:enable_user', kwargs={'pk': self.other_user.pk}))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(AuditLog.objects.filter(operation_type=AuditLog.OperationType.USER_ENABLED).exists())
 
 
 class UserChangeRoleViewTest(TestCase):

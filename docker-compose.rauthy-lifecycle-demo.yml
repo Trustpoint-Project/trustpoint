@@ -1,0 +1,36 @@
+# Optional connector for the Rauthy demo. Layer on top of the base and Rauthy demo files.
+services:
+  trustpoint:
+    environment:
+      TRUSTPOINT_OIDC_LIFECYCLE_TOKEN_FILE: /run/secrets/oidc_lifecycle_token
+    secrets:
+      - oidc_lifecycle_token
+
+  rauthy-lifecycle:
+    image: python:3.14-slim-trixie
+    restart: unless-stopped
+    user: "65534:65534"
+    security_opt:
+      - no-new-privileges:true
+    command: ["python", "-u", "/app/lifecycle.py"]
+    environment:
+      RAUTHY_ISSUER: "https://${RAUTHY_HOST}:${RAUTHY_HTTPS_PORT:-8443}/auth/v1/"
+      TRUSTPOINT_LIFECYCLE_URL: "${TRUSTPOINT_LIFECYCLE_URL:?Set the Trustpoint HTTPS lifecycle URL}"
+    extra_hosts:
+      - "${RAUTHY_HOST}:host-gateway"
+      - "${TRUSTPOINT_LIFECYCLE_HOST:?Set the hostname in the Trustpoint lifecycle URL}:host-gateway"
+    volumes:
+      - ./docker/rauthy/lifecycle.py:/app/lifecycle.py:ro
+    secrets:
+      - rauthy_demo_ca
+      - rauthy_users_api_key
+      - oidc_lifecycle_token
+      - trustpoint_demo_ca
+
+secrets:
+  rauthy_users_api_key:
+    file: ./docker/rauthy/tls/private/rauthy_users_api_key
+  oidc_lifecycle_token:
+    file: ./docker/rauthy/tls/private/oidc_lifecycle_token
+  trustpoint_demo_ca:
+    file: ./docker/rauthy/tls/trustpoint_ca.crt

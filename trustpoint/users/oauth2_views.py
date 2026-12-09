@@ -27,7 +27,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 from management.models import PasswordPolicy
 
 from . import oidc
-from .api_auth import parse_basic_credentials
+from .api_auth import parse_basic_credentials, rest_token_version_matches
 from .models import MAX_TOKEN_LENGTH, ServiceAccountCredential, TrustpointUser, UserOTPDevice
 from .throttling import SafeScopedRateThrottle
 
@@ -114,6 +114,7 @@ class HumanUserTokenObtainPairSerializer(TokenObtainSerializer):
                 raise AuthenticationFailed(msg, code='otp_invalid')
 
         refresh = RefreshToken.for_user(self.user)
+        refresh['tp_api_token_version'] = self.user.api_token_version
         if api_settings.UPDATE_LAST_LOGIN:
             update_last_login(TrustpointUser, self.user)
         return {'refresh': str(refresh), 'access': str(refresh.access_token)}
@@ -131,6 +132,10 @@ class RestTokenRefreshSerializer(TokenRefreshSerializer):
             return super().validate(attrs)
         if refresh.get('tp_mcp_epoch') is not None:
             raise InvalidToken(_('MCP refresh tokens cannot be used for the REST API.'))
+        user_id = refresh.get(api_settings.USER_ID_CLAIM)
+        user = TrustpointUser.objects.filter(pk=user_id).only('api_token_version').first() if user_id else None
+        if user is None or not rest_token_version_matches(user, refresh):
+            raise InvalidToken(_('This refresh token was revoked. Sign in again.'))
         return super().validate(attrs)
 
 
@@ -419,6 +424,7 @@ class ServiceAccountTokenObtainPairView(TokenObtainPairView):
             return self._oauth_error('invalid_client', 'Invalid client credentials', status.HTTP_401_UNAUTHORIZED)
 
         refresh = RefreshToken.for_user(user)
+        refresh['tp_api_token_version'] = user.api_token_version
         access_token = refresh.access_token
         # Bind the token to the credential that authenticated this request so
         # disabling or rotating the secret takes effect immediately.

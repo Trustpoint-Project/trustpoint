@@ -57,6 +57,14 @@ class OidcAuthenticationConfig(models.Model):
             'Trustpoint; otherwise a login must match exactly one mapped role.'
         ),
     )
+    sync_mapped_role = models.BooleanField(
+        default=False,
+        verbose_name=_('Sync mapped role to account'),
+        help_text=_(
+            'Persist the role mapped from lifecycle connector groups on the linked account, so REST, MCP and other '
+            'stored permissions follow the identity provider. A user without a mapped role is deactivated.'
+        ),
+    )
     require_sso_for_admins = models.BooleanField(
         default=False,
         verbose_name=_('Require single sign-on for administrators'),
