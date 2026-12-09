@@ -11,18 +11,6 @@
         <div class="table-responsive">
             <table class="table align-middle tp-configuration-table">
                 <tbody>
-                    {% if not object.is_active %}
-                        <tr>
-                            <th scope="row" class="fw-normal ps-0">{% trans 'Account Access' %}</th>
-                            <td>{% trans 'This account is disabled. Enable it to restore sign-in and API access.' %}</td>
-                            <td class="text-end">
-                                <form method="post" action="{% url 'management:enable_user' object.pk %}">
-                                    {% csrf_token %}
-                                    <button type="submit" class="btn btn-primary btn-sm">{% trans 'Enable account' %}</button>
-                                </form>
-                            </td>
-                        </tr>
-                    {% endif %}
                     <tr>
                         <th scope="row" class="fw-normal ps-0">{% trans 'Details' %}</th>
                         <td>{% trans 'First name, last name and email address.' %}</td>

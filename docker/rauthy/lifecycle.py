@@ -69,7 +69,7 @@ def reconcile(
     rauthy_peer: tuple[str, ssl.SSLContext],
     trustpoint_peer: tuple[str, ssl.SSLContext],
 ) -> None:
-    """Send fresh observations for active grants belonging to the configured demo provider."""
+    """Send fresh observations for linked active subjects of the configured demo provider."""
     status, data = request(url, trustpoint_peer)
     subjects = data.get('subjects')
     if status != HTTPStatus.OK or data.get('issuer') != issuer or not isinstance(subjects, list):

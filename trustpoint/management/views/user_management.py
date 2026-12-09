@@ -374,8 +374,13 @@ class UserEnableView(UserConfigurationMixin, View):
             if self.object.is_active:
                 messages.info(request, _('The user is already active.'))
             else:
+                from mcp_api.revocation import revoke_user_access  # noqa: PLC0415 - keeps MCP imports out of user setup
+
                 self.object.is_active = True
                 self.object.save(update_fields=['is_active'])
+                if self.object.oidc_subject:
+                    revoke_user_sessions(self.object, actor=actor, reason='account_enabled')
+                revoke_user_access(self.object, self_service=False, actor=actor)
                 audit.record_account_state_changed(
                     user=self.object,
                     enabled=True,

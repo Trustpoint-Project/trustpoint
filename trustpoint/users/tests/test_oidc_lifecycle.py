@@ -14,7 +14,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from management.models import AuditLog, OidcAuthenticationConfig
-from users.models import OidcBrowserSession, TrustpointUser
+from users.models import GroupProfile, OidcBrowserSession, TrustpointUser
 from users.oidc_sessions import authorize_browser_session
 
 if TYPE_CHECKING:
@@ -70,7 +70,7 @@ def test_lifecycle_observation(  # noqa: PLR0913 - request cases and Django fixt
     authorize_browser_session(config, {'sub': 'alice:id'}, timezone.now(), role=role)
     url = reverse('users:oidc_lifecycle')
     listing = client.get(url, secure=True, headers={'Authorization': f'Bearer {TOKEN}'})
-    assert listing.json() == {'issuer': ISSUER, 'subjects': ['alice:id']}
+    assert listing.json() == {'issuer': ISSUER, 'subjects': ['alice:id', 'bob:id']}
     insecure = client.get(url, headers={'Authorization': f'Bearer {TOKEN}'})
     assert insecure.status_code == HTTPStatus.FORBIDDEN
     payload = {'issuer': ISSUER, 'sub': 'alice:id', 'observed_at': timezone.now().isoformat(), 'active': True}
@@ -277,3 +277,158 @@ def test_lifecycle_role_sync_preserves_the_last_admin(
     assert entry.details['blocked'] is True
     assert entry.details['role_before'] == admin.name
     assert entry.details['role_after'] == operator.name
+
+
+@pytest.mark.django_db
+def test_lifecycle_role_sync_preserves_last_admin_without_a_mapped_role(
+    client: Client,
+    settings: SettingsWrapper,
+    tmp_path: Path,
+) -> None:
+    """Do not deactivate the last admin just because the connector reports no role."""
+    token_file = tmp_path / 'token'
+    token_file.write_text(TOKEN, encoding='utf-8')
+    settings.TRUSTPOINT_OIDC_LIFECYCLE_TOKEN_FILE = str(token_file)
+    admin, _created = Group.objects.get_or_create(name='Admin')
+    operator, _created = Group.objects.get_or_create(name='Device Operator')
+    config = OidcAuthenticationConfig.objects.create(
+        enabled=True,
+        issuer=ISSUER,
+        client_id='trustpoint-web',
+        groups_claim='groups',
+        role_mapping={'operators': operator.name},
+        sync_mapped_role=True,
+    )
+    user = TrustpointUser.objects.create_user(
+        username='admin',
+        role=admin,
+        oidc_issuer=ISSUER,
+        oidc_subject='admin:id',
+    )
+    authorize_browser_session(config, {'sub': 'admin:id'}, timezone.now(), role=admin)
+    response = client.post(
+        reverse('users:oidc_lifecycle'),
+        {
+            'issuer': ISSUER,
+            'sub': 'admin:id',
+            'active': True,
+            'groups': [],
+            'observed_at': timezone.now().isoformat(),
+        },
+        content_type='application/json',
+        secure=True,
+        headers={'Authorization': f'Bearer {TOKEN}'},
+    )
+    assert response.status_code == HTTPStatus.NO_CONTENT
+    user.refresh_from_db()
+    assert user.is_active is True
+    assert user.role_id == admin.pk
+    assert OidcBrowserSession.objects.filter(user=user).exists()
+    assert user.oidc_sessions_revoked_at is None
+    entry = AuditLog.objects.get(operation_type=AuditLog.OperationType.USER_ROLE_CHANGED)
+    assert entry.details['blocked'] is True
+    assert entry.details['role_after'] == ''
+
+
+@pytest.mark.django_db
+def test_lifecycle_sync_promotes_to_admin(
+    client: Client,
+    settings: SettingsWrapper,
+    tmp_path: Path,
+) -> None:
+    """Persist a mapped Admin role and its stored superuser grant."""
+    token_file = tmp_path / 'token'
+    token_file.write_text(TOKEN, encoding='utf-8')
+    settings.TRUSTPOINT_OIDC_LIFECYCLE_TOKEN_FILE = str(token_file)
+    admin, _created = Group.objects.get_or_create(name='Admin')
+    GroupProfile.objects.update_or_create(
+        group=admin,
+        defaults={'grants_staff': True, 'grants_superuser': True},
+    )
+    operator, _created = Group.objects.get_or_create(name='Device Operator')
+    config = OidcAuthenticationConfig.objects.create(
+        enabled=True,
+        issuer=ISSUER,
+        client_id='trustpoint-web',
+        groups_claim='groups',
+        role_mapping={'admins': admin.name, 'operators': operator.name},
+        sync_mapped_role=True,
+    )
+    user = TrustpointUser.objects.create_user(
+        username='alice',
+        role=operator,
+        oidc_issuer=ISSUER,
+        oidc_subject='alice:id',
+    )
+    authorize_browser_session(config, {'sub': 'alice:id'}, timezone.now(), role=operator)
+    response = client.post(
+        reverse('users:oidc_lifecycle'),
+        {
+            'issuer': ISSUER,
+            'sub': 'alice:id',
+            'active': True,
+            'groups': ['admins'],
+            'observed_at': timezone.now().isoformat(),
+        },
+        content_type='application/json',
+        secure=True,
+        headers={'Authorization': f'Bearer {TOKEN}'},
+    )
+    assert response.status_code == HTTPStatus.NO_CONTENT
+    user.refresh_from_db()
+    assert user.role_id == admin.pk
+    assert user.is_superuser is True
+    assert not OidcBrowserSession.objects.filter(user=user).exists()
+    entry = AuditLog.objects.get(operation_type=AuditLog.OperationType.USER_ROLE_CHANGED)
+    assert entry.details['role_after'] == admin.name
+
+
+@pytest.mark.django_db
+def test_lifecycle_role_sync_keeps_emergency_account_role(
+    client: Client,
+    settings: SettingsWrapper,
+    tmp_path: Path,
+) -> None:
+    """Keep the local recovery account's stored role when the connector reports a lower role."""
+    token_file = tmp_path / 'token'
+    token_file.write_text(TOKEN, encoding='utf-8')
+    settings.TRUSTPOINT_OIDC_LIFECYCLE_TOKEN_FILE = str(token_file)
+    settings.TRUSTPOINT_LOCAL_EMERGENCY_ACCOUNT = 'alice'
+    admin, _created = Group.objects.get_or_create(name='Admin')
+    operator, _created = Group.objects.get_or_create(name='Device Operator')
+    config = OidcAuthenticationConfig.objects.create(
+        enabled=True,
+        issuer=ISSUER,
+        client_id='trustpoint-web',
+        groups_claim='groups',
+        role_mapping={'operators': operator.name},
+        sync_mapped_role=True,
+    )
+    user = TrustpointUser.objects.create_user(
+        username='alice',
+        role=admin,
+        oidc_issuer=ISSUER,
+        oidc_subject='alice:id',
+    )
+    TrustpointUser.objects.create_user(username='admin2', role=admin)
+    authorize_browser_session(config, {'sub': 'alice:id'}, timezone.now(), role=admin)
+    response = client.post(
+        reverse('users:oidc_lifecycle'),
+        {
+            'issuer': ISSUER,
+            'sub': 'alice:id',
+            'active': True,
+            'groups': ['operators'],
+            'observed_at': timezone.now().isoformat(),
+        },
+        content_type='application/json',
+        secure=True,
+        headers={'Authorization': f'Bearer {TOKEN}'},
+    )
+    assert response.status_code == HTTPStatus.NO_CONTENT
+    user.refresh_from_db()
+    assert user.role_id == admin.pk
+    assert OidcBrowserSession.objects.filter(user=user).exists()
+    assert user.oidc_sessions_revoked_at is None
+    entry = AuditLog.objects.get(operation_type=AuditLog.OperationType.USER_ROLE_CHANGED)
+    assert entry.details['blocked'] is True

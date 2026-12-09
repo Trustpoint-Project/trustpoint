@@ -3,15 +3,19 @@
 
 """Tests for the User Management views."""
 
+from datetime import timedelta
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.contrib.messages import get_messages
 from django.test import Client, TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from management.models import AuditLog
 from management.models.organization import OrganizationModel
-from users.models import BuiltinRole, GroupProfile
+from mcp_api.models import McpUserRevocation
+from users.models import BuiltinRole, GroupProfile, OidcBrowserSession
 
 User = get_user_model()
 
@@ -217,16 +221,26 @@ class UserEnableViewTest(TestCase):
             password='pass',
             role=self.plain_group,
             is_active=False,
+            oidc_subject='other:id',
         )
         self.client.force_login(self.admin_user)
 
     def test_enable_inactive_user(self) -> None:
-        """Enabling an inactive human account restores it and records the change."""
+        """Enabling an inactive human account restores it and revokes surviving grants."""
+        OidcBrowserSession.objects.create(
+            user=self.other_user,
+            provider='provider',
+            subject='subject-digest',
+            expires_at=timezone.now() + timedelta(minutes=10),
+        )
         response = self.client.post(reverse('management:enable_user', kwargs={'pk': self.other_user.pk}))
 
         self.assertEqual(response.status_code, 302)
         self.other_user.refresh_from_db()
         self.assertTrue(self.other_user.is_active)
+        self.assertIsNotNone(self.other_user.oidc_sessions_revoked_at)
+        self.assertFalse(OidcBrowserSession.objects.filter(user=self.other_user).exists())
+        self.assertEqual(McpUserRevocation.objects.get(user=self.other_user).epoch, 1)
         self.assertTrue(
             AuditLog.objects.filter(
                 operation_type=AuditLog.OperationType.USER_ENABLED,

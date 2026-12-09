@@ -66,8 +66,8 @@ class OidcLifecycleView(View):
         return super().dispatch(request, *args, **kwargs)
 
     def get(self, _request: HttpRequest) -> JsonResponse:
-        """List linked subjects with a current browser grant for reconciliation."""
-        subjects = self._accounts().filter(oidcbrowsersession__expires_at__gt=timezone.now()).order_by('oidc_subject')
+        """List linked active subjects for reconciliation."""
+        subjects = self._accounts().order_by('oidc_subject')
         return JsonResponse(
             {
                 'issuer': self.config.issuer,

@@ -20,7 +20,7 @@
                     {% trans 'Role' %}
                 </th>
                 <th scope="col" class="text-nowrap">
-                    {% trans 'Status' %}
+                    {% trans 'Enabled' %}
                 </th>
                 <th scope="col" class="text-end">
                     {% trans 'Actions' %}
@@ -62,7 +62,7 @@
                     </td>
                     <td>
                         {% if user.is_active %}
-                            <span class="badge text-bg-success">{% trans 'Active' %}</span>
+                            <span class="badge text-bg-success">{% trans 'Enabled' %}</span>
                         {% else %}
                             <span class="badge text-bg-secondary">{% trans 'Disabled' %}</span>
                         {% endif %}

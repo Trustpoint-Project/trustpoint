@@ -136,8 +136,13 @@ Set `TRUSTPOINT_OIDC_LIFECYCLE_TOKEN_FILE` to a file containing a dedicated
 random token of at least 32 bytes. Over HTTPS, a trusted connector can then call
 `/users/login/oidc/lifecycle/` with `Authorization: Bearer <token>`.
 
-- **GET** returns the enabled `issuer` and the `subjects` of linked users with
-  active browser grants. Polling connectors can use this list to limit directory lookups.
+Treat this token as an administrator-equivalent secret. It can deactivate
+accounts and, when **Sync mapped role to account** is enabled, change stored roles
+including Admin. Restrict network access and rotate it like an administrator
+credential.
+
+- **GET** returns the enabled `issuer` and the `subjects` of linked active human
+  users. Polling connectors can use this list to limit directory lookups.
 - **POST** accepts JSON with the exact `issuer`, the user's `sub`, a boolean
   `active`, and an ISO 8601 `observed_at` with a time zone. Use the time the
   lookup began or the event occurred. Trustpoint accepts observations up to five
@@ -147,10 +152,11 @@ Send `active: false` for account disablement or removal. Trustpoint deactivates
 the linked local account and revokes its browser grants. Browser, password,
 certificate, REST and MCP access are refused on the next request. The account is
 not reactivated automatically; an administrator must enable it again from user
-management. The designated local emergency account is not
-deactivated, and issued credentials are not revoked by this interface. Before
-disabling the last linked administrator, ensure another administrator or the
-local emergency account can still sign in.
+management. Re-enabling revokes surviving browser grants and MCP tokens, and the
+next connector poll reconciles the account again. The designated local emergency
+account is not deactivated, and issued credentials are not revoked by this
+interface. Before disabling the last linked administrator, ensure another
+administrator or the local emergency account can still sign in.
 
 For an active user, include `groups` as a list of the current group names used
 for role mapping. An empty list indicates that the user has no groups.
@@ -162,10 +168,10 @@ Role mapping is session-only by default. Enable **Sync mapped role to account**
 to persist the mapped role on the linked account, so REST, MCP and other stored
 permissions follow the connector-reported groups. If the reported groups do not
 grant exactly one mapped role, the account is deactivated. The last active
-administrator is never demoted through this path; the refused change is audited.
-The setting takes effect on the next lifecycle observation. Disabling it stops
-future updates but does not roll back stored roles. Issued credentials remain
-unaffected.
+administrator is not demoted or deactivated by a missing mapped role; the refused
+change is audited. The setting takes effect on the next lifecycle observation.
+Disabling it stops future updates but does not roll back stored roles. Issued
+credentials remain unaffected.
 
 ### Auditing federated sign-in
 

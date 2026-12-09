@@ -149,6 +149,18 @@ def _reconcile_stored_role(
     """Return deactivation, role change, previous role, and whether the change was blocked."""
     role_before = user.role.name
     if not eligible or mapped_role is None:
+        if is_last_admin_user(user):
+            # Same lockout guard as a role change: keep the last admin usable.
+            # shortcut: repeated blocked observations are audited again; deduplicate if needed.
+            audit.record_role_changed(
+                user=user,
+                role_before=role_before,
+                role_after='',
+                reason='provider_lifecycle_reconciliation_blocked',
+                issuer=current.issuer,
+                blocked=True,
+            )
+            return False, False, role_before, True
         return user.is_active and not oidc.is_local_emergency_account(user), False, role_before, False
     if mapped_role.pk == user.role_id:
         return False, False, role_before, False
