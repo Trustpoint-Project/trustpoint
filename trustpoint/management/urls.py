@@ -237,6 +237,11 @@ urlpatterns = [
         name='audit-log-export-download',
     ),
     path('audit-log/signing/', audit_log.AuditSigningConfigView.as_view(), name='audit-log-signing'),
+    path(
+        'audit-log/forwarding/',
+        audit_log.AuditForwardingConfigView.as_view(),
+        name='audit-log-forwarding',
+    ),
     path('audit-log/verify/', audit_log.AuditLogVerifyView.as_view(), name='audit-log-verify'),
     # Organization
     path('organization/', organization.OrganizationTableView.as_view(), name='organization'),

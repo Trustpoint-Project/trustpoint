@@ -59,6 +59,12 @@ persistent state. Pending migrations apply at startup.
   refused while the MCP server is disabled.
 - Public MCP origins configured for an external reverse proxy are now also added
   to Django's host and CSRF allowlists.
+- Added audit event forwarding to an external SIEM under **Management > Audit Log >
+  Forwarding settings**. Pending audit entries are sent as a JSON array in sequence
+  order with their chain hashes, the cursor advances only after an accepted batch, and
+  failures are retried and shown on the settings page. One destination, optional
+  encrypted `Authorization` header, configurable interval and timeout; disabled by
+  default. `docker-compose.siem-demo.yml` adds an OpenObserve receiver to the demo stack.
 
 ### Upgrade notes
 

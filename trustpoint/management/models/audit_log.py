@@ -116,6 +116,10 @@ class AuditLog(models.Model):
         AGENT_PROFILE_DELETED = 'AGENT_PROFILE_DELETED', _('Agent Profile Deleted')
         SECURITY_CONFIG_CHANGED = 'SECURITY_CONFIG_CHANGED', _('Security Config Changed')
         AUDIT_SIGNING_CONFIG_UPDATED = 'AUDIT_SIGNING_CONFIG_UPDATED', _('Audit Signing Configuration Updated')
+        AUDIT_FORWARDING_CONFIG_UPDATED = (
+            'AUDIT_FORWARDING_CONFIG_UPDATED',
+            _('Audit Forwarding Configuration Updated'),
+        )
         AUDIT_CHECKPOINT_SIGNED = 'AUDIT_CHECKPOINT_SIGNED', _('Audit Checkpoint Signed')
         DEVICE_ADDED = 'DEVICE_ADDED', _('Device Added')
         DEVICE_DELETED = 'DEVICE_DELETED', _('Device Deleted')
