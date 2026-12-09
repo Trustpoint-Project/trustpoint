@@ -289,7 +289,9 @@ delivery timestamp on the settings page is the operational status.
 ### Demo receiver
 
 `docker-compose.siem-demo.yml` adds a single-container OpenObserve instance to
-the demo stack:
+the demo stack. If the shared Docker network does not exist yet, create it with
+`docker network create trustpoint-net` (or use your configured
+`TRUSTPOINT_NETWORK_NAME`). Then start the stack:
 
 ```bash
 docker compose -p trustpoint-demo \
@@ -302,7 +304,7 @@ Forwarding settings**:
 
 | Field | Value |
 | --- | --- |
-| Destination URL | `http://openobserve:5080/api/default/trustpoint_audit/_json` |
+| Destination URL | `http://openobserve.test:5080/api/default/trustpoint_audit/_json` |
 | Authorization header | `Basic cm9vdEB0cnVzdHBvaW50LmxvY2FsOlRydXN0cG9pbnQtRGVtbzEh` |
 | Delivery interval | `1` minute |
 

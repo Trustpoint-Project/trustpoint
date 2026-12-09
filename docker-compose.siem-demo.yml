@@ -1,11 +1,12 @@
 # Optional OpenObserve demo receiver for audit event forwarding.
 #
-# Layer on top of the base compose file and the demo services:
+# Create the shared network once, then layer on top of Trustpoint and the demo services:
+#   docker network create trustpoint-net
 #   docker compose -p trustpoint-demo \
 #     -f docker-compose.yml -f docker-compose.demo.yml -f docker-compose.siem-demo.yml up -d
 #
 # Then enable forwarding in Trustpoint with:
-#   Destination URL: http://openobserve:5080/api/default/trustpoint_audit/_json
+#   Destination URL: http://openobserve.test:5080/api/default/trustpoint_audit/_json
 #   Authorization:   Basic cm9vdEB0cnVzdHBvaW50LmxvY2FsOlRydXN0cG9pbnQtRGVtbzEh
 #   (this is base64 of root@trustpoint.local:Trustpoint-Demo1!)
 #
@@ -26,6 +27,10 @@ services:
       - "127.0.0.1:${OPENOBSERVE_PORT:-5080}:5080"
     volumes:
       - openobserve_data:/data
+    networks:
+      default:
+        aliases:
+          - openobserve.test
 
 volumes:
   openobserve_data:
