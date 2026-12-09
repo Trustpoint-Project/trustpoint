@@ -7,7 +7,7 @@ services:
       - oidc_lifecycle_token
 
   rauthy-lifecycle:
-    image: python:3.14-slim-trixie
+    image: python:3.15-slim-trixie
     restart: unless-stopped
     user: "65534:65534"
     security_opt:
