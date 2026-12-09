@@ -12,6 +12,7 @@ destination must deduplicate on ``entry_hash`` (and may verify the chain using
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
@@ -32,6 +33,8 @@ logger = logging.getLogger('trustpoint.audit.forwarding')
 SCHEDULE_NAME = 'trustpoint-audit-forwarding'
 BATCH_SIZE = 100
 MAX_BATCHES_PER_RUN = 20
+# Stay well below the 120 s Django-Q task timeout even when a batch uses its full timeout.
+MAX_RUN_SECONDS = 60
 MAX_ERROR_LENGTH = 1000
 
 
@@ -76,7 +79,10 @@ def forward_pending_events(
         return 0
     client = adapter or RequestsWebhookAdapter(enforce_ssrf_policy=False)
     forwarded = 0
+    deadline = timezone.now() + timedelta(seconds=MAX_RUN_SECONDS)
     for _batch_number in range(MAX_BATCHES_PER_RUN):
+        if timezone.now() >= deadline:
+            break
         entries = list(
             AuditLog.objects.filter(sequence__gt=config.last_forwarded_sequence).order_by('sequence')[:BATCH_SIZE]
         )

@@ -62,9 +62,11 @@ persistent state. Pending migrations apply at startup.
 - Added audit event forwarding to an external SIEM under **Management > Audit Log >
   Forwarding settings**. Pending audit entries are sent as a JSON array in sequence
   order with their chain hashes, the cursor advances only after an accepted batch, and
-  failures are retried and shown on the settings page. One destination, optional
-  encrypted `Authorization` header, configurable interval and timeout; disabled by
-  default. `docker-compose.siem-demo.yml` adds an OpenObserve receiver to the demo stack.
+  failures are retried and shown on the settings page. Enabling forwards the existing
+  audit history from its start, capped at 2000 events and 60 seconds per run. One
+  destination, optional encrypted `Authorization` header, configurable interval and
+  timeout; disabled by default. `docker-compose.siem-demo.yml` adds an OpenObserve
+  receiver to the demo stack.
 
 ### Upgrade notes
 

@@ -242,7 +242,7 @@ cannot prove source completeness.
 
 ## Forwarding events to a SIEM
 
-**Management > Audit Log > Forwarding settings** sends new audit entries to one
+**Management > Audit Log > Forwarding settings** sends audit entries to one
 external endpoint, for example a SIEM collector. Forwarding uses the audit log
 itself, not the application log files: each request carries the same entries
 that are hash-chained locally, so the receiver gets the actor, target, operation
@@ -256,7 +256,12 @@ posts pending entries in sequence order every interval and advances the stored
 cursor only after the destination accepts the batch. A failed or rejected
 delivery is recorded on the settings page and retried on the next run, so the
 destination must tolerate duplicates and deduplicate on `entry_hash`. Batches
-are capped at 100 events per request.
+are capped at 100 events per request, and one run stops after 60 seconds or 2000
+events, whichever comes first.
+
+The cursor starts at zero, so the first run after enabling forwarding delivers
+the audit history that already exists, not only events created afterwards. For
+a large existing log this takes several runs at the stated rate.
 
 The request body is a JSON array with one object per audit event:
 

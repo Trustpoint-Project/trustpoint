@@ -125,6 +125,23 @@ class RequestsWebhookAdapterTests(SimpleTestCase):
                 timeout_seconds=5,
             )
 
+    def test_request_allows_loopback_when_ssrf_policy_is_disabled(self) -> None:
+        """An administrator-configured endpoint such as an internal SIEM collector is permitted."""
+        adapter = RequestsWebhookAdapter(verify_tls=True, enforce_ssrf_policy=False)
+
+        with patch('requests.request') as request_mock:
+            request_mock.return_value = _build_mock_response(status_code=204, headers={}, text_body='')
+            resp = adapter.request(
+                method='POST',
+                url='http://127.0.0.1:5080/api/default/audit/_json',
+                headers={},
+                body=[{'sequence': 1}],
+                timeout_seconds=5,
+            )
+
+        self.assertEqual(resp.status_code, 204)
+        request_mock.assert_called_once()
+
     def test_request_rejects_dangerous_port(self) -> None:
         adapter = RequestsWebhookAdapter(verify_tls=True)
 

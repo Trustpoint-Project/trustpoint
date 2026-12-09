@@ -16,6 +16,7 @@ from django_q.models import Schedule
 from management.models.audit_forwarding import AuditForwardingConfig
 from management.models.audit_log import AuditLog
 from management.services.audit_forwarding import (
+    BATCH_SIZE,
     SCHEDULE_NAME,
     build_event,
     forward_pending_events,
@@ -85,6 +86,19 @@ def test_forwards_pending_entries_in_order_and_advances_cursor(config: AuditForw
     assert config.last_forwarded_sequence == entries[-1].sequence
     assert config.last_error == ''
     assert config.last_success_at is not None
+
+
+def test_backlog_is_sent_in_batches_and_advances_the_cursor_per_batch(config: AuditForwardingConfig) -> None:
+    """A backlog larger than one batch is split and the cursor never skips an entry."""
+    entries = add_entries(config, BATCH_SIZE + 1)
+    adapter = FakeAdapter()
+
+    forwarded = forward_pending_events(config, adapter)
+
+    assert forwarded == BATCH_SIZE + 1
+    assert [len(request['body']) for request in adapter.requests] == [BATCH_SIZE, 1]
+    config.refresh_from_db()
+    assert config.last_forwarded_sequence == entries[-1].sequence
 
 
 def test_payload_carries_the_chain_fields(config: AuditForwardingConfig) -> None:

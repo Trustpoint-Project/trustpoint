@@ -314,7 +314,8 @@ class AuditForwardingConfigView(
         try:
             with transaction.atomic():
                 config.full_clean()
-                config.save()
+                # Only form fields: a delivery run may have advanced the cursor meanwhile.
+                config.save(update_fields=[*form.Meta.fields, 'updated_at'])
                 AuditLog.create_entry(
                     operation_type=AuditLog.OperationType.AUDIT_FORWARDING_CONFIG_UPDATED,
                     target=config,
@@ -330,6 +331,10 @@ class AuditForwardingConfigView(
                 )
         except ValidationError as error:
             form.add_error(None, error)
+            return self.form_invalid(form)
+        except Exception:
+            self.logger.exception('Could not save audit forwarding configuration.')
+            form.add_error(None, _('Could not save the audit event forwarding configuration.'))
             return self.form_invalid(form)
         transaction.on_commit(
             lambda: sync_forwarding_schedule(
