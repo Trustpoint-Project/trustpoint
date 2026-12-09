@@ -26,6 +26,7 @@ from users.models import TrustpointUser
 from users.oidc_sessions import reconcile_browser_sessions
 
 if TYPE_CHECKING:
+    from django.contrib.auth.models import Group
     from django.db.models import QuerySet
     from django.http import HttpRequest
     from django.http.response import HttpResponseBase
@@ -75,7 +76,7 @@ class OidcLifecycleView(View):
         )
 
     def post(self, request: HttpRequest) -> HttpResponse:
-        """Apply an observation without granting new access or changing the account."""
+        """Apply an observation without granting new access; disablement deactivates the account."""
         if request.content_type != 'application/json':
             return HttpResponse(status=415)
         body = request.read(MAX_BODY_BYTES + 1)
@@ -88,8 +89,15 @@ class OidcLifecycleView(View):
             return HttpResponse(status=400)
         user = self._accounts().filter(oidc_subject=subject).first()
         if user is not None and (not active or groups is not None):
-            eligible, role_id = _mapped_access(self.config, groups, active=active)
-            reconcile_browser_sessions(self.config, user, observed_at, eligible=eligible, mapped_role_id=role_id)
+            eligible, role = _mapped_access(self.config, groups, active=active)
+            reconcile_browser_sessions(
+                self.config,
+                user,
+                observed_at,
+                active=active,
+                eligible=eligible,
+                mapped_role=role,
+            )
         return HttpResponse(status=204)
 
     def _accounts(self) -> QuerySet[TrustpointUser]:
@@ -132,11 +140,11 @@ def _mapped_access(
     groups: list[str] | None,
     *,
     active: bool,
-) -> tuple[bool, int | None]:
+) -> tuple[bool, Group | None]:
     if not active:
         return False, None
     try:
         role = oidc.role_from_claims(config, {config.groups_claim or 'groups': groups})
     except oidc.OidcError:
         return False, None
-    return True, role.pk if role else None
+    return True, role

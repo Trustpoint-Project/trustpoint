@@ -1338,6 +1338,7 @@ class OidcAuthenticationConfigForm(ReplacementSecretModelForm[OidcAuthentication
             'scopes',
             'groups_claim',
             'role_mapping',
+            'sync_mapped_role',
             'require_sso_for_admins',
             'local_emergency_account',
         ]
@@ -1393,6 +1394,11 @@ class OidcAuthenticationConfigForm(ReplacementSecretModelForm[OidcAuthentication
         ):
             self.add_error(
                 'client_secret', _('Replace or clear the stored secret when changing the issuer or client ID.')
+            )
+        if cleaned.get('sync_mapped_role') and not cleaned.get('role_mapping'):
+            self.add_error(
+                'sync_mapped_role',
+                _('Configure at least one group-to-role mapping before syncing the stored role.'),
             )
         if not cleaned.get('enabled'):
             if cleaned.get('require_sso_for_admins'):

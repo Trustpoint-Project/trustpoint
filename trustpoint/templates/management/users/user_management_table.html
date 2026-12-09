@@ -19,6 +19,9 @@
                 <th scope="col" class="text-nowrap">
                     {% trans 'Role' %}
                 </th>
+                <th scope="col" class="text-nowrap">
+                    {% trans 'Status' %}
+                </th>
                 <th scope="col" class="text-end">
                     {% trans 'Actions' %}
                 </th>
@@ -57,9 +60,24 @@
                             <span class="text-muted">—</span>
                         {% endif %}
                     </td>
+                    <td>
+                        {% if user.is_active %}
+                            <span class="badge text-bg-success">{% trans 'Active' %}</span>
+                        {% else %}
+                            <span class="badge text-bg-secondary">{% trans 'Disabled' %}</span>
+                        {% endif %}
+                    </td>
 
                     <td class="text-end">
                         <div class="d-flex justify-content-end gap-2">
+                            {% if not user.is_active %}
+                                <form method="post" action="{% url 'management:enable_user' user.pk %}">
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn btn-sm btn-outline-success">
+                                        {% trans 'Enable' %}
+                                    </button>
+                                </form>
+                            {% endif %}
                             <a
                                 href="{% url 'users:user-profile' user.pk %}"
                                 class="btn btn-sm btn-outline-primary"
@@ -79,7 +97,7 @@
             {% empty %}
                 <tr>
                     <td
-                        colspan="6"
+                        colspan="7"
                         class="text-center text-muted py-5"
                     >
                         {% trans 'No users have been added yet.' %}

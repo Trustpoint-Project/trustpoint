@@ -9,6 +9,7 @@ from django.contrib.messages import get_messages
 from django.test import Client, TestCase
 from django.urls import reverse
 
+from management.models import AuditLog
 from management.models.organization import OrganizationModel
 from users.models import BuiltinRole, GroupProfile
 
@@ -201,6 +202,47 @@ class UserDeleteViewTest(TestCase):
         self.assertTrue(User.objects.filter(pk=self.admin_user.pk).exists())
         messages = list(get_messages(response.wsgi_request))
         self.assertTrue(any('admin' in str(m).lower() for m in messages))
+
+
+class UserEnableViewTest(TestCase):
+    """Tests for re-enabling a lifecycle-deactivated account."""
+
+    def setUp(self) -> None:
+        self.client = Client()
+        self.admin_group = _create_admin_group()
+        self.plain_group = _create_plain_group()
+        self.admin_user = User.objects.create_user(username='admin', password='pass', role=self.admin_group)
+        self.other_user = User.objects.create_user(
+            username='other',
+            password='pass',
+            role=self.plain_group,
+            is_active=False,
+        )
+        self.client.force_login(self.admin_user)
+
+    def test_enable_inactive_user(self) -> None:
+        """Enabling an inactive human account restores it and records the change."""
+        response = self.client.post(reverse('management:enable_user', kwargs={'pk': self.other_user.pk}))
+
+        self.assertEqual(response.status_code, 302)
+        self.other_user.refresh_from_db()
+        self.assertTrue(self.other_user.is_active)
+        self.assertTrue(
+            AuditLog.objects.filter(
+                operation_type=AuditLog.OperationType.USER_ENABLED,
+                target_object_id=str(self.other_user.pk),
+            ).exists()
+        )
+
+    def test_enable_active_user_is_a_noop(self) -> None:
+        """An already active account is not written or audited again."""
+        self.other_user.is_active = True
+        self.other_user.save(update_fields=['is_active'])
+
+        response = self.client.post(reverse('management:enable_user', kwargs={'pk': self.other_user.pk}))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(AuditLog.objects.filter(operation_type=AuditLog.OperationType.USER_ENABLED).exists())
 
 
 class UserChangeRoleViewTest(TestCase):

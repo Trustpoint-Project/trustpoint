@@ -143,12 +143,29 @@ random token of at least 32 bytes. Over HTTPS, a trusted connector can then call
   lookup began or the event occurred. Trustpoint accepts observations up to five
   minutes old and responds with HTTP 204 after processing them.
 
-Send `active: false` for account disablement or removal. For an active user,
-include `groups` as a list of the current group names used for role mapping.
-An empty list indicates that the user has no groups. Trustpoint revokes grants
-whose mapped role changed or is no longer allowed. Groups are optional when
-reporting account status alone. If the connector cannot reach the provider, the
-normal browser access recheck still applies.
+Send `active: false` for account disablement or removal. Trustpoint deactivates
+the linked local account and revokes its browser grants. Browser, password,
+certificate, REST and MCP access are refused on the next request. The account is
+not reactivated automatically; an administrator must enable it again from user
+management. The designated local emergency account is not
+deactivated, and issued credentials are not revoked by this interface. Before
+disabling the last linked administrator, ensure another administrator or the
+local emergency account can still sign in.
+
+For an active user, include `groups` as a list of the current group names used
+for role mapping. An empty list indicates that the user has no groups.
+Trustpoint revokes grants whose mapped role changed or is no longer allowed.
+Groups are optional when reporting account status alone. If the connector cannot
+reach the provider, the normal browser access recheck still applies.
+
+Role mapping is session-only by default. Enable **Sync mapped role to account**
+to persist the mapped role on the linked account, so REST, MCP and other stored
+permissions follow the connector-reported groups. If the reported groups do not
+grant exactly one mapped role, the account is deactivated. The last active
+administrator is never demoted through this path; the refused change is audited.
+The setting takes effect on the next lifecycle observation. Disabling it stops
+future updates but does not roll back stored roles. Issued credentials remain
+unaffected.
 
 ### Auditing federated sign-in
 
@@ -159,8 +176,8 @@ from the provider mapping. Failed entries record a bounded reason and never
 store credentials, tokens, or the raw provider subject. Linking, changing, or
 removing an identity on the user's **Details** page is audited with the acting
 administrator. Administrator-initiated revocation, identity-link revocation,
-and provider back-channel logout also record the affected account and the
-number of ended browser sessions.
+provider back-channel logout, and connector-driven deactivation or revocation
+also record the affected account and the number of ended browser sessions.
 
 ### Restricting administrators to single sign-on
 

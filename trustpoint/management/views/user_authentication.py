@@ -222,6 +222,7 @@ class OidcAuthenticationConfigureView(
             'scopes',
             'groups_claim',
             'role_mapping',
+            'sync_mapped_role',
             'require_sso_for_admins',
             'local_emergency_account',
             'last_updated',

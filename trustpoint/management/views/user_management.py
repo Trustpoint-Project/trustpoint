@@ -359,6 +359,36 @@ class UserResetOTPView(UserConfigurationMixin, View):
         return HttpResponseRedirect(self.get_success_url())
 
 
+class UserEnableView(UserConfigurationMixin, View):
+    """Allow an administrator to re-enable a human account."""
+
+    http_method_names = ('post',)
+
+    def post(self, request: HttpRequest, *_args: Any, **_kwargs: Any) -> HttpResponse:
+        """Enable the account unless it is already active."""
+        if not request.user.has_perm(AppPermissions.MANAGE_USERS):
+            raise PermissionDenied
+        actor = cast('TrustpointUser', request.user)
+        with transaction.atomic():
+            self.object = get_object_or_404(self.get_user_queryset().select_for_update(), pk=self.kwargs['pk'])
+            if self.object.is_active:
+                messages.info(request, _('The user is already active.'))
+            else:
+                self.object.is_active = True
+                self.object.save(update_fields=['is_active'])
+                audit.record_account_state_changed(
+                    user=self.object,
+                    enabled=True,
+                    actor=actor,
+                    reason='administrator',
+                )
+                messages.success(
+                    request,
+                    _('User "%(username)s" enabled.') % {'username': self.object.username},
+                )
+        return HttpResponseRedirect(self.get_success_url())
+
+
 class UserRevokeOidcSessionsView(UserConfigurationMixin, View):
     """Allow an administrator to end a human user's active SSO sessions."""
 

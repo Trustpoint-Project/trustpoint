@@ -182,6 +182,11 @@ urlpatterns = [
         name='reset_otp',
     ),
     path(
+        'user-management/<int:pk>/enable/',
+        user_management.UserEnableView.as_view(),
+        name='enable_user',
+    ),
+    path(
         'user-management/<int:pk>/revoke-oidc-sessions/',
         user_management.UserRevokeOidcSessionsView.as_view(),
         name='revoke_oidc_sessions',
