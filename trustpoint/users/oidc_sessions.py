@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from collections import Counter
 from datetime import timedelta
@@ -33,9 +32,9 @@ LOGIN_TIMEOUT_SECONDS = 600
 LOGOUT_EVENT_LIFETIME = max(RECHECK_INTERVAL, timedelta(seconds=LOGIN_TIMEOUT_SECONDS))
 
 
-def claim_digest(value: str) -> str:
-    """Store and index opaque provider identifiers without retaining their raw values."""
-    return hashlib.sha256(value.encode()).hexdigest()
+def _provider_key(config: OidcAuthenticationConfig) -> str:
+    """Identify the client whose login and logout records must match."""
+    return oidc.claim_digest(json.dumps([config.issuer, config.client_id]))
 
 
 def revoke_user_sessions(
@@ -119,10 +118,10 @@ def _authorize_browser_session(  # noqa: PLR0913 - mirrors the public function
     if account is None or (account.oidc_sessions_revoked_at and started_at <= account.oidc_sessions_revoked_at):
         raise oidc.OidcError(_('The sign-in is no longer authorized. Try again.'))
 
-    provider = claim_digest(json.dumps([config.issuer, config.client_id]))
-    subject = claim_digest(claims['sub'])
+    provider = _provider_key(config)
+    subject = oidc.claim_digest(claims['sub'])
     raw_sid = claims.get('sid')
-    sid = claim_digest(raw_sid) if isinstance(raw_sid, str) and raw_sid else ''
+    sid = oidc.claim_digest(raw_sid) if isinstance(raw_sid, str) and raw_sid else ''
     now = timezone.now()
     revoked = Q(sid='', subject=subject, received_at__gte=started_at)
     if sid:
@@ -146,13 +145,13 @@ def revoke_provider_sessions(config: OidcAuthenticationConfig, claims: dict[str,
     if _lock_provider(config) is None:
         return
     now = timezone.now()
-    provider = claim_digest(json.dumps([config.issuer, config.client_id]))
-    subject = claim_digest(claims['sub']) if 'sub' in claims else ''
-    sid = claim_digest(claims['sid']) if 'sid' in claims else ''
+    provider = _provider_key(config)
+    subject = oidc.claim_digest(claims['sub']) if 'sub' in claims else ''
+    sid = oidc.claim_digest(claims['sid']) if 'sid' in claims else ''
     OidcLogoutEvent.objects.filter(expires_at__lte=now).delete()
     _event, created = OidcLogoutEvent.objects.get_or_create(
         provider=provider,
-        token_id=claim_digest(claims['jti']),
+        token_id=oidc.claim_digest(claims['jti']),
         defaults={'subject': subject, 'sid': sid, 'received_at': now, 'expires_at': now + LOGOUT_EVENT_LIFETIME},
     )
     if not created:

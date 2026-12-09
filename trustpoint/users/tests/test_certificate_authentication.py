@@ -101,10 +101,7 @@ class ClientCertificateSubjectTest(TestCase):
     @staticmethod
     def certificate_with_user_ids(*values: str) -> Mock:
         certificate = Mock()
-        certificate.subject = x509.Name([
-            x509.NameAttribute(NameOID.SERIAL_NUMBER, value)
-            for value in values
-        ])
+        certificate.subject = x509.Name([x509.NameAttribute(NameOID.SERIAL_NUMBER, value) for value in values])
         return certificate
 
     def test_subject_resolves_existing_user_by_primary_key(self) -> None:
@@ -306,7 +303,8 @@ class ClientCertificateUsageTest(TestCase):
     def test_missing_required_extension_is_rejected(self) -> None:
         certificate = Mock()
         certificate.extensions.get_extension_for_class.side_effect = x509.ExtensionNotFound(
-            'missing', x509.BasicConstraints,
+            'missing',
+            x509.BasicConstraints,
         )
 
         with pytest.raises(ValidationError, match='missing required TLS client extensions'):

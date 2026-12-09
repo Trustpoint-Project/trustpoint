@@ -18,7 +18,7 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model, login, logout, update_session_auth_hash
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.views import LoginView, PasswordChangeView
-from django.core.exceptions import NON_FIELD_ERRORS, PermissionDenied, ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models import ProtectedError
 from django.http import FileResponse, Http404, HttpResponseBase
@@ -650,15 +650,8 @@ class TrustpointLoginView(LoginView):
         return super().post(request, *args, **kwargs)
 
     def form_invalid(self, form: AuthenticationForm) -> HttpResponse:
-        """Explain the administrator SSO policy instead of a generic credential error."""
-        username = str(form.data.get('username') or '')
-        user = (
-            TrustpointUser.objects.filter(username=username, account_type=TrustpointUser.AccountType.HUMAN).first()
-            if username
-            else None
-        )
-        if user is not None and not oidc.local_login_allowed(user):
-            form.errors.pop(NON_FIELD_ERRORS, None)
+        """Point at single sign-on without revealing which usernames are administrators."""
+        if oidc.sso_required_for_administrators():
             form.add_error(None, SSO_REQUIRED_MESSAGE)
         return super().form_invalid(form)
 

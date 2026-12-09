@@ -38,7 +38,6 @@ from .authentication import (
 )
 from .management_backend import INTERACTIVE_BACKEND
 from .models import BuiltinRole, OidcBrowserSession, TrustpointUser, UserOTPDevice
-from .oidc_sessions import claim_digest
 
 SESSION_ACTIVITY_WRITE_INTERVAL_SECONDS = 60
 API_PATH_PREFIXES = ('/api/', '/mcp', '/.well-known/oauth-')
@@ -107,7 +106,7 @@ class TrustpointAuthenticationMiddleware(AuthenticationMiddleware):
             logout(request)
             return None
         session = (
-            OidcBrowserSession.objects.filter(pk=session_id, user=user, subject=claim_digest(user.oidc_subject))
+            OidcBrowserSession.objects.filter(pk=session_id, user=user, subject=oidc.claim_digest(user.oidc_subject))
             .only('expires_at')
             .first()
         )

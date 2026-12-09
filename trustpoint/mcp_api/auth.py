@@ -59,10 +59,11 @@ def human_mcp_user(user: TrustpointUser | None) -> bool:
         user is not None
         and user.is_active
         and user.account_type == TrustpointUser.AccountType.HUMAN
-        and not user.must_change_password
-        and not user.password_is_expired()
         and user.has_perm(AppPermissions.ACCESS_MCP)
     ):
+        return False
+    # Password rotation only applies to accounts that have a local password to rotate.
+    if user.has_usable_password() and (user.must_change_password or user.password_is_expired()):
         return False
     if user.oidc_role is None:
         return True

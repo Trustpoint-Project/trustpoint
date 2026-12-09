@@ -354,6 +354,18 @@ def test_discovery_requires_client_secret_post(monkeypatch: pytest.MonkeyPatch, 
         oidc.discover(ISSUER)
 
 
+def test_failed_discovery_is_briefly_cached(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An unreachable provider must not stall every login attempt for the full timeout."""
+    get = Mock(side_effect=oidc.requests.ConnectionError)
+    monkeypatch.setattr(oidc.requests, 'get', get)
+
+    for _ in range(2):
+        with pytest.raises(oidc.OidcError, match='could not be loaded'):
+            oidc.discover(ISSUER)
+
+    assert get.call_count == 1
+
+
 def test_authorization_url_contains_pkce_state_and_nonce() -> None:
     """The redirect carries the values the callback later verifies."""
     url = oidc.authorization_url(
@@ -395,6 +407,7 @@ def test_callback_rejects_a_mismatched_state(client: Client, monkeypatch: pytest
             'verifier': VERIFIER,
             'redirect_uri': 'https://testserver/users/login/oidc/callback/',
             'next': '',
+            'started_at': timezone.now().timestamp(),
         },
     }
     session.save()
@@ -1693,6 +1706,25 @@ def test_sign_in_audit_records_outcome_and_effective_role(client: Client, monkey
 
 
 @pytest.mark.django_db
+def test_unverified_callback_failure_is_not_audited(client: Client, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A junk code never proves an identity, so it must not append permanent audit rows."""
+    OidcAuthenticationConfig.objects.create(pk=1, enabled=True, issuer=ISSUER, client_id=CLIENT_ID)
+    monkeypatch.setattr(oidc, 'discover', lambda _issuer: _metadata())
+
+    def fail(*_args: object, **_kwargs: object) -> str:
+        raise oidc.OidcError('The identity provider rejected the sign-in request.')
+
+    monkeypatch.setattr(oidc, 'fetch_id_token', fail)
+    assert client.get(reverse('users:oidc_login')).status_code == REDIRECT_STATUS
+    state = _pending_state(client)
+
+    response = client.get(reverse('users:oidc_callback'), {'state': state, 'code': 'junk'})
+
+    assert response.status_code == REDIRECT_STATUS
+    assert not AuditLog.objects.filter(operation_type=AuditLog.OperationType.OIDC_SIGN_IN_FAILED).exists()
+
+
+@pytest.mark.django_db
 def test_failed_sign_in_audit_records_the_reason(client: Client, monkeypatch: pytest.MonkeyPatch) -> None:
     """An unlinked identity is recorded as a failed sign-in without storing the raw subject."""
     issuer_limit = OidcAuthenticationConfig._meta.get_field('issuer').max_length
@@ -1819,6 +1851,27 @@ def test_administrators_need_sso_except_for_the_local_emergency_account(client: 
     )
     assert operator.status_code == REDIRECT_STATUS
     assert operator.client.session[SESSION_KEY]
+
+
+@pytest.mark.django_db
+def test_password_login_does_not_reveal_admin_usernames(client: Client) -> None:
+    """A wrong password produces the same message for an administrator and an unknown user."""
+    OidcAuthenticationConfig.objects.create(
+        pk=1,
+        enabled=True,
+        issuer=ISSUER,
+        client_id=CLIENT_ID,
+        require_sso_for_admins=True,
+        local_emergency_account='breakglass',
+    )
+    TrustpointUser.objects.create_superuser('admin', password='admin-password')  # noqa: S106 - test fixture
+
+    admin = client.post(reverse('users:login'), {'username': 'admin', 'password': 'wrong'})
+    unknown = client.post(reverse('users:login'), {'username': 'nobody', 'password': 'wrong'})
+
+    assert admin.status_code == OK_STATUS
+    assert unknown.status_code == OK_STATUS
+    assert str(admin.context['form'].non_field_errors()) == str(unknown.context['form'].non_field_errors())
 
 
 @pytest.mark.django_db

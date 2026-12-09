@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 
 REQUEST_TIMEOUT_SECONDS = 5
 DISCOVERY_CACHE_SECONDS = 3600
+DISCOVERY_FAILURE_CACHE_SECONDS = 30
 JWKS_CACHE_SECONDS = 300
 LEEWAY_SECONDS = 60
 LOGOUT_TOKEN_MAX_AGE_SECONDS = 300
@@ -58,6 +59,11 @@ class OidcSigningKeysUnavailableError(OidcError):
     """A transient failure to fetch the provider's signing keys."""
 
 
+def claim_digest(value: object) -> str:
+    """Store and index opaque provider identifiers without retaining their raw values."""
+    return hashlib.sha256(str(value).encode()).hexdigest() if value else ''
+
+
 def _discovery_cache_key(issuer: str) -> str:
     """Hash the issuer so the cache key stays inside backend limits."""
     return 'trustpoint.oidc.client_secret_post_discovery.' + hashlib.sha256(issuer.encode()).hexdigest()
@@ -81,6 +87,9 @@ def discover(issuer: str) -> dict[str, Any]:
     metadata = cache.get(_discovery_cache_key(issuer))
     if isinstance(metadata, dict):
         return metadata
+    failure_key = _discovery_cache_key(issuer) + '.failed'
+    if cache.get(failure_key):
+        raise OidcError(_('The identity provider configuration could not be loaded.'))
     try:
         response = requests.get(
             issuer.rstrip('/') + '/.well-known/openid-configuration',
@@ -89,9 +98,12 @@ def discover(issuer: str) -> dict[str, Any]:
             headers={'Accept': 'application/json'},
         )
         if response.status_code != requests.codes.ok:
+            cache.set(failure_key, 'failed', DISCOVERY_FAILURE_CACHE_SECONDS)
             raise OidcError(_('The identity provider configuration could not be loaded.'))
         metadata = response.json()
     except (requests.RequestException, ValueError, OSError) as exc:
+        # A short negative cache keeps an IdP outage from tying up every web worker.
+        cache.set(failure_key, 'failed', DISCOVERY_FAILURE_CACHE_SECONDS)
         raise OidcError(_('The identity provider configuration could not be loaded.')) from exc
     if not isinstance(metadata, dict) or metadata.get('issuer') != issuer:
         raise OidcError(_('The identity provider reported a different issuer than configured.'))

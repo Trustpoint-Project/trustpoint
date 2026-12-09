@@ -22,7 +22,13 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
-from management.models import AuditLog, NotificationMessageModel, NotificationModel, NotificationStatus
+from management.models import (
+    AuditLog,
+    NotificationMessageModel,
+    NotificationModel,
+    NotificationStatus,
+    PasswordPolicy,
+)
 from mcp_api.constants import MAX_PAGE_OFFSET, MAX_REQUEST_BYTES
 from mcp_api.models import McpOAuthClient, McpServerConfig, McpUserRevocation
 from mcp_api.revocation import is_token_revoked
@@ -270,6 +276,26 @@ def test_mapped_role_cannot_grant_mcp_access() -> None:
 
     assert user.has_perm(AppPermissions.ACCESS_MCP)
     assert human_mcp_user(user) is False
+
+
+def test_password_policy_does_not_block_a_user_without_a_password() -> None:
+    """An SSO-only account is not asked to rotate a local password it never had."""
+    from mcp_api.auth import human_mcp_user  # noqa: PLC0415
+    from users.oauth2_views import api_user_authentication_rule  # noqa: PLC0415
+
+    PasswordPolicy.objects.update_or_create(pk=1, defaults={'password_expiry_days': 1})
+    user = _human({'use_rest_api'})
+    user.set_unusable_password()
+    user.save(update_fields=['password'])
+    TrustpointUser.objects.filter(pk=user.pk).update(
+        date_joined=timezone.now() - timedelta(days=2),
+        password_changed_at=None,
+    )
+    user.refresh_from_db()
+
+    assert user.password_is_expired()
+    assert human_mcp_user(user) is True
+    assert api_user_authentication_rule(user) is True
 
 
 def test_service_account_cannot_configure_mcp(client: Any) -> None:

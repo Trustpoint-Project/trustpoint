@@ -8,6 +8,7 @@ from __future__ import annotations
 import secrets
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
+from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib import messages
@@ -17,7 +18,6 @@ from django.http import Http404, HttpResponse, HttpResponseRedirect, QueryDict
 from django.shortcuts import redirect, resolve_url
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.crypto import constant_time_compare
 from django.utils.decorators import method_decorator
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext as _
@@ -68,6 +68,7 @@ class OidcLoginView(View):
         state = secrets.token_urlsafe(32)
         nonce = secrets.token_urlsafe(32)
         code_verifier = secrets.token_urlsafe(64)
+        now = timezone.now().timestamp()
         next_url = request.GET.get('next', '')
         if not url_has_allowed_host_and_scheme(
             next_url,
@@ -87,10 +88,17 @@ class OidcLoginView(View):
             'verifier': code_verifier,
             'redirect_uri': redirect_uri,
             'next': next_url,
-            'started_at': timezone.now().timestamp(),
+            'started_at': now,
             'expected_identity': expected_identity,
         }
         # A second tab must not cancel an attempt already in flight.
+        for stale_state, entry in list(pending.items()):
+            if (
+                not isinstance(entry, dict)
+                or not isinstance(entry.get('started_at'), (float, int))
+                or now - entry['started_at'] >= LOGIN_TIMEOUT_SECONDS
+            ):
+                del pending[stale_state]
         for stale_state in list(pending)[:-PENDING_LOGIN_LIMIT]:
             del pending[stale_state]
         request.session[OIDC_SESSION_KEY] = pending
@@ -125,35 +133,33 @@ class OidcCallbackView(View):
             or not 0 <= timezone.now().timestamp() - started < LOGIN_TIMEOUT_SECONDS
         ):
             return self._fail(request, _('The sign-in request has expired. Try again.'))
-        if not constant_time_compare(state, str(pending['state'])):
-            return self._fail(request, _('The sign-in response is invalid. Try again.'))
         self._consume(request, state)
+        next_url = str(pending.get('next') or '')
         expected_identity = pending.get('expected_identity')
         try:
             config = OidcAuthenticationConfig.enabled_configs().first()
         except ValidationError:
-            return self._fail(request, _('The identity provider credentials could not be loaded.'))
+            return self._fail(request, _('The identity provider credentials could not be loaded.'), next_url)
         if config is None or (config.issuer, config.client_id) != (pending.get('issuer'), pending.get('client_id')):
-            return self._fail(request, _('The single sign-on configuration changed. Try again.'))
+            return self._fail(request, _('The single sign-on configuration changed. Try again.'), next_url)
 
         claims = None
 
         def reject(reason: object) -> HttpResponse:
-            """Audit and show a safe sign-in failure."""
-            audit.record_sign_in_failed(config=config, claims=claims, reason=reason)
-            return self._fail(request, str(reason))
+            """Audit only failures after a token proved an identity, then show a safe error."""
+            if claims is not None:
+                audit.record_sign_in_failed(config=config, claims=claims, reason=reason)
+            return self._fail(request, str(reason), next_url)
 
         if request.GET.get('error'):
-            # A cancelled consent or provider error carries no identity; do not let
-            # anonymous callers append permanent audit rows.
-            return self._fail(request, _('Single sign-on was cancelled or rejected.'))
+            return self._fail(request, _('Single sign-on was cancelled or rejected.'), next_url)
         if expected_identity is not None and (
             request.user.is_authenticated or expected_identity != request.session.get(OIDC_REAUTHENTICATION_KEY)
         ):
             return reject(_('Single sign-on was cancelled or rejected.'))
         code = request.GET.get('code', '')
         if not code:
-            return self._fail(request, _('The identity provider did not return an authorization code.'))
+            return self._fail(request, _('The identity provider did not return an authorization code.'), next_url)
         try:
             metadata = oidc.discover(config.issuer)
             id_token = oidc.fetch_id_token(
@@ -178,7 +184,7 @@ class OidcCallbackView(View):
                 role=role,
             )
         except oidc.OidcError as exc:
-            return self._fail(request, str(exc))
+            return self._fail(request, str(exc), next_url)
 
         login(request, user)
         request.session.pop(OIDC_REAUTHENTICATION_KEY, None)
@@ -186,7 +192,6 @@ class OidcCallbackView(View):
         request.session[OIDC_CONFIGURATION_SESSION_KEY] = oidc.session_configuration(config)
         request.session[OIDC_ROLE_SESSION_KEY] = role.pk if role is not None else None
 
-        next_url = str(pending.get('next') or '')
         if not url_has_allowed_host_and_scheme(
             next_url,
             allowed_hosts={request.get_host()},
@@ -208,10 +213,17 @@ class OidcCallbackView(View):
             del request.session[OIDC_SESSION_KEY]
 
     @staticmethod
-    def _fail(request: HttpRequest, message: str) -> HttpResponse:
+    def _fail(request: HttpRequest, message: str, next_url: str = '') -> HttpResponse:
         """Show a safe error on the login page without revealing provider details."""
         messages.error(request, message)
-        return redirect('users:login')
+        login_url = reverse('users:login')
+        if next_url and url_has_allowed_host_and_scheme(
+            next_url,
+            allowed_hosts={request.get_host()},
+            require_https=request.is_secure(),
+        ):
+            login_url = f'{login_url}?{urlencode({"next": next_url})}'
+        return redirect(login_url)
 
 
 @method_decorator(csrf_exempt, name='dispatch')

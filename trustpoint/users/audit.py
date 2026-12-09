@@ -5,10 +5,11 @@
 
 from __future__ import annotations
 
-import hashlib
 from typing import TYPE_CHECKING, Any
 
 from management.models import AuditLog
+
+from . import oidc
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import Group
@@ -17,11 +18,6 @@ if TYPE_CHECKING:
     from users.models import TrustpointUser
 
 MAX_DETAIL_LENGTH = 255
-
-
-def subject_digest(subject: object) -> str:
-    """Return a stable identity digest without storing the provider subject."""
-    return hashlib.sha256(str(subject).encode()).hexdigest() if subject else ''
 
 
 def _user_label(user: TrustpointUser) -> str:
@@ -52,7 +48,7 @@ def record_sign_in_succeeded(
         'event': 'oidc.sign_in',
         'outcome': 'success',
         'issuer': config.issuer,
-        'subject': subject_digest(claims.get('sub')),
+        'subject': oidc.claim_digest(claims.get('sub')),
         'effective_role': effective_role,
         'stored_role': user.role.name,
         'role_source': 'identity_provider' if role is not None else 'trustpoint',
@@ -80,7 +76,7 @@ def record_sign_in_failed(
         'reason': _bounded(reason),
     }
     if claims is not None and claims.get('sub'):
-        details['subject'] = subject_digest(claims['sub'])
+        details['subject'] = oidc.claim_digest(claims['sub'])
     AuditLog.create_entry(
         operation_type=AuditLog.OperationType.OIDC_SIGN_IN_FAILED,
         target=config,
@@ -130,9 +126,9 @@ def record_identity_link_changed(  # noqa: PLR0913 - one explicit value per link
             'event': 'oidc.identity_link',
             'action': action,
             'issuer_before': issuer_before,
-            'subject_before': subject_digest(subject_before),
+            'subject_before': oidc.claim_digest(subject_before),
             'issuer_after': issuer_after,
-            'subject_after': subject_digest(subject_after),
+            'subject_after': oidc.claim_digest(subject_after),
         },
     )
 

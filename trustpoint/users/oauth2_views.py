@@ -45,8 +45,10 @@ def api_user_authentication_rule(user: TrustpointUser | None) -> bool:
     if user.account_type == TrustpointUser.AccountType.HUMAN and not oidc.local_login_allowed(user):
         msg = 'Administrators must sign in with single sign-on.'
         raise AuthenticationFailed(msg, code='sso_required')
-    if user.account_type == TrustpointUser.AccountType.HUMAN and (
-        user.must_change_password or user.password_is_expired()
+    if (
+        user.account_type == TrustpointUser.AccountType.HUMAN
+        and user.has_usable_password()
+        and (user.must_change_password or user.password_is_expired())
     ):
         msg = 'Change your password in the web interface before requesting API tokens.'
         raise AuthenticationFailed(msg, code='password_change_required')
