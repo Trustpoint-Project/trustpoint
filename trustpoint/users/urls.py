@@ -7,6 +7,7 @@ from django.conf import settings
 from django.contrib.auth import views as auth_views
 from django.urls import path
 
+from users.oidc_lifecycle import OidcLifecycleView
 from users.oidc_views import OidcBackchannelLogoutView, OidcCallbackView, OidcLoginView
 from users.views import (
     ManagedUserPasswordChangeView,
@@ -58,3 +59,4 @@ urlpatterns = [
 
 if settings.TRUSTPOINT_IS_OPERATIONAL and not settings.TRUSTPOINT_IS_BOOTSTRAP:
     urlpatterns.append(path('login/otp/', OTPLoginView.as_view(), name='otp'))
+    urlpatterns.append(path('login/oidc/lifecycle/', OidcLifecycleView.as_view(), name='oidc_lifecycle'))

@@ -130,6 +130,26 @@ that new ID tokens reflect group removals. The 15-minute limit applies to a
 previous Trustpoint access decision. It does not shorten any claim caching at
 the provider. API and MCP bearer tokens have separate revocation controls.
 
+#### External lifecycle connectors
+
+Set `TRUSTPOINT_OIDC_LIFECYCLE_TOKEN_FILE` to a file containing a dedicated
+random token of at least 32 bytes. Over HTTPS, a trusted connector can then call
+`/users/login/oidc/lifecycle/` with `Authorization: Bearer <token>`.
+
+- **GET** returns the enabled `issuer` and the `subjects` of linked users with
+  active browser grants. Polling connectors can use this list to limit directory lookups.
+- **POST** accepts JSON with the exact `issuer`, the user's `sub`, a boolean
+  `active`, and an ISO 8601 `observed_at` with a time zone. Use the time the
+  lookup began or the event occurred. Trustpoint accepts observations up to five
+  minutes old and responds with HTTP 204 after processing them.
+
+Send `active: false` for account disablement or removal. For an active user,
+include `groups` as a list of the current group names used for role mapping.
+An empty list indicates that the user has no groups. Trustpoint revokes grants
+whose mapped role changed or is no longer allowed. Groups are optional when
+reporting account status alone. If the connector cannot reach the provider, the
+normal browser access recheck still applies.
+
 ### Auditing federated sign-in
 
 Successful and failed single sign-on attempts are appended to the signed audit
@@ -195,87 +215,93 @@ MCP tokens outlive the browser session, so MCP access is always checked against
 the role stored on the account. A mapped role that grants MCP access does not by
 itself allow authorizing an MCP client.
 
-### Local demo with Keycloak
+### Local demo with Rauthy
 
-`docker-compose.keycloak-demo.yml` layers a throw-away Keycloak provider on top of
-the normal deployment. It imports the realm `trustpoint` with the demo user
-`alice` / `alice` and the confidential client `trustpoint-web` /
-`trustpoint-demo-secret`.
+`docker-compose.rauthy-demo.yml` adds a single Rauthy container with embedded
+SQLite to the normal Trustpoint deployment. On first startup it creates the
+confidential client `trustpoint-web`, the user `alice@example.test` and the group
+`trustpoint-admins`. The client secret and user password are generated on first
+startup and kept in Rauthy's encrypted bootstrap store.
 
-The issuer must be an HTTPS URL that both the browser and the Trustpoint
-container can reach. On the same Linux host, use the host's LAN address, for
-example `192.168.1.10`; `localhost` only works for the browser, not for the
-container. To run Keycloak on another host, use that host's name or address
-instead and skip this overlay if its certificate is publicly trusted.
-
-1. Pick the address and generate a demo CA and server certificate for it:
-
-   ```bash
-   export KEYCLOAK_HOST=192.168.1.10
-   ./docker/keycloak/generate_demo_tls.sh "$KEYCLOAK_HOST"
-   ```
-
-   Import `docker/keycloak/tls/ca.crt` into the browser's trust store, or accept
-   the certificate warning when the browser first opens Keycloak.
-
-2. Start the stack with the overlay. It also sets `REQUESTS_CA_BUNDLE` in the
-   Trustpoint container to the demo CA, so discovery, token, and signing-key
-   requests accept the Keycloak certificate:
+1. Choose a DNS hostname such as `rauthy.example.test` and point it to the Docker
+   host from the browser using DNS or a hosts file. The overlay maps the same
+   name to the Docker host gateway inside Trustpoint. Rauthy uses this hostname
+   as its WebAuthn relying party ID. Copy the exact callback URI from
+   **Management → User Authentication → External identity provider (OIDC)**.
 
    ```bash
-   docker compose -f docker-compose.yml -f docker-compose.keycloak-demo.yml up -d
+   export RAUTHY_HOST=rauthy.example.test
+   export RAUTHY_TRUSTPOINT_CALLBACK=https://trustpoint.example.test/users/login/oidc/callback/
+   ./docker/rauthy/generate_demo_tls.sh
    ```
 
-   If the demo already ran before, recreate the Keycloak container so the changed
-   realm is imported again (the dev database lives inside the container and an
-   existing realm is not overwritten):
-   `docker compose -f docker-compose.yml -f docker-compose.keycloak-demo.yml up -d --force-recreate keycloak`.
+   Trust `docker/rauthy/tls/ca.crt` in the browser. The overlay mounts it into
+   Trustpoint for discovery, token exchange and signing-key requests. If an
+   existing Keycloak container uses port 8443, stop that container or set
+   `RAUTHY_HTTPS_PORT` to an available port before starting Rauthy.
 
-3. Wait about 30 seconds and check that discovery answers:
+2. Start the stack and check OIDC discovery:
 
    ```bash
-   curl --cacert docker/keycloak/tls/ca.crt \
-     "https://$KEYCLOAK_HOST:8443/realms/trustpoint/.well-known/openid-configuration"
+   docker compose -f docker-compose.yml -f docker-compose.rauthy-demo.yml up -d
+   curl --cacert docker/rauthy/tls/ca.crt \
+     "https://$RAUTHY_HOST:${RAUTHY_HTTPS_PORT:-8443}/auth/v1/.well-known/openid-configuration"
    ```
 
-   The Keycloak admin console is `https://$KEYCLOAK_HOST:8443/admin` with
-   `admin` / `trustpoint-demo`, or the values of `KEYCLOAK_ADMIN` and
-   `KEYCLOAK_ADMIN_PASSWORD`.
+3. Read the generated client secret and the demo user's password:
 
-4. In Trustpoint, open **Management → User Authentication → External identity
-   provider (OIDC)** and enable:
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.rauthy-demo.yml exec -T rauthy \
+     /app/rauthy bootstrap get --kind client --id trustpoint-web --field secret --format raw
+   docker compose -f docker-compose.yml -f docker-compose.rauthy-demo.yml exec -T rauthy \
+     /app/rauthy bootstrap get --kind user --id alice@example.test --field password --format raw
+   ```
 
-   - issuer `https://$KEYCLOAK_HOST:8443/realms/trustpoint`
-   - client ID `trustpoint-web`
-   - client secret `trustpoint-demo-secret`
-   - scopes `openid email`
+4. In Trustpoint's OIDC settings, set the issuer to
+   `https://<rauthy-host>:<port>/auth/v1/` exactly as shown in discovery,
+   including the trailing slash. Use client ID `trustpoint-web`, the generated
+   client secret and scopes `openid email groups`. Enable SSO. To try role
+   mapping, set the groups claim to `groups` and the mapping to
+   `{"trustpoint-admins": "Admin"}`.
 
-   To try role mapping, also set the groups claim to `trustpoint_groups` and the
-   role mapping to `{"trustpoint-admins": "Admin"}`. The demo user is a member of
-   that group, so single sign-on grants the Admin role instead of the role
-   assigned in Trustpoint.
+5. Link the local Trustpoint account on its **Details** page with the Rauthy
+   subject `trustpointDemoAlice00001`. If switching from Keycloak, replace the
+   old subject after saving the Rauthy issuer and client secret. Sign in with
+   `alice@example.test` and the generated password.
 
-5. Link the demo identity on the user's **Details** page using the subject
-   `11111111-1111-4111-8111-111111111111`. If the identity provider generated a
-   different ID, copy it from the user in the Keycloak admin console. Sign out
-   and use **Sign in with single sign-on** as `alice` / `alice`.
+To try provider-initiated logout, open the Rauthy admin UI at
+`https://<rauthy-host>:<port>/auth/v1/admin`. Find the initial password for
+`admin@localhost` in the Rauthy service logs. Set the client's back-channel
+logout URL to the exact URI shown in Trustpoint. Rauthy must be able to reach
+that URL and trust its HTTPS certificate.
 
-The demo realm accepts any redirect URI, and its client secret and user password
-are fixed. Replace the redirect URI with the exact callback shown on the
-configuration page and change the credentials before using this provider for
-anything else. The overlay trusts the demo CA only; merge it into the normal CA
-bundle if the same stack also calls other private HTTPS services.
+To try directory-driven offboarding, add
+`docker-compose.rauthy-lifecycle-demo.yml` to the Compose command. Save a
+Rauthy API key with **Users → Read** permission to
+`docker/rauthy/tls/private/rauthy_users_api_key`, generate a separate random
+token in `docker/rauthy/tls/private/oidc_lifecycle_token`, and save the public CA
+or self-signed certificate for Trustpoint to `docker/rauthy/tls/trustpoint_ca.crt`.
+The mounted files must be readable by the connector process. Set
+`TRUSTPOINT_LIFECYCLE_URL` to Trustpoint's complete HTTPS lifecycle URL
+and `TRUSTPOINT_LIFECYCLE_HOST` to its hostname. The demo connector polls
+Rauthy's Users API once a minute and sends the current account status and groups
+to Trustpoint. Configure role mapping to use Rauthy's `groups` claim for this demo.
+
+The Rauthy named volume keeps identities and client settings across restarts.
+Keep `docker/rauthy/tls/demo.env` with that volume so Rauthy can decrypt its
+data. For an existing Rauthy demo, change the client's redirect URI in Rauthy
+if the Trustpoint callback moves. The bootstrap settings apply on first start.
 
 Stop the demo with:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.keycloak-demo.yml down
+docker compose -f docker-compose.yml -f docker-compose.rauthy-demo.yml down
 ```
 
-If Keycloak runs on another host with a publicly trusted certificate, skip the
-overlay and configure the issuer and client in Trustpoint directly. If that host
-uses a private CA, mount its CA into the Trustpoint container and point both
-`requests` and the signing-key fetch at it:
+For an IdP with a publicly trusted certificate, configure the issuer and
+client directly in Trustpoint. For an externally hosted IdP with a private CA,
+mount its CA into the Trustpoint container and point `REQUESTS_CA_BUNDLE` at
+that file:
 
 ```yaml
 services:
@@ -289,9 +315,9 @@ secrets:
     file: /path/to/idp-ca.crt
 ```
 
-Save that as an override file, start with
-`docker compose -f docker-compose.yml -f <override>.yml up -d`, and use
-`https://<keycloak-host>:8443/realms/trustpoint` as the issuer.
+Save that as a Compose override and start with
+`docker compose -f docker-compose.yml -f <override>.yml up -d`. Merge the CA
+into the usual bundle if the stack also calls other private HTTPS services.
 
 ## Management CAs
 

@@ -666,6 +666,7 @@ AUTHENTICATION_BACKENDS = [
 # Deployment-level override for the single sign-on administrator requirement.
 # The account named here keeps password and client-certificate access locally.
 TRUSTPOINT_SSO_REQUIRED_FOR_ADMINS = _env_bool('TRUSTPOINT_SSO_REQUIRED_FOR_ADMINS', default=False)
+TRUSTPOINT_OIDC_LIFECYCLE_TOKEN_FILE = os.getenv('TRUSTPOINT_OIDC_LIFECYCLE_TOKEN_FILE', '').strip()
 TRUSTPOINT_LOCAL_EMERGENCY_ACCOUNT = os.getenv('TRUSTPOINT_LOCAL_EMERGENCY_ACCOUNT', '').strip()
 
 # Only these direct peers may assert TLS client identity or the MCP client address.

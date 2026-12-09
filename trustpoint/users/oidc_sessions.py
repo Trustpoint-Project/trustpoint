@@ -131,12 +131,60 @@ def _authorize_browser_session(  # noqa: PLR0913 - mirrors the public function
 
     OidcBrowserSession.objects.filter(expires_at__lte=now - RECHECK_INTERVAL).delete()
     session = OidcBrowserSession.objects.create(
-        user=user, provider=provider, subject=subject, sid=sid, expires_at=now + RECHECK_INTERVAL
+        user=user, provider=provider, subject=subject, sid=sid, mapped_role=role, expires_at=now + RECHECK_INTERVAL
     )
     # A 15-minute recheck is not a new sign-in; auditing it would add noise and permanent rows.
     if expected_identity is None:
         audit.record_sign_in_succeeded(user=user, config=config, claims=claims, role=role)
     return user, session
+
+
+@transaction.atomic
+def reconcile_browser_sessions(
+    config: OidcAuthenticationConfig,
+    candidate: TrustpointUser,
+    observed_at: datetime,
+    *,
+    eligible: bool,
+    mapped_role_id: int | None,
+) -> int:
+    """Revoke grants that no longer match current access at the provider."""
+    current = _lock_provider(config)
+    if current is None or oidc.session_configuration(current) != oidc.session_configuration(config):
+        return 0
+    subject = candidate.oidc_subject
+    user = (
+        TrustpointUser.objects.select_for_update()
+        .filter(
+            pk=candidate.pk,
+            oidc_issuer=config.issuer,
+            oidc_subject=subject,
+        )
+        .first()
+    )
+    if user is None or (user.oidc_sessions_revoked_at and user.oidc_sessions_revoked_at >= observed_at):
+        return 0
+    sessions = OidcBrowserSession.objects.filter(
+        user=user,
+        provider=_provider_key(config),
+        subject=oidc.claim_digest(subject),
+        expires_at__gt=observed_at,
+        expires_at__lte=observed_at + RECHECK_INTERVAL,
+    )
+    if eligible:
+        sessions = sessions.exclude(mapped_role_id=mapped_role_id)
+    revoked, _details = sessions.delete()
+    if revoked or not eligible:
+        # A response to an earlier request must not invalidate sessions started after that request.
+        TrustpointUser.objects.filter(pk=user.pk).update(oidc_sessions_revoked_at=observed_at)
+    if revoked:
+        audit.record_session_revoked(
+            user=user,
+            reason='provider_lifecycle_reconciliation',
+            sessions=revoked,
+            issuer=config.issuer,
+        )
+    return revoked
 
 
 @transaction.atomic

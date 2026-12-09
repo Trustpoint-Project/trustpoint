@@ -467,6 +467,7 @@ class OidcBrowserSession(models.Model):
     provider = models.CharField(max_length=64)
     subject = models.CharField(max_length=64)
     sid = models.CharField(max_length=64, blank=True)
+    mapped_role = models.ForeignKey(Group, on_delete=models.SET_NULL, null=True, related_name='+')
     expires_at = models.DateTimeField(db_index=True)
 
     class Meta:

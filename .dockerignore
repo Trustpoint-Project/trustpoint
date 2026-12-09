@@ -67,3 +67,5 @@ docs/_build/
 
 # Keycloak demo TLS material must never enter the build context
 /docker/keycloak/tls/
+# Rauthy demo TLS and runtime secrets
+/docker/rauthy/tls/
