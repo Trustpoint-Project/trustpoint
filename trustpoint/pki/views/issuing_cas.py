@@ -401,9 +401,7 @@ class IssuingCaTruststoreAssociationView(IssuingCaContextMixin, FormView[Issuing
 
             allowed_usages = self._get_allowed_truststore_usages(ca)
             if truststore.intended_usage not in allowed_usages:
-                usage_names = ', '.join(
-                    str(TruststoreModel.IntendedUsage(usage).label) for usage in allowed_usages
-                )
+                usage_names = ', '.join(str(TruststoreModel.IntendedUsage(usage).label) for usage in allowed_usages)
                 import_form.add_error(
                     'intended_usage',
                     _('For this CA configuration, only these truststore usages are allowed: {usages}.').format(
@@ -511,9 +509,7 @@ class IssuingCaTruststoreAssociationView(IssuingCaContextMixin, FormView[Issuing
             )
             config = ca.no_onboarding_config
             has_tls = bool(
-                config
-                and config.trust_store
-                and config.trust_store.intended_usage == TruststoreModel.IntendedUsage.TLS
+                config and config.trust_store and config.trust_store.intended_usage == TruststoreModel.IntendedUsage.TLS
             )
             if not has_tls:
                 return redirect('pki:issuing_cas-truststore-association', pk=ca.pk)

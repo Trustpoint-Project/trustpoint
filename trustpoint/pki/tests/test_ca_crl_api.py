@@ -398,9 +398,7 @@ def test_est_ra_truststore_association_derives_leaf_from_chain(api, lab_config):
     chain = TruststoreModel.objects.create(
         unique_name='api-root-first-chain', intended_usage=TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN
     )
-    TruststoreOrderModel.objects.create(
-        trust_store=chain, certificate=CertificateModel.save_certificate(root), order=0
-    )
+    TruststoreOrderModel.objects.create(trust_store=chain, certificate=CertificateModel.save_certificate(root), order=0)
     TruststoreOrderModel.objects.create(
         trust_store=chain, certificate=CertificateModel.save_certificate(issuing), order=1
     )
@@ -414,9 +412,7 @@ def test_est_ra_truststore_association_derives_leaf_from_chain(api, lab_config):
     assert ra.no_onboarding_config.trust_store is None
 
     tls = TruststoreModel.objects.create(unique_name='api-tls', intended_usage=TruststoreModel.IntendedUsage.TLS)
-    TruststoreOrderModel.objects.create(
-        trust_store=tls, certificate=CertificateModel.save_certificate(root), order=0
-    )
+    TruststoreOrderModel.objects.create(trust_store=tls, certificate=CertificateModel.save_certificate(root), order=0)
     response = api.post(f'/api/issuing-cas/{ra.pk}/truststore/', {'trust_store': tls.pk}, format='json')
     assert response.status_code == 200, response.data
     ra.refresh_from_db()
