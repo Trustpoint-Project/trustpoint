@@ -41,6 +41,37 @@ class OidcAuthenticationConfig(models.Model):
         verbose_name=_('Scopes'),
         help_text=_('OpenID Connect scopes requested at login. Must contain openid.'),
     )
+    groups_claim = models.CharField(
+        max_length=255,
+        default='groups',
+        blank=True,
+        verbose_name=_('Groups claim'),
+        help_text=_('ID token claim that carries the identity provider group names.'),
+    )
+    role_mapping = models.JSONField(
+        default=dict,
+        blank=True,
+        verbose_name=_('Role mapping'),
+        help_text=_(
+            'Identity provider group name to Trustpoint role name. An empty mapping keeps the role assigned in '
+            'Trustpoint; otherwise a login must match exactly one mapped role.'
+        ),
+    )
+    require_sso_for_admins = models.BooleanField(
+        default=False,
+        verbose_name=_('Require single sign-on for administrators'),
+        help_text=_(
+            'Block local password and client-certificate sign-in for administrator accounts, except for the '
+            'designated local emergency account.'
+        ),
+    )
+    local_emergency_account = models.CharField(
+        max_length=150,
+        blank=True,
+        default='',
+        verbose_name=_('Local emergency account'),
+        help_text=_('Username that may still sign in locally when single sign-on is required for administrators.'),
+    )
     last_updated = models.DateTimeField(auto_now=True)
 
     class Meta:

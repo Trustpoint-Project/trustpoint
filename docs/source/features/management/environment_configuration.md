@@ -137,6 +137,17 @@ external gateway for one global limit.
 | `TRUSTPOINT_USER_RATE` | `600/min` | Authenticated user request limit. |
 | `TRUSTPOINT_TOKEN_RATE` | `10/min` | Token-endpoint request limit. |
 
+## Administrator authentication
+
+These variables enforce the single sign-on requirement for administrator
+accounts. The same requirement can be enabled on the OIDC configuration page,
+where the local emergency account is selected.
+
+| Variable | Values / Default | Description |
+|---|---|---|
+| `TRUSTPOINT_SSO_REQUIRED_FOR_ADMINS` | `false` | Refuse local password and client-certificate sign-in for administrator accounts. |
+| `TRUSTPOINT_LOCAL_EMERGENCY_ACCOUNT` | unset | Username that remains allowed to sign in locally. The stored emergency account takes precedence when set. |
+
 ## Outgoing Mail
 
 Trustpoint maps the following environment variables to Django's `MAILERS['default']` configuration.

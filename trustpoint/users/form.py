@@ -108,7 +108,13 @@ class TrustpointUserProfileForm(forms.ModelForm[TrustpointUser]):
         view_mode_field.choices = TrustpointUser.ViewModeChoices.choices
         theme_field.widget.attrs['data-theme-selector'] = 'true'
 
-        can_assign_roles = bool(self.user and self.user.is_authenticated and self.user.is_superuser)
+        # A mapped SSO role is session-only; never let it write a stored role.
+        can_assign_roles = bool(
+            self.user
+            and self.user.is_authenticated
+            and self.user.is_superuser
+            and getattr(self.user, 'oidc_role', None) is None
+        )
         if not can_assign_roles:
             self.fields['role'].disabled = True
             self.fields['organization'].disabled = True

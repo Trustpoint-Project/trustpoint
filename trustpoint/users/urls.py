@@ -7,7 +7,7 @@ from django.conf import settings
 from django.contrib.auth import views as auth_views
 from django.urls import path
 
-from users.oidc_views import OidcCallbackView, OidcLoginView
+from users.oidc_views import OidcBackchannelLogoutView, OidcCallbackView, OidcLoginView
 from users.views import (
     ManagedUserPasswordChangeView,
     OTPLoginView,
@@ -50,6 +50,7 @@ urlpatterns = [
     path('login/', TrustpointLoginView.as_view(template_name='users/login.html'), name='login'),
     path('login/oidc/', OidcLoginView.as_view(), name='oidc_login'),
     path('login/oidc/callback/', OidcCallbackView.as_view(), name='oidc_callback'),
+    path('login/oidc/backchannel-logout/', OidcBackchannelLogoutView.as_view(), name='oidc_backchannel_logout'),
     path('profile/<int:pk>/', TrustpointProfileView.as_view(), name='user-profile'),
     path('password-change-required/', PasswordChangeRequiredView.as_view(), name='password-change-required'),
     path('logout/', auth_views.LogoutView.as_view(template_name='users/logout.html'), name='logout'),

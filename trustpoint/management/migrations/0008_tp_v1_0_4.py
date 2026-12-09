@@ -46,6 +46,25 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ('last_updated', models.DateTimeField(auto_now=True)),
+                (
+                    'groups_claim',
+                    models.CharField(
+                        blank=True,
+                        default='groups',
+                        help_text='ID token claim that carries the identity provider group names.',
+                        max_length=255,
+                        verbose_name='Groups claim',
+                    ),
+                ),
+                (
+                    'role_mapping',
+                    models.JSONField(
+                        blank=True,
+                        default=dict,
+                        help_text='Identity provider group name to Trustpoint role name. An empty mapping keeps the role assigned in Trustpoint; otherwise a login must match exactly one mapped role.',
+                        verbose_name='Role mapping',
+                    ),
+                ),
             ],
             options={
                 'verbose_name': 'Single sign-on configuration',

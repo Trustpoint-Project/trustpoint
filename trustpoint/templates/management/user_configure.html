@@ -42,6 +42,18 @@
                             </form>
                         </td>
                     </tr>
+                    {% if object.oidc_subject %}
+                        <tr>
+                            <th scope="row" class="fw-normal ps-0">{% trans 'Single Sign-On Sessions' %}</th>
+                            <td>{% trans 'End all active single sign-on sessions for this user.' %}</td>
+                            <td class="text-end">
+                                <form method="post" action="{% url 'management:revoke_oidc_sessions' object.pk %}">
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn btn-primary btn-sm">{% trans 'Revoke sessions' %}</button>
+                                </form>
+                            </td>
+                        </tr>
+                    {% endif %}
                 </tbody>
             </table>
         </div>

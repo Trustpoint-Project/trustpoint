@@ -14,7 +14,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from django.core.exceptions import ValidationError
 from django.test import RequestFactory, TestCase, override_settings
 
-from management.models import CertificateAuthenticationConfig
+from management.models import CertificateAuthenticationConfig, OidcAuthenticationConfig
 from pki.models import CertificateModel
 from users.authentication import ClientCertificateBackend
 from users.models import TrustpointUser
@@ -101,10 +101,7 @@ class ClientCertificateSubjectTest(TestCase):
     @staticmethod
     def certificate_with_user_ids(*values: str) -> Mock:
         certificate = Mock()
-        certificate.subject = x509.Name([
-            x509.NameAttribute(NameOID.SERIAL_NUMBER, value)
-            for value in values
-        ])
+        certificate.subject = x509.Name([x509.NameAttribute(NameOID.SERIAL_NUMBER, value) for value in values])
         return certificate
 
     def test_subject_resolves_existing_user_by_primary_key(self) -> None:
@@ -197,6 +194,18 @@ class ClientCertificateBackendAuthenticationTest(TestCase):
         self.user.account_type = TrustpointUser.AccountType.SERVICE
 
         with pytest.raises(ValidationError, match='Service accounts'):
+            self.authenticate_with_association(self.association)
+
+    def test_authenticate_rejects_administrator_when_sso_is_required(self) -> None:
+        """Local certificates cannot bypass the administrator single sign-on policy."""
+        OidcAuthenticationConfig.objects.create(
+            pk=1,
+            require_sso_for_admins=True,
+            local_emergency_account='breakglass',
+        )
+        self.user.is_superuser = True
+
+        with pytest.raises(ValidationError, match='single sign-on'):
             self.authenticate_with_association(self.association)
 
     def test_registered_fingerprint_must_match_stored_certificate(self) -> None:
@@ -294,7 +303,8 @@ class ClientCertificateUsageTest(TestCase):
     def test_missing_required_extension_is_rejected(self) -> None:
         certificate = Mock()
         certificate.extensions.get_extension_for_class.side_effect = x509.ExtensionNotFound(
-            'missing', x509.BasicConstraints,
+            'missing',
+            x509.BasicConstraints,
         )
 
         with pytest.raises(ValidationError, match='missing required TLS client extensions'):

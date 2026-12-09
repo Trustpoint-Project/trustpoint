@@ -63,6 +63,9 @@ uv run trustpoint/manage.py makemigrations --check --dry-run
   docstrings; single quotes, line length 120.
 - Do not hand-edit Django migrations or merge/delete published migration history.
   Create migrations with `makemigrations`, inspect them, then `migrate`.
+- Name migration files `<number>_tp_v<major>_<minor>_<patch>` for the release
+  they ship in, for example `0009_tp_v1_0_4.py`; do not use `makemigrations`'
+  default descriptive name.
 
 ## Architecture notes
 

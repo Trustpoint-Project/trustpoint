@@ -11,6 +11,11 @@
 {% block content %}
 
     <section class="tp-setup-form-shell">
+        {% if request.GET.oidc_retry == '1' %}
+            <div class="alert alert-info" role="alert">
+                {% trans 'Your single sign-on session expired. Sign in again and retry the action.' %}
+            </div>
+        {% endif %}
         {% if certificate_login_error %}
             <div class="alert alert-danger" role="alert">
                 {{ certificate_login_error }} {% trans "Please sign in with your username and password." %}

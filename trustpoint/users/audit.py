@@ -1,0 +1,158 @@
+# Copyright (c) 2026 The Trustpoint Project Authors
+# SPDX-License-Identifier: MIT
+
+"""Audit entries for federated administrator authentication."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from management.models import AuditLog
+
+from . import oidc
+
+if TYPE_CHECKING:
+    from django.contrib.auth.models import Group
+
+    from management.models import OidcAuthenticationConfig
+    from users.models import TrustpointUser
+
+MAX_DETAIL_LENGTH = 255
+
+
+def _user_label(user: TrustpointUser) -> str:
+    """Return a stable human-readable audit target for a user."""
+    return f'User: {user.get_username()}'
+
+
+def _config_label(config: OidcAuthenticationConfig) -> str:
+    """Return a stable human-readable audit target for the provider configuration."""
+    return _bounded(f'Single sign-on: {config.issuer}')
+
+
+def _bounded(value: object) -> str:
+    """Keep free-text audit details bounded."""
+    return str(value)[:MAX_DETAIL_LENGTH]
+
+
+def record_sign_in_succeeded(
+    *,
+    user: TrustpointUser,
+    config: OidcAuthenticationConfig,
+    claims: dict[str, Any],
+    role: Group | None,
+) -> None:
+    """Record a successful federated sign-in and the role it granted for the session."""
+    effective_role = role.name if role is not None else user.role.name
+    details: dict[str, object] = {
+        'event': 'oidc.sign_in',
+        'outcome': 'success',
+        'issuer': config.issuer,
+        'subject': oidc.claim_digest(claims.get('sub')),
+        'effective_role': effective_role,
+        'stored_role': user.role.name,
+        'role_source': 'identity_provider' if role is not None else 'trustpoint',
+    }
+    AuditLog.create_entry(
+        operation_type=AuditLog.OperationType.OIDC_SIGN_IN_SUCCEEDED,
+        target=user,
+        target_display=_user_label(user),
+        actor=user,
+        details=details,
+    )
+
+
+def record_sign_in_failed(
+    *,
+    config: OidcAuthenticationConfig,
+    reason: object,
+    claims: dict[str, Any] | None = None,
+) -> None:
+    """Record a failed federated sign-in without storing credentials or raw subjects."""
+    details: dict[str, object] = {
+        'event': 'oidc.sign_in',
+        'outcome': 'failure',
+        'issuer': config.issuer,
+        'reason': _bounded(reason),
+    }
+    if claims is not None and claims.get('sub'):
+        details['subject'] = oidc.claim_digest(claims['sub'])
+    AuditLog.create_entry(
+        operation_type=AuditLog.OperationType.OIDC_SIGN_IN_FAILED,
+        target=config,
+        target_display=_config_label(config),
+        actor=None,
+        details=details,
+    )
+
+
+def record_local_sign_in_blocked(*, user: TrustpointUser) -> None:
+    """Record that the administrator SSO requirement refused a local sign-in."""
+    AuditLog.create_entry(
+        operation_type=AuditLog.OperationType.LOCAL_SIGN_IN_BLOCKED,
+        target=user,
+        target_display=_user_label(user),
+        actor=None,
+        details={
+            'event': 'local.sign_in',
+            'outcome': 'failure',
+            'reason': 'sso_required',
+        },
+    )
+
+
+def record_identity_link_changed(  # noqa: PLR0913 - one explicit value per link side
+    *,
+    actor: TrustpointUser,
+    user: TrustpointUser,
+    issuer_before: str,
+    subject_before: str,
+    issuer_after: str,
+    subject_after: str,
+) -> None:
+    """Record a linked, changed, or removed external identity."""
+    if not subject_after:
+        action = 'unlinked'
+    elif subject_before:
+        action = 'changed'
+    else:
+        action = 'linked'
+    AuditLog.create_entry(
+        operation_type=AuditLog.OperationType.OIDC_IDENTITY_LINK_CHANGED,
+        target=user,
+        target_display=_user_label(user),
+        actor=actor,
+        details={
+            'event': 'oidc.identity_link',
+            'action': action,
+            'issuer_before': issuer_before,
+            'subject_before': oidc.claim_digest(subject_before),
+            'issuer_after': issuer_after,
+            'subject_after': oidc.claim_digest(subject_after),
+        },
+    )
+
+
+def record_session_revoked(
+    *,
+    user: TrustpointUser,
+    reason: str,
+    sessions: int,
+    actor: TrustpointUser | None = None,
+    issuer: str = '',
+) -> None:
+    """Record that local authorization for a user's federated browser sessions ended."""
+    details: dict[str, object] = {
+        'event': 'oidc.session_revoked',
+        'reason': _bounded(reason),
+        'revoked_sessions': sessions,
+    }
+    if issuer:
+        details['issuer'] = issuer
+    AuditLog.create_entry(
+        operation_type=AuditLog.OperationType.OIDC_SESSION_REVOKED,
+        target=user,
+        target_display=_user_label(user),
+        actor=actor,
+        details=details,
+    )

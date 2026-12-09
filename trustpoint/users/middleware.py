@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.contrib.auth import BACKEND_SESSION_KEY, REDIRECT_FIELD_NAME, login, logout
+from django.contrib.auth.middleware import AuthenticationMiddleware
+from django.contrib.auth.models import Group
 from django.contrib.auth.views import redirect_to_login
 from django.core.exceptions import ValidationError
 from django.shortcuts import redirect, resolve_url
@@ -20,17 +22,22 @@ from django.utils.translation import gettext as _
 from django_otp import DEVICE_ID_SESSION_KEY
 
 from management.i18n_context import reset_current_user, set_current_user
-from management.models import AccountSecurityConfig, PasswordPolicy
+from management.models import AccountSecurityConfig, OidcAuthenticationConfig, PasswordPolicy
 
+from . import oidc
 from .authentication import (
     CERTIFICATE_BACKEND,
     CERTIFICATE_LOGIN_ERROR_SESSION_KEY,
     OIDC_BACKEND,
+    OIDC_BROWSER_SESSION_KEY,
+    OIDC_CONFIGURATION_SESSION_KEY,
+    OIDC_REAUTHENTICATION_KEY,
+    OIDC_ROLE_SESSION_KEY,
     REJECTED_CERTIFICATE_SESSION_KEY,
     ClientCertificateBackend,
 )
 from .management_backend import INTERACTIVE_BACKEND
-from .models import TrustpointUser, UserOTPDevice
+from .models import BuiltinRole, OidcBrowserSession, TrustpointUser, UserOTPDevice
 
 SESSION_ACTIVITY_WRITE_INTERVAL_SECONDS = 60
 API_PATH_PREFIXES = ('/api/', '/mcp', '/.well-known/oauth-')
@@ -46,6 +53,102 @@ if TYPE_CHECKING:
 
     from django.contrib.auth.models import AnonymousUser
     from django.http import HttpRequest, HttpResponse
+
+
+class TrustpointAuthenticationMiddleware(AuthenticationMiddleware):
+    """Resolve the Django session and apply any OIDC role to its request user."""
+
+    async_capable = False
+
+    def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
+        """Use Django's request user and session validation."""
+        self.downstream = get_response
+        super().__init__(self._authorize_request)
+
+    def _authorize_request(self, request: HttpRequest) -> HttpResponse:
+        """Check SSO authorization before reaching downstream middleware or views."""
+        self._authorize_local_session(request)
+        response = self._authorize_oidc_request(request)
+        return response if response is not None else self.downstream(request)
+
+    @staticmethod
+    def _authorize_local_session(request: HttpRequest) -> None:
+        """End password or certificate sessions that the administrator SSO policy now refuses."""
+        if (
+            settings.TRUSTPOINT_IS_BOOTSTRAP
+            or _is_api_request(request.path_info)
+            or request.session.get(BACKEND_SESSION_KEY) not in (INTERACTIVE_BACKEND, CERTIFICATE_BACKEND)
+        ):
+            return
+        user = request.user
+        if isinstance(user, TrustpointUser) and user.is_authenticated and not oidc.local_login_allowed(user):
+            logout(request)
+
+    def _authorize_oidc_request(self, request: HttpRequest) -> HttpResponse | None:  # noqa: PLR0911 - fail closed
+        """Apply the mapped role only while the linked account and grant are active."""
+        if request.session.get(BACKEND_SESSION_KEY) != OIDC_BACKEND:
+            return None
+        user = request.user
+        session_id = request.session.get(OIDC_BROWSER_SESSION_KEY)
+        config = (
+            OidcAuthenticationConfig.enabled_configs()
+            .only('issuer', 'client_id', 'groups_claim', 'role_mapping')
+            .first()
+        )
+        if (
+            config is None
+            or not isinstance(user, TrustpointUser)
+            or not isinstance(session_id, int)
+            or user.oidc_issuer != config.issuer
+            or not oidc.is_role_mapping(config.role_mapping)
+            or request.session.get(OIDC_CONFIGURATION_SESSION_KEY) != oidc.session_configuration(config)
+        ):
+            logout(request)
+            return None
+        session = (
+            OidcBrowserSession.objects.filter(pk=session_id, user=user, subject=oidc.claim_digest(user.oidc_subject))
+            .only('expires_at')
+            .first()
+        )
+        if session is None:
+            logout(request)
+            return None
+        now = timezone.now()
+        if session.expires_at <= now:
+            return self._reauthorize(request, user, now.timestamp())
+        role_id = request.session.get(OIDC_ROLE_SESSION_KEY)
+        if role_id is None:
+            if config.role_mapping:
+                logout(request)
+            return None
+        role = Group.objects.exclude(name=BuiltinRole.SERVICE).select_related('profile').filter(pk=role_id).first()
+        if role is None or role.name not in config.role_mapping.values():
+            logout(request)
+            return None
+        user.apply_oidc_role(role)
+
+        async def session_user() -> TrustpointUser:
+            return user
+
+        request.auser = session_user
+        return None
+
+    @staticmethod
+    def _reauthorize(request: HttpRequest, user: TrustpointUser, now: float) -> HttpResponse | None:
+        """Require a new provider decision without replaying a request with side effects."""
+        login_path = reverse('users:login')
+        path = request.path_info
+        resume = not _is_api_request(path) and not path.startswith(login_path) and path != reverse('users:logout')
+        renew = resume and request.method == 'GET' and not IdleSessionTimeoutMiddleware.is_expired(request, now)
+        logout(request)
+        if not resume:
+            return None
+        if request.method != 'GET':
+            return redirect(f'{login_path}?oidc_retry=1')
+        if renew:
+            request.session[OIDC_REAUTHENTICATION_KEY] = [user.pk, user.oidc_issuer, user.oidc_subject]
+            return redirect_to_login(request.get_full_path(), f'{reverse("users:oidc_login")}?renew=1')
+        return redirect_to_login(request.get_full_path(), login_path)
 
 
 class ClientCertificateAuthenticationMiddleware:
@@ -220,8 +323,7 @@ class IdleSessionTimeoutMiddleware:
 
         now = timezone.now().timestamp()
         last_activity = request.session.get(self.SESSION_KEY)
-        timeout_seconds = AccountSecurityConfig.get().idle_timeout_minutes * 60
-        if last_activity is not None and now - float(last_activity) >= timeout_seconds:
+        if self.is_expired(request, now):
             logout(request)
             return redirect(f'{reverse("users:login")}?next={request.path}')
 
@@ -230,6 +332,14 @@ class IdleSessionTimeoutMiddleware:
         if last_activity is None or now - float(last_activity) >= SESSION_ACTIVITY_WRITE_INTERVAL_SECONDS:
             request.session[self.SESSION_KEY] = now
         return self.get_response(request)
+
+    @classmethod
+    def is_expired(cls, request: HttpRequest, now: float) -> bool:
+        """Apply the same idle limit before silently renewing an OIDC session."""
+        last_activity = request.session.get(cls.SESSION_KEY)
+        return last_activity is not None and now - float(last_activity) >= (
+            AccountSecurityConfig.get().idle_timeout_minutes * 60
+        )
 
     @staticmethod
     def _is_interactive_human_request(

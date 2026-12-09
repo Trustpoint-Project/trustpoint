@@ -11,6 +11,15 @@ persistent state. Pending migrations apply at startup.
   configured under **Management > User Authentication**. Accounts are linked by issuer
   and subject; ID tokens are validated against the provider's rotating signing keys,
   and local password login remains available as a fallback.
+- Added administrator and provider-initiated revocation for OIDC browser sessions.
+  Active SSO browsers recheck account and group access at the provider after 15 minutes.
+- Federated sign-in outcomes, effective session roles, identity-link changes, and
+  session revocations are now appended to the signed audit log.
+- Administrators can be required to use single sign-on, with one configurable local
+  emergency account retained for local password and client-certificate access.
+  Deployments can enforce the same requirement with `TRUSTPOINT_SSO_REQUIRED_FOR_ADMINS`
+  and `TRUSTPOINT_LOCAL_EMERGENCY_ACCOUNT`. Affected accounts cannot obtain human API
+  bearer tokens, and their existing local sessions end on the next request.
 - Added an optional Keycloak demo overlay (`docker-compose.keycloak-demo.yml`) with a
   preconfigured realm and a TLS helper for local single sign-on testing.
 - Added an optional, native, read-only Model Context Protocol (MCP) server at `/mcp`,
@@ -44,6 +53,7 @@ persistent state. Pending migrations apply at startup.
 
 - Apply the new `mcp_api`, `users`, and `management` migrations. MCP remains disabled
   after upgrading. Released 1.0.3 databases need nothing else.
+- Existing sessions from development builds with OIDC require a fresh single sign-on.
 - Development builds that already applied the earlier unreleased `mcp_api` migrations
   must drop the four `mcp_api_*` tables and their `django_migrations` rows
   (`app = 'mcp_api'`) before upgrading; the squashed initial migration creates them
