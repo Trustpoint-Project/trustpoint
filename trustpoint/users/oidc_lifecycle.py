@@ -23,7 +23,7 @@ from django.views.decorators.csrf import csrf_exempt
 from management.models import OidcAuthenticationConfig
 from users import oidc
 from users.models import TrustpointUser
-from users.oidc_sessions import reconcile_browser_sessions
+from users.oidc_sessions import reconcile_browser_sessions, record_lifecycle_observation
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import Group
@@ -88,16 +88,19 @@ class OidcLifecycleView(View):
         except (ValueError, UnicodeError):
             return HttpResponse(status=400)
         user = self._accounts().filter(oidc_subject=subject).first()
-        if user is not None and (not active or groups is not None):
-            eligible, role = _mapped_access(self.config, groups, active=active)
-            reconcile_browser_sessions(
-                self.config,
-                user,
-                observed_at,
-                active=active,
-                eligible=eligible,
-                mapped_role=role,
-            )
+        if user is not None:
+            if active and groups is None:
+                record_lifecycle_observation(self.config, user, observed_at)
+            else:
+                eligible, role = _mapped_access(self.config, groups, active=active)
+                reconcile_browser_sessions(
+                    self.config,
+                    user,
+                    observed_at,
+                    active=active,
+                    eligible=eligible,
+                    mapped_role=role,
+                )
         return HttpResponse(status=204)
 
     def _accounts(self) -> QuerySet[TrustpointUser]:

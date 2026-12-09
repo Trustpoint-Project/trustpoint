@@ -27,9 +27,11 @@ persistent state. Pending migrations apply at startup.
   mapped roles change. Deactivation ends browser, password, certificate, REST and
   MCP access; the local emergency account is exempt. Administrators can re-enable
   the account from user management; re-enabling revokes surviving browser grants
-  and MCP tokens. An optional **Sync mapped role to account** setting persists
-  connector-reported roles for stored REST and MCP permissions, deactivates users
-  without a mapped role, and protects the last active administrator. The Rauthy
+  and MCP tokens and invalidates existing REST access and refresh tokens. An
+  optional **Sync mapped role to account** setting persists connector-reported
+  roles for stored REST and MCP permissions, deactivates users without a mapped
+  role, and protects the last active administrator. Accepted observations are
+  timestamped so a delayed update cannot overwrite a newer decision. The Rauthy
   demo includes a separate connector.
 - Added an optional, native, read-only Model Context Protocol (MCP) server at `/mcp`,
   implemented as a thin Django adapter without new package dependencies.

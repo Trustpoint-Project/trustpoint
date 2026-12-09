@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from django.contrib.auth import authenticate
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
@@ -182,6 +182,33 @@ def _reconcile_stored_role(
 
 
 @transaction.atomic
+def record_lifecycle_observation(
+    config: OidcAuthenticationConfig,
+    candidate: TrustpointUser,
+    observed_at: datetime,
+) -> None:
+    """Record a status-only observation without changing access."""
+    if _lock_provider(config) is None:
+        return
+    user = (
+        TrustpointUser.objects.select_for_update()
+        .filter(
+            pk=candidate.pk,
+            oidc_issuer=config.issuer,
+            oidc_subject=candidate.oidc_subject,
+        )
+        .only('oidc_lifecycle_observed_at', 'oidc_sessions_revoked_at')
+        .first()
+    )
+    if user is None or (
+        (user.oidc_lifecycle_observed_at and user.oidc_lifecycle_observed_at >= observed_at)
+        or (user.oidc_sessions_revoked_at and user.oidc_sessions_revoked_at >= observed_at)
+    ):
+        return
+    TrustpointUser.objects.filter(pk=user.pk).update(oidc_lifecycle_observed_at=observed_at)
+
+
+@transaction.atomic
 def reconcile_browser_sessions(  # noqa: C901, PLR0913 - explicit lifecycle branches
     config: OidcAuthenticationConfig,
     candidate: TrustpointUser,
@@ -207,11 +234,15 @@ def reconcile_browser_sessions(  # noqa: C901, PLR0913 - explicit lifecycle bran
         )
         .first()
     )
-    if user is None or (user.oidc_sessions_revoked_at and user.oidc_sessions_revoked_at >= observed_at):
+    if user is None or (
+        (user.oidc_lifecycle_observed_at and user.oidc_lifecycle_observed_at >= observed_at)
+        or (user.oidc_sessions_revoked_at and user.oidc_sessions_revoked_at >= observed_at)
+    ):
         return 0
 
     deactivated = False
     role_changed = False
+    blocked = False
     role_before = user.role.name
     if not active:
         deactivated = user.is_active and not oidc.is_local_emergency_account(user)
@@ -222,8 +253,6 @@ def reconcile_browser_sessions(  # noqa: C901, PLR0913 - explicit lifecycle bran
             mapped_role,
             eligible=eligible,
         )
-        if blocked:
-            return 0
 
     sessions = OidcBrowserSession.objects.filter(
         user=user,
@@ -235,12 +264,14 @@ def reconcile_browser_sessions(  # noqa: C901, PLR0913 - explicit lifecycle bran
     if eligible:
         sessions = sessions.exclude(mapped_role_id=mapped_role.pk if mapped_role else None)
     revoked, _details = sessions.delete()
-    if revoked or deactivated or role_changed or not eligible:
-        updates: dict[str, object] = {'oidc_sessions_revoked_at': observed_at}
-        if deactivated:
-            updates['is_active'] = False
-        # A response to an earlier request must not invalidate sessions started after that request.
-        TrustpointUser.objects.filter(pk=user.pk).update(**updates)
+    updates: dict[str, object] = {'oidc_lifecycle_observed_at': observed_at}
+    if revoked or deactivated or role_changed or blocked or not eligible:
+        updates['oidc_sessions_revoked_at'] = observed_at
+    if deactivated:
+        updates['is_active'] = False
+        updates['api_token_version'] = F('api_token_version') + 1
+    # A response to an earlier request must not invalidate sessions started after that request.
+    TrustpointUser.objects.filter(pk=user.pk).update(**updates)
     if deactivated:
         audit.record_account_state_changed(
             user=user,

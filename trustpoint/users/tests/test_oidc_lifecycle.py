@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
@@ -88,13 +89,69 @@ def test_lifecycle_observation(  # noqa: PLR0913 - request cases and Django fixt
     assert user.role_id == role.pk
     assert OidcBrowserSession.objects.filter(user=user).exists() is not revoked
     assert AuditLog.objects.filter(operation_type=AuditLog.OperationType.USER_DISABLED).exists() is expected_disabled
-    assert (
-        AuditLog.objects.filter(operation_type=AuditLog.OperationType.OIDC_SESSION_REVOKED).exists()
-        is (revoked and not expected_disabled)
+    assert AuditLog.objects.filter(operation_type=AuditLog.OperationType.OIDC_SESSION_REVOKED).exists() is (
+        revoked and not expected_disabled
     )
     if expected_disabled:
+        assert user.api_token_version == 1
         entry = AuditLog.objects.get(operation_type=AuditLog.OperationType.USER_DISABLED)
         assert entry.details['enabled'] is False
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('first_update', [{}, {'groups': ['operators']}])
+def test_lifecycle_ignores_an_older_observation_after_a_newer_unchanged_one(
+    client: Client,
+    settings: SettingsWrapper,
+    tmp_path: Path,
+    first_update: dict[str, object],
+) -> None:
+    """A newer no-change observation must still block an older role change."""
+    token_file = tmp_path / 'token'
+    token_file.write_text(TOKEN, encoding='utf-8')
+    settings.TRUSTPOINT_OIDC_LIFECYCLE_TOKEN_FILE = str(token_file)
+    operator, _created = Group.objects.get_or_create(name='Device Operator')
+    admin, _created = Group.objects.get_or_create(name='Admin')
+    config = OidcAuthenticationConfig.objects.create(
+        enabled=True,
+        issuer=ISSUER,
+        client_id='trustpoint-web',
+        groups_claim='groups',
+        role_mapping={'operators': operator.name, 'admins': admin.name},
+        sync_mapped_role=True,
+    )
+    user = TrustpointUser.objects.create_user(
+        username='alice',
+        role=operator,
+        oidc_issuer=ISSUER,
+        oidc_subject='alice:id',
+    )
+    authorize_browser_session(config, {'sub': 'alice:id'}, timezone.now(), role=operator)
+    url = reverse('users:oidc_lifecycle')
+    newer = timezone.now()
+    older = newer - timedelta(seconds=30)
+    payload = {'issuer': ISSUER, 'sub': 'alice:id', 'active': True}
+
+    first = client.post(
+        url,
+        payload | first_update | {'observed_at': newer.isoformat()},
+        content_type='application/json',
+        secure=True,
+        headers={'Authorization': f'Bearer {TOKEN}'},
+    )
+    second = client.post(
+        url,
+        payload | {'groups': ['admins'], 'observed_at': older.isoformat()},
+        content_type='application/json',
+        secure=True,
+        headers={'Authorization': f'Bearer {TOKEN}'},
+    )
+
+    assert first.status_code == HTTPStatus.NO_CONTENT
+    assert second.status_code == HTTPStatus.NO_CONTENT
+    user.refresh_from_db()
+    assert user.role_id == operator.pk
+    assert not AuditLog.objects.filter(operation_type=AuditLog.OperationType.USER_ROLE_CHANGED).exists()
 
 
 @pytest.mark.django_db
@@ -224,6 +281,7 @@ def test_lifecycle_sync_deactivates_without_a_mapped_role(
     assert response.status_code == HTTPStatus.NO_CONTENT
     user.refresh_from_db()
     assert user.is_active is False
+    assert user.api_token_version == 1
     assert not OidcBrowserSession.objects.filter(user=user).exists()
     assert AuditLog.objects.filter(operation_type=AuditLog.OperationType.USER_DISABLED).exists()
 
@@ -271,8 +329,8 @@ def test_lifecycle_role_sync_preserves_the_last_admin(
     assert response.status_code == HTTPStatus.NO_CONTENT
     user.refresh_from_db()
     assert user.role_id == admin.pk
-    assert OidcBrowserSession.objects.filter(user=user).exists()
-    assert user.oidc_sessions_revoked_at is None
+    assert not OidcBrowserSession.objects.filter(user=user).exists()
+    assert user.oidc_sessions_revoked_at is not None
     entry = AuditLog.objects.get(operation_type=AuditLog.OperationType.USER_ROLE_CHANGED)
     assert entry.details['blocked'] is True
     assert entry.details['role_before'] == admin.name
@@ -323,8 +381,8 @@ def test_lifecycle_role_sync_preserves_last_admin_without_a_mapped_role(
     user.refresh_from_db()
     assert user.is_active is True
     assert user.role_id == admin.pk
-    assert OidcBrowserSession.objects.filter(user=user).exists()
-    assert user.oidc_sessions_revoked_at is None
+    assert not OidcBrowserSession.objects.filter(user=user).exists()
+    assert user.oidc_sessions_revoked_at is not None
     entry = AuditLog.objects.get(operation_type=AuditLog.OperationType.USER_ROLE_CHANGED)
     assert entry.details['blocked'] is True
     assert entry.details['role_after'] == ''
@@ -428,7 +486,7 @@ def test_lifecycle_role_sync_keeps_emergency_account_role(
     assert response.status_code == HTTPStatus.NO_CONTENT
     user.refresh_from_db()
     assert user.role_id == admin.pk
-    assert OidcBrowserSession.objects.filter(user=user).exists()
-    assert user.oidc_sessions_revoked_at is None
+    assert not OidcBrowserSession.objects.filter(user=user).exists()
+    assert user.oidc_sessions_revoked_at is not None
     entry = AuditLog.objects.get(operation_type=AuditLog.OperationType.USER_ROLE_CHANGED)
     assert entry.details['blocked'] is True

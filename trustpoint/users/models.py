@@ -343,6 +343,8 @@ class TrustpointUser(AbstractUser):
         help_text=_('Subject identifier the identity provider asserts for this account.'),
     )
     oidc_sessions_revoked_at = models.DateTimeField(null=True, editable=False)
+    oidc_lifecycle_observed_at = models.DateTimeField(null=True, editable=False)
+    api_token_version = models.PositiveIntegerField(default=0, editable=False)
 
     password_changed_at = models.DateTimeField(null=True, blank=True, default=None)
     previous_password = models.CharField(max_length=255, blank=True, default='')
