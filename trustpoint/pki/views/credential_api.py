@@ -29,16 +29,18 @@ class IssuedCredentialViewSet(
     this endpoint supplies the credential ids that call needs.
     """
 
-    queryset = IssuedCredentialModel.objects.select_related(
-        'device',
-        'domain',
-        'certificate_profile',
-        'credential__certificate',
-        'credential__certificate__revoked_certificate',
-        'credential__certificate__basic_constraints_extension',
-    ).defer(
-        'credential__private_key'
-    ).order_by('-created_at')
+    queryset = (
+        IssuedCredentialModel.objects.select_related(
+            'device',
+            'domain',
+            'certificate_profile',
+            'credential__certificate',
+            'credential__certificate__revoked_certificate',
+            'credential__certificate__basic_constraints_extension',
+        )
+        .defer('credential__private_key')
+        .order_by('-created_at')
+    )
     serializer_class = IssuedCredentialApiSerializer
     permission_classes = (CanManageDevices,)
     pagination_class = PageNumberPagination

@@ -147,7 +147,9 @@ class TestWorkflowRunApi:
 
     def test_list_counts_instances_per_run(self, pending_approval: Workflow2Approval) -> None:
         """A run reports how many instances it spawned without one query per row."""
-        run = Workflow2Run.objects.create(trigger_on='workflows2.test', event_json={}, status=Workflow2Run.STATUS_RUNNING)
+        run = Workflow2Run.objects.create(
+            trigger_on='workflows2.test', event_json={}, status=Workflow2Run.STATUS_RUNNING
+        )
         pending_approval.instance.run = run
         pending_approval.instance.save(update_fields=['run'])
 

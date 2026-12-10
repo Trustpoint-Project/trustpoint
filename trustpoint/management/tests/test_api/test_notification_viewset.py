@@ -65,7 +65,9 @@ class TestNotificationApi:
 
         assert response.status_code == status.HTTP_403_FORBIDDEN
 
-    def test_list_renders_message_and_state(self, notification_client: APIClient, notification: NotificationModel) -> None:
+    def test_list_renders_message_and_state(
+        self, notification_client: APIClient, notification: NotificationModel
+    ) -> None:
         """The list exposes the rendered message rather than raw status codes."""
         response = notification_client.get(reverse('notification-list'))
 
@@ -87,9 +89,7 @@ class TestNotificationApi:
         assert second.data['is_read'] is True
         assert 'NEW' not in second.data['statuses']
 
-    def test_filters_unread_and_unsolved(
-        self, notification_client: APIClient, notification: NotificationModel
-    ) -> None:
+    def test_filters_unread_and_unsolved(self, notification_client: APIClient, notification: NotificationModel) -> None:
         """An alerting integration can ask for what still needs attention."""
         unread = notification_client.get(reverse('notification-list'), {'is_read': 'false', 'is_solved': 'false'})
 
@@ -98,9 +98,10 @@ class TestNotificationApi:
         notification_client.post(reverse('notification-mark-read', args=[notification.pk]))
         notification_client.post(reverse('notification-mark-solved', args=[notification.pk]))
         assert notification_client.get(reverse('notification-list'), {'is_read': 'false'}).data['results'] == []
-        assert notification_client.get(reverse('notification-list'), {'is_solved': 'true'}).data['results'][0][
-            'id'
-        ] == notification.pk
+        assert (
+            notification_client.get(reverse('notification-list'), {'is_solved': 'true'}).data['results'][0]['id']
+            == notification.pk
+        )
 
     def test_mark_solved_sets_solved_status(
         self, notification_client: APIClient, notification: NotificationModel

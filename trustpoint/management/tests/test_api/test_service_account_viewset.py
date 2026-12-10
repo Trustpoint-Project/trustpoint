@@ -47,9 +47,7 @@ def service_account_client() -> APIClient:
 class TestServiceAccountApi:
     """An integration operator can provision and retire API credentials without the browser."""
 
-    def test_create_returns_the_secret_once(
-        self, service_account_client: APIClient, service_role: Group
-    ) -> None:
+    def test_create_returns_the_secret_once(self, service_account_client: APIClient, service_role: Group) -> None:
         """Creation returns a working client id and secret, and never stores the plaintext."""
         response = service_account_client.post(
             reverse('service-account-list'),

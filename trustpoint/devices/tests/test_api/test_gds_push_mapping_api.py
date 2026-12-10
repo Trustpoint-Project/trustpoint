@@ -87,9 +87,7 @@ class TestGdsPushMappingApi:
         assert response.data['deployment_status'] == GdsPushCertificateMapping.DeploymentStatus.UNKNOWN
         assert GdsPushCertificateMapping.objects.filter(device=gds_device).count() == 1
 
-    def test_rejects_a_credential_from_another_device(
-        self, mapping_client: APIClient, gds_device: DeviceModel
-    ) -> None:
+    def test_rejects_a_credential_from_another_device(self, mapping_client: APIClient, gds_device: DeviceModel) -> None:
         """The mapping page's ownership rule also holds over the API."""
         config = NoOnboardingConfigModel()
         config.set_pki_protocols([NoOnboardingPkiProtocol.MANUAL])
@@ -143,9 +141,7 @@ class TestGdsPushMappingApi:
         second = issue_test_credential(gds_device, 'tls_client', common_name='Second')
         mapping_client.post(reverse('gds-push-mapping-list'), _payload(gds_device, first.pk), format='json')
 
-        response = mapping_client.post(
-            reverse('gds-push-mapping-list'), _payload(gds_device, second.pk), format='json'
-        )
+        response = mapping_client.post(reverse('gds-push-mapping-list'), _payload(gds_device, second.pk), format='json')
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 

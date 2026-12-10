@@ -72,12 +72,8 @@ class TestOrganizationApi:
         assert updated.data['name'] == 'New Name'
         assert deleted.status_code == status.HTTP_204_NO_CONTENT
         assert not OrganizationModel.objects.filter(pk=organization.pk).exists()
-        assert AuditLog.objects.filter(
-            target_object_id=str(organization.pk), details__action='updated'
-        ).exists()
-        assert AuditLog.objects.filter(
-            target_object_id=str(organization.pk), details__action='deleted'
-        ).exists()
+        assert AuditLog.objects.filter(target_object_id=str(organization.pk), details__action='updated').exists()
+        assert AuditLog.objects.filter(target_object_id=str(organization.pk), details__action='deleted').exists()
 
     def test_requires_superuser(self, api_client: APIClient) -> None:
         """The browser pages require a superuser; the API does too."""

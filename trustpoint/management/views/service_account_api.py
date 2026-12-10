@@ -96,8 +96,7 @@ class ServiceAccountViewSet(viewsets.ModelViewSet[TrustpointUser]):
             201: ServiceAccountCredentialIssuedSerializer,
         },
         description=(
-            "`GET` lists the account's credentials. `POST` issues an additional credential and returns its "
-            'secret once.'
+            "`GET` lists the account's credentials. `POST` issues an additional credential and returns its secret once."
         ),
     )
     @action(detail=True, methods=['get', 'post'], url_path='credentials')

@@ -93,16 +93,13 @@ class GdsPushCertificateMappingViewSet(viewsets.ModelViewSet[GdsPushCertificateM
         try:
             super().perform_create(serializer)
         except IntegrityError as exc:
-            raise serializers.ValidationError(
-                {'detail': 'This certificate slot already holds a mapping.'}
-            ) from exc
+            raise serializers.ValidationError({'detail': 'This certificate slot already holds a mapping.'}) from exc
 
     def perform_update(self, serializer: BaseSerializer[GdsPushCertificateMapping]) -> None:
         """Store the change, turning a lost uniqueness race into the same error as a prior check."""
         try:
             super().perform_update(serializer)
         except IntegrityError as exc:
-            raise serializers.ValidationError(
-                {'detail': 'This certificate slot already holds a mapping.'}
-            ) from exc
+            raise serializers.ValidationError({'detail': 'This certificate slot already holds a mapping.'}) from exc
+
     ordering_fields: ClassVar[list[str]] = ['device', 'certificate_group_name', 'certificate_type_name']
