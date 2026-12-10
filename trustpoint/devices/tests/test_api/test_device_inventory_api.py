@@ -79,7 +79,9 @@ class TestDeviceInventoryApi:
         config = gds_device.opc_ua_gds_push_config
         config.opc_gds_push_certificate_inventory = inventory
         config.opc_gds_push_certificate_inventory_updated_at = observed_at
-        config.save(update_fields=['opc_gds_push_certificate_inventory', 'opc_gds_push_certificate_inventory_updated_at'])
+        config.save(
+            update_fields=['opc_gds_push_certificate_inventory', 'opc_gds_push_certificate_inventory_updated_at']
+        )
 
         response = authenticated_client.get(reverse('device-inventory', args=[gds_device.pk]))
 
@@ -89,9 +91,7 @@ class TestDeviceInventoryApi:
         assert response.data['mappings'] == []
         assert response.data['opc_gds_push_certificate_inventory_updated_at'] is not None
 
-    def test_returns_mapping_deployment_state(
-        self, authenticated_client: APIClient, gds_device: DeviceModel
-    ) -> None:
+    def test_returns_mapping_deployment_state(self, authenticated_client: APIClient, gds_device: DeviceModel) -> None:
         """Mapped slots expose deployment status and observation timestamps, never secrets."""
         credential = issue_test_credential(gds_device, 'opc_ua', common_name='mapped-service')
         verified_at = timezone.now()

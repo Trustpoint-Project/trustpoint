@@ -801,9 +801,7 @@ class TrustpointAgentViewSet(
             AuditLog.create_entry(
                 operation_type=AuditLog.OperationType.MODEL_UPDATED,
                 target=assignment,
-                target_display=(
-                    f'Agent Assignment: {assignment.agent.name} / {assignment.workflow_definition.name}'
-                ),
+                target_display=(f'Agent Assignment: {assignment.agent.name} / {assignment.workflow_definition.name}'),
                 actor=request.user if request.user.is_authenticated else None,
                 details={'action': 'force_renewal'},
             )

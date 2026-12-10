@@ -438,9 +438,7 @@ class DeviceInventorySerializer(serializers.ModelSerializer[OpcUaGdsPushConfig])
 
     def get_mappings(self, obj: OpcUaGdsPushConfig) -> Any:
         """Return the mapped certificate slots with their deployment status."""
-        return GdsPushCertificateMappingSerializer(
-            obj.device.gds_push_certificate_mappings.all(), many=True
-        ).data
+        return GdsPushCertificateMappingSerializer(obj.device.gds_push_certificate_mappings.all(), many=True).data
 
 
 class DeviceSerializer(serializers.ModelSerializer[DeviceModel]):

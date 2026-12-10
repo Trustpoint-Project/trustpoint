@@ -341,9 +341,7 @@ class DeviceViewSet(viewsets.ModelViewSet[DeviceModel]):
             else AppPermissions.MANAGE_DEVICES
         )
         # Checked before get_object(): otherwise the 404/403 split tells a permissionless user which device ids exist.
-        if not request.user.has_perm(AppPermissions.MANAGE_GDS_PUSH) or not request.user.has_perm(
-            required_permission
-        ):
+        if not request.user.has_perm(AppPermissions.MANAGE_GDS_PUSH) or not request.user.has_perm(required_permission):
             raise PermissionDenied
         device = self.get_object()
         if getattr(device, 'opc_ua_gds_push_config', None) is None:
