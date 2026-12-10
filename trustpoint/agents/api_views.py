@@ -13,7 +13,9 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from cryptography import x509
+from django.db import transaction
 from django.db.models import Q
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.extensions import OpenApiAuthenticationExtension
 from drf_spectacular.utils import OpenApiExample, OpenApiResponse, extend_schema
@@ -30,6 +32,7 @@ from agents.models import AgentAssignedProfile, TrustpointAgent
 from agents.security import AgentSecurity
 from devices.models import DeviceModel
 from devices.views.device_api import CanManageDevices
+from management.models import AuditLog
 from request.request_validator.http_req import TrustedProxyHeadersValidation
 from trustpoint.logger import LoggerMixin
 
@@ -751,3 +754,42 @@ class TrustpointAgentViewSet(
         agent = self.get_object()
         queryset = agent.assigned_profiles.select_related('workflow_definition').order_by('pk')
         return Response(AgentAssignedProfileSerializer(queryset, many=True).data)
+
+    @extend_schema(
+        request=None,
+        responses={202: None, 404: None},
+        description=(
+            'Schedule an immediate certificate update for one assignment.\n\n'
+            'The agent claims the job on its next poll. This mirrors the browser view: it sets the due '
+            'time to now and clears any outstanding claim.'
+        ),
+    )
+    @action(
+        detail=True,
+        methods=['post'],
+        url_path=r'assignments/(?P<assignment_id>[0-9]+)/force-update',
+        url_name='force-update',
+    )
+    def force_update(self, request: Request, pk: str | None = None, assignment_id: str | None = None) -> Response:
+        """Set one assignment's next update to now and clear any claim."""
+        del pk
+        agent = self.get_object()
+        assignment = get_object_or_404(AgentAssignedProfile, pk=assignment_id, agent=agent)
+        assignment.next_certificate_update_scheduled = timezone.now()
+        assignment.claimed_at = None
+        assignment.claim_token = None
+        with transaction.atomic():
+            assignment.save(update_fields=['next_certificate_update_scheduled', 'claimed_at', 'claim_token'])
+            AuditLog.create_entry(
+                operation_type=AuditLog.OperationType.MODEL_UPDATED,
+                target=assignment,
+                target_display=(
+                    f'Agent Assignment: {assignment.agent.name} / {assignment.workflow_definition.name}'
+                ),
+                actor=request.user if request.user.is_authenticated else None,
+                details={'action': 'force_renewal'},
+            )
+        return Response(
+            {'agent': agent.pk, 'assignment': assignment.pk, 'status': 'scheduled'},
+            status=status.HTTP_202_ACCEPTED,
+        )

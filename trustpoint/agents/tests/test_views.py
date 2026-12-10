@@ -1830,3 +1830,47 @@ class TestAgentReadApi:
         assert entry['next_certificate_update'] is not None
         assert entry['failure_count'] == 0
         assert 'claim_token' not in entry
+
+    def test_force_update_schedules_and_audits(
+        self,
+        agent_reader_client: APIClient,
+        agent: TrustpointAgent,
+        assigned_profile: AgentAssignedProfile,
+    ):
+        assigned_profile.claimed_at = timezone.now()
+        assigned_profile.claim_token = uuid.uuid4()
+        assigned_profile.save(update_fields=['claimed_at', 'claim_token'])
+        before = timezone.now()
+
+        response = agent_reader_client.post(f'/api/agents/{agent.pk}/assignments/{assigned_profile.pk}/force-update/')
+
+        assert response.status_code == status.HTTP_202_ACCEPTED
+        assigned_profile.refresh_from_db()
+        assert assigned_profile.next_certificate_update_scheduled >= before
+        assert assigned_profile.claimed_at is None
+        assert assigned_profile.claim_token is None
+        assert AuditLog.objects.filter(
+            target_object_id=str(assigned_profile.pk),
+            details__action='force_renewal',
+        ).exists()
+
+    def test_force_update_rejects_foreign_assignment(
+        self,
+        agent_reader_client: APIClient,
+        agent: TrustpointAgent,
+        second_agent: TrustpointAgent,
+        workflow_definition: AgentProfileDefinition,
+    ):
+        foreign = AgentAssignedProfile.objects.create(agent=second_agent, workflow_definition=workflow_definition)
+
+        response = agent_reader_client.post(f'/api/agents/{agent.pk}/assignments/{foreign.pk}/force-update/')
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        foreign.refresh_from_db()
+        assert foreign.next_certificate_update_scheduled is None
+
+    def test_force_update_requires_authentication(
+        self, api_client: APIClient, agent: TrustpointAgent, assigned_profile: AgentAssignedProfile
+    ):
+        response = api_client.post(f'/api/agents/{agent.pk}/assignments/{assigned_profile.pk}/force-update/')
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED

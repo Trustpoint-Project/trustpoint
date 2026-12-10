@@ -1,13 +1,17 @@
 # Copyright (c) 2026 The Trustpoint Project Authors
 # SPDX-License-Identifier: MIT
 
-"""Read-only inventory API for OPC UA GDS Push devices."""
+"""Read-only inventory and lifecycle-trigger API for OPC UA GDS Push devices."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING
+from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.urls import reverse
@@ -112,3 +116,123 @@ class TestDeviceInventoryApi:
         assert entry['last_certificate_fingerprint'] == 'a' * 64
         assert entry['last_verified_at'] is not None
         assert 'opc_password' not in str(response.data)
+
+
+@pytest.fixture
+def operator_client() -> Callable[..., APIClient]:
+    """Build authenticated clients holding exactly the named permissions."""
+
+    def build(*codenames: str) -> APIClient:
+        user = get_user_model().objects.create_user(username=f'gds-op-{uuid4().hex[:8]}', password='testpass123')  # noqa: S106
+        user.role.permissions.set(Permission.objects.filter(codename__in=codenames))
+        client = APIClient()
+        client.force_authenticate(user=user)
+        return client
+
+    return build
+
+
+@pytest.mark.django_db
+class TestDeviceOperationsApi:
+    """POST /api/devices/{id}/operations/ queues existing GDS Push tasks."""
+
+    def test_requires_manage_gds_push(self, operator_client, gds_device: DeviceModel) -> None:
+        """The dedicated GDS Push permission is required in addition to the view permission."""
+        client = operator_client('manage_devices')
+
+        with patch('devices.views.device_api.async_task') as enqueue:
+            response = client.post(
+                reverse('device-operations', args=[gds_device.pk]),
+                {'operation': 'refresh_inventory'},
+                format='json',
+            )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        enqueue.assert_not_called()
+
+    def test_unknown_operation_is_rejected(self, operator_client, gds_device: DeviceModel) -> None:
+        """Only declared operations are accepted."""
+        client = operator_client('manage_devices', 'manage_gds_push')
+
+        response = client.post(
+            reverse('device-operations', args=[gds_device.pk]),
+            {'operation': 'delete_everything'},
+            format='json',
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    @pytest.mark.parametrize(
+        ('operation', 'task_path'),
+        [
+            ('refresh_inventory', 'devices.tasks.refresh_gds_push_certificate_inventory'),
+            ('refresh_groups', 'devices.tasks.refresh_gds_push_certificate_groups'),
+            ('update_trustlist', 'devices.tasks.update_gds_push_trustlist'),
+        ],
+    )
+    def test_queues_device_operation(
+        self, operator_client, gds_device: DeviceModel, operation: str, task_path: str
+    ) -> None:
+        """Queuing delegates to the same task the browser view uses."""
+        client = operator_client('manage_devices', 'manage_gds_push')
+
+        with patch('devices.views.device_api.async_task') as enqueue:
+            response = client.post(
+                reverse('device-operations', args=[gds_device.pk]),
+                {'operation': operation},
+                format='json',
+            )
+
+        assert response.status_code == status.HTTP_202_ACCEPTED
+        assert response.data == {'device': gds_device.pk, 'operation': operation, 'status': 'queued'}
+        args, kwargs = enqueue.call_args
+        assert args[0] == task_path
+        assert args[1] == gds_device.pk
+        assert kwargs == {'timeout': settings.GDS_PUSH_TASK_TIMEOUT_SECONDS}
+
+    @pytest.mark.parametrize('operation', ['update_server_certificate', 'update_mapped_credentials'])
+    def test_issuance_operations_require_issue_certificates(
+        self, operator_client, gds_device: DeviceModel, operation: str
+    ) -> None:
+        """Operations that create credentials keep the stricter browser-view permission."""
+        client = operator_client('manage_devices', 'manage_gds_push')
+
+        with patch('devices.views.device_api.async_task') as enqueue:
+            denied = client.post(
+                reverse('device-operations', args=[gds_device.pk]),
+                {'operation': operation},
+                format='json',
+            )
+        assert denied.status_code == status.HTTP_403_FORBIDDEN
+        enqueue.assert_not_called()
+
+        issuer = operator_client('manage_devices', 'manage_gds_push', 'issue_certificates')
+        with patch('devices.views.device_api.async_task') as enqueue:
+            accepted = issuer.post(
+                reverse('device-operations', args=[gds_device.pk]),
+                {'operation': operation},
+                format='json',
+            )
+        assert accepted.status_code == status.HTTP_202_ACCEPTED
+        enqueue.assert_called_once()
+
+    def test_non_gds_device_returns_404(self, operator_client, device_instance) -> None:
+        """A device without a GDS Push config has no such operations."""
+        client = operator_client('manage_devices', 'manage_gds_push')
+
+        response = client.post(
+            reverse('device-operations', args=[device_instance['device'].pk]),
+            {'operation': 'refresh_inventory'},
+            format='json',
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_requires_authentication(self, api_client: APIClient, gds_device: DeviceModel) -> None:
+        """Unauthenticated requests are rejected."""
+        response = api_client.post(
+            reverse('device-operations', args=[gds_device.pk]),
+            {'operation': 'refresh_inventory'},
+            format='json',
+        )
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
