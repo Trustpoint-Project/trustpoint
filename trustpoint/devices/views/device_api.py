@@ -11,6 +11,7 @@ from django.utils.translation import gettext_lazy
 from drf_spectacular.utils import OpenApiExample, extend_schema
 from rest_framework import serializers, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import BasePermission
 from rest_framework.request import Request
@@ -21,7 +22,7 @@ from devices.models import (
     DeviceModel,
 )
 from devices.secrets import assign_secret
-from devices.serializers import DeviceSerializer, SecretReplacementSerializer
+from devices.serializers import DeviceInventorySerializer, DeviceSerializer, SecretReplacementSerializer
 from users.permissions import AppPermissions
 
 DeviceWithoutDomainErrorMsg = gettext_lazy('Device does not have an associated domain.')
@@ -260,6 +261,26 @@ class DeviceViewSet(viewsets.ModelViewSet[DeviceModel]):
         if not self.request.user.has_perm(AppPermissions.MANAGE_DEVICES):
             raise PermissionDenied
         return super().destroy(request, *args, **kwargs)
+
+    @extend_schema(
+        tags=['Device'],
+        responses={200: DeviceInventorySerializer, 404: None},
+        description=(
+            'Return the persisted OPC UA GDS Push inventory readback of one device.\n\n'
+            'This is observed evidence, not an issuance record: it can be stale, and an unknown '
+            'inventory is different from an observed empty inventory. Certificate bytes are '
+            'available from the certificate endpoints.'
+        ),
+    )
+    @action(detail=True, methods=['get'], url_path='inventory')
+    def inventory(self, _request: Request, pk: str | None = None) -> Response:
+        """Return the stored GDS Push certificate inventory and mapping deployment state."""
+        del pk
+        config = getattr(self.get_object(), 'opc_ua_gds_push_config', None)
+        if config is None:
+            msg = 'Device has no OPC UA GDS Push configuration.'
+            raise NotFound(msg)
+        return Response(DeviceInventorySerializer(config).data)
 
     def get_view_description(self, html: bool = False) -> str:  # noqa: FBT001, FBT002
         """Return a description for the given action."""

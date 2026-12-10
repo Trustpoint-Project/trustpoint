@@ -17,9 +17,11 @@ from django.db.models import Q
 from django.utils import timezone
 from drf_spectacular.extensions import OpenApiAuthenticationExtension
 from drf_spectacular.utils import OpenApiExample, OpenApiResponse, extend_schema
-from rest_framework import serializers, status
+from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.authentication import BaseAuthentication
+from rest_framework.decorators import action
 from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -27,6 +29,7 @@ from rest_framework.views import APIView
 from agents.models import AgentAssignedProfile, TrustpointAgent
 from agents.security import AgentSecurity
 from devices.models import DeviceModel
+from devices.views.device_api import CanManageDevices
 from request.request_validator.http_req import TrustedProxyHeadersValidation
 from trustpoint.logger import LoggerMixin
 
@@ -669,3 +672,82 @@ class AgentJobResultView(LoggerMixin, APIView):
             AgentJobResultResponseSerializer(response_data).data,
             status=status.HTTP_200_OK,
         )
+
+
+class AgentAssignedProfileSerializer(serializers.ModelSerializer[AgentAssignedProfile]):
+    """Read-only view of one agent profile assignment and its renewal state."""
+
+    profile_name = serializers.CharField(source='workflow_definition.name', read_only=True)
+    next_certificate_update = serializers.DateTimeField(read_only=True)
+
+    class Meta:
+        """Expose scheduling and last-result fields; never the claim token."""
+
+        model = AgentAssignedProfile
+        fields = (
+            'id',
+            'agent',
+            'workflow_definition',
+            'profile_name',
+            'renewal_threshold_days',
+            'subject',
+            'subject_alt_name',
+            'enabled',
+            'last_certificate_update',
+            'next_certificate_update',
+            'claimed_at',
+            'last_attempt_at',
+            'last_error',
+            'failure_count',
+            'created_at',
+            'updated_at',
+        )
+        read_only_fields = fields
+
+
+class TrustpointAgentSerializer(serializers.ModelSerializer[TrustpointAgent]):
+    """Read-only view of one registered agent and its last contact time."""
+
+    class Meta:
+        """Expose identity, liveness and configuration fields."""
+
+        model = TrustpointAgent
+        fields = (
+            'id',
+            'agent_id',
+            'name',
+            'device',
+            'capabilities',
+            'cell_location',
+            'is_active',
+            'poll_interval_seconds',
+            'os_path',
+            'last_seen_at',
+            'created_at',
+            'updated_at',
+        )
+        read_only_fields = fields
+
+
+@extend_schema(tags=['Agents'])
+class TrustpointAgentViewSet(
+    mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet[TrustpointAgent]
+):
+    """List and inspect registered agents with their profile assignments."""
+
+    queryset = TrustpointAgent.objects.select_related('device').order_by('pk')
+    serializer_class = TrustpointAgentSerializer
+    permission_classes = (CanManageDevices,)
+    pagination_class = PageNumberPagination
+
+    @extend_schema(
+        responses=AgentAssignedProfileSerializer(many=True),
+        description='Return every profile assignment of this agent, including the next scheduled renewal.',
+    )
+    @action(detail=True, methods=['get'], url_path='assignments')
+    def assignments(self, _request: Request, pk: str | None = None) -> Response:
+        """Return the profile assignments of one agent."""
+        del pk
+        agent = self.get_object()
+        queryset = agent.assigned_profiles.select_related('workflow_definition').order_by('pk')
+        return Response(AgentAssignedProfileSerializer(queryset, many=True).data)

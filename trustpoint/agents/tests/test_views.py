@@ -1783,3 +1783,50 @@ class TestAuditAndThrottleFixes:
     def test_agent_is_an_authenticated_principal(self, agent: TrustpointAgent):
         assert agent.is_authenticated is True
         assert agent.is_anonymous is False
+
+
+@pytest.fixture
+def agent_reader_client(api_client: APIClient, admin_user: AbstractBaseUser) -> APIClient:
+    """Return an API client allowed to read agent records."""
+    api_client.force_authenticate(admin_user)
+    return api_client
+
+
+@pytest.mark.django_db
+class TestAgentReadApi:
+    """Service-account access to registered agents and their profile assignments."""
+
+    def test_requires_authentication(self, api_client: APIClient, agent: TrustpointAgent):
+        assert api_client.get('/api/agents/').status_code == status.HTTP_401_UNAUTHORIZED
+
+    def test_list_and_detail_expose_liveness(self, agent_reader_client: APIClient, agent: TrustpointAgent):
+        agent.last_seen_at = timezone.now()
+        agent.save(update_fields=['last_seen_at'])
+
+        listing = agent_reader_client.get('/api/agents/')
+        assert listing.status_code == status.HTTP_200_OK
+        entry = next(item for item in listing.data['results'] if item['id'] == agent.pk)
+        assert entry['agent_id'] == 'test-agent-1'
+        assert entry['last_seen_at'] is not None
+        assert 'claim_token' not in entry
+
+        detail = agent_reader_client.get(f'/api/agents/{agent.pk}/')
+        assert detail.status_code == status.HTTP_200_OK
+        assert detail.data['id'] == agent.pk
+
+    def test_assignments_expose_renewal_state_without_claim_token(
+        self,
+        agent_reader_client: APIClient,
+        agent: TrustpointAgent,
+        assigned_profile: AgentAssignedProfile,
+    ):
+        response = agent_reader_client.get(f'/api/agents/{agent.pk}/assignments/')
+
+        assert response.status_code == status.HTTP_200_OK
+        assert len(response.data) == 1
+        entry = response.data[0]
+        assert entry['id'] == assigned_profile.pk
+        assert entry['profile_name'] == 'Test Workflow'
+        assert entry['next_certificate_update'] is not None
+        assert entry['failure_count'] == 0
+        assert 'claim_token' not in entry

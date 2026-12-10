@@ -391,3 +391,23 @@ def test_associated_device_and_profile_metadata(api, tls_client_credential_insta
     assert data[0]['device_name'] == issued.device.common_name
     assert data[0]['issued_using_cert_profile'] == issued.issued_using_cert_profile
     assert 'private_key' not in data[0]
+
+
+def test_list_can_be_filtered_by_device(api, leaf, device_instance):
+    """?device= restricts the certificate list to credentials issued to that device."""
+    from pki.tests.credential_helpers import issue_test_credential
+
+    device = device_instance['device']
+    issued = issue_test_credential(device, 'tls_server')
+    linked = issued.credential.certificate
+
+    response = api.get(f'/api/certificates/?device={device.pk}')
+
+    assert response.status_code == 200, response.data
+    ids = {item['id'] for item in response.data['results']}
+    assert linked.pk in ids
+    assert leaf.pk not in ids
+
+    other_device = api.get('/api/certificates/?device=99999')
+    assert other_device.status_code == 200
+    assert other_device.data['results'] == []

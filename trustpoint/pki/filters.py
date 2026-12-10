@@ -161,6 +161,28 @@ class CertificateFilter(django_filters.FilterSet):
         )
 
 
+class CertificateApiFilter(django_filters.FilterSet):
+    """Query filters for the certificate REST list, including the issuing device."""
+
+    device = django_filters.NumberFilter(method='filter_device', label=_('Device'))
+
+    def filter_device(
+        self,
+        queryset: QuerySet[CertificateModel],
+        name: str,
+        value: int,
+    ) -> QuerySet[CertificateModel]:
+        """Limit certificates to the credentials issued to one device."""
+        del name
+        return queryset.filter(credential__issued_credential__device_id=value).distinct()
+
+    class Meta:
+        """Meta class configuration."""
+
+        model = CertificateModel
+        fields = ('serial_number', 'not_valid_before', 'device')
+
+
 class TruststoreFilter(django_filters.FilterSet):
     """FilterSet for the truststores list page.
 
