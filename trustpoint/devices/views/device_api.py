@@ -8,6 +8,7 @@ from typing import Any, ClassVar
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.utils import timezone
 from django.utils.translation import gettext_lazy
 from django_q.tasks import async_task
 from drf_spectacular.utils import OpenApiExample, extend_schema
@@ -15,13 +16,14 @@ from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
 from rest_framework.pagination import PageNumberPagination
-from rest_framework.permissions import BasePermission
+from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 
 # noinspection PyUnresolvedReferences
 from devices.models import (
     DeviceModel,
+    GdsPushOperationLock,
 )
 from devices.secrets import assign_secret
 from devices.serializers import DeviceInventorySerializer, DeviceSerializer, SecretReplacementSerializer
@@ -36,23 +38,16 @@ ActiveTrustpointTlsServerCredentialModelMissingErrorMsg = gettext_lazy(
 # This only occurs if no domain is configured
 PublicKeyInfoMissingErrorMsg = DeviceWithoutDomainErrorMsg
 
-# Operation name -> (existing task, additional permission). All tasks share the (device_id, initiated_by_id) signature.
-GDS_PUSH_OPERATIONS: dict[str, tuple[str, str]] = {
-    'refresh_inventory': (
-        'devices.tasks.refresh_gds_push_certificate_inventory',
-        AppPermissions.MANAGE_DEVICES,
-    ),
-    'refresh_groups': ('devices.tasks.refresh_gds_push_certificate_groups', AppPermissions.MANAGE_DEVICES),
-    'update_trustlist': ('devices.tasks.update_gds_push_trustlist', AppPermissions.MANAGE_DEVICES),
-    'update_server_certificate': (
-        'devices.tasks.update_gds_push_server_certificate',
-        AppPermissions.ISSUE_CERTIFICATES,
-    ),
-    'update_mapped_credentials': (
-        'devices.tasks.update_gds_push_mapped_credentials',
-        AppPermissions.ISSUE_CERTIFICATES,
-    ),
+# Operation name -> existing task. All tasks share the (device_id, initiated_by_id) signature.
+GDS_PUSH_OPERATION_TASKS: dict[str, str] = {
+    'refresh_inventory': 'devices.tasks.refresh_gds_push_certificate_inventory',
+    'refresh_groups': 'devices.tasks.refresh_gds_push_certificate_groups',
+    'update_trustlist': 'devices.tasks.update_gds_push_trustlist',
+    'update_server_certificate': 'devices.tasks.update_gds_push_server_certificate',
+    'update_mapped_credentials': 'devices.tasks.update_gds_push_mapped_credentials',
 }
+# These create credentials; their browser views require issue_certificates instead of manage_devices.
+GDS_PUSH_ISSUING_OPERATIONS = frozenset({'update_server_certificate', 'update_mapped_credentials'})
 
 
 class CanManageDevices(BasePermission):
@@ -69,7 +64,7 @@ class DeviceOperationSerializer(serializers.Serializer[dict[str, str]]):
     """Requested GDS Push lifecycle operation."""
 
     operation = serializers.ChoiceField(
-        choices=tuple(GDS_PUSH_OPERATIONS),
+        choices=tuple(GDS_PUSH_OPERATION_TASKS),
         help_text='Name of an existing GDS Push task to queue for this device.',
     )
 
@@ -322,13 +317,15 @@ class DeviceViewSet(viewsets.ModelViewSet[DeviceModel]):
     @extend_schema(
         tags=['Device'],
         request=DeviceOperationSerializer,
-        responses={202: DeviceOperationQueuedSerializer, 400: None, 403: None, 404: None},
+        responses={202: DeviceOperationQueuedSerializer, 400: None, 403: None, 404: None, 409: None},
         description=(
             'Queue one GDS Push lifecycle operation for this device.\n\n'
             'The operation runs in the background and returns `202` immediately; the result appears in the '
-            'inventory readback, the mapping state and the audit log. Requires `manage_gds_push` plus the '
-            'permission of the browser view the operation mirrors. Queuing the same operation twice runs it '
-            'twice: there is no idempotency key yet.'
+            'inventory readback, the mapping state and the audit log.\n\n'
+            'Requires `manage_gds_push` plus `manage_devices` for the refresh and trust-list operations, '
+            'or `manage_gds_push` plus `issue_certificates` for the two operations that create credentials. '
+            'Returns `409` when another GDS Push operation is running for the device, because the worker '
+            'would refuse the lock and skip the queued work.'
         ),
     )
     @action(detail=True, methods=['post'], url_path='operations')
@@ -339,7 +336,11 @@ class DeviceViewSet(viewsets.ModelViewSet[DeviceModel]):
         payload = DeviceOperationSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         operation = payload.validated_data['operation']
-        task_path, required_permission = GDS_PUSH_OPERATIONS[operation]
+        required_permission = (
+            AppPermissions.ISSUE_CERTIFICATES
+            if operation in GDS_PUSH_ISSUING_OPERATIONS
+            else AppPermissions.MANAGE_DEVICES
+        )
         if not request.user.has_perm(AppPermissions.MANAGE_GDS_PUSH) or not request.user.has_perm(
             required_permission
         ):
@@ -347,9 +348,27 @@ class DeviceViewSet(viewsets.ModelViewSet[DeviceModel]):
         if getattr(device, 'opc_ua_gds_push_config', None) is None:
             msg = 'Device has no OPC UA GDS Push configuration.'
             raise NotFound(msg)
-        async_task(task_path, device.pk, request.user.pk, timeout=settings.GDS_PUSH_TASK_TIMEOUT_SECONDS)
+        if GdsPushOperationLock.objects.filter(device_id=device.pk, expires_at__gt=timezone.now()).exists():
+            return Response(
+                {'detail': 'Another GDS Push operation is running for this device; nothing was queued.'},
+                status=status.HTTP_409_CONFLICT,
+            )
+        async_task(
+            GDS_PUSH_OPERATION_TASKS[operation],
+            device.pk,
+            request.user.pk,
+            timeout=settings.GDS_PUSH_TASK_TIMEOUT_SECONDS,
+        )
         queued = {'device': device.pk, 'operation': operation, 'status': 'queued'}
         return Response(DeviceOperationQueuedSerializer(queued).data, status=status.HTTP_202_ACCEPTED)
+
+    def get_permissions(self) -> list[Any]:
+        """Let the operations action enforce the browser-view permissions itself."""
+        # The viewset gate is manage_devices; the operations action mirrors the browser views, which
+        # require issue_certificates for the two credential-creating operations instead.
+        if getattr(self, 'action', None) == 'operations':
+            return [IsAuthenticated()]
+        return list(super().get_permissions())
 
     def get_view_description(self, html: bool = False) -> str:  # noqa: FBT001, FBT002
         """Return a description for the given action."""

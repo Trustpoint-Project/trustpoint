@@ -1869,6 +1869,34 @@ class TestAgentReadApi:
         foreign.refresh_from_db()
         assert foreign.next_certificate_update_scheduled is None
 
+    @pytest.mark.parametrize('blocker', ['disabled', 'inactive_profile'])
+    def test_force_update_rejects_undeliverable_assignment(
+        self,
+        agent_reader_client: APIClient,
+        agent: TrustpointAgent,
+        assigned_profile: AgentAssignedProfile,
+        workflow_definition: AgentProfileDefinition,
+        blocker: str,
+    ):
+        """An assignment the agent poll would never claim must not report success."""
+        original = assigned_profile.next_certificate_update_scheduled
+        if blocker == 'disabled':
+            assigned_profile.enabled = False
+            assigned_profile.save(update_fields=['enabled'])
+        else:
+            workflow_definition.is_active = False
+            workflow_definition.save(update_fields=['is_active'])
+
+        response = agent_reader_client.post(f'/api/agents/{agent.pk}/assignments/{assigned_profile.pk}/force-update/')
+
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assigned_profile.refresh_from_db()
+        assert assigned_profile.next_certificate_update_scheduled == original
+        assert not AuditLog.objects.filter(
+            target_object_id=str(assigned_profile.pk),
+            details__action='force_renewal',
+        ).exists()
+
     def test_force_update_requires_authentication(
         self, api_client: APIClient, agent: TrustpointAgent, assigned_profile: AgentAssignedProfile
     ):

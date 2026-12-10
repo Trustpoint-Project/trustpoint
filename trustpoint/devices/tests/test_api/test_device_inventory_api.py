@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import timedelta
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 from uuid import uuid4
@@ -19,7 +20,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from devices.models import DeviceModel, GdsPushCertificateMapping
+from devices.models import DeviceModel, GdsPushCertificateMapping, GdsPushOperationLock
 from onboarding.models import OnboardingPkiProtocol, OnboardingProtocol
 from pki.tests.credential_helpers import issue_test_credential
 
@@ -118,15 +119,22 @@ class TestDeviceInventoryApi:
         assert 'opc_password' not in str(response.data)
 
 
+class OperatorClient(APIClient):
+    """API client that remembers the user it was authenticated as."""
+
+    tp_user: AbstractBaseUser
+
+
 @pytest.fixture
-def operator_client() -> Callable[..., APIClient]:
+def operator_client() -> Callable[..., OperatorClient]:
     """Build authenticated clients holding exactly the named permissions."""
 
-    def build(*codenames: str) -> APIClient:
+    def build(*codenames: str) -> OperatorClient:
         user = get_user_model().objects.create_user(username=f'gds-op-{uuid4().hex[:8]}', password='testpass123')  # noqa: S106
         user.role.permissions.set(Permission.objects.filter(codename__in=codenames))
-        client = APIClient()
+        client = OperatorClient()
         client.force_authenticate(user=user)
+        client.tp_user = user
         return client
 
     return build
@@ -149,6 +157,44 @@ class TestDeviceOperationsApi:
 
         assert response.status_code == status.HTTP_403_FORBIDDEN
         enqueue.assert_not_called()
+
+    def test_conflict_when_another_operation_holds_the_lock(self, operator_client, gds_device: DeviceModel) -> None:
+        """A live per-device lock makes the queued task a no-op, so the request is refused instead."""
+        client = operator_client('manage_devices', 'manage_gds_push')
+        GdsPushOperationLock.objects.create(
+            device=gds_device,
+            acquired_at=timezone.now(),
+            expires_at=timezone.now() + timedelta(minutes=5),
+        )
+
+        with patch('devices.views.device_api.async_task') as enqueue:
+            response = client.post(
+                reverse('device-operations', args=[gds_device.pk]),
+                {'operation': 'refresh_inventory'},
+                format='json',
+            )
+
+        assert response.status_code == status.HTTP_409_CONFLICT
+        enqueue.assert_not_called()
+
+    def test_expired_lock_does_not_block(self, operator_client, gds_device: DeviceModel) -> None:
+        """Only a lock that has not expired refuses the request."""
+        client = operator_client('manage_devices', 'manage_gds_push')
+        GdsPushOperationLock.objects.create(
+            device=gds_device,
+            acquired_at=timezone.now() - timedelta(hours=2),
+            expires_at=timezone.now() - timedelta(minutes=1),
+        )
+
+        with patch('devices.views.device_api.async_task') as enqueue:
+            response = client.post(
+                reverse('device-operations', args=[gds_device.pk]),
+                {'operation': 'refresh_inventory'},
+                format='json',
+            )
+
+        assert response.status_code == status.HTTP_202_ACCEPTED
+        enqueue.assert_called_once()
 
     def test_unknown_operation_is_rejected(self, operator_client, gds_device: DeviceModel) -> None:
         """Only declared operations are accepted."""
@@ -188,6 +234,7 @@ class TestDeviceOperationsApi:
         args, kwargs = enqueue.call_args
         assert args[0] == task_path
         assert args[1] == gds_device.pk
+        assert args[2] == client.tp_user.pk
         assert kwargs == {'timeout': settings.GDS_PUSH_TASK_TIMEOUT_SECONDS}
 
     @pytest.mark.parametrize('operation', ['update_server_certificate', 'update_mapped_credentials'])
@@ -206,7 +253,7 @@ class TestDeviceOperationsApi:
         assert denied.status_code == status.HTTP_403_FORBIDDEN
         enqueue.assert_not_called()
 
-        issuer = operator_client('manage_devices', 'manage_gds_push', 'issue_certificates')
+        issuer = operator_client('manage_gds_push', 'issue_certificates')
         with patch('devices.views.device_api.async_task') as enqueue:
             accepted = issuer.post(
                 reverse('device-operations', args=[gds_device.pk]),

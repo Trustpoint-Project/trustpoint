@@ -757,11 +757,12 @@ class TrustpointAgentViewSet(
 
     @extend_schema(
         request=None,
-        responses={202: None, 404: None},
+        responses={202: None, 404: None, 409: None},
         description=(
             'Schedule an immediate certificate update for one assignment.\n\n'
             'The agent claims the job on its next poll. This mirrors the browser view: it sets the due '
-            'time to now and clears any outstanding claim.'
+            'time to now and clears any outstanding claim. Returns `409` when the assignment is disabled '
+            'or its profile is inactive, because the agent poll would never deliver such a job.'
         ),
     )
     @action(
@@ -774,8 +775,19 @@ class TrustpointAgentViewSet(
         """Set one assignment's next update to now and clear any claim."""
         del pk
         agent = self.get_object()
-        assignment = get_object_or_404(AgentAssignedProfile, pk=assignment_id, agent=agent)
+        assignment = get_object_or_404(
+            AgentAssignedProfile.objects.select_related('workflow_definition'),
+            pk=assignment_id,
+            agent=agent,
+        )
+        if not assignment.enabled or not assignment.workflow_definition.is_active:
+            return Response(
+                {'detail': 'The assignment is disabled or its profile is inactive; nothing was scheduled.'},
+                status=status.HTTP_409_CONFLICT,
+            )
         assignment.next_certificate_update_scheduled = timezone.now()
+        # Clearing an active claim invalidates a renewal already running on the device; the agent
+        # redoes it. That is the point of "force", not an oversight.
         assignment.claimed_at = None
         assignment.claim_token = None
         with transaction.atomic():
