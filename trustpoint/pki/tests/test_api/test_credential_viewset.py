@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
@@ -27,7 +29,7 @@ def api_client() -> APIClient:
 
 
 @pytest.fixture
-def credential(device_instance_onboarding) -> IssuedCredentialModel:
+def credential(device_instance_onboarding: dict[str, Any]) -> IssuedCredentialModel:
     """Issue one real application credential for the shared test device."""
     device: DeviceModel = device_instance_onboarding['device']
     return issue_test_credential(device, 'tls_client')
@@ -52,7 +54,7 @@ class TestCredentialApi:
         self,
         reader_client: APIClient,
         credential: IssuedCredentialModel,
-        device_instance_onboarding,
+        device_instance_onboarding: dict[str, Any],
         django_assert_max_num_queries,
     ) -> None:
         """The list carries the certificate summary, including its state, without a query per row."""

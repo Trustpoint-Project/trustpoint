@@ -11,7 +11,6 @@ from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
-from django.utils import timezone
 from django.utils.translation import gettext as _
 from django.views import View
 
@@ -19,6 +18,14 @@ from management.models.workflows2 import WorkflowExecutionConfig
 from trustpoint.page_context import PageContextMixin
 from workflows2.engine.executor import WorkflowExecutor
 from workflows2.models import Workflow2Approval, Workflow2Instance, Workflow2Job, Workflow2StepRun
+from workflows2.services.instances import (
+    NOT_RESUMABLE,
+    NOT_STOPPABLE,
+    RESUMED_INLINE,
+    cancel_instance,
+    resume_instance,
+    stop_instance,
+)
 from workflows2.services.runtime import WorkflowRuntimeService
 from workflows2.services.transitions import WorkflowInstanceTransitionService, save_instance_status
 from workflows2.views.definitions import WF2DefPermReqMixin
@@ -257,34 +264,10 @@ class Workflow2InstanceCancelView(WF2DefPermReqMixin, LoginRequiredMixin, View):
 
     def post(self, request: HttpRequest, instance_id: UUID) -> HttpResponse:
         """Cancel the selected instance."""
-        inst = get_object_or_404(Workflow2Instance.objects.select_related('run'), id=instance_id)
-
-        with transaction.atomic():
-            inst = Workflow2Instance.objects.select_for_update().get(id=inst.id)
-
-            Workflow2Job.objects.filter(
-                instance=inst,
-                status__in=[Workflow2Job.STATUS_QUEUED, Workflow2Job.STATUS_RUNNING],
-            ).update(
-                status=Workflow2Job.STATUS_CANCELLED,
-                locked_until=None,
-                locked_by='',
-            )
-            Workflow2Approval.objects.filter(
-                instance=inst,
-                status=Workflow2Approval.STATUS_PENDING,
-            ).update(status=Workflow2Approval.STATUS_EXPIRED, decided_at=timezone.now())
-
-            WorkflowInstanceTransitionService.mark_cancelled(inst)
-            save_instance_status(inst)
-
-            if inst.run_id:
-                executor = WorkflowExecutor()
-                runtime = WorkflowRuntimeService(executor=executor)
-                runtime.recompute_run_status(inst.run)
-
+        get_object_or_404(Workflow2Instance, id=instance_id)
+        cancel_instance(instance_id)
         messages.success(request, _('Instance cancelled.'))
-        return redirect('workflows2:instances-detail', instance_id=inst.id)
+        return redirect('workflows2:instances-detail', instance_id=instance_id)
 
 
 class Workflow2InstanceStopView(WF2DefPermReqMixin, LoginRequiredMixin, View):
@@ -292,54 +275,12 @@ class Workflow2InstanceStopView(WF2DefPermReqMixin, LoginRequiredMixin, View):
 
     def post(self, request: HttpRequest, instance_id: UUID) -> HttpResponse:
         """Stop the selected instance and preserve useful error context."""
-        inst = get_object_or_404(Workflow2Instance.objects.select_related('run'), id=instance_id)
-
-        with transaction.atomic():
-            inst = Workflow2Instance.objects.select_for_update().get(id=inst.id)
-            if inst.status not in {
-                Workflow2Instance.STATUS_ERROR,
-                Workflow2Instance.STATUS_PAUSED,
-            }:
-                messages.info(request, _('Only errored or paused instances can be stopped.'))
-                return redirect('workflows2:instances-detail', instance_id=inst.id)
-
-            Workflow2Job.objects.filter(
-                instance=inst,
-                status__in=[Workflow2Job.STATUS_QUEUED, Workflow2Job.STATUS_RUNNING],
-            ).update(
-                status=Workflow2Job.STATUS_CANCELLED,
-                locked_until=None,
-                locked_by='',
-            )
-
-            latest_error = (
-                Workflow2StepRun.objects.filter(instance=inst)
-                .exclude(error='')
-                .order_by('-run_index')
-                .values_list('error', flat=True)
-                .first()
-            )
-            latest_job_error = (
-                Workflow2Job.objects.filter(instance=inst)
-                .exclude(last_error='')
-                .order_by('-updated_at')
-                .values_list('last_error', flat=True)
-                .first()
-            )
-            was_error = inst.status == Workflow2Instance.STATUS_ERROR
-            reason = 'stopped_after_error' if was_error else 'stopped_by_operator'
-            message = inst.status_message or latest_error or latest_job_error or _('Stopped by operator.')
-
-            WorkflowInstanceTransitionService.mark_stopped(inst, reason=reason, message=str(message))
-            save_instance_status(inst)
-
-            if inst.run_id:
-                executor = WorkflowExecutor()
-                runtime = WorkflowRuntimeService(executor=executor)
-                runtime.recompute_run_status(inst.run)
-
-        messages.success(request, _('Instance stopped.'))
-        return redirect('workflows2:instances-detail', instance_id=inst.id)
+        get_object_or_404(Workflow2Instance, id=instance_id)
+        if stop_instance(instance_id) == NOT_STOPPABLE:
+            messages.info(request, _('Only errored or paused instances can be stopped.'))
+        else:
+            messages.success(request, _('Instance stopped.'))
+        return redirect('workflows2:instances-detail', instance_id=instance_id)
 
 
 class Workflow2InstanceResumeView(WF2DefPermReqMixin, LoginRequiredMixin, View):
@@ -347,34 +288,14 @@ class Workflow2InstanceResumeView(WF2DefPermReqMixin, LoginRequiredMixin, View):
 
     def post(self, request: HttpRequest, instance_id: UUID) -> HttpResponse:
         """Resume an errored or paused instance by queueing another run."""
-        executor = WorkflowExecutor()
-        runtime = WorkflowRuntimeService(executor=executor)
-
         try:
-            with transaction.atomic():
-                inst = Workflow2Instance.objects.select_for_update().get(id=instance_id)
-
-                if not WorkflowInstanceTransitionService.is_resumable(inst.status):
-                    messages.info(request, _('Instance is not errored or paused; nothing to resume.'))
-                    return redirect('workflows2:instances-detail', instance_id=instance_id)
-
-                WorkflowInstanceTransitionService.mark_queued(inst)
-                save_instance_status(inst)
-
-                Workflow2Job.get_or_create_active(
-                    instance=inst,
-                    kind=Workflow2Job.KIND_RUN,
-                    run_after=timezone.now(),
-                )
-
-            cfg = WorkflowExecutionConfig.load()
-            if str(cfg.mode).lower() == WorkflowExecutionConfig.Mode.INLINE:
-                inst = Workflow2Instance.objects.get(id=instance_id)
-                runtime.run_instance(inst)
+            outcome = resume_instance(instance_id)
+            if outcome == NOT_RESUMABLE:
+                messages.info(request, _('Instance is not errored or paused; nothing to resume.'))
+            elif outcome == RESUMED_INLINE:
                 messages.success(request, _('Instance resumed inline.'))
             else:
                 messages.success(request, _('Resume job enqueued.'))
-
         except Exception as e:  # noqa: BLE001
             messages.error(
                 request,

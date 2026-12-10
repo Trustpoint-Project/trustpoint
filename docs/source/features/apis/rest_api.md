@@ -418,10 +418,11 @@ guards and the audit entry.
 
 `GET /api/devices/{id}/inventory/` returns the stored OPC UA GDS Push inventory
 readback. `POST /api/devices/{id}/operations/` queues one operation and returns
-`202`; it requires `manage_gds_push` plus `manage_devices` for the refresh and
-trust-list operations, or `manage_gds_push` plus `issue_certificates` for the two
-operations that create credentials. A live per-device lock returns `409` because
-the worker would skip the queued task.
+`202` with the `task_id` of the queued worker task; it requires `manage_gds_push`
+plus `manage_devices` for the refresh and trust-list operations, or
+`manage_gds_push` plus `issue_certificates` for the two operations that create
+credentials. A live per-device lock returns `409` because the worker would skip
+the queued task.
 
 `GET /api/devices/{id}/operations/status/` is the status resource for that
 `202`. It returns `running` (whether a worker currently holds the lock),
@@ -454,7 +455,6 @@ the notification details page does. Both require `manage_notifications`.
 name, `step_id`, `status`, `expires_at` and decision fields.
 
 `POST /api/workflow2-approvals/{id}/resolve/` accepts:
-
 ```
 {
     "decision": "approved",
@@ -466,6 +466,69 @@ name, `step_id`, `status`, `expires_at` and decision fields.
 `approve_workflows`, runs the same service as the browser view, and continues the
 workflow. Resolving an approval that is already decided, expired, or whose
 instance is no longer awaiting returns `409`.
+
+`GET /api/workflow2-instances/` and `/{id}/` list the instances of a run with
+`status`, `status_reason`, `status_message`, `current_step` and `run_count`;
+filter with `?status=`, `?definition=` and `?run=`. Three actions require
+`manage_workflows`:
+
+- `POST /api/workflow2-instances/{id}/resume/` queues another run for an
+  errored or paused instance, or runs it inline when that is the configured
+  execution mode; the inline call returns only after the steps finish. Other
+  states return `409`.
+- `POST /api/workflow2-instances/{id}/stop/` stops an errored or paused
+  instance and keeps the error that explains why. Other states return `409`.
+- `POST /api/workflow2-instances/{id}/cancel/` cancels the instance, its queued
+  jobs and its pending approvals.
+
+## Organizations
+
+`GET /api/organizations/` and `/{id}/` expose the subject attributes
+organizations carry (`name`, `organization`, `organization_unit`, `country`,
+`state`, `locality`); `POST`, `PATCH` and `DELETE` change them. As in the
+browser pages, every request needs a superuser that also holds
+`manage_organizations`, and each change writes an `ORGANIZATION_UPDATED` audit
+entry. Deleting an organization leaves its users and domains in place without
+one; nothing cascades.
+
+## GDS Push certificate mappings
+
+`GET /api/gds-push-mappings/` lists the certificate slot mappings of GDS Push
+devices; filter with `?device=`, `?enabled=` and `?deployment_status=` and
+search with `?search=`. `POST`, `PATCH` and `DELETE` manage them and require
+`manage_devices`, like the mapping page.
+
+```
+{
+    "device": 12,
+    "issued_credential": 42,
+    "certificate_group_id": "ns=3;s=Applications",
+    "certificate_group_name": "Applications",
+    "certificate_type_id": "ns=3;s=HttpsServer",
+    "certificate_type_name": "HTTPS Server",
+    "profile_override": null,
+    "enabled": true
+}
+```
+
+The browser page's rules apply: the credential must belong to the device, a
+profile override must be enabled for the device's domain, and each device slot
+holds one mapping. Violations return `400`. `deployment_status`,
+`last_certificate_fingerprint` and the `last_*` timestamps are read-only
+readback.
+
+Group-level profile defaults and the connection settings stay in the browser;
+they include the OPC UA password and are not exposed here.
+
+## Backup files
+
+`GET /api/backup-files/` lists the dump files in the backup directory with
+`size_bytes` and UTC timestamps; `GET /api/backup-files/{filename}/` returns one
+entry. `POST /api/backup-files/` runs the same `trustpointbackup` command as the
+management page and returns the new file with `201`; the request blocks until the
+dump is written. `GET /api/backup-files/{filename}/download/` streams the file,
+or a ZIP bundle with its manifest when the sidecar exists. All require
+`manage_backups`.
 
 ## Service accounts
 

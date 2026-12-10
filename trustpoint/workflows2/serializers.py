@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from rest_framework import serializers
 
-from workflows2.models import Workflow2Approval, Workflow2Definition, Workflow2Run
+from workflows2.models import Workflow2Approval, Workflow2Definition, Workflow2Instance, Workflow2Run
 
 
 class Workflow2DefinitionSerializer(serializers.ModelSerializer[Workflow2Definition]):
@@ -87,3 +87,29 @@ class Workflow2ApprovalDecisionSerializer(serializers.Serializer[dict[str, str]]
 
     decision = serializers.ChoiceField(choices=('approved', 'rejected'))
     comment = serializers.CharField(required=False, allow_blank=True, default='')
+
+
+class Workflow2InstanceSerializer(serializers.ModelSerializer[Workflow2Instance]):
+    """Serialize one workflow instance for monitoring and control."""
+
+    workflow = serializers.CharField(source='definition.name', read_only=True)
+    run = serializers.UUIDField(source='run_id', read_only=True, allow_null=True)
+
+    class Meta:
+        """Expose the lifecycle state an operator needs to decide what to do next."""
+
+        model = Workflow2Instance
+        fields = (
+            'id',
+            'workflow',
+            'definition',
+            'run',
+            'status',
+            'status_reason',
+            'status_message',
+            'current_step',
+            'run_count',
+            'created_at',
+            'updated_at',
+        )
+        read_only_fields = fields

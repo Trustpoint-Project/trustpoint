@@ -551,7 +551,9 @@ class GdsPushCertificateMapping(models.Model):
         return f'GdsPushCertificateMapping({self.certificate_group_name}:{self.certificate_type_name})'
 
     def clean(self) -> None:
-        """Validate credential ownership and profile selection."""
+        """Validate device type, credential ownership and profile selection."""
+        if self.device_id is not None and self.device.device_type != DeviceModel.DeviceType.OPC_UA_GDS_PUSH:
+            raise ValidationError(_('Only OPC UA GDS Push devices can hold certificate slot mappings.'))
         if self.issued_credential_id is not None:
             if self.issued_credential.device_id != self.device_id:
                 raise ValidationError(_('The Application Credential belongs to another device.'))

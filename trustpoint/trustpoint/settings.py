@@ -853,6 +853,11 @@ SPECTACULAR_SETTINGS = {
     'TITLE': 'Trustpoint APIs',
     'DESCRIPTION': 'API documentation for Trustpoint project',
     'VERSION': APP_VERSION,
+    # Several models call their state field "status"; name them so the schema keeps distinct enums.
+    'ENUM_NAME_OVERRIDES': {
+        'Workflow2StateEnum': 'workflows2.models.Workflow2Instance.STATUS_CHOICES',
+        'Workflow2ApprovalStatusEnum': 'workflows2.models.Workflow2Approval.STATUS_CHOICES',
+    },
 }
 
 SWAGGER_USE_COMPAT_RENDERERS = False

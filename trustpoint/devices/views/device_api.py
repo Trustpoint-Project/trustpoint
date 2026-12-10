@@ -77,6 +77,11 @@ class DeviceOperationQueuedSerializer(serializers.Serializer[dict[str, str]]):
     device = serializers.IntegerField(read_only=True)
     operation = serializers.CharField(read_only=True)
     status = serializers.CharField(read_only=True)
+    task_id = serializers.CharField(
+        read_only=True,
+        help_text='Identifier of the queued task. Use it to look the task up in the worker, for example in the '
+        'Django-Q admin, when the operation never appears in the status endpoint.',
+    )
 
 
 class DeviceOperationResultSerializer(serializers.Serializer[dict[str, Any]]):
@@ -379,13 +384,13 @@ class DeviceViewSet(viewsets.ModelViewSet[DeviceModel]):
                 {'detail': 'Another GDS Push operation is running for this device; nothing was queued.'},
                 status=status.HTTP_409_CONFLICT,
             )
-        async_task(
+        task_id = async_task(
             GDS_PUSH_OPERATION_TASKS[operation],
             device.pk,
             request.user.pk,
             timeout=settings.GDS_PUSH_TASK_TIMEOUT_SECONDS,
         )
-        queued = {'device': device.pk, 'operation': operation, 'status': 'queued'}
+        queued = {'device': device.pk, 'operation': operation, 'status': 'queued', 'task_id': task_id}
         return Response(DeviceOperationQueuedSerializer(queued).data, status=status.HTTP_202_ACCEPTED)
 
     @extend_schema(

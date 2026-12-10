@@ -7,7 +7,7 @@ Defines classes that handle validation and transformation
 of Backup model instances to and from JSON.
 """
 
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from rest_framework import serializers
 
@@ -26,3 +26,13 @@ class BackupSerializer(serializers.ModelSerializer[BackupOptions]):
         model = BackupOptions
         fields: ClassVar[list[str]] = ['id', 'remote_directory', 'host_key']
         read_only_fields: ClassVar[list[str]] = ['id']
+
+
+class BackupFileSerializer(serializers.Serializer[Any]):
+    """One backup artifact on disk, as listed by the backup management page."""
+
+    filename = serializers.CharField()
+    size_bytes = serializers.IntegerField()
+    size_kb = serializers.CharField()
+    created_at = serializers.CharField(help_text='File creation time in UTC, formatted YYYY-MM-DD HH:MM:SS.')
+    modified_at = serializers.CharField(help_text='Last write time in UTC, formatted YYYY-MM-DD HH:MM:SS.')

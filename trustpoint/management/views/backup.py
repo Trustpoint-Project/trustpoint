@@ -23,15 +23,20 @@ from django.shortcuts import redirect
 from django.urls import reverse_lazy
 from django.views.generic import ListView, View
 from django_filters.rest_framework import DjangoFilterBackend
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, extend_schema_view
-from rest_framework import filters, viewsets
+from rest_framework import filters, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import BasePermission
+from rest_framework.request import Request
+from rest_framework.response import Response
 
 from management.backup_artifacts import backup_manifest_path
 from management.forms import BackupOptionsForm
 from management.models import BackupOptions, NotificationModel
 from management.notifications import notify_operational_issue, resolve_operational_issue
-from management.serializer.backup import BackupSerializer
+from management.serializer.backup import BackupFileSerializer, BackupSerializer
 from trustpoint.logger import LoggerMixin
 from trustpoint.views.base import SortableTableFromListMixin, UserPermissionRequiredMixin
 from users.permissions import AppPermissions
@@ -77,6 +82,7 @@ def get_backup_file_data(filename: str) -> dict[str, Any]:
         'created_at': created_dt.strftime('%Y-%m-%d %H:%M:%S'),
         'modified_at': modified_dt.strftime('%Y-%m-%d %H:%M:%S'),
         'size_kb': f'{size_kb:.1f}',
+        'size_bytes': stat.st_size,
     }
 
 
@@ -340,56 +346,57 @@ class BackupFileDownloadView(UserPermissionRequiredMixin, View):
 
     permission_required = AppPermissions.MANAGE_BACKUPS
 
-    @staticmethod
-    def _bundle_filename(filename: str) -> str:
-        """Return a download filename for a backup bundle."""
-        if filename.endswith('.dump.gz'):
-            return f'{filename.removesuffix(".dump.gz")}.zip'
-        return f'{filename}.zip'
-
     def get(self, _request: Any, filename: str) -> FileResponse:
-        """Return the requested backup file as an attachment.
+        """Return the requested backup file as an attachment."""
+        return backup_file_response(filename)
 
-        If the backup manifest sidecar exists, the response is a ZIP bundle containing both the database dump and the
-        manifest. Legacy backup files without a manifest are still streamed as the original file.
 
-        Args:
-            _request: The HTTP request (unused).
-            filename: Name of the backup file to download.
+def backup_file_response(filename: str) -> FileResponse:
+    """Serve one backup file, bundled with its manifest sidecar when the manifest exists.
 
-        Returns:
-            A FileResponse streaming the file contents.
+    Args:
+        filename: Name of the backup file to download.
 
-        Raises:
-            Http404: If the requested file does not exist.
-        """
-        backup_dir: Path = settings.BACKUP_FILE_PATH
-        file_path = _safe_backup_file_path(backup_dir, filename)
-        if file_path is None:
-            msg = f'Backup file not found: {filename}'
-            raise Http404(msg)
+    Returns:
+        A FileResponse streaming the file or a ZIP bundle containing the dump and its manifest.
 
-        manifest_path = backup_manifest_path(file_path)
-        if manifest_path.is_file():
-            with ExitStack() as stack:
-                output = stack.enter_context(TemporaryFile())
-                _build_zip_backup_artifact(filename, file_path, manifest_path, output)
-                output.seek(0)
-                response = FileResponse(
-                    output,
-                    as_attachment=True,
-                    filename=self._bundle_filename(filename),
-                    content_type='application/zip',
-                )
-                stack.pop_all()  # FileResponse owns the open file until the response closes.
-                return response
+    Raises:
+        Http404: If the requested file does not exist.
+    """
+    backup_dir: Path = settings.BACKUP_FILE_PATH
+    file_path = _safe_backup_file_path(backup_dir, filename)
+    if file_path is None:
+        msg = f'Backup file not found: {filename}'
+        raise Http404(msg)
 
-        return FileResponse(
-            file_path.open('rb'),
-            as_attachment=True,
-            filename=filename,
-            content_type='application/octet-stream',
-        )
+    manifest_path = backup_manifest_path(file_path)
+    if manifest_path.is_file():
+        with ExitStack() as stack:
+            output = stack.enter_context(TemporaryFile())
+            _build_zip_backup_artifact(filename, file_path, manifest_path, output)
+            output.seek(0)
+            response = FileResponse(
+                output,
+                as_attachment=True,
+                filename=_bundle_filename(filename),
+                content_type='application/zip',
+            )
+            stack.pop_all()  # FileResponse owns the open file until the response closes.
+            return response
+
+    return FileResponse(
+        file_path.open('rb'),
+        as_attachment=True,
+        filename=filename,
+        content_type='application/octet-stream',
+    )
+
+
+def _bundle_filename(filename: str) -> str:
+    """Return a download filename for a backup bundle."""
+    if filename.endswith('.dump.gz'):
+        return f'{filename.removesuffix(".dump.gz")}.zip'
+    return f'{filename}.zip'
 
 
 def _backup_artifact_filename(filename: str, archive_format: str) -> str:
@@ -579,3 +586,83 @@ class BackupViewSet(viewsets.ReadOnlyModelViewSet[Any]):
     filterset_fields: ClassVar = ['user']
     search_fields: ClassVar = ['user']
     ordering_fields: ClassVar = ['user']
+
+
+@extend_schema(tags=['Backup'])
+class BackupFileViewSet(viewsets.GenericViewSet[Any]):
+    """Create, list and download database backup artifacts.
+
+    Backup creation runs the same command as the management page and blocks until the dump is written; a large
+    database keeps the request open for as long as the dump takes.
+    """
+
+    permission_classes: ClassVar = [CanManageBackup]  # type: ignore[misc]
+    pagination_class: ClassVar = PageNumberPagination  # type: ignore[misc]
+    lookup_url_kwarg = 'filename'
+    lookup_value_regex = '[^/]+'
+    # Files, not rows: the empty queryset only satisfies schema introspection.
+    queryset = BackupOptions.objects.none()
+
+    @staticmethod
+    def _entries() -> list[dict[str, Any]]:
+        """Return metadata for every backup file, newest first."""
+        backup_dir: Path = settings.BACKUP_FILE_PATH
+        try:
+            files = [p.name for p in backup_dir.iterdir() if p.is_file()]
+        except (FileNotFoundError, NotADirectoryError):
+            return []
+        backups = [name for name in files if name.startswith('backup_') and name.endswith('.dump.gz')]
+        entries = [get_backup_file_data(name) for name in backups]
+        return [entry for entry in entries if entry]
+
+    @extend_schema(responses={200: BackupFileSerializer(many=True)}, description='List the backup files on disk.')
+    def list(self, _request: Request) -> Response:
+        """List backup files, newest first."""
+        entries = sorted(self._entries(), key=lambda entry: entry['created_at'], reverse=True)
+        page = self.paginate_queryset(entries)
+        if page is None:
+            return Response(BackupFileSerializer(entries, many=True).data)
+        return self.get_paginated_response(BackupFileSerializer(page, many=True).data)
+
+    @extend_schema(responses={200: BackupFileSerializer, 404: None}, description="Return one backup file's metadata.")
+    def retrieve(self, _request: Request, filename: str | None = None) -> Response:
+        """Return the metadata of one backup file."""
+        entry = get_backup_file_data(filename or '')
+        if not entry:
+            msg = f'Backup file not found: {filename}'
+            raise Http404(msg)
+        return Response(BackupFileSerializer(entry).data)
+
+    @extend_schema(
+        request=None,
+        responses={201: BackupFileSerializer, 500: None},
+        description=(
+            'Create a database backup with the same command the management page uses. The request blocks until '
+            "the dump is written and returns the new file's metadata."
+        ),
+    )
+    def create(self, _request: Request) -> Response:
+        """Create a backup and return its metadata."""
+        try:
+            filename = create_db_backup()
+        except (OSError, CommandError) as exc:
+            return Response({'detail': f'Backup failed: {exc}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        entry = get_backup_file_data(filename)
+        if not entry:
+            return Response(
+                {'detail': 'The backup command finished without writing a file.'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+        return Response(BackupFileSerializer(entry).data, status=status.HTTP_201_CREATED)
+
+    @extend_schema(
+        responses={(200, 'application/octet-stream'): OpenApiTypes.BINARY, 404: None},
+        description=(
+            'Download one backup file. When the manifest sidecar exists the response is a ZIP bundle with the '
+            'dump and its manifest, otherwise the raw file is streamed.'
+        ),
+    )
+    @action(detail=True, methods=['get'], url_path='download')
+    def download(self, _request: Request, filename: str | None = None) -> FileResponse:
+        """Stream one backup file, bundled with its manifest when present."""
+        return backup_file_response(filename or '')

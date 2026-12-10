@@ -282,7 +282,10 @@ class TestDeviceOperationsApi:
             )
 
         assert response.status_code == status.HTTP_202_ACCEPTED
-        assert response.data == {'device': gds_device.pk, 'operation': operation, 'status': 'queued'}
+        assert response.data['device'] == gds_device.pk
+        assert response.data['operation'] == operation
+        assert response.data['status'] == 'queued'
+        assert response.data['task_id'] == str(enqueue.return_value)
         args, kwargs = enqueue.call_args
         assert args[0] == task_path
         assert args[1] == gds_device.pk

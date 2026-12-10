@@ -18,15 +18,23 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
 from users.permissions import AppPermissions
-from workflows2.models import Workflow2Approval, Workflow2Definition, Workflow2Run
+from workflows2.models import Workflow2Approval, Workflow2Definition, Workflow2Instance, Workflow2Run
 from workflows2.serializers import (
     Workflow2ApprovalDecisionSerializer,
     Workflow2ApprovalSerializer,
     Workflow2DefinitionSerializer,
+    Workflow2InstanceSerializer,
     Workflow2RunSerializer,
 )
 from workflows2.services.approvals import resolve_approval
 from workflows2.services.definitions import WorkflowDefinitionService
+from workflows2.services.instances import (
+    NOT_RESUMABLE,
+    NOT_STOPPABLE,
+    cancel_instance,
+    resume_instance,
+    stop_instance,
+)
 
 if TYPE_CHECKING:
     from rest_framework.request import Request
@@ -237,3 +245,75 @@ class Workflow2ApprovalViewSet(
             return Response({'detail': str(exc)}, status=status.HTTP_409_CONFLICT)
         approval.refresh_from_db()
         return Response(self.get_serializer(approval).data)
+
+
+@extend_schema(tags=['Workflows2'])
+class Workflow2InstanceViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    viewsets.GenericViewSet[Workflow2Instance],
+):
+    """Read instances and resume, stop or cancel them without the browser.
+
+    ``resume`` only applies to errored or paused instances, ``stop`` keeps the error context of an errored
+    instance, and ``cancel`` also expires its pending approvals and queued jobs.
+    """
+
+    queryset = Workflow2Instance.objects.select_related('definition', 'run').order_by('-created_at')
+    serializer_class = Workflow2InstanceSerializer
+    permission_classes = (CanManageWorkflows,)
+    pagination_class = PageNumberPagination
+    filter_backends = (DjangoFilterBackend, filters.OrderingFilter)
+    filterset_fields: ClassVar[list[str]] = ['status', 'definition', 'run']
+    ordering_fields: ClassVar[list[str]] = ['created_at', 'updated_at']
+    ordering: ClassVar[list[str]] = ['-created_at']
+
+    def _respond(self, instance: Workflow2Instance, outcome: str, rejected: str) -> Response:
+        """Return the instance state, or a conflict when the action did not apply."""
+        if outcome == rejected:
+            return Response(
+                {'detail': f'The instance cannot be changed while it is {instance.status}.'},
+                status=status.HTTP_409_CONFLICT,
+            )
+        instance = Workflow2Instance.objects.select_related('definition', 'run').get(id=instance.id)
+        return Response(self.get_serializer(instance).data)
+
+    @extend_schema(
+        request=None,
+        responses={200: Workflow2InstanceSerializer, 404: None, 409: None},
+        description=(
+            'Resume an errored or paused instance. Other states return `409`.\n\n'
+            'When the configured execution mode is inline, this call runs the workflow steps itself and '
+            'returns only after they finish.'
+        ),
+    )
+    @action(detail=True, methods=['post'], url_path='resume')
+    def resume(self, _request: Request, pk: str | None = None) -> Response:
+        """Queue another run for an errored or paused instance."""
+        del pk
+        instance = self.get_object()
+        return self._respond(instance, resume_instance(instance.id), NOT_RESUMABLE)
+
+    @extend_schema(
+        request=None,
+        responses={200: Workflow2InstanceSerializer, 404: None, 409: None},
+        description='Stop an errored or paused instance. Other states return `409`.',
+    )
+    @action(detail=True, methods=['post'], url_path='stop')
+    def stop(self, _request: Request, pk: str | None = None) -> Response:
+        """Stop an errored or paused instance and keep its error context."""
+        del pk
+        instance = self.get_object()
+        return self._respond(instance, stop_instance(instance.id), NOT_STOPPABLE)
+
+    @extend_schema(
+        request=None,
+        responses={200: Workflow2InstanceSerializer, 404: None},
+        description='Cancel an instance, its queued jobs and its pending approvals.',
+    )
+    @action(detail=True, methods=['post'], url_path='cancel')
+    def cancel(self, _request: Request, pk: str | None = None) -> Response:
+        """Cancel an instance and everything waiting on it."""
+        del pk
+        instance = self.get_object()
+        return self._respond(instance, cancel_instance(instance.id), '')
