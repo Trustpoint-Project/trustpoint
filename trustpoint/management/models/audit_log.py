@@ -134,6 +134,16 @@ class AuditLog(models.Model):
         USER_ENABLED = 'USER_ENABLED', _('User Enabled')
         USER_DISABLED = 'USER_DISABLED', _('User Disabled')
         USER_ROLE_CHANGED = 'USER_ROLE_CHANGED', _('User Role Changed')
+        SERVICE_ACCOUNT_CREATED = 'SERVICE_ACCOUNT_CREATED', _('Service Account Created')
+        SERVICE_ACCOUNT_DELETED = 'SERVICE_ACCOUNT_DELETED', _('Service Account Deleted')
+        SERVICE_ACCOUNT_CREDENTIAL_ISSUED = (
+            'SERVICE_ACCOUNT_CREDENTIAL_ISSUED',
+            _('Service Account Credential Issued'),
+        )
+        SERVICE_ACCOUNT_CREDENTIAL_REVOKED = (
+            'SERVICE_ACCOUNT_CREDENTIAL_REVOKED',
+            _('Service Account Credential Revoked'),
+        )
         SIGNER_DELETED = 'SIGNER_DELETED', _('Signer Deleted')
         SIGNER_ADDED = 'SIGNER_ADDED', _('Signer Added')
         HASH_SIGNED = 'HASH_SIGNED', _('Hash Signed')
@@ -179,7 +189,7 @@ class AuditLog(models.Model):
     entry_hash = models.CharField(max_length=64, unique=True, editable=False)
     operation_type = models.CharField(
         verbose_name=_('Operation Type'),
-        max_length=32,
+        max_length=48,
         choices=OperationType,
         db_index=True,
     )

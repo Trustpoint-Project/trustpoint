@@ -10,9 +10,10 @@ from django.core.exceptions import PermissionDenied
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils import timezone
 from django.utils.translation import gettext_lazy
+from django_filters.rest_framework import DjangoFilterBackend
 from django_q.tasks import async_task
 from drf_spectacular.utils import OpenApiExample, extend_schema
-from rest_framework import serializers, status, viewsets
+from rest_framework import filters, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
 from rest_framework.pagination import PageNumberPagination
@@ -48,6 +49,7 @@ GDS_PUSH_OPERATION_TASKS: dict[str, str] = {
 }
 # These create credentials; their browser views require issue_certificates instead of manage_devices.
 GDS_PUSH_ISSUING_OPERATIONS = frozenset({'update_server_certificate', 'update_mapped_credentials'})
+RECENT_OPERATIONS_LIMIT = 10
 
 
 class CanManageDevices(BasePermission):
@@ -75,6 +77,24 @@ class DeviceOperationQueuedSerializer(serializers.Serializer[dict[str, str]]):
     device = serializers.IntegerField(read_only=True)
     operation = serializers.CharField(read_only=True)
     status = serializers.CharField(read_only=True)
+
+
+class DeviceOperationResultSerializer(serializers.Serializer[dict[str, Any]]):
+    """One completed GDS Push operation as recorded in the audit log."""
+
+    result = serializers.CharField()
+    message = serializers.CharField()
+    duration_seconds = serializers.FloatField(allow_null=True)
+    at = serializers.DateTimeField()
+
+
+class DeviceOperationStatusSerializer(serializers.Serializer[dict[str, Any]]):
+    """Whether a GDS Push operation is running and what the recent ones did."""
+
+    device = serializers.IntegerField()
+    running = serializers.BooleanField()
+    lock_expires_at = serializers.DateTimeField(allow_null=True)
+    recent_operations = DeviceOperationResultSerializer(many=True)
 
 
 @extend_schema(tags=['Device'])
@@ -123,6 +143,11 @@ class DeviceViewSet(viewsets.ModelViewSet[DeviceModel]):
     ).order_by('pk')
     serializer_class = DeviceSerializer
     pagination_class = PageNumberPagination
+    filter_backends = (DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter)
+    filterset_fields: ClassVar[list[str]] = ['device_type', 'domain']
+    search_fields: ClassVar[list[str]] = ['common_name', 'serial_number']
+    ordering_fields: ClassVar[list[str]] = ['common_name', 'created_at']
+    ordering: ClassVar[list[str]] = ['pk']
     action_descriptions: ClassVar[dict[str, str]] = {
         'list': 'Retrieve a list of all devices.',
         'retrieve': 'Retrieve a single device by id.',
@@ -362,6 +387,49 @@ class DeviceViewSet(viewsets.ModelViewSet[DeviceModel]):
         )
         queued = {'device': device.pk, 'operation': operation, 'status': 'queued'}
         return Response(DeviceOperationQueuedSerializer(queued).data, status=status.HTTP_202_ACCEPTED)
+
+    @extend_schema(
+        tags=['Device'],
+        responses={200: DeviceOperationStatusSerializer, 404: None},
+        description=(
+            'Return whether a worker currently holds the GDS Push lock for this device and what the recent '
+            'operations did.\n\n'
+            'The lock only exists while a worker runs an operation, so `running: false` also covers an '
+            'operation that is still queued behind other tasks. Treat a new `recent_operations` entry as the '
+            'completion signal: compare its `at` with the time of the `202`, or poll until `recent_operations` '
+            'changes.'
+        ),
+    )
+    @action(detail=True, methods=['get'], url_path='operations/status')
+    def operation_status(self, _request: Request, pk: str | None = None) -> Response:
+        """Return the live lock state and the most recent recorded operations."""
+        del pk
+        from django.contrib.contenttypes.models import ContentType  # noqa: PLC0415
+
+        from management.models import AuditLog  # noqa: PLC0415
+
+        device = self.get_object()
+        lock = GdsPushOperationLock.objects.filter(device_id=device.pk, expires_at__gt=timezone.now()).first()
+        entries = AuditLog.objects.filter(
+            target_content_type=ContentType.objects.get_for_model(device),
+            target_object_id=str(device.pk),
+            operation_type=AuditLog.OperationType.GDS_PUSH_UPDATE,
+        ).order_by('-timestamp')[:RECENT_OPERATIONS_LIMIT]
+        payload = {
+            'device': device.pk,
+            'running': lock is not None,
+            'lock_expires_at': lock.expires_at if lock is not None else None,
+            'recent_operations': [
+                {
+                    'result': entry.details.get('result', ''),
+                    'message': entry.details.get('message', ''),
+                    'duration_seconds': entry.details.get('duration_seconds'),
+                    'at': entry.timestamp,
+                }
+                for entry in entries
+            ],
+        }
+        return Response(DeviceOperationStatusSerializer(payload).data)
 
     def get_view_description(self, html: bool = False) -> str:  # noqa: FBT001, FBT002
         """Return a description for the given action."""

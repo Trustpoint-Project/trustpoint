@@ -21,6 +21,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from devices.models import DeviceModel, GdsPushCertificateMapping, GdsPushOperationLock
+from management.models import AuditLog
 from onboarding.models import OnboardingPkiProtocol, OnboardingProtocol
 from pki.tests.credential_helpers import issue_test_credential
 
@@ -195,6 +196,45 @@ class TestDeviceOperationsApi:
 
         assert response.status_code == status.HTTP_202_ACCEPTED
         enqueue.assert_called_once()
+
+    def test_operation_status_reports_lock_and_recent_results(self, operator_client, gds_device: DeviceModel) -> None:
+        """A caller that received a 202 can read the lock and the last recorded result."""
+        client = operator_client('manage_devices', 'manage_gds_push')
+        expires_at = timezone.now() + timedelta(minutes=5)
+        GdsPushOperationLock.objects.create(device=gds_device, acquired_at=timezone.now(), expires_at=expires_at)
+        AuditLog.create_entry(
+            operation_type=AuditLog.OperationType.GDS_PUSH_UPDATE,
+            target=gds_device,
+            target_display=f'Device: {gds_device.common_name}',
+            details={
+                'protocol': 'OPC UA GDS Push',
+                'result': 'success',
+                'message': 'Trustlist applied.',
+                'duration_seconds': 4.2,
+            },
+        )
+
+        response = client.get(reverse('device-operation-status', args=[gds_device.pk]))
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data['running'] is True
+        assert response.data['lock_expires_at'] is not None
+        assert response.data['recent_operations'][0]['result'] == 'success'
+        assert response.data['recent_operations'][0]['message'] == 'Trustlist applied.'
+
+    def test_operation_status_is_idle_without_a_lock(self, operator_client, gds_device: DeviceModel) -> None:
+        """No lock and no audit entry is a valid idle answer, not a 404."""
+        client = operator_client('manage_devices', 'manage_gds_push')
+
+        response = client.get(reverse('device-operation-status', args=[gds_device.pk]))
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data == {
+            'device': gds_device.pk,
+            'running': False,
+            'lock_expires_at': None,
+            'recent_operations': [],
+        }
 
     def test_permission_is_checked_before_device_lookup(self, operator_client) -> None:
         """A user without the operation permission must not learn which device ids exist."""

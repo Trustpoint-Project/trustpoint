@@ -5,17 +5,20 @@
 
 Defines routes that map API requests to their corresponding viewsets and views.
 """
+
 from rest_framework.routers import DefaultRouter
 
 from pki.views.ca_api import CaRolloverViewSet, CaViewSet, CrlViewSet, IssuingCaManagementViewSet
 from pki.views.cert_profiles import CertProfileViewSet
 from pki.views.certificates import CertificateViewSet
+from pki.views.credential_api import IssuedCredentialViewSet
 from pki.views.domains import DevIdRegistrationViewSet, DomainViewSet
 from pki.views.owner_credentials_api import DevOwnerIdViewSet
 from pki.views.truststores import TruststoreViewSet
 
 router = DefaultRouter()
 router.register(r'certificates', CertificateViewSet, basename='certificate')
+router.register(r'credentials', IssuedCredentialViewSet, basename='credential')
 router.register(r'cert-profiles', CertProfileViewSet, basename='cert-profiles')
 router.register(r'issuing-cas', IssuingCaManagementViewSet, basename='issuing-ca')
 router.register(r'cas', CaViewSet, basename='ca')

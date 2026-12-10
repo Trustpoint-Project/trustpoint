@@ -33,6 +33,13 @@ power to grant a new non-interactive account any non-Admin role, including permi
 the acting user does not hold themselves. Choose a role that contains only what the
 automation needs.
 
+The same rule holds for `POST /api/service-accounts/`, which requires
+`manage_service_accounts` and creates the account together with its first API
+credential. `POST /api/service-accounts/{id}/credentials/` adds another
+credential, and `POST
+/api/service-accounts/{id}/credentials/{credential_id}/revoke/` deactivates one.
+Each secret is returned exactly once.
+
 ## Request an access token
 
 Use the OAuth 2.0 client credentials grant against the token endpoint:

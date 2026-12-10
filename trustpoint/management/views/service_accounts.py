@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING
 from django import forms
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
-from django.contrib.auth.hashers import make_password
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
@@ -21,7 +20,7 @@ from django.views.generic import CreateView, DeleteView, DetailView, ListView
 
 from trustpoint.views.base import UserPermissionRequiredMixin
 from users.form import ServiceAccountCreateForm
-from users.models import ServiceAccountCredential, TrustpointUser
+from users.models import ServiceAccountCredential, TrustpointUser, record_service_account_event
 from users.permissions import AppPermissions
 
 if TYPE_CHECKING:
@@ -106,16 +105,13 @@ class ServiceAccountCreateView(UserPermissionRequiredMixin, CreateView[Trustpoin
         service_account.set_unusable_password()
         service_account.save()
 
-        # Generate API credentials
-        client_id = ServiceAccountCredential.generate_client_id()
-        secret = ServiceAccountCredential.generate_secret()
-        hashed_secret = make_password(secret, hasher='unsalted_sha256')
-
-        ServiceAccountCredential.objects.create(
-            service_account=service_account,
-            client_id=client_id,
-            hashed_secret=hashed_secret,
-            description=f'API key for {service_account.username}',
+        credential, secret = ServiceAccountCredential.issue(service_account, actor=self.request.user)
+        client_id = credential.client_id
+        record_service_account_event(
+            service_account,
+            'SERVICE_ACCOUNT_CREATED',
+            self.request.user,
+            details={'role': service_account.role.name},
         )
 
         # Store the plaintext secret in session for display (one-time only)
@@ -168,8 +164,7 @@ def revoke_credential_view(request: HttpRequest, pk: int) -> HttpResponse:
     credential = get_object_or_404(ServiceAccountCredential, pk=pk)
 
     if request.method == 'POST':
-        credential.is_active = False
-        credential.save()
+        credential.revoke(actor=request.user)
 
         messages.success(request, f'Credential {credential.client_id} has been revoked.')
         return redirect(reverse('management:service_account_detail', kwargs={'pk': credential.service_account.pk}))
@@ -196,16 +191,12 @@ def generate_credential_view(request: HttpRequest, pk: int) -> HttpResponse:
     )
 
     # Generate new API credentials
-    client_id = ServiceAccountCredential.generate_client_id()
-    secret = ServiceAccountCredential.generate_secret()
-    hashed_secret = make_password(secret, hasher='unsalted_sha256')
-
-    ServiceAccountCredential.objects.create(
-        service_account=service_account,
-        client_id=client_id,
-        hashed_secret=hashed_secret,
+    credential, secret = ServiceAccountCredential.issue(
+        service_account,
         description=f'Additional API key for {service_account.username}',
+        actor=request.user,
     )
+    client_id = credential.client_id
 
     # Store the plaintext secret in session for display (one-time only)
     request.session['new_service_account'] = {
@@ -247,5 +238,6 @@ class ServiceAccountDeleteView(UserPermissionRequiredMixin, LoginRequiredMixin, 
         self.object = self.get_object()
         username = self.object.username
 
+        record_service_account_event(self.object, 'SERVICE_ACCOUNT_DELETED', self.request.user)
         messages.success(self.request, f'Service account "{username}" deleted successfully.')
         return super().form_valid(form)
