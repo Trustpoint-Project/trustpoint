@@ -5,6 +5,7 @@
 
 from management.models.account_security import AccountSecurityConfig
 from management.models.appversion import AppVersion
+from management.models.audit_forwarding import AuditForwardingConfig
 from management.models.audit_log import AuditLog, AuditLogChainLock
 from management.models.audit_signing import AuditLogCheckpoint, AuditSigningConfig
 from management.models.backup import BackupOptions
@@ -34,6 +35,7 @@ from management.models.traceability import (
 __all__ = [
     'AccountSecurityConfig',
     'AppVersion',
+    'AuditForwardingConfig',
     'AuditLog',
     'AuditLogChainLock',
     'AuditLogCheckpoint',
