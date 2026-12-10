@@ -42,7 +42,6 @@ from pki.models import CaModel, CertificateModel, CrlModel
 from pki.models.ca_rollover import CaRolloverModel, CaRolloverStrategyType
 from pki.models.cert_profile import CertificateProfileModel
 from pki.models.credential import PrimaryCredentialCertificate
-from pki.models.truststore import TruststoreModel
 from pki.rollover.generate_keypair import GenerateKeypairCmpRolloverForm, GenerateKeypairEstRolloverForm
 from pki.rollover.import_ca import ImportCaRolloverForm, SeparateFilesCaRolloverForm
 from pki.serializer.ca_api import (
@@ -419,7 +418,7 @@ class IssuingCaManagementViewSet(PkiApiErrorsMixin, CaInventoryMixin, IssuingCaV
     @action(detail=True, methods=['post'], url_path='truststore')
     @transaction.atomic
     def truststore(self, request: Request, pk: str | None = None) -> Response:
-        """Associate an upstream truststore, including RA certificate/chain extraction."""
+        """Associate an upstream truststore; the shared form derives the RA certificate from the chain."""
         del pk
         ca = self.get_object()
         ca = CaModel.objects.select_for_update().get(pk=ca.pk)
@@ -428,18 +427,6 @@ class IssuingCaManagementViewSet(PkiApiErrorsMixin, CaInventoryMixin, IssuingCaV
         form = validated_form(IssuingCaTruststoreAssociationForm(serializer.validated_data, instance=ca))
         with security_change(target=ca, actor=request.user):
             form.save()
-            if ca.ca_type in (CaModel.CaTypeChoice.REMOTE_EST_RA, CaModel.CaTypeChoice.REMOTE_CMP_RA):
-                store = form.cleaned_data['trust_store']
-                if store.intended_usage == TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN:
-                    orders = list(store.truststoreordermodel_set.order_by('order'))
-                    if not orders:
-                        msg = 'The CA chain truststore contains no certificates.'
-                        raise ValidationError(msg)
-                    ca.certificate = orders[0].certificate
-                    if len(orders) > 1:
-                        ca.parent_ca = CaModel.objects.filter(certificate=orders[1].certificate).first()
-                    ca.chain_truststore = store
-                    ca.save(update_fields=['certificate', 'parent_ca', 'chain_truststore'])
         return Response(CaSerializer(ca).data)
 
     @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
