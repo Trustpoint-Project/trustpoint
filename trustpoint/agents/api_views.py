@@ -761,8 +761,9 @@ class TrustpointAgentViewSet(
         description=(
             'Schedule an immediate certificate update for one assignment.\n\n'
             'The agent claims the job on its next poll. This mirrors the browser view: it sets the due '
-            'time to now and clears any outstanding claim. Returns `409` when the assignment is disabled '
-            'or its profile is inactive, because the agent poll would never deliver such a job.'
+            'time to now and clears any outstanding claim. Returns `409` when the assignment is disabled, '
+            'its profile is inactive or its agent is inactive, because the agent poll would never deliver '
+            'such a job.'
         ),
     )
     @action(
@@ -776,13 +777,18 @@ class TrustpointAgentViewSet(
         del pk
         agent = self.get_object()
         assignment = get_object_or_404(
-            AgentAssignedProfile.objects.select_related('workflow_definition'),
+            AgentAssignedProfile.objects.select_related('workflow_definition').defer('workflow_definition__secrets'),
             pk=assignment_id,
             agent=agent,
         )
-        if not assignment.enabled or not assignment.workflow_definition.is_active:
+        if not assignment.enabled or not assignment.workflow_definition.is_active or not agent.is_active:
             return Response(
-                {'detail': 'The assignment is disabled or its profile is inactive; nothing was scheduled.'},
+                {
+                    'detail': (
+                        'The assignment is disabled, its profile is inactive or its agent is inactive; '
+                        'nothing was scheduled.'
+                    )
+                },
                 status=status.HTTP_409_CONFLICT,
             )
         assignment.next_certificate_update_scheduled = timezone.now()

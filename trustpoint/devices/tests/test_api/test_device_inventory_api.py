@@ -196,6 +196,18 @@ class TestDeviceOperationsApi:
         assert response.status_code == status.HTTP_202_ACCEPTED
         enqueue.assert_called_once()
 
+    def test_permission_is_checked_before_device_lookup(self, operator_client) -> None:
+        """A user without the operation permission must not learn which device ids exist."""
+        client = operator_client('manage_devices')
+
+        response = client.post(
+            reverse('device-operations', args=[999_999]),
+            {'operation': 'refresh_inventory'},
+            format='json',
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+
     def test_unknown_operation_is_rejected(self, operator_client, gds_device: DeviceModel) -> None:
         """Only declared operations are accepted."""
         client = operator_client('manage_devices', 'manage_gds_push')
@@ -262,6 +274,9 @@ class TestDeviceOperationsApi:
             )
         assert accepted.status_code == status.HTTP_202_ACCEPTED
         enqueue.assert_called_once()
+
+        # The action-level gate must not leak into the rest of the viewset.
+        assert issuer.get(reverse('device-list')).status_code == status.HTTP_403_FORBIDDEN
 
     def test_non_gds_device_returns_404(self, operator_client, device_instance) -> None:
         """A device without a GDS Push config has no such operations."""

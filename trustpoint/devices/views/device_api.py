@@ -328,11 +328,10 @@ class DeviceViewSet(viewsets.ModelViewSet[DeviceModel]):
             'would refuse the lock and skip the queued work.'
         ),
     )
-    @action(detail=True, methods=['post'], url_path='operations')
+    @action(detail=True, methods=['post'], url_path='operations', permission_classes=[IsAuthenticated])
     def operations(self, request: Request, pk: str | None = None) -> Response:
         """Queue an existing GDS Push task for this device."""
         del pk
-        device = self.get_object()
         payload = DeviceOperationSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         operation = payload.validated_data['operation']
@@ -341,13 +340,17 @@ class DeviceViewSet(viewsets.ModelViewSet[DeviceModel]):
             if operation in GDS_PUSH_ISSUING_OPERATIONS
             else AppPermissions.MANAGE_DEVICES
         )
+        # Checked before get_object(): otherwise the 404/403 split tells a permissionless user which device ids exist.
         if not request.user.has_perm(AppPermissions.MANAGE_GDS_PUSH) or not request.user.has_perm(
             required_permission
         ):
             raise PermissionDenied
+        device = self.get_object()
         if getattr(device, 'opc_ua_gds_push_config', None) is None:
             msg = 'Device has no OPC UA GDS Push configuration.'
             raise NotFound(msg)
+        # shortcut: check-then-enqueue is not atomic; a concurrent request can still get 202 for a task the
+        # worker's lock then drops. Upgrade to a lock the view itself reserves if duplicates ever matter.
         if GdsPushOperationLock.objects.filter(device_id=device.pk, expires_at__gt=timezone.now()).exists():
             return Response(
                 {'detail': 'Another GDS Push operation is running for this device; nothing was queued.'},
@@ -361,14 +364,6 @@ class DeviceViewSet(viewsets.ModelViewSet[DeviceModel]):
         )
         queued = {'device': device.pk, 'operation': operation, 'status': 'queued'}
         return Response(DeviceOperationQueuedSerializer(queued).data, status=status.HTTP_202_ACCEPTED)
-
-    def get_permissions(self) -> list[Any]:
-        """Let the operations action enforce the browser-view permissions itself."""
-        # The viewset gate is manage_devices; the operations action mirrors the browser views, which
-        # require issue_certificates for the two credential-creating operations instead.
-        if getattr(self, 'action', None) == 'operations':
-            return [IsAuthenticated()]
-        return list(super().get_permissions())
 
     def get_view_description(self, html: bool = False) -> str:  # noqa: FBT001, FBT002
         """Return a description for the given action."""

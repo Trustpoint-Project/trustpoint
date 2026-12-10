@@ -1599,6 +1599,26 @@ class TestAssignedProfileWebViews:
         assigned_profile.refresh_from_db()
         assert assigned_profile.next_certificate_update_scheduled <= timezone.now()
 
+    def test_force_update_refuses_disabled_assignment(
+        self,
+        web_client: Client,
+        agent: TrustpointAgent,
+        assigned_profile: AgentAssignedProfile,
+    ):
+        """The browser view must not promise a renewal the agent poll will never deliver."""
+        scheduled = timezone.now() + timedelta(days=30)
+        assigned_profile.next_certificate_update_scheduled = scheduled
+        assigned_profile.enabled = False
+        assigned_profile.save()
+        url = reverse(
+            'agents:assigned-profiles-force-update',
+            kwargs={'agent_id': agent.pk, 'pk': assigned_profile.pk},
+        )
+        response = web_client.post(url)
+        assert response.status_code == 302
+        assigned_profile.refresh_from_db()
+        assert assigned_profile.next_certificate_update_scheduled == scheduled
+
 
 @pytest.mark.django_db
 class TestProfileSecretsAndEditor:
@@ -1869,7 +1889,7 @@ class TestAgentReadApi:
         foreign.refresh_from_db()
         assert foreign.next_certificate_update_scheduled is None
 
-    @pytest.mark.parametrize('blocker', ['disabled', 'inactive_profile'])
+    @pytest.mark.parametrize('blocker', ['disabled', 'inactive_profile', 'inactive_agent'])
     def test_force_update_rejects_undeliverable_assignment(
         self,
         agent_reader_client: APIClient,
@@ -1883,9 +1903,12 @@ class TestAgentReadApi:
         if blocker == 'disabled':
             assigned_profile.enabled = False
             assigned_profile.save(update_fields=['enabled'])
-        else:
+        elif blocker == 'inactive_profile':
             workflow_definition.is_active = False
             workflow_definition.save(update_fields=['is_active'])
+        else:
+            agent.is_active = False
+            agent.save(update_fields=['is_active'])
 
         response = agent_reader_client.post(f'/api/agents/{agent.pk}/assignments/{assigned_profile.pk}/force-update/')
 
