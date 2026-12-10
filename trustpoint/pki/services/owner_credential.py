@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from cryptography import x509
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from trustpoint_core.oid import KeyPairGenerator
 from trustpoint_core.serializer import PrivateKeySerializer
 
@@ -57,13 +58,52 @@ def create_pending_dev_owner_id(management_ca: CaModel) -> RemoteIssuedCredentia
     )
 
 
-def _persist_owner_credential_enrollment(
+def _is_directly_issued_by(certificate: x509.Certificate, issuer: x509.Certificate) -> bool:
+    """Return whether ``issuer`` directly signed ``certificate``."""
+    try:
+        certificate.verify_directly_issued_by(issuer)
+    except (InvalidSignature, UnsupportedAlgorithm, ValueError):
+        return False
+    return True
+
+
+def _persist_issuer_chain(
+    credential: CredentialModel,
+    primary_certificate: CertificateModel,
+    leaf: x509.Certificate,
+    candidates: list[x509.Certificate],
+) -> None:
+    """Persist the issuer path root-first, following the actual issuer links."""
+    issuers: list[x509.Certificate] = []
+    remaining = [cert for cert in candidates if cert != leaf]
+    current = leaf
+    while remaining:
+        issuer = next((cert for cert in remaining if _is_directly_issued_by(current, cert)), None)
+        if issuer is None:
+            break
+        issuers.append(issuer)
+        remaining.remove(issuer)
+        current = issuer
+    if not issuers:
+        # Keep certificates whose signatures this backend cannot verify.
+        issuers = remaining
+    for order, issuer in enumerate(reversed(issuers)):
+        CertificateChainOrderModel.objects.create(
+            credential=credential,
+            certificate=CertificateModel.save_certificate(issuer),
+            primary_certificate=primary_certificate,
+            order=order,
+        )
+
+
+def _persist_owner_credential_enrollment(  # noqa: PLR0913
     context: Any,
     pending_issued: RemoteIssuedCredentialModel,
     issued_cert: x509.Certificate,
     *,
     logger: logging.Logger,
     domain_credential: bool,
+    issuer_chain: list[x509.Certificate] | None = None,
 ) -> None:
     """Validate the issued certificate against the pending key and persist it with role metadata."""
     signing_credential = pending_issued.credential
@@ -94,6 +134,7 @@ def _persist_owner_credential_enrollment(
     pending_issued.common_name = cert_model.common_name or pending_issued.common_name
     pending_issued.certificate_profile = context.certificate_profile_model
     pending_issued.save(update_fields=['common_name', 'certificate_profile'])
+    _persist_issuer_chain(signing_credential, cert_model, issued_cert, issuer_chain or [])
     if domain_credential:
         return
 
@@ -125,9 +166,14 @@ def enroll_owner_credential_est(
         msg = 'A certificate profile is required for owner credential enrollment.'
         raise ValueError(msg)
     context.owner_credential = pending_issued.credential
-    issued_cert, _ = enroll_est(context)
+    issued_cert, issuer_chain = enroll_est(context)
     _persist_owner_credential_enrollment(
-        context, pending_issued, issued_cert, logger=logger, domain_credential=domain_credential
+        context,
+        pending_issued,
+        issued_cert,
+        logger=logger,
+        domain_credential=domain_credential,
+        issuer_chain=issuer_chain,
     )
 
 
@@ -143,8 +189,15 @@ def enroll_owner_credential_cmp(
         msg = 'A certificate profile is required for owner credential enrollment.'
         raise ValueError(msg)
     context.owner_credential = pending_issued.credential
-    issued_cert, _ = enroll_cmp(context, sender_kid=sender_kid)
-    _persist_owner_credential_enrollment(context, pending_issued, issued_cert, logger=logger, domain_credential=False)
+    issued_cert, issuer_chain = enroll_cmp(context, sender_kid=sender_kid)
+    _persist_owner_credential_enrollment(
+        context,
+        pending_issued,
+        issued_cert,
+        logger=logger,
+        domain_credential=False,
+        issuer_chain=issuer_chain,
+    )
 
 
 def persist_owner_credential_certificate(  # noqa: PLR0913
@@ -187,7 +240,7 @@ def issue_owner_credential_from_management_ca(
     """Issue a DevOwnerID locally or request it from an external management CA."""
     if ca.is_issuing_ca:
         csr = build_external_csr(pending_issued.credential, cert_profile, content, allow_ca=True)
-        issued_cert, _chain = sign_certificate_request(csr, cert_profile, ca)
+        issued_cert, issuer_chain = sign_certificate_request(csr, cert_profile, ca)
         local_context = SimpleNamespace(cert_requested=csr, certificate_profile_model=cert_profile)
         _persist_owner_credential_enrollment(
             local_context,
@@ -195,6 +248,7 @@ def issue_owner_credential_from_management_ca(
             issued_cert,
             logger=logger,
             domain_credential=False,
+            issuer_chain=issuer_chain,
         )
         return
 
