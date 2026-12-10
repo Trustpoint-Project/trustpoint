@@ -218,7 +218,7 @@ def test_authoritative_preview_lists_removals_and_confirms(admin_client, gds_dev
     service.preview_authoritative_trustlist = AsyncMock(return_value=preview)
     url = reverse('devices:devices_trustlist_authoritative_preview', kwargs={'pk': gds_device.pk})
 
-    with patch('devices.views.gds_push.GdsPushService', return_value=service):
+    with patch('request.gds_push.GdsPushService', return_value=service):
         response = admin_client.get(url)
 
     assert response.status_code == 200
