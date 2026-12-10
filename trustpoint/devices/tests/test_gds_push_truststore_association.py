@@ -39,7 +39,7 @@ def test_retrieve_creates_selects_and_associates_truststore(
     device, certificate, url = association
     server_info = {'server_certificate': base64.b64encode(certificate).decode('ascii')}
     discover = AsyncMock(return_value=(True, 'Discovered', server_info))
-    with patch('devices.views.credential_issuance.GdsPushService') as service:
+    with patch('request.gds_push.GdsPushService') as service:
         service.return_value.discover_server = discover
         response = admin_client.post(url, {'action': 'retrieve_server_certificate'})
         service.assert_called_once_with(device=device, insecure=True)
@@ -89,7 +89,7 @@ def test_retrieval_failure_preserves_association(
     config.save()
     count = TruststoreModel.objects.count()
     discover = AsyncMock(side_effect=result) if isinstance(result, Exception) else AsyncMock(return_value=result)
-    with patch('devices.views.credential_issuance.GdsPushService') as service:
+    with patch('request.gds_push.GdsPushService') as service:
         service.return_value.discover_server = discover
         response = admin_client.post(url, {'action': 'retrieve_server_certificate'})
     assert response.url == url
@@ -112,7 +112,7 @@ def test_retrieval_requires_device_and_truststore_permissions(
     user.role.permissions.set(Permission.objects.filter(codename__in=permissions))
     client.force_login(user)
     count = TruststoreModel.objects.count()
-    with patch('devices.views.credential_issuance.GdsPushService') as service:
+    with patch('request.gds_push.GdsPushService') as service:
         assert client.post(url, {'action': 'retrieve_server_certificate'}).status_code == HTTPStatus.FORBIDDEN
         service.assert_not_called()
     assert TruststoreModel.objects.count() == count

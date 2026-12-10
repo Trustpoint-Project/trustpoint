@@ -63,6 +63,28 @@ standard django-prometheus series in Grafana.
 - Increase Gunicorn worker count per instance
 - Expand disk for certificate and log storage
 
+### Memory (RAM) Levers
+
+Steady-state memory is dominated by process count, not features. The shipped
+defaults target small deployments:
+
+- `TRUSTPOINT_GUNICORN_WORKERS` (default `2`): each extra worker adds roughly
+  150 MB after load. Raise it only for sustained enrollment throughput.
+- `TRUSTPOINT_QCLUSTER_WORKERS` (default `2`): each worker is a full Django
+  process. Do not use `1` while network discovery is enabled: a scan can occupy
+  the only worker for up to 30 minutes and delay CMP confirmation expiry, CRL
+  generation and notifications.
+- Keep Gunicorn `--preload`: it shares the application image across workers
+  instead of loading it per worker.
+- PostgreSQL: set `shared_buffers=64MB` and `max_connections=20` on 1-2 GB hosts.
+- nginx: the Debian image starts one worker per host core. Pin
+  `worker_processes` to 1-2 on many-core hosts.
+- Disabling the Swagger/Redoc endpoints saves no relevant RAM: the URLconf and
+  `drf_spectacular` are loaded before the workers fork.
+
+Measured figures and the load-test procedure are in
+[Performance and Hardware Sizing](../../features/management/performance.md).
+
 **Storage planning:**
 - 100-500 bytes per certificate record
 - 10-50 KB per device (with history)

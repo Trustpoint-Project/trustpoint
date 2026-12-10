@@ -36,7 +36,6 @@ from onboarding.models import (
 )
 from pki.models import IssuedCredentialModel, TruststoreModel
 from pki.models.ca import CaModel
-from request.gds_push import GdsPushService
 from trustpoint.page_context import (
     DEVICES_PAGE_CATEGORY,
     DEVICES_PAGE_DEVICES_SUBCATEGORY,
@@ -632,6 +631,8 @@ class OpcUaGdsPushTrustlistAuthoritativePreviewView(
         request.session[f'gds_push_preview_page_{self.object.pk}'] = (
             'app_certificate' if app_certificate else 'onboarding'
         )
+        from request.gds_push import GdsPushService  # noqa: PLC0415 - keep optional asyncua out of startup.
+
         success, message, removals = asyncio.run(GdsPushService(device=self.object).preview_authoritative_trustlist())
         if not success:
             messages.error(request, message)
