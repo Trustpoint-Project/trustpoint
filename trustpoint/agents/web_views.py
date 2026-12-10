@@ -600,10 +600,19 @@ class AgentAssignedProfileForceUpdateView(AgentSecurityMixin, PageContextMixin, 
             raise PermissionDenied
 
         assignment = get_object_or_404(
-            AgentAssignedProfile.objects.select_related('workflow_definition').defer('workflow_definition__secrets'),
+            AgentAssignedProfile.objects.select_related('workflow_definition', 'agent').defer(
+                'workflow_definition__secrets'
+            ),
             pk=pk,
             agent_id=agent_id,
         )
+        if not assignment.enabled or not assignment.workflow_definition.is_active or not assignment.agent.is_active:
+            messages.error(
+                request,
+                f"Nothing scheduled: '{assignment.workflow_definition.name}' is disabled, its profile is inactive "
+                'or its agent is inactive.',
+            )
+            return HttpResponseRedirect(reverse_lazy('agents:assigned-profiles-list', kwargs={'agent_id': agent_id}))
 
         assignment.next_certificate_update_scheduled = timezone.now()
         assignment.claimed_at = None
