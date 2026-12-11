@@ -395,7 +395,7 @@ class CertProfileModel(CertProfileBaseModel):
 
     type: Literal['cert_profile']
     display_name: str | None = None
-    credential_type: Literal['application', 'domain', 'traceability_credential'] = 'application'
+    credential_type: Literal['application', 'domain', 'traceability_credential', 'ca'] = 'application'
     subject: ProfileSubjectModel = Field(validation_alias='subj', default=ProfileSubjectModel())
     extensions: ProfileExtensionsModel = Field(validation_alias='ext', default=ProfileExtensionsModel())
     validity: ProfileValidityModel = Field(default=ProfileValidityModel(days=10))
@@ -405,6 +405,18 @@ class CertProfileModel(CertProfileBaseModel):
         """This ensures 'credential_type' is never excluded by the dump 'exclude_unset=True'."""
         self.__pydantic_fields_set__.add('credential_type')
         return self
+
+
+def validate_ca_credential_type(profile: CertProfileModel) -> None:
+    """Reject a CA credential type that does not match the BasicConstraints CA flag."""
+    constraints = profile.extensions.basic_constraints
+    issues_ca = constraints is not None and constraints.ca is True
+    if issues_ca != (profile.credential_type == 'ca'):
+        msg = (
+            "credential_type 'ca' requires basic_constraints.ca=true, and "
+            "basic_constraints.ca=true requires credential_type 'ca'."
+        )
+        raise ValueError(msg)
 
 
 class CertRequestModel(BaseModel):

@@ -17,7 +17,7 @@ def test_shipped_device_profiles_expose_editable_crl_urls() -> None:
         if path.stem in {'issuing_ca', 'user_client'}:
             continue
         profile = JSONProfileVerifier(json.loads(path.read_text())).get_profile()
-        if profile['credential_type'] not in {'application', 'domain'}:
+        if profile['credential_type'] not in {'application', 'domain', 'ca'}:
             continue
         crl = profile['extensions']['crl_distribution_points']
         assert crl['critical'] is False, path.name
