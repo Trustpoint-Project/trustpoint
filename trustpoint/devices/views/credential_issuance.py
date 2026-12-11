@@ -7,6 +7,7 @@ import abc
 import asyncio
 import base64
 import uuid
+from collections.abc import Callable
 from typing import Any, cast
 
 from cryptography import x509
@@ -41,6 +42,7 @@ from pki.forms import TruststoreAddForm
 from pki.forms.cert_profiles import CertificateIssuanceForm
 from pki.forms.csr import CsrIssuanceForm
 from pki.models import IssuedCredentialModel
+from pki.models.ca import CaModel
 from pki.models.cert_profile import CertificateProfileModel
 from pki.models.domain import DomainAllowedCertificateProfileModel
 from pki.models.truststore import TruststoreModel, TruststoreOrderModel
@@ -88,6 +90,25 @@ def _complete_manual_onboarding(device: DeviceModel) -> None:
     config = device.onboarding_config
     if config is not None and config.onboarding_protocol == OnboardingProtocol.MANUAL:
         retire_onboarding_secrets(config)
+
+
+def _issue_manual_domain_credential(
+    device: DeviceModel,
+    form: forms.Form,
+    issue: Callable[[DeviceModel, forms.Form], IssuedCredentialModel],
+) -> IssuedCredentialModel:
+    """Issue the domain credential and complete manual onboarding atomically for local CAs."""
+    issuing_ca = device.domain.issuing_ca if device.domain else None
+    if issuing_ca is not None and issuing_ca.ca_type in (
+        CaModel.CaTypeChoice.REMOTE_EST_RA,
+        CaModel.CaTypeChoice.REMOTE_CMP_RA,
+    ):
+        # Remote RA processors retire the bootstrap credential inside their own save transaction.
+        return issue(device, form)
+    with transaction.atomic():
+        credential = issue(device, form)
+        _complete_manual_onboarding(device)
+        return credential
 
 
 class AbstractNoOnboardingIssueNewApplicationCredentialView(PageContextMixin, DetailView[DeviceModel]):
@@ -1089,9 +1110,11 @@ class DeviceIssueDomainCredentialView(AbstractIssueProfileCredentialView):
 
     def issue_credential(self, device: DeviceModel, form: forms.Form) -> IssuedCredentialModel:
         """Issue the domain credential and complete manual onboarding."""
-        credential = super().issue_credential(device, form)
-        _complete_manual_onboarding(device)
-        return credential
+        return _issue_manual_domain_credential(
+            device,
+            form,
+            super().issue_credential,
+        )
 
 
 class DeviceIssueDomainCredentialCsrView(AbstractIssueCsrCredentialView):
@@ -1106,9 +1129,11 @@ class DeviceIssueDomainCredentialCsrView(AbstractIssueCsrCredentialView):
 
     def issue_credential(self, device: DeviceModel, form: forms.Form) -> IssuedCredentialModel:
         """Issue the domain credential and complete manual onboarding."""
-        credential = super().issue_credential(device, form)
-        _complete_manual_onboarding(device)
-        return credential
+        return _issue_manual_domain_credential(
+            device,
+            form,
+            super().issue_credential,
+        )
 
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         """Point the back link at the domain credential method selection."""
