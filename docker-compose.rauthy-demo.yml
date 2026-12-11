@@ -1,7 +1,7 @@
 # Optional Rauthy OpenID Connect demo. See the user authentication guide for setup.
 services:
   rauthy:
-    image: ghcr.io/sebadob/rauthy:0.38.2
+    image: ghcr.io/sebadob/rauthy:0.38.3
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
