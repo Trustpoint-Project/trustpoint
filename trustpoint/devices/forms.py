@@ -757,7 +757,7 @@ class OnboardingCreateForm(DeviceSecretCreationMixin):
             str(cleaned.get('onboarding_protocol')) != str(OnboardingProtocol.MANUAL.value)
             and not cleaned.get('onboarding_pki_protocols')
         ):
-            self.add_error('onboarding_pki_protocols', _('Select at least one PKI protocol.'))
+            self.add_error(None, _('Select at least one PKI protocol.'))
         return cleaned
 
     @transaction.atomic

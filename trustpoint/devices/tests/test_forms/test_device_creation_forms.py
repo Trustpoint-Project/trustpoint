@@ -382,7 +382,7 @@ class TestOnboardingCreateForm:
 
         form = OnboardingCreateForm(data=form_data)
         assert not form.is_valid()
-        assert 'onboarding_pki_protocols' in form.errors
+        assert 'Select at least one PKI protocol.' in form.non_field_errors()
 
 
 @pytest.mark.django_db

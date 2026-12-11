@@ -31,6 +31,7 @@ from devices.forms import (
 from devices.models import (
     DeviceModel,
 )
+from devices.secrets import retire_onboarding_secrets
 from onboarding.models import (
     NoOnboardingPkiProtocol,
     OnboardingPkiProtocol,
@@ -70,10 +71,23 @@ DISCOVERY_TIMEOUT_SECONDS = 20
 
 
 def _get_domain_credential_profile(device: DeviceModel) -> CertificateProfileModel:
-    """Return the device's domain credential profile, or raise Http404 without a domain."""
+    """Return the manual-onboarding device's domain credential profile, or raise Http404."""
+    onboarding_config = device.onboarding_config
+    if onboarding_config is None or onboarding_config.onboarding_protocol != OnboardingProtocol.MANUAL:
+        raise Http404(gettext_lazy('Manual domain credential issuance requires manual onboarding.'))
     if device.domain is None:
         raise Http404(DeviceWithoutDomainErrorMsg)
-    return device.domain.get_domain_credential_profile()
+    try:
+        return device.domain.get_domain_credential_profile()
+    except ValueError as exc:
+        raise Http404(str(exc)) from exc
+
+
+def _complete_manual_onboarding(device: DeviceModel) -> None:
+    """Mark manual onboarding complete after its domain credential is issued."""
+    config = device.onboarding_config
+    if config is not None and config.onboarding_protocol == OnboardingProtocol.MANUAL:
+        retire_onboarding_secrets(config)
 
 
 class AbstractNoOnboardingIssueNewApplicationCredentialView(PageContextMixin, DetailView[DeviceModel]):
@@ -1073,6 +1087,12 @@ class DeviceIssueDomainCredentialView(AbstractIssueProfileCredentialView):
         """Always use the domain credential profile configured for the device."""
         return _get_domain_credential_profile(self.get_object())
 
+    def issue_credential(self, device: DeviceModel, form: forms.Form) -> IssuedCredentialModel:
+        """Issue the domain credential and complete manual onboarding."""
+        credential = super().issue_credential(device, form)
+        _complete_manual_onboarding(device)
+        return credential
+
 
 class DeviceIssueDomainCredentialCsrView(AbstractIssueCsrCredentialView):
     """Issue a domain credential from an uploaded CSR."""
@@ -1083,6 +1103,12 @@ class DeviceIssueDomainCredentialCsrView(AbstractIssueCsrCredentialView):
     def get_certificate_profile(self) -> CertificateProfileModel:
         """Always use the domain credential profile configured for the device."""
         return _get_domain_credential_profile(self.get_object())
+
+    def issue_credential(self, device: DeviceModel, form: forms.Form) -> IssuedCredentialModel:
+        """Issue the domain credential and complete manual onboarding."""
+        credential = super().issue_credential(device, form)
+        _complete_manual_onboarding(device)
+        return credential
 
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         """Point the back link at the domain credential method selection."""

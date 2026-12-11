@@ -335,6 +335,8 @@ def test_manual_domain_credential_issuance_for_manual_onboarding(
     issued = IssuedCredentialModel.objects.get(device=device)
     assert issued.issued_credential_type == IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL
     assert issued.common_name == 'Manual Domain'
+    device.onboarding_config.refresh_from_db()
+    assert device.onboarding_config.onboarding_status == OnboardingStatus.ONBOARDED
 
 
 @pytest.mark.django_db
@@ -372,6 +374,36 @@ def test_manual_domain_credential_csr_issuance_for_manual_onboarding(
     issued = IssuedCredentialModel.objects.get(device=device)
     assert issued.issued_credential_type == IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL
     assert issued.common_name == 'CSR Domain'
+    device.onboarding_config.refresh_from_db()
+    assert device.onboarding_config.onboarding_status == OnboardingStatus.ONBOARDED
+
+
+@pytest.mark.django_db
+def test_manual_domain_credential_rejects_non_manual_onboarding(
+    admin_client: Client,
+    est_device_with_onboarding: dict[str, Any],
+) -> None:
+    """The manual domain flow is limited to manual onboarding devices."""
+    device = est_device_with_onboarding['device']
+    url = reverse(
+        'devices:devices_certificate_lifecycle_management_choose_domain_credential_issuance_method',
+        kwargs={'pk': device.pk, 'profile_id': 1},
+    )
+    assert admin_client.get(url).status_code == HTTPStatus.NOT_FOUND
+
+
+@pytest.mark.django_db
+def test_manual_domain_credential_missing_profile_returns_404(
+    admin_client: Client,
+    device_instance_onboarding: dict[str, Any],
+) -> None:
+    """A manual onboarding device without a domain credential profile returns 404."""
+    device = device_instance_onboarding['device']
+    url = reverse(
+        'devices:devices_certificate_lifecycle_management_choose_domain_credential_issuance_method',
+        kwargs={'pk': device.pk, 'profile_id': 1},
+    )
+    assert admin_client.get(url).status_code == HTTPStatus.NOT_FOUND
 
 
 @pytest.fixture(autouse=True)
