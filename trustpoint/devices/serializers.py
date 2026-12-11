@@ -404,6 +404,14 @@ class DeviceSerializer(serializers.ModelSerializer[DeviceModel]):
     opc_server_port = serializers.IntegerField(required=False, min_value=1, max_value=65535, write_only=True)
     initial_secrets = serializers.SerializerMethodField()
 
+    def validate_device_type(self, value: int) -> int:
+        """Reserve Web UI device type changes for the automation setup flow."""
+        current = getattr(self.instance, 'device_type', None)
+        if value != current and DeviceModel.DeviceType.WEB_UI_AUTOMATION in (value, current):
+            msg = 'Configure Web UI automation devices through Web UI Automation.'
+            raise serializers.ValidationError(msg)
+        return value
+
     def get_initial_secrets(self, obj: DeviceModel) -> dict[str, str]:
         """Return generated enrollment secrets once, only for the create response."""
         if not self.context.get('include_initial_secrets'):

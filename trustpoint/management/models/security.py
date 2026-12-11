@@ -299,7 +299,7 @@ class SecurityConfig(models.Model):
         help_text=_(
             'JSON list of allowed NoOnboardingPkiProtocol integer values '
             '(bitmask flags: CMP_SHARED_SECRET=1, EST_USERNAME_PASSWORD=4, '
-            'MANUAL=16, REST_USERNAME_PASSWORD=32, SCEP=64).',
+            'MANUAL=16, REST_USERNAME_PASSWORD=32, SCEP=64, WEB_UI=128).',
         ),
     )
 
@@ -349,7 +349,8 @@ class SecurityConfig(models.Model):
             'permitted_cmp_hmac_algorithms': [CmpHmacAlgorithmChoices.SHA1, *default_cmp_hmac_algorithms()],
             'permitted_opc_ua_security_policies': [definition.name for definition in OPC_UA_SECURITY_POLICY_PREFERENCE],
             # CMP_SHARED_SECRET=1, EST_USERNAME_PASSWORD=4, MANUAL=16, REST_USERNAME_PASSWORD=32, SCEP=64
-            'permitted_no_onboarding_pki_protocols': [1, 4, 16, 32, 64],
+            # Web UI automation uses 128.
+            'permitted_no_onboarding_pki_protocols': [1, 4, 16, 32, 64, 128],
             'permitted_onboarding_protocols': _ALL_ONBOARDING_PROTOCOLS,
         },
         # ----------------------------------------------------------------
@@ -371,7 +372,8 @@ class SecurityConfig(models.Model):
             'permitted_cmp_hmac_algorithms': [CmpHmacAlgorithmChoices.SHA1, *default_cmp_hmac_algorithms()],
             'permitted_opc_ua_security_policies': [definition.name for definition in OPC_UA_SECURITY_POLICY_PREFERENCE],
             # CMP_SHARED_SECRET=1, EST_USERNAME_PASSWORD=4, MANUAL=16, REST_USERNAME_PASSWORD=32, SCEP=64
-            'permitted_no_onboarding_pki_protocols': [1, 4, 16, 32, 64],
+            # Web UI automation uses 128.
+            'permitted_no_onboarding_pki_protocols': [1, 4, 16, 32, 64, 128],
             'permitted_onboarding_protocols': _ALL_ONBOARDING_PROTOCOLS,
         },
         # ----------------------------------------------------------------
@@ -399,7 +401,8 @@ class SecurityConfig(models.Model):
             'permitted_cmp_hmac_algorithms': default_cmp_hmac_algorithms(),
             'permitted_opc_ua_security_policies': ['Aes256Sha256RsaPss', 'Aes128Sha256RsaOaep', 'Basic256Sha256'],
             # CMP_SHARED_SECRET=1, EST_USERNAME_PASSWORD=4, MANUAL=16, REST_USERNAME_PASSWORD=32, SCEP=64
-            'permitted_no_onboarding_pki_protocols': [1, 4, 16, 32, 64],
+            # Web UI automation uses 128.
+            'permitted_no_onboarding_pki_protocols': [1, 4, 16, 32, 64, 128],
             'permitted_onboarding_protocols': _ALL_ONBOARDING_PROTOCOLS,
         },
         # ----------------------------------------------------------------

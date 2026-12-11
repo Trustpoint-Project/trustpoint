@@ -62,7 +62,7 @@ def get_random_no_onboarding_pki_protocols() -> list[NoOnboardingPkiProtocol]:
     Returns:
         A list of PkiProtocols.
     """
-    protocols = list(NoOnboardingPkiProtocol)
+    protocols = [protocol for protocol in NoOnboardingPkiProtocol if protocol != NoOnboardingPkiProtocol.WEB_UI]
     num_choices = secrets.randbelow(len(protocols)) + 1
     return random.sample(protocols, k=num_choices)
 

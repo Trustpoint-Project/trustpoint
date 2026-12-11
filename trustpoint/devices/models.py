@@ -100,6 +100,7 @@ class DeviceModel(CustomDeleteActionModel):
         GENERIC_DEVICE = 0, _('Generic Device')
         OPC_UA_GDS_PUSH = 2, _('OPC UA GDS Push')
         AGENT_ONE_TO_ONE = 3, _('Agent (1-to-1)')
+        WEB_UI_AUTOMATION = 4, _('Web UI Automation')
 
     device_type = models.IntegerField(
         choices=DeviceType,
@@ -199,6 +200,14 @@ class DeviceModel(CustomDeleteActionModel):
 
         if self.device_type == DeviceModel.DeviceType.AGENT_ONE_TO_ONE:
             self._validate_agent_device(error_messages)
+
+        config = self.no_onboarding_config
+        protocols = config.get_pki_protocols() if config is not None else []
+        if self.device_type == self.DeviceType.WEB_UI_AUTOMATION:
+            if protocols != [NoOnboardingPkiProtocol.WEB_UI]:
+                error_messages['no_onboarding_config'] = 'Web UI automation devices must use the Web UI protocol.'
+        elif NoOnboardingPkiProtocol.WEB_UI in protocols:
+            error_messages['no_onboarding_config'] = 'The Web UI protocol requires a Web UI automation device.'
 
         if error_messages:
             raise ValidationError(error_messages)

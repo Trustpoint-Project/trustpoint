@@ -515,6 +515,7 @@ INSTALLED_APPS = [
     'management.apps.ManagementConfig',
     'mcp_api.apps.McpApiConfig',
     'agents.apps.AgentsConfig',
+    'web_ui_automation.apps.WebUiAutomationConfig',
     'trustpoint_core',
     'discovery.apps.DiscoveryConfig',
     'django_prometheus',
@@ -931,3 +932,6 @@ else:
 if DEVELOPMENT_ENV and not DOCKER_CONTAINER:
     for directory in (HSM_CONFIG_DIR, HSM_LIB_DIR, HSM_TOKEN_DIR):
         directory.mkdir(parents=True, exist_ok=True)
+
+# Web UI automation
+WEB_UI_AUTOMATION_ISSUANCE_ADAPTER = 'web_ui_automation.adapters.TrustpointIssuanceAdapter'

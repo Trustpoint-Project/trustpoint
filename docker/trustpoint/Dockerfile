@@ -34,6 +34,7 @@ ENV PYTHONUNBUFFERED=1 \
     UV_NO_CACHE=1 \
     UV_FROZEN=1 \
     TRUSTPOINT_CONTAINER=1 \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/playwright \
     TRUSTPOINT_HSM_ROOT=/var/lib/trustpoint/hsm \
     SOFTHSM2_CONF=/var/lib/trustpoint/hsm/config/softhsm2.conf
 
@@ -120,7 +121,9 @@ COPY --chown=www-data:www-data tests/data/idevid_hierarchies/rsa4/rsa4_chain.pem
 COPY --chown=www-data:www-data tests/data/idevid_hierarchies/mldsa65/mldsa65_chain.pem ./tests/data/idevid_hierarchies/mldsa65/
 RUN uv sync --no-dev --group docs --group docker --python-preference only-system
 USER root
-RUN rm -f /bin/uv /bin/uvx
+RUN .venv/bin/playwright install --with-deps chromium && \
+    rm -rf /var/lib/apt/lists/* && \
+    rm -f /bin/uv /bin/uvx
 
 # Prepare Trustpoint runtime directories.
 # The HSM root stays root-owned so a web-account compromise cannot turn the

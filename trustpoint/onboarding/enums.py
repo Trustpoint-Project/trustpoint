@@ -60,3 +60,4 @@ class NoOnboardingPkiProtocol(models.IntegerChoices):
     MANUAL = 16, _('Manual')
     REST_USERNAME_PASSWORD = 32, _('REST - Username & Password')
     SCEP = 64, _('SCEP')
+    WEB_UI = 128, _('Web UI')
