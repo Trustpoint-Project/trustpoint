@@ -3,6 +3,7 @@
 
 """Additional tests for CLM POST operations and credential management."""
 
+from http import HTTPStatus
 from typing import Any
 
 import pytest
@@ -118,8 +119,28 @@ class TestCLMContextUrls:
 
         assert response.status_code == 200
         assert 'issue_domain_cred_onboarding_url' in response.context
-        # Should have EST-specific URL
-        assert 'est_username_password' in response.context['issue_domain_cred_onboarding_url']
+        assert response.context['issue_domain_cred_onboarding_url'] == reverse(
+            'devices:devices_certificate_lifecycle_management_issue_domain_credential_est_username_password',
+            kwargs={'pk': device.pk},
+        )
+
+    @pytest.mark.usefixtures('cert_profile_instance')
+    def test_clm_view_with_manual_onboarding_provides_choose_method_url(
+        self,
+        admin_client: Client,
+        device_instance_onboarding: dict[str, Any],
+    ) -> None:
+        """Test CLM view with manual onboarding links to the domain credential method selection."""
+        device = device_instance_onboarding['device']
+
+        url = reverse('devices:devices_certificate_lifecycle_management', kwargs={'pk': device.pk})
+        response = admin_client.get(url)
+
+        assert response.status_code == 200
+        assert response.context['issue_domain_cred_onboarding_url'] == reverse(
+            'devices:devices_certificate_lifecycle_management_choose_domain_credential_issuance_method',
+            kwargs={'pk': device.pk, 'profile_id': device.domain.get_domain_credential_profile().pk},
+        )
 
 
 @pytest.mark.django_db
@@ -219,10 +240,11 @@ class TestNoOnboardingCredentialSections:
 class TestDeviceCreateOnboardingProtocols:
     """Test device creation with different onboarding protocols."""
 
-    def test_create_device_with_manual_onboarding_is_rejected(
+    @pytest.mark.usefixtures('permissive_protocol_policy')
+    def test_create_device_with_manual_onboarding(
         self, admin_client: Client, domain_instance: dict[str, Any]
     ) -> None:
-        """Test MANUAL onboarding cannot be created from the onboarding create view."""
+        """Test MANUAL onboarding can be created from the onboarding create view without a PKI protocol."""
         domain = domain_instance['domain']
 
         from onboarding.models import OnboardingProtocol
@@ -232,14 +254,17 @@ class TestDeviceCreateOnboardingProtocols:
             'serial_number': 'SN-MANUAL',
             'domain': domain.pk,
             'onboarding_protocol': str(OnboardingProtocol.MANUAL.value),
-            'onboarding_pki_protocols': ['1'],  # CMP
+            'onboarding_pki_protocols': [],
         }
 
         url = reverse('devices:devices_create_onboarding')
         response = admin_client.post(url, data=post_data)
 
-        assert response.status_code == 200
-        assert not DeviceModel.objects.filter(common_name='manual-onboarding-device').exists()
+        assert response.status_code == HTTPStatus.FOUND
+        device = DeviceModel.objects.get(common_name='manual-onboarding-device')
+        assert device.onboarding_config is not None
+        assert device.onboarding_config.onboarding_protocol == OnboardingProtocol.MANUAL
+        assert device.onboarding_config.get_pki_protocols() == []
 
 
 @pytest.mark.django_db

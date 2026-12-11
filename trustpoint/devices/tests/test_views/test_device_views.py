@@ -297,6 +297,115 @@ def test_manual_profile_issuance_still_issues_application_credential(
     assert issued.common_name == 'Manual Application'
 
 
+@pytest.mark.django_db
+def test_manual_domain_credential_issuance_for_manual_onboarding(
+    admin_client: Client,
+    device_instance_onboarding: dict[str, Any],
+) -> None:
+    """Manual onboarding devices can issue a generated domain credential from the web UI."""
+    device = device_instance_onboarding['device']
+    profile = CertificateProfileModel.objects.create(
+        unique_name='manual_domain_test',
+        credential_type=CertificateProfileModel.ProfileCredentialType.DOMAIN,
+        profile_json={
+            'type': 'cert_profile',
+            'subj': {'common_name': {'value': 'Manual Domain'}},
+            'ext': {},
+            'validity': {'days': 7},
+        },
+    )
+    device.domain.domain_credential_profile = profile
+    device.domain.save()
+
+    choose_url = reverse(
+        'devices:devices_certificate_lifecycle_management_choose_domain_credential_issuance_method',
+        kwargs={'pk': device.pk, 'profile_id': profile.pk},
+    )
+    response = admin_client.get(choose_url)
+    assert response.status_code == HTTPStatus.OK
+    assert 'devices/credentials/issuance_method_select.html' in [t.name for t in response.templates]
+
+    url = reverse(
+        'devices:devices_certificate_lifecycle_management_issue_domain_credential',
+        kwargs={'pk': device.pk, 'profile_id': profile.pk},
+    )
+    response = admin_client.post(url, data={})
+    assert response.status_code == HTTPStatus.FOUND
+    assert response.url == reverse('devices:devices_certificate_lifecycle_management', kwargs={'pk': device.pk})
+    issued = IssuedCredentialModel.objects.get(device=device)
+    assert issued.issued_credential_type == IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL
+    assert issued.common_name == 'Manual Domain'
+    device.onboarding_config.refresh_from_db()
+    assert device.onboarding_config.onboarding_status == OnboardingStatus.ONBOARDED
+
+
+@pytest.mark.django_db
+def test_manual_domain_credential_csr_issuance_for_manual_onboarding(
+    admin_client: Client,
+    device_instance_onboarding: dict[str, Any],
+) -> None:
+    """Manual onboarding devices can issue a domain credential from an uploaded CSR."""
+    device = device_instance_onboarding['device']
+    profile = CertificateProfileModel.objects.create(
+        unique_name='manual_domain_csr_test',
+        credential_type=CertificateProfileModel.ProfileCredentialType.DOMAIN,
+        profile_json={
+            'type': 'cert_profile',
+            'subj': {'common_name': {'value': 'CSR Domain'}},
+            'ext': {},
+            'validity': {'days': 7},
+        },
+    )
+    device.domain.domain_credential_profile = profile
+    device.domain.save()
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    csr = (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, 'CSR Domain')]))
+        .sign(key, hashes.SHA256())
+    )
+    url = reverse(
+        'devices:devices_certificate_lifecycle_management_issue_domain_credential_csr',
+        kwargs={'pk': device.pk, 'profile_id': profile.pk},
+    )
+    response = admin_client.post(url, data={'csr_text': csr.public_bytes(Encoding.PEM).decode()})
+    assert response.status_code == HTTPStatus.FOUND
+    issued = IssuedCredentialModel.objects.get(device=device)
+    assert issued.issued_credential_type == IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL
+    assert issued.common_name == 'CSR Domain'
+    device.onboarding_config.refresh_from_db()
+    assert device.onboarding_config.onboarding_status == OnboardingStatus.ONBOARDED
+
+
+@pytest.mark.django_db
+def test_manual_domain_credential_rejects_non_manual_onboarding(
+    admin_client: Client,
+    est_device_with_onboarding: dict[str, Any],
+) -> None:
+    """The manual domain flow is limited to manual onboarding devices."""
+    device = est_device_with_onboarding['device']
+    url = reverse(
+        'devices:devices_certificate_lifecycle_management_choose_domain_credential_issuance_method',
+        kwargs={'pk': device.pk, 'profile_id': 1},
+    )
+    assert admin_client.get(url).status_code == HTTPStatus.NOT_FOUND
+
+
+@pytest.mark.django_db
+def test_manual_domain_credential_missing_profile_returns_404(
+    admin_client: Client,
+    device_instance_onboarding: dict[str, Any],
+) -> None:
+    """A manual onboarding device without a domain credential profile returns 404."""
+    device = device_instance_onboarding['device']
+    url = reverse(
+        'devices:devices_certificate_lifecycle_management_choose_domain_credential_issuance_method',
+        kwargs={'pk': device.pk, 'profile_id': 1},
+    )
+    assert admin_client.get(url).status_code == HTTPStatus.NOT_FOUND
+
+
 @pytest.fixture(autouse=True)
 def grant_manage_devices_to_admin_client(admin_client: Client) -> None:
     """Grant the shared web-test user access to protected device operations."""
