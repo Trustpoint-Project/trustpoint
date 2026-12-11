@@ -107,6 +107,22 @@ def test_manual_mutable_validity_respects_security_policy() -> None:
     assert 'exceeds the maximum' in str(form.errors)
 
 
+def test_ca_profile_request_is_not_limited() -> None:
+    """A CA profile request may exceed the application certificate validity limit."""
+    SecurityConfig.objects.all().delete()
+    SecurityConfig.objects.create(security_mode=True, max_cert_validity_days=30)
+    form = CertificateIssuanceForm(
+        _profile(
+            credential_type='ca',
+            ext={'basic_constraints': {'ca': True}},
+            validity={'days': 3650},
+        ),
+        data={},
+    )
+
+    assert form.is_valid(), form.errors
+
+
 class TestValidityPolicyCheck:
     """Validity limits enforced by the active security policy."""
 
@@ -137,6 +153,22 @@ class TestValidityPolicyCheck:
         SecurityConfig.objects.create(security_mode=True, max_cert_validity_days=30)
 
         assert check_validity_days_against_security_config(30) is None
+
+    def test_domain_validity_above_limit_is_rejected(self) -> None:
+        """Domain certificates are covered by the policy limit."""
+        SecurityConfig.objects.all().delete()
+        SecurityConfig.objects.create(security_mode=True, max_cert_validity_days=30)
+
+        with pytest.raises(ValidationError, match='exceeds the maximum'):
+            check_validity_days_against_security_config(31, credential_type='domain')
+
+    def test_ca_and_traceability_validity_is_not_limited(self) -> None:
+        """CA and traceability certificates are exempt from the policy limit."""
+        SecurityConfig.objects.all().delete()
+        SecurityConfig.objects.create(security_mode=True, max_cert_validity_days=30)
+
+        assert check_validity_days_against_security_config(3650, credential_type='ca') is None
+        assert check_validity_days_against_security_config(3650, credential_type='traceability_credential') is None
 
 
 class TestCertProfileConfigForm:
@@ -212,6 +244,61 @@ class TestCertProfileConfigForm:
 
         assert not form.is_valid()
         assert 'exceeds the maximum' in str(form.errors['profile_json'])
+
+    def test_ca_profile_validity_beyond_policy_is_accepted(self) -> None:
+        """CA profiles are exempt from the maximum certificate validity policy."""
+        SecurityConfig.objects.all().delete()
+        SecurityConfig.objects.create(security_mode=True, max_cert_validity_days=30)
+        form = CertProfileConfigForm(
+            data={
+                'unique_name': 'ca_profile',
+                'profile_json': json.dumps(
+                    _profile(
+                        credential_type='ca',
+                        ext={'basic_constraints': {'ca': True}},
+                        validity={'days': 3650},
+                    )
+                ),
+            }
+        )
+
+        assert form.is_valid(), form.errors
+
+    def test_ca_type_requires_ca_basic_constraints(self) -> None:
+        """A CA credential type without a CA BasicConstraints extension is rejected."""
+        form = CertProfileConfigForm(
+            data={
+                'unique_name': 'fake_ca_profile',
+                'profile_json': json.dumps(
+                    _profile(
+                        credential_type='ca',
+                        ext={'basic_constraints': {'ca': False}},
+                        validity={'days': 3650},
+                    )
+                ),
+            }
+        )
+
+        assert not form.is_valid()
+        assert 'basic_constraints.ca=true' in str(form.errors['profile_json'])
+
+    def test_ca_basic_constraints_require_ca_type(self) -> None:
+        """A CA BasicConstraints extension requires the CA credential type."""
+        form = CertProfileConfigForm(
+            data={
+                'unique_name': 'untyped_ca_profile',
+                'profile_json': json.dumps(
+                    _profile(
+                        credential_type='application',
+                        ext={'basic_constraints': {'ca': True}},
+                        validity={'days': 3650},
+                    )
+                ),
+            }
+        )
+
+        assert not form.is_valid()
+        assert 'basic_constraints.ca=true' in str(form.errors['profile_json'])
 
 
 class TestProfileBasedFormFieldBuilder:

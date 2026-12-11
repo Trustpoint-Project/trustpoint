@@ -3,6 +3,8 @@
 
 """Exercise profile backfill, blocked upgrades and rollback using historical models."""
 
+import json
+
 import pytest
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
@@ -10,6 +12,79 @@ from django.db.migrations.executor import MigrationExecutor
 pytestmark = pytest.mark.django_db(transaction=True)
 OLD = [('pki', '0002_initial')]
 NEW = [('pki', '0003_tp_v1_0_1')]
+CA_OLD = [('pki', '0004_tp_v1_0_2')]
+CA_NEW = [('pki', '0005_tp_v1_0_4')]
+
+
+def test_ca_profile_migration_classifies_existing_ca_profiles():
+    """Profiles that issue CA certificates are classified as CA type and stay reversible."""
+    executor = MigrationExecutor(connection)
+    executor.migrate(CA_OLD)
+    apps = executor.loader.project_state(CA_OLD).apps
+    profiles = apps.get_model('pki', 'CertificateProfileModel')
+    ca_profile = profiles.objects.create(
+        unique_name='legacy-ca',
+        profile_json={
+            'type': 'cert_profile',
+            'credential_type': 'application',
+            'ext': {'basic_constraints': {'ca': True}},
+            'validity': {'days': 3650},
+        },
+    )
+    leaf_profile = profiles.objects.create(
+        unique_name='legacy-leaf',
+        profile_json={'type': 'cert_profile', 'ext': {'basic_constraints': {'ca': False}}},
+    )
+    alias_profile = profiles.objects.create(
+        unique_name='legacy-ca-alias',
+        profile_json={'type': 'cert_profile', 'ext': {'basicConstraints': {'ca': True}}},
+    )
+    oid_profile = profiles.objects.create(
+        unique_name='legacy-ca-oid',
+        profile_json={'type': 'cert_profile', 'ext': {'2.5.29.19': {'ca': True}}},
+    )
+    string_profile = profiles.objects.create(
+        unique_name='legacy-ca-string',
+        profile_json=json.dumps({'type': 'cert_profile', 'ext': {'basic_constraints': {'ca': 'true'}}}),
+    )
+    canonical_leaf = profiles.objects.create(
+        unique_name='legacy-leaf-canonical',
+        profile_json={
+            'type': 'cert_profile',
+            'ext': {'basic_constraints': {'ca': False}, '2.5.29.19': {'ca': True}},
+        },
+    )
+    try:
+        executor = MigrationExecutor(connection)
+        executor.migrate(CA_NEW)
+        new_profiles = executor.loader.project_state(CA_NEW).apps.get_model('pki', 'CertificateProfileModel')
+        migrated = new_profiles.objects.get(pk=ca_profile.pk)
+        assert migrated.credential_type == 'ca'
+        assert migrated.profile_json['credential_type'] == 'ca'
+        assert new_profiles.objects.get(pk=leaf_profile.pk).credential_type == 'application'
+        assert new_profiles.objects.get(pk=alias_profile.pk).credential_type == 'ca'
+        assert new_profiles.objects.get(pk=oid_profile.pk).credential_type == 'ca'
+        assert new_profiles.objects.get(pk=canonical_leaf.pk).credential_type == 'application'
+        migrated_string = new_profiles.objects.get(pk=string_profile.pk)
+        assert migrated_string.credential_type == 'ca'
+        assert json.loads(migrated_string.profile_json)['credential_type'] == 'ca'
+
+        new_profile = new_profiles.objects.create(
+            unique_name='new-ca-string',
+            credential_type='ca',
+            profile_json=json.dumps(
+                {'type': 'cert_profile', 'credential_type': 'ca', 'ext': {'basic_constraints': {'ca': True}}}
+            ),
+        )
+
+        MigrationExecutor(connection).migrate(CA_OLD)
+        restored = profiles.objects.get(pk=ca_profile.pk)
+        assert restored.credential_type == restored.profile_json['credential_type'] == 'application'
+        for profile in (string_profile, new_profile):
+            restored = profiles.objects.get(pk=profile.pk)
+            assert restored.credential_type == json.loads(restored.profile_json)['credential_type'] == 'application'
+    finally:
+        MigrationExecutor(connection).migrate(MigrationExecutor(connection).loader.graph.leaf_nodes())
 
 
 @pytest.mark.parametrize('remote', [False, True])

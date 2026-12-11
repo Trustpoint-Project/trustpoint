@@ -83,10 +83,11 @@ def test_profile_config_initial_uses_existing_name() -> None:
     assert result == {'unique_name': 'existing'}
 
 
-def test_profile_issuance_form_kwargs_and_context_include_profile() -> None:
+@pytest.mark.parametrize('profile_json', ['{"type": "cert_profile"}', {'type': 'cert_profile'}])
+def test_profile_issuance_form_kwargs_and_context_include_profile(profile_json: str | dict[str, str]) -> None:
     """Issuance views pass parsed profile content to the form and template."""
     view = CertProfileIssuanceView()
-    view.profile = SimpleNamespace(profile_json='{"type": "cert_profile"}')
+    view.profile = CertificateProfileModel(profile_json=profile_json)
     with patch('pki.views.cert_profiles.FormView.get_form_kwargs', return_value={'data': {}}):
         kwargs = view.get_form_kwargs()
     assert kwargs['profile'] == {'type': 'cert_profile'}
@@ -150,6 +151,44 @@ def test_profile_viewset_uses_detail_serializer_only_for_retrieve() -> None:
     assert view.get_serializer_class() is CertProfileDetailSerializer
     view.action = 'list'
     assert view.get_serializer_class() is CertProfileSerializer
+
+
+@pytest.mark.django_db
+def test_profile_serializer_sets_credential_type_from_profile_json() -> None:
+    """API-created profiles keep the model column in sync with the JSON type."""
+    serializer = CertProfileSerializer(
+        data={
+            'unique_name': 'api-ca-profile',
+            'profile_json': {
+                'type': 'cert_profile',
+                'credential_type': 'ca',
+                'ext': {'basic_constraints': {'ca': True}},
+                'validity': {'days': 3650},
+            },
+        }
+    )
+
+    assert serializer.is_valid(), serializer.errors
+    profile = serializer.save()
+    assert profile.credential_type == 'ca'
+
+
+@pytest.mark.django_db
+def test_profile_serializer_rejects_mismatched_ca_type() -> None:
+    """The API rejects a CA type that does not issue a CA certificate."""
+    serializer = CertProfileSerializer(
+        data={
+            'unique_name': 'api-fake-ca-profile',
+            'profile_json': {
+                'type': 'cert_profile',
+                'credential_type': 'ca',
+                'ext': {'basic_constraints': {'ca': False}},
+            },
+        }
+    )
+
+    assert not serializer.is_valid()
+    assert 'profile_json' in serializer.errors
 
 
 @pytest.mark.django_db

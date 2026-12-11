@@ -181,8 +181,7 @@ class CertProfileIssuanceView(
     def get_form_kwargs(self) -> dict[str, Any]:
         """Get form kwargs, including the profile."""
         kwargs = super().get_form_kwargs()
-        raw_profile = json.loads(self.profile.profile_json)
-        kwargs['profile'] = raw_profile
+        kwargs['profile'] = self.profile.profile
         return kwargs
 
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:

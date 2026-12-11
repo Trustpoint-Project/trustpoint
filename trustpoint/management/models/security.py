@@ -82,7 +82,8 @@ class SecurityConfig(models.Model):
       OID strings that are not permitted at the current level.
     * :attr:`not_permitted_signature_algorithm_oids` — JSON list of
       :class:`trustpoint_core.oid.HashAlgorithm` OID strings that are not permitted.
-    * :attr:`max_cert_validity_days` — maximum certificate validity in days (``None`` = no limit).
+    * :attr:`max_cert_validity_days` — maximum validity in days for application and domain certificates
+      (``None`` = no limit). Other certificate types are exempt.
     * :attr:`max_crl_validity_days` — maximum CRL validity in days (``None`` = no limit).
     * :attr:`allow_ca_issuance` — whether BasicConstraints ca=True is permitted in issued certs.
     * :attr:`allow_self_signed_ca_creation` — whether local self-signed CA creation may be enabled.
@@ -214,7 +215,8 @@ class SecurityConfig(models.Model):
         blank=True,
         default=None,
         help_text=_(
-            'Maximum certificate validity period in days. Set to null for no limit.',
+            'Maximum validity period in days for application and domain certificates. '
+            'Other certificate types are not limited. Set to null for no limit.',
         ),
     )
 

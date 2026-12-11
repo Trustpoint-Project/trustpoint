@@ -175,8 +175,10 @@ the validity object:
 
 During manual issuance, Days initially shows 10 and can be changed for that
 certificate. The requested validity remains subject to the active security
-policy's maximum certificate validity. Changing the profile affects future
-issuance; it does not change certificates that have already been issued.
+policy's maximum certificate validity. Only application and domain certificates
+are limited; CA and traceability certificates are exempt. Changing the profile
+affects future issuance; it does not change certificates that have already been
+issued.
 
 ## CRL Distribution Points
 

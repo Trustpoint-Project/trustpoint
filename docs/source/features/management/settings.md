@@ -32,7 +32,7 @@ Advanced settings include:
 
 - local auto-generated PKI
 - minimum RSA key size
-- maximum certificate validity
+- maximum certificate validity (application and domain certificates)
 - maximum CRL validity
 - CA certificate issuance
 - self-signed CA import

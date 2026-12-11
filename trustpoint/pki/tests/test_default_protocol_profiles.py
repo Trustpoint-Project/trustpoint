@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from django.core.management import call_command
 
+from management.models import SecurityConfig
 from pki.forms.cert_profiles import CertificateIssuanceForm
 from pki.models import DomainModel
 from pki.models.cert_profile import CertificateProfileModel
@@ -65,6 +66,28 @@ def test_default_loader_installs_traceability_profile() -> None:
     profile = CertificateProfileModel.objects.get(unique_name='traceability_credential')
     assert profile.credential_type == CertificateProfileModel.ProfileCredentialType.EVIDENCE_SIGNING_CREDENTIAL
     CertProfilePydanticModel.model_validate(profile.profile)
+
+
+def test_default_ca_profiles_are_not_limited_by_application_validity() -> None:
+    """CA profiles keep their long default validity under a restrictive security policy."""
+    call_command('create_default_cert_profiles')
+    profile = CertificateProfileModel.objects.get(unique_name='issuing_ca')
+    assert profile.credential_type == CertificateProfileModel.ProfileCredentialType.CA
+    assert profile.profile['validity']['days'] == 3650
+
+    SecurityConfig.objects.all().delete()
+    SecurityConfig.objects.create(security_mode=True, max_cert_validity_days=1825)
+    form = CertificateIssuanceForm(
+        profile=profile.profile,
+        data={
+            'common_name': 'Test CA',
+            'organization_name': 'Test Org',
+            'country_name': 'DE',
+            'state_or_province_name': 'Berlin',
+        },
+    )
+
+    assert form.is_valid(), form.errors
 
 
 def test_protocol_profiles_load_validate_and_are_selectable(issuing_ca_instance: dict[str, object]) -> None:
