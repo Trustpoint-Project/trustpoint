@@ -215,6 +215,14 @@
                         >
                             {% trans 'Agents' %}
                         </a>
+                        {% if perms.users.manage_devices %}
+                            <a
+                                href="{% url 'web_ui_automation:devices' %}"
+                                class="tp-menu-item {% if page_name == 'web_automation' %}tp-menu-active{% endif %}"
+                            >
+                                {% trans 'Web UI Automation' %}
+                            </a>
+                        {% endif %}
                     </div>
                 </div>
 

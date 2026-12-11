@@ -261,6 +261,13 @@ class DeviceViewSet(viewsets.ModelViewSet[DeviceModel]):
             raise PermissionDenied
         return super().destroy(request, *args, **kwargs)
 
+    def perform_destroy(self, instance: DeviceModel) -> None:
+        """Keep Web UI device deletion in its automation lifecycle."""
+        if instance.device_type == DeviceModel.DeviceType.WEB_UI_AUTOMATION:
+            msg = 'Delete this device through Web UI Automation.'
+            raise serializers.ValidationError(msg)
+        super().perform_destroy(instance)
+
     def get_view_description(self, html: bool = False) -> str:  # noqa: FBT001, FBT002
         """Return a description for the given action."""
         if hasattr(self, 'action') and self.action in self.action_descriptions:

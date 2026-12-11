@@ -93,6 +93,7 @@ DEPLOYMENT_DEFAULTS = {
     'UV_CACHE_DIR': '/run/trustpoint/uv-cache',
     'UV_NO_CACHE': '1',
     'WWW_DATA_HOME': '/run/trustpoint/home',
+    'PLAYWRIGHT_BROWSERS_PATH': '/opt/playwright',
 }
 DEPLOYMENT_KEYS = frozenset(DEPLOYMENT_DEFAULTS) | (
     HANDOFF_KEYS

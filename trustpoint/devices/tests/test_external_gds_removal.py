@@ -19,8 +19,12 @@ def test_remaining_device_types_and_api_choices():
         'GENERIC_DEVICE': 0,
         'OPC_UA_GDS_PUSH': 2,
         'AGENT_ONE_TO_ONE': 3,
+        'WEB_UI_AUTOMATION': 4,
     }
-    assert set(DeviceSerializer().fields['device_type'].choices) == {0, 2, 3}
+    assert set(DeviceSerializer().fields['device_type'].choices) == {0, 2, 3, 4}
+    serializer = DeviceSerializer(data={'common_name': 'test-device', 'device_type': 4})
+    assert not serializer.is_valid()
+    assert 'Configure Web UI automation devices' in serializer.errors['device_type'][0]
     with pytest.raises(ValidationError):
         DeviceModel._meta.get_field('device_type').clean(1, DeviceModel())
     assert 'DEVICES_PAGE_OPC_UA_SUBCATEGORY' not in PageContextMixin().get_context_data()
@@ -48,7 +52,7 @@ def test_devices_sidebar_has_standard_navigation(admin_client):
     assert response.status_code == 200
     html = response.content.decode()
     assert '/devices/opc-ua-gds/' not in html
-    for name in ('devices:devices', 'devices:zero_touch_credentials', 'devices:agents'):
+    for name in ('devices:devices', 'devices:zero_touch_credentials', 'devices:agents', 'web_ui_automation:devices'):
         assert f'href="{reverse(name)}"' in html
 
 

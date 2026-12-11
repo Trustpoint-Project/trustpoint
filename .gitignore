@@ -228,3 +228,5 @@ trustpoint/request/gds_push/asyncua-gds-push-test/state/*
 /docker/keycloak/tls/
 # Rauthy demo TLS and runtime secrets
 /docker/rauthy/tls/
+
+/trustpoint/web_ui_automation/tests/testenv/data/

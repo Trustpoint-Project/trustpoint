@@ -327,7 +327,7 @@ class DeviceTableView(AbstractDeviceTableView):
         Returns:
             Returns a queryset of DeviceModels filtered by UI filters.
         """
-        base_qs = self.get_base_queryset()
+        base_qs = self.get_base_queryset().exclude(device_type=DeviceModel.DeviceType.WEB_UI_AUTOMATION)
         queryset = self.apply_filters(base_qs)
         ordering = self.get_ordering()
         if ordering:
