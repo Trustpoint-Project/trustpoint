@@ -28,6 +28,21 @@ from devices import views
             {'pk': 1, 'profile_id': 1},
             views.DeviceIssueCsrCredentialView,
         ),
+        (
+            'devices:devices_certificate_lifecycle_management_choose_domain_credential_issuance_method',
+            {'pk': 1, 'profile_id': 1},
+            views.DeviceChooseDomainCredentialIssuanceMethodView,
+        ),
+        (
+            'devices:devices_certificate_lifecycle_management_issue_domain_credential',
+            {'pk': 1, 'profile_id': 1},
+            views.DeviceIssueDomainCredentialView,
+        ),
+        (
+            'devices:devices_certificate_lifecycle_management_issue_domain_credential_csr',
+            {'pk': 1, 'profile_id': 1},
+            views.DeviceIssueDomainCredentialCsrView,
+        ),
         # Certificate Lifecycle Management - Credential Issuance
         # (
         #     'devices:certificate_lifecycle_management-issue_tls_client_credential',

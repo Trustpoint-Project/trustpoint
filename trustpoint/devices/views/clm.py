@@ -192,6 +192,35 @@ class AbstractCertificateLifecycleManagementSummaryView(PageContextMixin, Detail
             cred.expiration_date = cast('dt.datetime', cred.credential.certificate_or_error.not_valid_after)
             cred.revoke = self._get_revoke_button_html(cred) if not is_ra else ''
 
+    def _get_issue_domain_cred_onboarding_url(self) -> str:
+        """Resolve the domain credential issuance URL for the device's onboarding protocol."""
+        if not self.object.onboarding_config:
+            return ''
+        protocol = self.object.onboarding_config.onboarding_protocol
+        url_suffix = {
+            OnboardingProtocol.CMP_SHARED_SECRET.value: (
+                '_certificate_lifecycle_management_issue_domain_credential_cmp_shared_secret'
+            ),
+            OnboardingProtocol.EST_USERNAME_PASSWORD.value: (
+                '_certificate_lifecycle_management_issue_domain_credential_est_username_password'
+            ),
+            OnboardingProtocol.REST_USERNAME_PASSWORD.value: (
+                '_certificate_lifecycle_management_issue_domain_credential_rest_username_password'
+            ),
+            OnboardingProtocol.OPC_GDS_PUSH.value: '_onboarding_clm_issue_domain_credential',
+        }.get(protocol)
+        kwargs: dict[str, Any] = {'pk': self.object.pk}
+        if url_suffix is None and protocol == OnboardingProtocol.MANUAL and self.object.domain:
+            try:
+                profile = self.object.domain.get_domain_credential_profile()
+            except ValueError:
+                return ''
+            url_suffix = '_certificate_lifecycle_management_choose_domain_credential_issuance_method'
+            kwargs['profile_id'] = profile.pk
+        if not url_suffix:
+            return ''
+        return reverse(f'{self.page_category}:{self.page_name}{url_suffix}', kwargs=kwargs)
+
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         """Adds the paginator and credential details to the context."""
         self.issued_creds_qs = self.get_issued_creds_qs()
@@ -219,27 +248,7 @@ class AbstractCertificateLifecycleManagementSummaryView(PageContextMixin, Detail
             context['issue_app_cred_no_onboarding_url'] = (
                 f'{self.page_category}:{self.page_name}_no_onboarding_clm_issue_application_credential'
             )
-        issue_domain_cred_onboarding_url = ''
-        if self.object.onboarding_config:
-            if self.object.onboarding_config.onboarding_protocol == OnboardingProtocol.CMP_SHARED_SECRET:
-                issue_domain_cred_onboarding_url = (
-                    f'{self.page_category}:{self.page_name}'
-                    '_certificate_lifecycle_management_issue_domain_credential_cmp_shared_secret'
-                )
-            elif self.object.onboarding_config.onboarding_protocol == OnboardingProtocol.EST_USERNAME_PASSWORD:
-                issue_domain_cred_onboarding_url = (
-                    f'{self.page_category}:{self.page_name}'
-                    '_certificate_lifecycle_management_issue_domain_credential_est_username_password'
-                )
-            elif self.object.onboarding_config.onboarding_protocol == OnboardingProtocol.REST_USERNAME_PASSWORD:
-                issue_domain_cred_onboarding_url = (
-                    f'{self.page_category}:{self.page_name}'
-                    '_certificate_lifecycle_management_issue_domain_credential_rest_username_password'
-                )
-            elif self.object.onboarding_config.onboarding_protocol == OnboardingProtocol.OPC_GDS_PUSH:
-                issue_domain_cred_onboarding_url = (
-                    f'{self.page_category}:{self.page_name}_onboarding_clm_issue_domain_credential'
-                )
+        issue_domain_cred_onboarding_url = self._get_issue_domain_cred_onboarding_url()
 
         context['issue_app_cred_onboarding_url'] = ''
         if (

@@ -88,6 +88,7 @@ ONBOARDING_CREATE_PROTOCOLS_ALLOWED_FOR_FORMS = [
     (OnboardingProtocol.CMP_SHARED_SECRET.value, OnboardingProtocol.CMP_SHARED_SECRET.label),
     (OnboardingProtocol.EST_USERNAME_PASSWORD.value, OnboardingProtocol.EST_USERNAME_PASSWORD.label),
     (OnboardingProtocol.REST_USERNAME_PASSWORD.value, OnboardingProtocol.REST_USERNAME_PASSWORD.label),
+    (OnboardingProtocol.MANUAL.value, OnboardingProtocol.MANUAL.label),
 ]
 
 
@@ -678,7 +679,6 @@ class OnboardingCreateForm(DeviceSecretCreationMixin):
         label=_('Onboarding Protocol'),
         widget=DisableOptionsSelect(
             disabled_options=[
-                OnboardingProtocol.MANUAL,
                 OnboardingProtocol.AOKI,
                 OnboardingProtocol.BRSKI,
                 OnboardingProtocol.OPC_GDS_PUSH,
@@ -693,6 +693,7 @@ class OnboardingCreateForm(DeviceSecretCreationMixin):
             (OnboardingPkiProtocol.REST, OnboardingPkiProtocol.REST.label),
         ],
         initial=OnboardingPkiProtocol.CMP,
+        required=False,
         widget=SwitchCheckboxSelectMultiple(),
     )
 
@@ -709,7 +710,6 @@ class OnboardingCreateForm(DeviceSecretCreationMixin):
         disabled_options = [
             str(proto.value)
             for proto in [
-                OnboardingProtocol.MANUAL,
                 OnboardingProtocol.AOKI,
                 OnboardingProtocol.BRSKI,
                 OnboardingProtocol.OPC_GDS_PUSH,
@@ -749,6 +749,16 @@ class OnboardingCreateForm(DeviceSecretCreationMixin):
             HTML('</fieldset></section>'),
         )
         self.setup_secret_inputs()
+
+    def clean(self) -> dict[str, Any]:
+        """Require a PKI protocol unless manual onboarding is selected."""
+        cleaned = super().clean() or {}
+        if (
+            str(cleaned.get('onboarding_protocol')) != str(OnboardingProtocol.MANUAL.value)
+            and not cleaned.get('onboarding_pki_protocols')
+        ):
+            self.add_error('onboarding_pki_protocols', _('Select at least one PKI protocol.'))
+        return cleaned
 
     @transaction.atomic
     def save(self, device_type: DeviceModel.DeviceType) -> DeviceModel:
