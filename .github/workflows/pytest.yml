@@ -84,7 +84,7 @@ jobs:
           report_type: test_results
 
       - name: Render the report to the PR
-        uses: marocchino/sticky-pull-request-comment@v3
+        uses: marocchino/sticky-pull-request-comment@v4.0.0
         if: >
           always() &&
           github.event_name == 'pull_request' &&
