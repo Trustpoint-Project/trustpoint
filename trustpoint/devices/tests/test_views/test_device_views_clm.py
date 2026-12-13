@@ -241,9 +241,7 @@ class TestDeviceCreateOnboardingProtocols:
     """Test device creation with different onboarding protocols."""
 
     @pytest.mark.usefixtures('permissive_protocol_policy')
-    def test_create_device_with_manual_onboarding(
-        self, admin_client: Client, domain_instance: dict[str, Any]
-    ) -> None:
+    def test_create_device_with_manual_onboarding(self, admin_client: Client, domain_instance: dict[str, Any]) -> None:
         """Test MANUAL onboarding can be created from the onboarding create view without a PKI protocol."""
         domain = domain_instance['domain']
 

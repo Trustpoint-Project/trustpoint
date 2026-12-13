@@ -23,6 +23,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    env:
+      # Runner images bind 127.0.0.2:443 (outbound proxy), so publishing host 443 fails.
+      TP_HTTP_PORT: '8080'
+      TP_HTTPS_PORT: '8443'
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -52,7 +56,7 @@ jobs:
         run: |
           echo "Checking health of the HTTPS endpoint with self-signed cert..."
 
-          URL="https://127.0.0.1/"
+          URL="https://127.0.0.1:${TP_HTTPS_PORT}/"
 
           for i in {1..20}; do
             http_response=$(curl -k -L -s -o response.txt -w "%{http_code}" "$URL") || true

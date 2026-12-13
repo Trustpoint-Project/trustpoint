@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import subprocess
 import time
@@ -23,7 +24,7 @@ requests.packages.urllib3.disable_warnings(  # type: ignore[attr-defined]
 
 HTTP_OK = 200
 HTTP_REDIRECT = 302
-DOCKER_URL = 'https://localhost'
+DOCKER_URL = f'https://{os.getenv("TRUSTPOINT_HOST", "localhost")}'
 BOOTSTRAP_USERNAME_PATTERN = re.compile(r'Trustpoint bootstrap username:\s*(\S+)')
 BOOTSTRAP_PASSWORD_PATTERN = re.compile(r'Trustpoint bootstrap password:\s*(\S+)')
 
