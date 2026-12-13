@@ -4,7 +4,7 @@ inputs:
   python-version:
     description: "Python version used by CI, matching the Docker runtime."
     required: false
-    default: '3.14'
+    default: '3.15'
   run_migrations:
     description: "Boolean to run the database migrations or not."
     required: false
