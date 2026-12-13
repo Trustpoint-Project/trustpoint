@@ -74,13 +74,14 @@ RUN softhsm_lib="$(ldconfig -p | awk '/libsofthsm2\.so/ {print $NF; exit}')" && 
     proxy_lib="$(ldconfig -p | awk '/libpkcs11-proxy\.so/ {print $NF; exit}')" && \
     if [ -n "${proxy_lib}" ]; then ln -sf "${proxy_lib}" /usr/lib/libpkcs11-proxy.so; fi
 
-# Install PostgreSQL 18 client.
+# Install PostgreSQL 19 client. pg_dump refuses to dump a newer server, so this
+# major must stay >= the postgres image in docker/db/Dockerfile.
 RUN curl -fSsL --retry 5 --retry-all-errors --connect-timeout 10 --max-time 60 \
         https://apt.postgresql.org/pub/repos/apt/ACCC4CF8.asc \
         -o /usr/share/keyrings/postgresql-archive-keyring.asc && \
     echo "deb [signed-by=/usr/share/keyrings/postgresql-archive-keyring.asc] https://apt.postgresql.org/pub/repos/apt/ trixie-pgdg main" > /etc/apt/sources.list.d/pgdg.list && \
     apt-get -o Acquire::Retries=3 update && \
-    apt-get -o Acquire::Retries=3 install -y --no-install-recommends postgresql-client-18 && \
+    apt-get -o Acquire::Retries=3 install -y --no-install-recommends postgresql-client-19 && \
     rm -rf /var/lib/apt/lists/*
 
 # Set locale settings.
