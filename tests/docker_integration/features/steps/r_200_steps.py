@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import subprocess
 import time
@@ -23,7 +24,7 @@ requests.packages.urllib3.disable_warnings(  # type: ignore[attr-defined]
 
 HTTP_OK = 200
 HTTP_REDIRECT = 302
-DOCKER_URL = 'https://localhost'
+DOCKER_URL = f'https://{os.getenv("TRUSTPOINT_HOST", "localhost")}'
 BOOTSTRAP_USERNAME_PATTERN = re.compile(r'Trustpoint bootstrap username:\s*(\S+)')
 BOOTSTRAP_PASSWORD_PATTERN = re.compile(r'Trustpoint bootstrap password:\s*(\S+)')
 
@@ -103,11 +104,7 @@ def _is_visible_element(element: Any) -> bool:
     """Check if an HTML element is visible."""
     style = element.get('style', '')
     classes = element.get('class', [])
-    return not (
-        'display: none' in style or
-        'tp-d-none' in classes or
-        'd-none' in classes
-    )
+    return not ('display: none' in style or 'tp-d-none' in classes or 'd-none' in classes)
 
 
 def _check_http_errors(html_content: str, url: str) -> None:
@@ -170,10 +167,12 @@ def step_docker_container_running(context: runner.Context) -> None:
     context.session = requests.Session()
     context.session.verify = False
     context.base_url = DOCKER_URL
-    context.session.headers.update({
-        'Referer': DOCKER_URL,
-        'Origin': DOCKER_URL,
-    })
+    context.session.headers.update(
+        {
+            'Referer': DOCKER_URL,
+            'Origin': DOCKER_URL,
+        }
+    )
     max_retries = 30
     for attempt in range(max_retries):
         try:
@@ -194,8 +193,7 @@ def step_access_setup_wizard(context: runner.Context) -> None:
     context.response = context.session.get(f'{context.base_url}/setup-wizard/', allow_redirects=True)
     _ensure_bootstrap_login(context)
     context.response = context.session.get(f'{context.base_url}/setup-wizard/', allow_redirects=True)
-    assert context.response.status_code == HTTP_OK, \
-        f'Failed to access setup wizard: {context.response.status_code}'
+    assert context.response.status_code == HTTP_OK, f'Failed to access setup wizard: {context.response.status_code}'
 
 
 @then('the wizard should be at the crypto storage setup step')
@@ -203,8 +201,7 @@ def step_verify_crypto_storage_step(context: runner.Context) -> None:
     """Verify the wizard is at the crypto storage selection step."""
     check_for_errors(context.response.text, context.response.url)
     content = context.response.text.lower()
-    assert 'crypto' in content or 'storage' in content, \
-        f'Not at crypto storage step. URL: {context.response.url}'
+    assert 'crypto' in content or 'storage' in content, f'Not at crypto storage step. URL: {context.response.url}'
 
 
 @when('the user selects "{storage_type}" as crypto storage')
@@ -240,8 +237,9 @@ def step_submit_form(context: runner.Context) -> None:
         form_data['inject_demo_data'] = context.selected_demo_data
         delattr(context, 'selected_demo_data')
     context.response = context.session.post(current_url, data=form_data, allow_redirects=True)
-    assert context.response.status_code in [HTTP_OK, HTTP_REDIRECT], \
+    assert context.response.status_code in [HTTP_OK, HTTP_REDIRECT], (
         f'Form submission failed: {context.response.status_code}'
+    )
 
 
 @then('the wizard should be at the setup mode step')
@@ -249,8 +247,9 @@ def step_verify_setup_mode_step(context: runner.Context) -> None:
     """Verify the wizard is at the setup mode selection step."""
     check_for_errors(context.response.text, context.response.url)
     content = context.response.text.lower()
-    assert 'welcome' in content or 'fresh' in content or 'restore' in content, \
+    assert 'welcome' in content or 'fresh' in content or 'restore' in content, (
         f'Not at setup mode step. URL: {context.response.url}'
+    )
 
 
 @when('the user clicks "{button_text}"')
@@ -267,8 +266,7 @@ def step_click_button(context: runner.Context, button_text: str) -> None:
         if not link_url.startswith('http'):
             link_url = f'{context.base_url}{link_url}'
         context.response = context.session.get(link_url, allow_redirects=True)
-        assert context.response.status_code == HTTP_OK, \
-            f'Failed to follow link: {context.response.status_code}'
+        assert context.response.status_code == HTTP_OK, f'Failed to follow link: {context.response.status_code}'
         return
 
     # If no link found, try to find and submit a form button
@@ -292,8 +290,9 @@ def step_click_button(context: runner.Context, button_text: str) -> None:
             form_data[button_name] = ''
 
     context.response = context.session.post(current_url, data=form_data, allow_redirects=True)
-    assert context.response.status_code in [HTTP_OK, HTTP_REDIRECT], \
+    assert context.response.status_code in [HTTP_OK, HTTP_REDIRECT], (
         f'Button click failed: {context.response.status_code}'
+    )
 
 
 @then('the wizard should be at the TLS server credential selection step')
@@ -302,8 +301,7 @@ def step_verify_tls_selection_step(context: runner.Context) -> None:
     check_for_errors(context.response.text, context.response.url)
     content = context.response.text.lower()
     assert 'tls' in content, f'Not at TLS selection step. URL: {context.response.url}'
-    assert 'generate' in content or 'upload' in content, \
-        f'Missing generate/import options. URL: {context.response.url}'
+    assert 'generate' in content or 'upload' in content, f'Missing generate/import options. URL: {context.response.url}'
 
 
 @then('the wizard should be at the database setup step')
@@ -311,8 +309,7 @@ def step_verify_database_step(context: runner.Context) -> None:
     """Verify the wizard is at the database configuration step."""
     check_for_errors(context.response.text, context.response.url)
     content = context.response.text.lower()
-    assert 'database' in content or 'postgresql' in content, \
-        f'Not at database setup step. URL: {context.response.url}'
+    assert 'database' in content or 'postgresql' in content, f'Not at database setup step. URL: {context.response.url}'
 
 
 @when('the user submits the database form with default values')
@@ -329,8 +326,9 @@ def step_submit_database_form(context: runner.Context) -> None:
         'operational_db_password': 'testing321',
     }
     context.response = context.session.post(current_url, data=form_data, allow_redirects=True)
-    assert context.response.status_code in [HTTP_OK, HTTP_REDIRECT], \
+    assert context.response.status_code in [HTTP_OK, HTTP_REDIRECT], (
         f'Database form submission failed: {context.response.status_code}'
+    )
 
 
 @then('the wizard should be at the backend config step')
@@ -338,8 +336,9 @@ def step_verify_backend_config_step(context: runner.Context) -> None:
     """Verify the wizard is at the backend configuration step."""
     check_for_errors(context.response.text, context.response.url)
     content = context.response.text.lower()
-    assert 'backend' in content or 'software demo' in content, \
+    assert 'backend' in content or 'software demo' in content, (
         f'Not at backend config step. URL: {context.response.url}'
+    )
 
 
 @then('the wizard should be at the TLS certificate generation step')
@@ -347,8 +346,9 @@ def step_verify_tls_generation_step(context: runner.Context) -> None:
     """Verify the wizard is at the TLS certificate generation step."""
     check_for_errors(context.response.text, context.response.url)
     content = context.response.text.lower()
-    assert 'san' in content or 'subject alternative' in content or 'generate' in content, \
+    assert 'san' in content or 'subject alternative' in content or 'generate' in content, (
         f'Not at TLS generation step. URL: {context.response.url}'
+    )
 
 
 @when('the user selects "Generate credential" as the TLS mode')
@@ -370,8 +370,9 @@ def step_submit_san_form(context: runner.Context) -> None:
         'tls_mode': context.selected_tls_mode,
     }
     context.response = context.session.post(current_url, data=form_data, allow_redirects=True)
-    assert context.response.status_code in [HTTP_OK, HTTP_REDIRECT], \
+    assert context.response.status_code in [HTTP_OK, HTTP_REDIRECT], (
         f'SAN form submission failed: {context.response.status_code}'
+    )
 
 
 @then('the wizard should be at the TLS apply step')
@@ -379,8 +380,9 @@ def step_verify_tls_apply_step(context: runner.Context) -> None:
     """Verify the wizard is at the TLS apply step."""
     check_for_errors(context.response.text, context.response.url)
     content = context.response.text.lower()
-    assert 'apply' in content or 'download' in content or 'trust' in content, \
+    assert 'apply' in content or 'download' in content or 'trust' in content, (
         f'Not at TLS apply step. URL: {context.response.url}'
+    )
 
 
 @when('the user waits for the server to restart')
@@ -390,11 +392,7 @@ def step_wait_for_server_restart(context: runner.Context) -> None:
     max_retries = 30
     for attempt in range(max_retries):
         try:
-            context.response = context.session.get(
-                f'{context.base_url}/users/login/',
-                timeout=10,
-                allow_redirects=True
-            )
+            context.response = context.session.get(f'{context.base_url}/users/login/', timeout=10, allow_redirects=True)
             if context.response.status_code == HTTP_OK and _is_login_page(context.response):
                 return
         except Exception:  # noqa: BLE001
@@ -409,8 +407,7 @@ def step_verify_demo_data_step(context: runner.Context) -> None:
     """Verify the wizard is at the demo data step."""
     check_for_errors(context.response.text, context.response.url)
     content = context.response.text.lower()
-    assert 'demo' in content or 'data' in content, \
-        f'Not at demo data step. URL: {context.response.url}'
+    assert 'demo' in content or 'data' in content, f'Not at demo data step. URL: {context.response.url}'
 
 
 @then('the wizard should be at the summary step')
@@ -418,8 +415,7 @@ def step_verify_summary_step(context: runner.Context) -> None:
     """Verify the wizard is at the summary step."""
     check_for_errors(context.response.text, context.response.url)
     content = context.response.text.lower()
-    assert 'summary' in content or 'review' in content, \
-        f'Not at summary step. URL: {context.response.url}'
+    assert 'summary' in content or 'review' in content, f'Not at summary step. URL: {context.response.url}'
 
 
 @then('the wizard should be at the superuser creation step')
@@ -427,8 +423,9 @@ def step_verify_superuser_step(context: runner.Context) -> None:
     """Verify the wizard is at the superuser creation step."""
     check_for_errors(context.response.text, context.response.url)
     content = context.response.text.lower()
-    assert 'super' in content or 'user' in content or 'admin' in content, \
+    assert 'super' in content or 'user' in content or 'admin' in content, (
         f'Not at superuser creation step. URL: {context.response.url}'
+    )
 
 
 @when('the user creates a superuser with username "{username}" and password "{password}"')
@@ -446,8 +443,9 @@ def step_create_superuser(context: runner.Context, username: str, password: str)
     context.response = context.session.post(current_url, data=form_data, allow_redirects=True)
     context.admin_username = username
     context.admin_password = password
-    assert context.response.status_code in [HTTP_OK, HTTP_REDIRECT], \
+    assert context.response.status_code in [HTTP_OK, HTTP_REDIRECT], (
         f'Superuser creation failed: {context.response.status_code}'
+    )
     check_for_errors(context.response.text, context.response.url)
 
 
@@ -455,8 +453,7 @@ def step_create_superuser(context: runner.Context, username: str, password: str)
 def step_verify_setup_complete(context: runner.Context) -> None:
     """Verify the setup wizard is complete."""
     check_for_errors(context.response.text, context.response.url)
-    assert 'setup-wizard' not in context.response.url.lower(), \
-        f'Still in setup wizard. URL: {context.response.url}'
+    assert 'setup-wizard' not in context.response.url.lower(), f'Still in setup wizard. URL: {context.response.url}'
 
 
 @then('the user should be redirected to the login page')
@@ -465,8 +462,7 @@ def step_verify_login_redirect(context: runner.Context) -> None:
     check_for_errors(context.response.text, context.response.url)
     url = context.response.url.lower()
     content = context.response.text.lower()
-    assert 'login' in url or 'login' in content, \
-        f'Not redirected to login page. URL: {context.response.url}'
+    assert 'login' in url or 'login' in content, f'Not redirected to login page. URL: {context.response.url}'
 
 
 @when('the user logs in with username "{username}" and password "{password}"')
@@ -480,8 +476,9 @@ def step_verify_dashboard_access(context: runner.Context) -> None:
     """Verify the user can access the dashboard."""
     check_for_errors(context.response.text, context.response.url)
     content = context.response.text.lower()
-    assert 'logout' in content or 'dashboard' in content or 'trustpoint' in content, \
+    assert 'logout' in content or 'dashboard' in content or 'trustpoint' in content, (
         'Failed to access dashboard after login'
+    )
 
 
 @when('the user navigates to "{path}"')
@@ -489,24 +486,21 @@ def step_navigate_to_path(context: runner.Context, path: str) -> None:
     """Navigate to a specific path."""
     url = f'{context.base_url}{path}'
     context.response = context.session.get(url, allow_redirects=True)
-    assert context.response.status_code == HTTP_OK, \
-        f'Failed to navigate to {path}: {context.response.status_code}'
+    assert context.response.status_code == HTTP_OK, f'Failed to navigate to {path}: {context.response.status_code}'
 
 
 @then('the page should load without errors')
 def step_verify_page_loads_without_errors(context: runner.Context) -> None:
     """Verify the current page loads without any errors."""
     check_for_errors(context.response.text, context.response.url)
-    assert context.response.status_code == HTTP_OK, \
-        f'Page returned error status: {context.response.status_code}'
+    assert context.response.status_code == HTTP_OK, f'Page returned error status: {context.response.status_code}'
 
 
 @then('the page should contain "{text}"')
 def step_verify_page_contains(context: runner.Context, text: str) -> None:
     """Verify the page contains specific text."""
     check_for_errors(context.response.text, context.response.url)
-    assert text.lower() in context.response.text.lower(), \
-        f'Page does not contain "{text}". URL: {context.response.url}'
+    assert text.lower() in context.response.text.lower(), f'Page does not contain "{text}". URL: {context.response.url}'
 
 
 @when('the user fills the device form with:')
@@ -570,8 +564,9 @@ def step_submit_device_form(context: runner.Context) -> None:
         if context.response.status_code not in [HTTP_OK, HTTP_REDIRECT]:
             logger.debug('Response content: %s', context.response.text[:1000])
 
-        assert context.response.status_code in [HTTP_OK, HTTP_REDIRECT], \
+        assert context.response.status_code in [HTTP_OK, HTTP_REDIRECT], (
             f'Device form submission failed: {context.response.status_code}'
+        )
 
     except Exception as e:
         logger.debug('Exception during device form submission: %s', e)
@@ -589,8 +584,7 @@ def step_device_created_successfully(context: runner.Context) -> None:
 
     success_indicators = ['Device created', 'Devices', 'TestDevice01', 'success']
     found_indicators = [
-        indicator for indicator in success_indicators
-        if indicator.lower() in context.response.text.lower()
+        indicator for indicator in success_indicators if indicator.lower() in context.response.text.lower()
     ]
 
     logger.debug('Found success indicators: %s', found_indicators)

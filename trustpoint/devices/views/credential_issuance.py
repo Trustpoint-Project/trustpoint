@@ -7,6 +7,7 @@ import abc
 import asyncio
 import base64
 import uuid
+from collections.abc import Callable
 from typing import Any, cast
 
 from cryptography import x509
@@ -31,6 +32,7 @@ from devices.forms import (
 from devices.models import (
     DeviceModel,
 )
+from devices.secrets import retire_onboarding_secrets
 from onboarding.models import (
     NoOnboardingPkiProtocol,
     OnboardingPkiProtocol,
@@ -40,6 +42,7 @@ from pki.forms import TruststoreAddForm
 from pki.forms.cert_profiles import CertificateIssuanceForm
 from pki.forms.csr import CsrIssuanceForm
 from pki.models import IssuedCredentialModel
+from pki.models.ca import CaModel
 from pki.models.cert_profile import CertificateProfileModel
 from pki.models.domain import DomainAllowedCertificateProfileModel
 from pki.models.truststore import TruststoreModel, TruststoreOrderModel
@@ -67,6 +70,45 @@ ActiveTrustpointTlsServerCredentialModelMissingErrorMsg = gettext_lazy(
 PublicKeyInfoMissingErrorMsg = DeviceWithoutDomainErrorMsg
 
 DISCOVERY_TIMEOUT_SECONDS = 20
+
+
+def _get_domain_credential_profile(device: DeviceModel) -> CertificateProfileModel:
+    """Return the manual-onboarding device's domain credential profile, or raise Http404."""
+    onboarding_config = device.onboarding_config
+    if onboarding_config is None or onboarding_config.onboarding_protocol != OnboardingProtocol.MANUAL:
+        raise Http404(gettext_lazy('Manual domain credential issuance requires manual onboarding.'))
+    if device.domain is None:
+        raise Http404(DeviceWithoutDomainErrorMsg)
+    try:
+        return device.domain.get_domain_credential_profile()
+    except ValueError as exc:
+        raise Http404(str(exc)) from exc
+
+
+def _complete_manual_onboarding(device: DeviceModel) -> None:
+    """Mark manual onboarding complete after its domain credential is issued."""
+    config = device.onboarding_config
+    if config is not None and config.onboarding_protocol == OnboardingProtocol.MANUAL:
+        retire_onboarding_secrets(config)
+
+
+def _issue_manual_domain_credential(
+    device: DeviceModel,
+    form: forms.Form,
+    issue: Callable[[DeviceModel, forms.Form], IssuedCredentialModel],
+) -> IssuedCredentialModel:
+    """Issue the domain credential and complete manual onboarding atomically for local CAs."""
+    issuing_ca = device.domain.issuing_ca if device.domain else None
+    if issuing_ca is not None and issuing_ca.ca_type in (
+        CaModel.CaTypeChoice.REMOTE_EST_RA,
+        CaModel.CaTypeChoice.REMOTE_CMP_RA,
+    ):
+        # Remote RA processors retire the bootstrap credential inside their own save transaction.
+        return issue(device, form)
+    with transaction.atomic():
+        credential = issue(device, form)
+        _complete_manual_onboarding(device)
+        return credential
 
 
 class AbstractNoOnboardingIssueNewApplicationCredentialView(PageContextMixin, DetailView[DeviceModel]):
@@ -304,9 +346,13 @@ class AbstractChooseIssuanceMethodView(PageContextMixin, DetailView[DeviceModel]
     page_category = DEVICES_PAGE_CATEGORY
     page_name: str
 
+    def get_certificate_profile(self) -> CertificateProfileModel:
+        """Resolve the profile selected in the issuance URL."""
+        return get_object_or_404(CertificateProfileModel, pk=self.kwargs['profile_id'])
+
     def dispatch(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
         """Dispatch the request, ensuring the selected profile exists."""
-        self.profile = get_object_or_404(CertificateProfileModel, pk=kwargs['profile_id'])
+        self.profile = self.get_certificate_profile()
         return cast('HttpResponse', super().dispatch(request, *args, **kwargs))
 
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
@@ -967,9 +1013,13 @@ class AbstractIssueCsrCredentialView(AbstractIssueCredentialView[CsrIssuanceForm
     friendly_name = 'Certificate Profile Credential'
     page_name: str
 
+    def get_certificate_profile(self) -> CertificateProfileModel:
+        """Resolve the profile selected in the issuance URL."""
+        return get_object_or_404(CertificateProfileModel, pk=self.kwargs['profile_id'])
+
     def dispatch(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
         """Dispatch the request, ensuring the selected profile exists."""
-        self.profile = get_object_or_404(CertificateProfileModel, pk=kwargs['profile_id'])
+        self.profile = self.get_certificate_profile()
         return cast('HttpResponse', super().dispatch(request, *args, **kwargs))
 
     def get_form_kwargs(self) -> dict[str, Any]:
@@ -1025,3 +1075,71 @@ class DeviceIssueProfileCredentialView(AbstractIssueProfileCredentialView):
     """Issue a new certificate profile credential within the devices section."""
 
     page_name = DEVICES_PAGE_DEVICES_SUBCATEGORY
+
+
+class DeviceChooseDomainCredentialIssuanceMethodView(AbstractChooseIssuanceMethodView):
+    """Choose how to issue an onboarding device's domain credential."""
+
+    page_name = DEVICES_PAGE_DEVICES_SUBCATEGORY
+
+    def get_certificate_profile(self) -> CertificateProfileModel:
+        """Always use the domain credential profile configured for the device."""
+        return _get_domain_credential_profile(self.get_object())
+
+    def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
+        """Point the method links at domain credential issuance views."""
+        context = super().get_context_data(**kwargs)
+        context['generated_url'] = (
+            f'{self.page_category}:{self.page_name}_certificate_lifecycle_management_issue_domain_credential'
+        )
+        context['csr_url'] = (
+            f'{self.page_category}:{self.page_name}_certificate_lifecycle_management_issue_domain_credential_csr'
+        )
+        return context
+
+
+class DeviceIssueDomainCredentialView(AbstractIssueProfileCredentialView):
+    """Issue a Trustpoint-generated domain credential for an onboarding device."""
+
+    page_name = DEVICES_PAGE_DEVICES_SUBCATEGORY
+    friendly_name = 'Domain Credential'
+
+    def get_certificate_profile(self) -> CertificateProfileModel:
+        """Always use the domain credential profile configured for the device."""
+        return _get_domain_credential_profile(self.get_object())
+
+    def issue_credential(self, device: DeviceModel, form: forms.Form) -> IssuedCredentialModel:
+        """Issue the domain credential and complete manual onboarding."""
+        return _issue_manual_domain_credential(
+            device,
+            form,
+            super().issue_credential,
+        )
+
+
+class DeviceIssueDomainCredentialCsrView(AbstractIssueCsrCredentialView):
+    """Issue a domain credential from an uploaded CSR."""
+
+    page_name = DEVICES_PAGE_DEVICES_SUBCATEGORY
+    friendly_name = 'Domain Credential'
+
+    def get_certificate_profile(self) -> CertificateProfileModel:
+        """Always use the domain credential profile configured for the device."""
+        return _get_domain_credential_profile(self.get_object())
+
+    def issue_credential(self, device: DeviceModel, form: forms.Form) -> IssuedCredentialModel:
+        """Issue the domain credential and complete manual onboarding."""
+        return _issue_manual_domain_credential(
+            device,
+            form,
+            super().issue_credential,
+        )
+
+    def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
+        """Point the back link at the domain credential method selection."""
+        context = super().get_context_data(**kwargs)
+        context['method_url'] = (
+            f'{self.page_category}:{self.page_name}'
+            '_certificate_lifecycle_management_choose_domain_credential_issuance_method'
+        )
+        return context

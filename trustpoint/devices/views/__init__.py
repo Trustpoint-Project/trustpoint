@@ -17,8 +17,11 @@ from .clm import (
     OpcUaGdsPushCertificateLifecycleManagementSummaryView,
 )
 from .credential_issuance import (
+    DeviceChooseDomainCredentialIssuanceMethodView,
     DeviceChooseIssuanceMethodView,
     DeviceIssueCsrCredentialView,
+    DeviceIssueDomainCredentialCsrView,
+    DeviceIssueDomainCredentialView,
     DeviceIssueProfileCredentialView,
     DeviceNoOnboardingIssueNewApplicationCredentialView,
     DeviceOnboardingIssueNewApplicationCredentialView,
@@ -87,6 +90,7 @@ __all__ = [
     'DeviceBulkRevokeView',
     'DeviceCertificateDownloadView',
     'DeviceCertificateLifecycleManagementSummaryView',
+    'DeviceChooseDomainCredentialIssuanceMethodView',
     'DeviceChooseIssuanceMethodView',
     'DeviceCreateAddOnboardingTypeView',
     'DeviceCreateChooseOnboardingView',
@@ -95,6 +99,8 @@ __all__ = [
     'DeviceCreateOpcUaGdsPushView',
     'DeviceDownloadPageDispatcherView',
     'DeviceIssueCsrCredentialView',
+    'DeviceIssueDomainCredentialCsrView',
+    'DeviceIssueDomainCredentialView',
     'DeviceIssueProfileCredentialView',
     'DeviceIssuedCredentialRevocationView',
     'DeviceManualCredentialDownloadView',
