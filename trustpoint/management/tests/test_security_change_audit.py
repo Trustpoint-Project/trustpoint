@@ -219,6 +219,7 @@ def test_certificate_profile_api_owns_one_event_per_mutation() -> None:
 
     actor = get_user_model().objects.create_superuser(username='audit-api', password='test-password')
     from django.contrib.auth.models import Permission
+
     actor.role.permissions.add(*Permission.objects.filter(codename__in=['manage_certificate_profiles', 'use_rest_api']))
     factory = APIRequestFactory()
 
