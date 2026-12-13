@@ -228,7 +228,7 @@ def test_certificate_profile_api_owns_one_event_per_mutation() -> None:
         action = {'post': 'create', 'patch': 'partial_update', 'delete': 'destroy'}[method]
         return CertProfileViewSet.as_view({method: action})(request, **({'pk': pk} if pk else {}))
 
-    response = call('post', {'unique_name': 'audit-api-profile', 'profile_json': {}})
+    response = call('post', {'unique_name': 'audit-api-profile', 'profile_json': {'type': 'cert_profile'}})
     assert response.status_code == 201, response.data
     pk = response.data['id']
     assert AuditLog.objects.count() == 1

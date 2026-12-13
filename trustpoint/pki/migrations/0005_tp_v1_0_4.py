@@ -61,7 +61,6 @@ def unmark_ca_profiles(apps: Any, schema_editor: Any) -> None:
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
         ('pki', '0004_tp_v1_0_2'),
     ]
@@ -70,7 +69,16 @@ class Migration(migrations.Migration):
         migrations.AlterField(
             model_name='certificateprofilemodel',
             name='credential_type',
-            field=models.CharField(choices=[('application', 'Application Credential'), ('domain', 'Domain Credential'), ('traceability_credential', 'Traceability Credential'), ('ca', 'CA Certificate')], default='application', max_length=32),
+            field=models.CharField(
+                choices=[
+                    ('application', 'Application Credential'),
+                    ('domain', 'Domain Credential'),
+                    ('traceability_credential', 'Traceability Credential'),
+                    ('ca', 'CA Certificate'),
+                ],
+                default='application',
+                max_length=32,
+            ),
         ),
         migrations.RunPython(
             code=mark_ca_profiles,

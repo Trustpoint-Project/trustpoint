@@ -75,7 +75,10 @@ class TestValidityComponents:
     ],
 )
 def test_manual_issuance_validity_reaches_signed_certificate(
-    policy: dict[str, Any], expected_days: int, *, disabled: bool,
+    policy: dict[str, Any],
+    expected_days: int,
+    *,
+    disabled: bool,
 ) -> None:
     """Manual validity survives form building and authorization's second profile validation."""
     profile_json = _profile(**policy)
@@ -176,9 +179,7 @@ class TestCertProfileConfigForm:
 
     def test_valid_profile_is_accepted_and_metadata_extracted(self) -> None:
         """A valid profile is stored with its display name and credential type."""
-        form = CertProfileConfigForm(
-            data={'unique_name': 'valid_profile', 'profile_json': json.dumps(_profile())}
-        )
+        form = CertProfileConfigForm(data={'unique_name': 'valid_profile', 'profile_json': json.dumps(_profile())})
 
         assert form.is_valid(), form.errors
         profile = form.save()
@@ -209,12 +210,8 @@ class TestCertProfileConfigForm:
 
     def test_duplicate_name_is_rejected(self) -> None:
         """A profile name that is already taken is rejected."""
-        CertificateProfileModel.objects.create(
-            unique_name='taken_profile', profile_json={'type': 'cert_profile'}
-        )
-        form = CertProfileConfigForm(
-            data={'unique_name': 'taken_profile', 'profile_json': json.dumps(_profile())}
-        )
+        CertificateProfileModel.objects.create(unique_name='taken_profile', profile_json={'type': 'cert_profile'})
+        form = CertProfileConfigForm(data={'unique_name': 'taken_profile', 'profile_json': json.dumps(_profile())})
 
         assert not form.is_valid()
         assert 'already taken' in str(form.errors['unique_name'])
@@ -324,9 +321,7 @@ class TestProfileBasedFormFieldBuilder:
 
     def test_required_subject_field_is_marked_required(self) -> None:
         """A required subject entry produces a required field with a badge."""
-        profile = self._builder_profile(
-            subject={'common_name': {'required': True, 'default': 'device.example'}}
-        )
+        profile = self._builder_profile(subject={'common_name': {'required': True, 'default': 'device.example'}})
 
         fields = ProfileBasedFormFieldBuilder(profile).build_all_fields()
 
@@ -335,9 +330,7 @@ class TestProfileBasedFormFieldBuilder:
 
     def test_immutable_field_is_disabled(self) -> None:
         """A non-mutable subject entry is rendered as disabled."""
-        profile = self._builder_profile(
-            subject={'common_name': {'mutable': False, 'default': 'fixed.example'}}
-        )
+        profile = self._builder_profile(subject={'common_name': {'mutable': False, 'default': 'fixed.example'}})
 
         fields = ProfileBasedFormFieldBuilder(profile).build_all_fields()
 
