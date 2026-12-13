@@ -8,8 +8,9 @@ specification.
 ## Setup
 
 Trustpoint 1.0.4 on macOS 25.5 with Docker Desktop 28.0.4, 12 CPUs and 7.65 GiB in the
-Docker VM. Deployment: `docker-compose.yml`, nginx TLS, PostgreSQL container. Gunicorn runs
-4 sync workers with preload enabled by default; Django-Q2 runs 2 workers. Certificate
+Docker VM. Deployment: `docker-compose.yml`, nginx TLS, PostgreSQL container. The measurement
+used 4 Gunicorn sync workers with preload and 2 Django-Q2 workers; the shipped defaults are now
+2 and 2. Certificate
 profile `tls_server`, key algorithms EC P-256 and RSA-2048. The load generator runs on the
 host (`tests/perf/`).
 
@@ -85,17 +86,20 @@ Plan for the loaded memory, not the fresh idle figure.
 | Workload | CPU | RAM | Configuration |
 | --- | --- | --- | --- |
 | 15 endpoints, weekly renewal | 1 vCPU | 1 GB dedicated; 2 GB comfortable | 2 Gunicorn workers, 1 qcluster worker |
-| 10-100 devices, onboarding bursts | 2 vCPU | 2 GB minimum, 4 GB comfortable | Default 4 Gunicorn workers, 2 qcluster workers |
-| Sustained high enrollment | 2+ vCPU | 4 GB | Investigate the serialized path first |
+| 10-100 devices, onboarding bursts | 2 vCPU | 2 GB minimum, 4 GB comfortable | Default 2 Gunicorn workers, 2 qcluster workers |
+| Sustained high enrollment | 2+ vCPU | 4 GB | 4 Gunicorn workers, 2 qcluster workers; investigate the serialized path first |
 
 For 15 endpoints renewing weekly, the average rate is about 0.000025 cert/s; a burst of all
 15 is a few seconds of work. CPU and throughput are not sizing factors. One vCPU and 1 GB
 are sufficient on a dedicated host with `TRUSTPOINT_GUNICORN_WORKERS=2` and
-`TRUSTPOINT_QCLUSTER_WORKERS=1`. Use 2 GB if the host runs other services.
+`TRUSTPOINT_QCLUSTER_WORKERS=1`. Use 2 GB if the host runs other services. The
+single qcluster worker is only safe without network discovery: a scan can run up
+to 30 minutes and delays the one-minute CMP confirmation expiry sweep, CRL
+generation and notifications.
 
 For 10-100 devices, enrollment CPU is not the constraint; memory and disk are.
 
-The default four-worker configuration measured about 845 MiB anonymous after load, so 2 GB
+The four-worker configuration measured about 845 MiB anonymous after load, so 2 GB
 is the practical minimum there. The 2-worker figure (~500 MiB) is an estimate from the
 measured Gunicorn, qcluster, and nginx shares; the full container was not measured with that
 worker count.

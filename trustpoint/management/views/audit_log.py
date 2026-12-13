@@ -24,10 +24,13 @@ from rest_framework.permissions import BasePermission
 
 from crypto.domain.errors import CryptoError
 from management.filters.audit_log import AuditLogFilter
+from management.forms import ReplacementSecretModelForm
+from management.models.audit_forwarding import AuditForwardingConfig
 from management.models.audit_log import AuditLog
 from management.models.audit_signing import AuditLogCheckpoint, AuditSigningConfig
 from management.models.traceability import TraceabilityCredentialModel
 from management.serializer.audit_log import AuditLogIngestSerializer
+from management.services.audit_forwarding import sync_forwarding_schedule
 from management.services.audit_integrity import AuditVerificationReport, verify_audit_chain
 from management.services.audit_log_export import create_evidence_export
 from management.services.audit_signing import create_checkpoint, sync_signing_schedule
@@ -244,6 +247,103 @@ class AuditSigningConfigView(
         )
         messages.success(self.request, _('Audit log signing settings saved.'))
         return redirect('management:audit-log-signing')
+
+
+class AuditForwardingConfigForm(ReplacementSecretModelForm[AuditForwardingConfig]):
+    """Configure outbound audit event forwarding."""
+
+    secret_fields = ('authorization_header',)
+
+    class Meta:
+        """Bind the form to the singleton configuration model."""
+
+        model = AuditForwardingConfig
+        fields: ClassVar[list[str]] = [
+            'enabled',
+            'target_url',
+            'authorization_header',
+            'interval_minutes',
+            'timeout_seconds',
+        ]
+        widgets: ClassVar[dict[str, Any]] = {
+            'enabled': forms.CheckboxInput(attrs={'class': 'form-check-input', 'role': 'switch'}),
+            'target_url': forms.URLInput(
+                attrs={'class': 'form-control', 'placeholder': 'https://siem.example.com/events'}
+            ),
+            'authorization_header': forms.PasswordInput(
+                attrs={'class': 'form-control', 'autocomplete': 'new-password'},
+            ),
+            'interval_minutes': forms.NumberInput(attrs={'class': 'form-control', 'min': 1}),
+            'timeout_seconds': forms.NumberInput(attrs={'class': 'form-control', 'min': 1}),
+        }
+
+
+class AuditForwardingConfigView(
+    UserPermissionRequiredMixin,
+    PageContextMixin,
+    LoggerMixin,
+    FormView[AuditForwardingConfigForm],
+):
+    """Manage the outbound audit event destination."""
+
+    form_class = AuditForwardingConfigForm
+    template_name = 'management/audit_log/forwarding.html'
+    permission_required = AppPermissions.MANAGE_SECURITY_CONFIGURATION
+    page_category = 'management'
+    page_name = 'audit_log'
+
+    def get_form_kwargs(self) -> dict[str, Any]:
+        """Always edit the singleton configuration row."""
+        return super().get_form_kwargs() | {'instance': AuditForwardingConfig.get()}
+
+    def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
+        """Show delivery progress and the last failure."""
+        context = super().get_context_data(**kwargs)
+        config = AuditForwardingConfig.get()
+        head = AuditLog.objects.order_by('-sequence').only('sequence').first()
+        head_sequence = head.sequence if head else 0
+        return context | {
+            'config': config,
+            'head_sequence': head_sequence,
+            'pending_entries': max(0, head_sequence - config.last_forwarded_sequence),
+        }
+
+    def form_valid(self, form: AuditForwardingConfigForm) -> HttpResponse:
+        """Persist settings, record the change and reschedule delivery."""
+        config = form.save(commit=False)
+        try:
+            with transaction.atomic():
+                config.full_clean()
+                # Only form fields: a delivery run may have advanced the cursor meanwhile.
+                config.save(update_fields=[*form.Meta.fields, 'updated_at'])
+                AuditLog.create_entry(
+                    operation_type=AuditLog.OperationType.AUDIT_FORWARDING_CONFIG_UPDATED,
+                    target=config,
+                    target_display='Audit Event Forwarding Configuration',
+                    actor=cast('models.Model', self.request.user),
+                    details={
+                        'enabled': config.enabled,
+                        'target_url': config.target_url,
+                        'interval_minutes': config.interval_minutes,
+                        'timeout_seconds': config.timeout_seconds,
+                        'authorization_configured': bool(config.authorization_header),
+                    },
+                )
+        except ValidationError as error:
+            form.add_error(None, error)
+            return self.form_invalid(form)
+        except Exception:
+            self.logger.exception('Could not save audit forwarding configuration.')
+            form.add_error(None, _('Could not save the audit event forwarding configuration.'))
+            return self.form_invalid(form)
+        transaction.on_commit(
+            lambda: sync_forwarding_schedule(
+                enabled=config.enabled,
+                interval_minutes=config.interval_minutes,
+            )
+        )
+        messages.success(self.request, _('Audit event forwarding settings saved.'))
+        return redirect('management:audit-log-forwarding')
 
 
 class AuditLogVerifyView(UserPermissionRequiredMixin, PageContextMixin, LoggerMixin, TemplateView):

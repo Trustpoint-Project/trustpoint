@@ -38,6 +38,11 @@
 # | Prometheus UI| http://localhost:9090   | http://prometheus:9090    |
 # | open62541    | opc.tcp://localhost:4840| opc.tcp://open62541:4840  |
 # +--------------+-------------------------+---------------------------+
+#
+# Optional overlays layer on this file:
+#   docker-compose.rauthy-demo.yml            OIDC single sign-on demo
+#   docker-compose.rauthy-lifecycle-demo.yml  IdP lifecycle connector demo
+#   docker-compose.siem-demo.yml              OpenObserve audit forwarding demo
 
 
 services:

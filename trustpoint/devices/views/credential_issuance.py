@@ -45,7 +45,6 @@ from pki.models.domain import DomainAllowedCertificateProfileModel
 from pki.models.truststore import TruststoreModel, TruststoreOrderModel
 from pki.services.csr import csr_to_request
 from request.authorization import ManualAuthorization
-from request.gds_push import GdsPushService
 from request.operation_processor.issue_cred import CredentialIssueProcessor
 from request.request_context import ManualCredentialRequestContext, ManualIssuanceMethod
 from shared.views import FormErrorMessageMixin
@@ -582,6 +581,8 @@ class OpcUaGdsPushDiscoverServerView(
         self.object = self.get_object()
 
         try:
+            from request.gds_push import GdsPushService  # noqa: PLC0415 - keep optional asyncua out of startup.
+
             service = GdsPushService(device=self.object, insecure=True)
 
             success, message, server_info = asyncio.run(
@@ -724,6 +725,8 @@ class OpcUaGdsPushTruststoreAssociationView(
         device = self.get_device()
         association_url = reverse('devices:devices_truststore_association', kwargs={'pk': device.pk})
         try:
+            from request.gds_push import GdsPushService  # noqa: PLC0415 - keep optional asyncua out of startup.
+
             service = GdsPushService(device=device, insecure=True)
             success, message, server_info = asyncio.run(
                 asyncio.wait_for(service.discover_server(), timeout=DISCOVERY_TIMEOUT_SECONDS)

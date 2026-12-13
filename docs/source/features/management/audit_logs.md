@@ -240,6 +240,86 @@ A full package with no checkpoints fails verification with
 were not intentionally never written to the audit log, and a filtered export
 cannot prove source completeness.
 
+## Forwarding events to a SIEM
+
+**Management > Audit Log > Forwarding settings** sends audit entries to one
+external endpoint, for example a SIEM collector. Forwarding uses the audit log
+itself, not the application log files: each request carries the same entries
+that are hash-chained locally, so the receiver gets the actor, target, operation
+and timestamp plus the chain metadata `sequence`, `previous_hash` and
+`entry_hash`.
+
+Configure a destination URL, an optional `Authorization` header value (stored
+encrypted; leave empty if the collector needs no authentication), a delivery
+interval and a request timeout. While forwarding is enabled, a background task
+posts pending entries in sequence order every interval and advances the stored
+cursor only after the destination accepts the batch. A failed or rejected
+delivery is recorded on the settings page and retried on the next run, so the
+destination must tolerate duplicates and deduplicate on `entry_hash`. Batches
+are capped at 100 events per request, and one run stops after 60 seconds or 2000
+events, whichever comes first.
+
+The cursor starts at zero, so the first run after enabling forwarding delivers
+the audit history that already exists, not only events created afterwards. For
+a large existing log this takes several runs at the stated rate.
+
+The request body is a JSON array with one object per audit event:
+
+```json
+[
+  {
+    "v": 1,
+    "sequence": 42,
+    "previous_hash": "…",
+    "timestamp": "2026-12-09T11:59:58.123456+00:00",
+    "operation_type": "CREDENTIAL_ISSUED",
+    "target_type": "pki.certificate",
+    "target_object_id": "17",
+    "target_display": "Certificate: device-17",
+    "actor_label": "alice",
+    "details": {},
+    "entry_hash": "…"
+  }
+]
+```
+
+The destination replies with any 2xx status. Other statuses, timeouts and
+transport errors leave the cursor unchanged. Forwarding never blocks or fails
+the operation that wrote the audit entry, and it does not create a second
+signed stream: integrity proof still comes from the hash chain and signed
+checkpoints, which are verified locally as described above. Forwarding sign-off
+and delivery acknowledgement are outside this feature; the last successful
+delivery timestamp on the settings page is the operational status.
+
+### Demo receiver
+
+`docker-compose.siem-demo.yml` adds a single-container OpenObserve instance to
+the demo stack. If the shared Docker network does not exist yet, create it with
+`docker network create trustpoint-net` (or use your configured
+`TRUSTPOINT_NETWORK_NAME`). Then start the stack:
+
+```bash
+docker compose -p trustpoint-demo \
+    -f docker-compose.yml -f docker-compose.demo.yml -f docker-compose.siem-demo.yml up -d
+```
+
+Open <http://localhost:5080> and log in as `root@trustpoint.local` with password
+`Trustpoint-Demo1!`. Then configure forwarding under **Management > Audit Log >
+Forwarding settings**:
+
+| Field | Value |
+| --- | --- |
+| Destination URL | `http://openobserve.test:5080/api/default/trustpoint_audit/_json` |
+| Authorization header | `Basic cm9vdEB0cnVzdHBvaW50LmxvY2FsOlRydXN0cG9pbnQtRGVtbzEh` |
+| Delivery interval | `1` minute |
+
+The base64 value encodes `root@trustpoint.local:Trustpoint-Demo1!`. The stream
+`trustpoint_audit` is created by the first batch. Open the **Logs** view, select
+the `trustpoint_audit` stream and query e.g. `operation_type = 'CREDENTIAL_ISSUED'`
+or `actor_label = 'admin'`; add an alert or dashboard to demonstrate
+security-event handling. The container is bound to loopback and is not a
+production SIEM deployment.
+
 ## What is recorded
 
 Each audit log entry contains:

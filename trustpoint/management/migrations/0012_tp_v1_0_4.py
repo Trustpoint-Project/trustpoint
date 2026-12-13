@@ -1,6 +1,8 @@
 # Copyright (c) 2026 The Trustpoint Project Authors
 # SPDX-License-Identifier: MIT
 
+import django.core.validators
+import util.encrypted_fields
 from django.db import migrations, models
 
 
@@ -10,6 +12,67 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
+        migrations.CreateModel(
+            name='AuditForwardingConfig',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                (
+                    'enabled',
+                    models.BooleanField(
+                        default=False,
+                        help_text='Send new audit log entries to the configured endpoint.',
+                        verbose_name='Enable audit event forwarding',
+                    ),
+                ),
+                (
+                    'target_url',
+                    models.URLField(
+                        blank=True,
+                        default='',
+                        help_text='Endpoint that accepts one JSON batch of audit events per request.',
+                        max_length=2048,
+                        verbose_name='Destination URL',
+                    ),
+                ),
+                (
+                    'authorization_header',
+                    util.encrypted_fields.EncryptedCharField(
+                        blank=True,
+                        default='',
+                        help_text='Optional value for the Authorization header, stored encrypted. Use "Bearer <token>", "Basic <base64 user:password>" or the scheme your collector expects.',
+                        max_length=1024,
+                        verbose_name='Authorization header',
+                    ),
+                ),
+                (
+                    'interval_minutes',
+                    models.PositiveIntegerField(
+                        default=1,
+                        help_text='How often pending audit events are sent to the destination.',
+                        validators=[django.core.validators.MinValueValidator(1)],
+                        verbose_name='Delivery interval (minutes)',
+                    ),
+                ),
+                (
+                    'timeout_seconds',
+                    models.PositiveIntegerField(
+                        default=10,
+                        help_text='Maximum time to wait for the destination to accept one batch.',
+                        validators=[django.core.validators.MinValueValidator(1)],
+                        verbose_name='Request timeout (seconds)',
+                    ),
+                ),
+                ('last_forwarded_sequence', models.PositiveBigIntegerField(default=0, editable=False)),
+                ('last_attempt_at', models.DateTimeField(blank=True, editable=False, null=True)),
+                ('last_success_at', models.DateTimeField(blank=True, editable=False, null=True)),
+                ('last_error', models.TextField(blank=True, default='', editable=False)),
+                ('updated_at', models.DateTimeField(auto_now=True)),
+            ],
+            options={
+                'verbose_name': 'Audit Event Forwarding Configuration',
+                'verbose_name_plural': 'Audit Event Forwarding Configuration',
+            },
+        ),
         migrations.AlterField(
             model_name='auditlog',
             name='operation_type',
@@ -68,6 +131,7 @@ class Migration(migrations.Migration):
                     ('AGENT_PROFILE_DELETED', 'Agent Profile Deleted'),
                     ('SECURITY_CONFIG_CHANGED', 'Security Config Changed'),
                     ('AUDIT_SIGNING_CONFIG_UPDATED', 'Audit Signing Configuration Updated'),
+                    ('AUDIT_FORWARDING_CONFIG_UPDATED', 'Audit Forwarding Configuration Updated'),
                     ('AUDIT_CHECKPOINT_SIGNED', 'Audit Checkpoint Signed'),
                     ('DEVICE_ADDED', 'Device Added'),
                     ('DEVICE_DELETED', 'Device Deleted'),

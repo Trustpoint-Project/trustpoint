@@ -7,11 +7,14 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any, cast
+from unittest.mock import patch
 
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.serialization import Encoding
+from cryptography.x509.oid import NameOID
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
@@ -19,15 +22,20 @@ from django.test import Client
 from django.urls import reverse
 
 from crypto.models import CryptoManagedKeyModel
-from pki.models import CaModel, CredentialModel, RemoteIssuedCredentialModel
+from onboarding.models import NoOnboardingConfigModel, NoOnboardingPkiProtocol
+from pki.models import CaModel, CertificateModel, CredentialModel, RemoteIssuedCredentialModel
 from pki.models.cert_profile import CertificateProfileModel
 from pki.models.credential import IDevIDReferenceModel
+from pki.models.truststore import TruststoreModel
 from pki.services.owner_credential import (
     create_pending_dev_owner_id,
     issue_owner_credential_from_management_ca,
 )
-from pki.tests.managed_ca_helpers import create_managed_root_ca
+from pki.tests.managed_ca_helpers import create_managed_issuing_ca, create_managed_root_ca
 from pki.util.x509 import CertificateGenerator
+
+if TYPE_CHECKING:
+    from cryptography.hazmat.primitives.asymmetric import rsa
 
 pytestmark = pytest.mark.django_db
 
@@ -80,11 +88,82 @@ def test_local_management_ca_signs_devownerid() -> None:
     pending.refresh_from_db()
     assert pending.credential is not None
     assert pending.credential.certificate is not None
-    pending.credential.get_certificate().verify_directly_issued_by(ca.get_certificate())
+    ca_cert = ca.get_certificate()
+    assert ca_cert is not None
+    pending.credential.get_certificate().verify_directly_issued_by(ca_cert)
+    assert [cert.subject for cert in pending.credential.get_certificate_chain()] == [ca_cert.subject]
     assert IDevIDReferenceModel.objects.filter(
         dev_owner_id=pending,
         idevid_ref='dev-owner:cert:SN-1234_ABCDEF',
     ).exists()
+
+
+def test_remote_est_management_ca_persists_intermediate_chain() -> None:
+    """Certificates returned by the upstream EST server are stored as the DevOwnerID chain."""
+    root_cert, root_key = create_managed_root_ca('DevOwnerID External Root')
+    intermediate_cert, intermediate_key = create_managed_issuing_ca(
+        issuer_private_key=root_key,
+        issuer_cn='DevOwnerID External Root',
+        subject_cn='DevOwnerID External Intermediate',
+    )
+    truststore = TruststoreModel.objects.create(
+        unique_name='devownerid-est-tls',
+        intended_usage=TruststoreModel.IntendedUsage.TLS,
+    )
+    config = NoOnboardingConfigModel.objects.create(
+        pki_protocols=NoOnboardingPkiProtocol.EST_USERNAME_PASSWORD,
+        est_password='secret',  # noqa: S106
+        trust_store=truststore,
+    )
+    ca = CaModel.objects.create(
+        unique_name='External EST Management CA',
+        ca_type=CaModel.CaTypeChoice.REMOTE_EST_RA,
+        ca_role=CaModel.CaRole.MANAGEMENT,
+        certificate=CertificateModel.save_certificate(intermediate_cert),
+        remote_host='ca.example',
+        remote_port=8443,
+        remote_path='/.well-known/est/simpleenroll',
+        est_username='user',
+        no_onboarding_config=config,
+    )
+    profile = CertificateProfileModel.objects.get(unique_name='dev_owner_id')
+    pending = create_pending_dev_owner_id(ca)
+    assert pending.credential is not None
+    private_key = cast('rsa.RSAPrivateKey', pending.credential.get_private_key())
+    csr = (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'owner-device')]))
+        .sign(private_key, hashes.SHA256())
+    )
+    now = datetime.now(UTC)
+    leaf = (
+        x509.CertificateBuilder()
+        .subject_name(csr.subject)
+        .issuer_name(intermediate_cert.subject)
+        .public_key(private_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now)
+        .not_valid_after(now + timedelta(days=30))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.UniformResourceIdentifier('dev-owner:cert:SN-1234_ABCDEF')]),
+            critical=False,
+        )
+        .sign(intermediate_key, hashes.SHA256())
+    )
+
+    def fake_enroll(context: Any) -> tuple[x509.Certificate, list[x509.Certificate]]:
+        context.cert_requested = csr
+        return leaf, [root_cert, intermediate_cert]
+
+    with patch('pki.services.owner_credential.enroll_est', side_effect=fake_enroll):
+        issue_owner_credential_from_management_ca(pending, profile, CONTENT, ca, logger=logging.getLogger(__name__))
+
+    pending.refresh_from_db()
+    assert pending.credential is not None
+    assert [cert.subject for cert in pending.credential.get_certificate_chain()] == [
+        root_cert.subject,
+        intermediate_cert.subject,
+    ]
 
 
 def test_method_page_offers_management_ca_and_hides_mtls() -> None:

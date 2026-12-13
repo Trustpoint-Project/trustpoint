@@ -1,0 +1,118 @@
+{% extends 'trustpoint/base.html' %}
+{% load i18n internationalization_tags %}
+
+{% block content %}
+<div class="card">
+    <div class="card-header">
+        <h1 class="mb-1">{% trans 'Audit Event Forwarding' %}</h1>
+        <p class="mb-0 text-muted">
+            {% trans 'Send new audit log entries to an external SIEM or event collector.' %}
+        </p>
+    </div>
+
+    <div class="card-body text-start">
+        <form
+            id="audit-forwarding-form"
+            method="post"
+            autocomplete="off"
+        >
+            {% csrf_token %}
+
+            {% if form.non_field_errors %}
+                <div class="alert alert-danger" role="alert">{{ form.non_field_errors }}</div>
+            {% endif %}
+
+            <div class="mb-3">
+                <div class="form-check form-switch">
+                    {{ form.enabled }}
+                    <label class="form-check-label fw-semibold" for="{{ form.enabled.id_for_label }}">
+                        {{ form.enabled.label }}
+                    </label>
+                </div>
+                <div class="form-text">{{ form.enabled.help_text }}</div>
+                {{ form.enabled.errors }}
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label" for="{{ form.target_url.id_for_label }}">{{ form.target_url.label }}</label>
+                {{ form.target_url }}
+                <div class="form-text">{{ form.target_url.help_text }}</div>
+                {{ form.target_url.errors }}
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label" for="{{ form.authorization_header.id_for_label }}">
+                    {{ form.authorization_header.label }}
+                </label>
+                {{ form.authorization_header }}
+                <div class="form-text">{{ form.authorization_header.help_text }}</div>
+                {{ form.authorization_header.errors }}
+                {% if form.clear_authorization_header %}
+                    <div class="form-check mt-2">
+                        {{ form.clear_authorization_header }}
+                        <label class="form-check-label" for="{{ form.clear_authorization_header.id_for_label }}">
+                            {{ form.clear_authorization_header.label }}
+                        </label>
+                    </div>
+                {% endif %}
+            </div>
+
+            <div class="row g-3">
+                <div class="col-md-6">
+                    <label class="form-label" for="{{ form.interval_minutes.id_for_label }}">
+                        {{ form.interval_minutes.label }}
+                    </label>
+                    {{ form.interval_minutes }}
+                    <div class="form-text">{{ form.interval_minutes.help_text }}</div>
+                    {{ form.interval_minutes.errors }}
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label" for="{{ form.timeout_seconds.id_for_label }}">
+                        {{ form.timeout_seconds.label }}
+                    </label>
+                    {{ form.timeout_seconds }}
+                    <div class="form-text">{{ form.timeout_seconds.help_text }}</div>
+                    {{ form.timeout_seconds.errors }}
+                </div>
+            </div>
+        </form>
+
+        <div class="alert alert-info mt-4" role="alert">
+            <strong>{% trans 'Delivery status' %}</strong><br>
+            {% if config.last_forwarded_sequence %}
+                {% trans 'Forwarded through sequence' %} {{ config.last_forwarded_sequence }}.
+            {% else %}
+                {% trans 'No audit event has been forwarded yet.' %}
+            {% endif %}
+            {% trans 'Chain head sequence:' %} {{ head_sequence }}.
+            {% trans 'Events pending delivery:' %} {{ pending_entries }}.
+            {% if config.last_success_at %}
+                <br>{% trans 'Last successful delivery:' %} {{ config.last_success_at|local_datetime }}.
+            {% endif %}
+            {% if config.last_error %}
+                <br><br>
+                <strong>{% trans 'Last delivery error' %}:</strong>
+                <span class="font-monospace text-break">{{ config.last_error }}</span>
+            {% endif %}
+        </div>
+
+        <p class="small text-muted mb-0">
+            {% trans 'Each request contains the audit entries in sequence order, including their chain hashes. Delivery is at least once; the receiving system should deduplicate on the entry hash.' %}
+        </p>
+    </div>
+
+    <div class="card-footer d-flex justify-content-between align-items-center">
+        <div class="d-flex flex-wrap gap-2">
+            <a class="btn btn-secondary" href="{% url 'management:audit-log' %}">{% trans 'Back' %}</a>
+            <a class="btn btn-outline-secondary" href="{% url 'management:audit-log-signing' %}">{% trans 'Signing settings' %}</a>
+        </div>
+        <button
+            type="submit"
+            form="audit-forwarding-form"
+            class="btn btn-primary"
+        >
+            {% trans 'Save Changes' %}
+        </button>
+    </div>
+</div>
+{% endblock %}
