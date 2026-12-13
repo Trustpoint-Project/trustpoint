@@ -16,7 +16,7 @@ from pydantic import ValidationError as PydanticValidationError
 
 from management.models import SecurityConfig
 from pki.models.cert_profile import CertificateProfileModel
-from pki.util.cert_profile import CERT_PROFILE_KEYWORDS, JSONProfileVerifier
+from pki.util.cert_profile import CERT_PROFILE_KEYWORDS, JSONProfileVerifier, validate_ca_credential_type
 from pki.util.cert_profile import CertProfileModel as CertProfilePydanticModel
 from pki.util.cert_req_converter import JSONCertRequestConverter
 from pki.util.crl_urls import validate_crl_url
@@ -60,8 +60,17 @@ def _validity_days_from_components(
     return total
 
 
-def check_validity_days_against_security_config(total_days: float) -> None:
-    """Raise :class:`~django.core.exceptions.ValidationError` if *total_days* exceeds the policy limit."""
+def check_validity_days_against_security_config(total_days: float, *, credential_type: str = 'application') -> None:
+    """Raise :class:`~django.core.exceptions.ValidationError` if *total_days* exceeds the policy limit.
+
+    The policy limit applies to application and domain certificates only. CA and
+    traceability certificates are exempt.
+    """
+    if credential_type not in (
+        CertificateProfileModel.ProfileCredentialType.APPLICATION,
+        CertificateProfileModel.ProfileCredentialType.DOMAIN,
+    ):
+        return
     try:
         cfg = SecurityConfig.objects.get()
     except SecurityConfig.DoesNotExist:
@@ -140,11 +149,14 @@ class CertProfileConfigForm(LoggerMixin, forms.ModelForm[CertificateProfileModel
                 raise forms.ValidationError(error_message) from e
         try:
             validated = CertProfilePydanticModel.model_validate(json_dict)
+            validate_ca_credential_type(validated)
         except PydanticValidationError as e:
             error_message = f'This JSON is not a valid certificate profile: {e!s}'
             raise forms.ValidationError(error_message) from e
+        except ValueError as e:
+            raise forms.ValidationError(str(e)) from e
         self.instance.display_name = json_dict.get('display_name', '')
-        self.instance.credential_type = json_dict.get('credential_type', 'application')
+        self.instance.credential_type = validated.credential_type
 
         self._check_validity_against_security_config(validated)
 
@@ -166,7 +178,7 @@ class CertProfileConfigForm(LoggerMixin, forms.ModelForm[CertificateProfileModel
     def _check_validity_against_security_config(validated: CertProfilePydanticModel) -> None:
         """Raise ValidationError if the profile's validity exceeds the security policy limit."""
         total_days = CertProfileConfigForm._validity_total_days(validated)
-        check_validity_days_against_security_config(total_days)
+        check_validity_days_against_security_config(total_days, credential_type=validated.credential_type)
 
 
 class ProfileBasedFormFieldBuilder(LoggerMixin):
@@ -685,5 +697,8 @@ class CertificateIssuanceForm(LoggerMixin, forms.Form):
             minutes=cleaned_data.get('minutes'),
             seconds=cleaned_data.get('seconds'),
         )
-        check_validity_days_against_security_config(total_days)
+        check_validity_days_against_security_config(
+            total_days,
+            credential_type=self.profile.get('credential_type', 'application'),
+        )
         return cleaned_data
