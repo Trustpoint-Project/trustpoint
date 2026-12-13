@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-from django.contrib.auth.hashers import make_password
 from django.contrib.auth.models import Permission
 from django.test import Client
 
@@ -74,12 +73,5 @@ def create_service_account(username: str = 'behave_service') -> tuple[Trustpoint
     account.set_unusable_password()
     account.save()
 
-    client_id = ServiceAccountCredential.generate_client_id()
-    secret = ServiceAccountCredential.generate_secret()
-    credential = ServiceAccountCredential.objects.create(
-        service_account=account,
-        client_id=client_id,
-        hashed_secret=make_password(secret, hasher='unsalted_sha256'),
-        description='Behave test credential',
-    )
+    credential, secret = ServiceAccountCredential.issue(account, description='Behave test credential')
     return account, credential, secret

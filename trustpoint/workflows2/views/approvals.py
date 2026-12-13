@@ -11,7 +11,6 @@ from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
-from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.translation import gettext as _
 from django.views import View
@@ -19,10 +18,9 @@ from django.views import View
 from trustpoint.page_context import PageContextMixin
 from trustpoint.views.base import UserPermissionRequiredMixin
 from users.permissions import AppPermissions
-from workflows2.engine.executor import WorkflowExecutor
 from workflows2.models import Workflow2Approval, Workflow2Instance
-from workflows2.services.dispatch import WorkflowDispatchService
-from workflows2.services.runtime import WorkflowRuntimeService, expire_pending_approvals
+from workflows2.services.approvals import ApprovalResolutionOutcome, resolve_approval
+from workflows2.services.runtime import expire_pending_approvals
 from workflows2.views.presentation import (
     build_step_meta_from_ir,
     describe_event_context,
@@ -306,7 +304,7 @@ class Workflow2ApprovalDetailView(WF2ApprovalPermReqMixin, PageContextMixin, Log
 class Workflow2ApprovalResolveView(LoginRequiredMixin, View):
     """Approve/Reject and continue with the normal dispatch execution policy."""
 
-    def post(self, request: HttpRequest, approval_id: UUID) -> HttpResponse:  # noqa: C901
+    def post(self, request: HttpRequest, approval_id: UUID) -> HttpResponse:
         """Resolve an approval and continue execution if the workflow can proceed."""
         if not request.user.has_perm(AppPermissions.APPROVE_WORKFLOWS):
             raise PermissionDenied
@@ -316,53 +314,14 @@ class Workflow2ApprovalResolveView(LoginRequiredMixin, View):
             messages.error(request, _("Invalid decision. Must be 'approved' or 'rejected'."))
             return redirect('workflows2:approvals-detail', approval_id=approval_id)
 
-        executor = WorkflowExecutor()
-        runtime = WorkflowRuntimeService(executor=executor)
-        dispatch = WorkflowDispatchService(executor=executor)
-        continue_inline = dispatch.runs_inline()
-
         try:
-            with transaction.atomic():
-                approval = Workflow2Approval.objects.select_for_update().select_related('instance').get(id=approval_id)
-
-                # Resolve approval updates instance.current_step -> next step and sets instance RUNNING/current_step
-                resolution = runtime.resolve_approval(
-                    approval=approval,
-                    decision=decision,
-                    decided_by=request.user.get_username() or None,
-                    comment=comment or None,
-                )
-
-                inst = Workflow2Instance.objects.select_for_update().get(id=approval.instance_id)
-
-                if inst.status == Workflow2Instance.STATUS_RUNNING and inst.current_step:
-                    dispatch.continue_instance(instance=inst)
-                    if resolution.expired and continue_inline:
-                        success_message = _('Approval expired. Timeout branch continued inline.')
-                    elif resolution.expired:
-                        success_message = _('Approval expired. Timeout branch queued.')
-                    elif continue_inline:
-                        success_message = _('Approval resolved: %(decision)s. Workflow continued inline.') % {
-                            'decision': decision
-                        }
-                    else:
-                        success_message = _('Approval resolved: %(decision)s. Next workflow step queued.') % {
-                            'decision': decision
-                        }
-                elif inst.status == Workflow2Instance.STATUS_APPROVED:
-                    success_message = _('Approval resolved: %(decision)s. Workflow ended approved.') % {
-                        'decision': decision
-                    }
-                elif inst.status == Workflow2Instance.STATUS_TIMED_OUT:
-                    success_message = _('Approval expired before it could be resolved. Workflow timed out.')
-                elif inst.status == Workflow2Instance.STATUS_REJECTED:
-                    success_message = _('Approval resolved: %(decision)s. Workflow ended rejected.') % {
-                        'decision': decision
-                    }
-                else:
-                    success_message = _('Approval resolved: %(decision)s.') % {'decision': decision}
-
-            messages.success(request, success_message)
+            outcome = resolve_approval(
+                approval_id=approval_id,
+                decision=decision,
+                decided_by=request.user.get_username() or None,
+                comment=comment,
+            )
+            messages.success(request, _approval_resolution_message(outcome))
         except Exception as e:  # noqa: BLE001
             messages.error(
                 request,
@@ -370,6 +329,30 @@ class Workflow2ApprovalResolveView(LoginRequiredMixin, View):
             )
 
         return redirect('workflows2:approvals-detail', approval_id=approval_id)
+
+
+def _approval_resolution_message(outcome: ApprovalResolutionOutcome) -> str:
+    """Describe a resolution outcome the way the browser has always reported it."""
+    status = outcome.instance_status
+    if status == Workflow2Instance.STATUS_TIMED_OUT:
+        return _('Approval expired before it could be resolved. Workflow timed out.')
+    if status == Workflow2Instance.STATUS_APPROVED:
+        template = _('Approval resolved: %(decision)s. Workflow ended approved.')
+    elif status == Workflow2Instance.STATUS_REJECTED:
+        template = _('Approval resolved: %(decision)s. Workflow ended rejected.')
+    elif status != Workflow2Instance.STATUS_RUNNING:
+        template = _('Approval resolved: %(decision)s.')
+    elif outcome.expired:
+        return (
+            _('Approval expired. Timeout branch continued inline.')
+            if outcome.continued_inline
+            else _('Approval expired. Timeout branch queued.')
+        )
+    elif outcome.continued_inline:
+        template = _('Approval resolved: %(decision)s. Workflow continued inline.')
+    else:
+        template = _('Approval resolved: %(decision)s. Next workflow step queued.')
+    return template % {'decision': outcome.decision}
 
 
 def _get_approval_step_meta(approval: Workflow2Approval) -> dict[str, str | int | None]:
