@@ -68,6 +68,7 @@ def test_publisher_version_guard(
         assert values['revision'] == revision
         assert values['publish_latest'] == latest
         assert values['is_release'] == is_release
+        assert values['publish_margo'] == is_release
         assert values['sbom_version'] == (tag if is_release == 'true' else revision)
         assert values['ghcr_namespace'] == 'ghcr.io/trustpoint-project'
 

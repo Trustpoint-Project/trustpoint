@@ -44,6 +44,26 @@ def test_setup_commands_are_owned_by_the_wizard(name):
     assert get_commands()[name] == 'setup_wizard'
 
 
+def test_auto_setup_password_file_takes_precedence(monkeypatch, tmp_path):
+    command = auto_setup_from_env.Command()
+    password_file = tmp_path / 'initial-password'
+    password_file.write_text('file-value\n', encoding='utf-8')
+    monkeypatch.setenv('TP_ADMIN_PASSWORD', 'environment-value')
+    monkeypatch.setenv('TP_ADMIN_PASSWORD_FILE', str(password_file))
+    assert command._admin_password() == 'file-value'
+
+    password_file.write_text('\n', encoding='utf-8')
+    with pytest.raises(CommandError, match='TP_ADMIN_PASSWORD_FILE is empty'):
+        command._admin_password()
+
+    password_file.unlink()
+    with pytest.raises(CommandError, match='Could not read TP_ADMIN_PASSWORD_FILE'):
+        command._admin_password()
+
+    monkeypatch.delenv('TP_ADMIN_PASSWORD_FILE')
+    assert command._admin_password() == 'environment-value'
+
+
 def test_fresh_install_rejects_existing_database_before_migration(monkeypatch, tmp_path):
     config = SetupWizardConfigModel(operational_db_password='deployment-secret')
     monkeypatch.setenv('DATABASE_PASSWORD', config.operational_db_password)
