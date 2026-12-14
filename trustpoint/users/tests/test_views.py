@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import datetime
 from unittest.mock import Mock, patch
 
+from django.contrib import messages
 from django.contrib.auth import BACKEND_SESSION_KEY, get_user_model
 from django.contrib.auth.models import Group, Permission
 from django.contrib.messages.storage.fallback import FallbackStorage
@@ -403,6 +404,23 @@ class TrustpointLoginViewTest(TestCase):
 
         mock_get_messages.assert_called_once_with(request)
         self.assertEqual(response.status_code, 200)
+
+    @patch('users.views.LoginView.get')
+    def test_get_keeps_oidc_errors_while_draining_stale_messages(self, mock_super_get: Mock) -> None:
+        """An identity-provider error must survive the login page's message drain."""
+        mock_super_get.return_value = Mock(status_code=200)
+        request = self.factory.get(self.login_url)
+        request.user = Mock()
+        self._attach_messages(request)
+        request.session['oidc_login_error'] = True
+        messages.error(request, 'provider down')
+        messages.success(request, 'old banner')
+        view = TrustpointLoginView()
+        view.setup(request)
+
+        view.get(request)
+
+        assert 'provider down' in [message.message for message in messages.get_messages(request)]
 
     @patch('users.views.messages.get_messages')
     @patch('users.views.LoginView.post')

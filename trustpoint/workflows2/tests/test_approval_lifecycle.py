@@ -122,20 +122,20 @@ class ApprovalLifecycleTests(TestCase):
         assert resolve_request_decision(run) == Workflow2RequestDecision.FAIL
 
 
-def test_finished_run_wins_over_a_historical_rejection() -> None:
-    """A rejected step that escalated must not turn a finished request into a rejection."""
+def test_approved_run_wins_over_a_historical_rejection() -> None:
+    """A rejected step that escalated to an approval must not turn a passed request into a rejection."""
     definition = _definition()
     run = Workflow2Run.objects.create(
         trigger_on='workflows2.test',
         event_json={},
-        status=Workflow2Run.STATUS_FINISHED,
+        status=Workflow2Run.STATUS_APPROVED,
         finalized=True,
     )
     instance = Workflow2Instance.objects.create(
         definition=definition,
         run=run,
         event_json={},
-        status=Workflow2Instance.STATUS_FINISHED,
+        status=Workflow2Instance.STATUS_APPROVED,
     )
     Workflow2Approval.objects.create(
         instance=instance,

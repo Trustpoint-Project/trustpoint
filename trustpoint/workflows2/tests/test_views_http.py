@@ -609,6 +609,19 @@ workflow:
         self.assertEqual(run.status, Workflow2Run.STATUS_STOPPED)
         self.assertTrue(run.finalized)
 
+    def test_editor_escapes_author_controlled_ir_values(self) -> None:
+        """The compiled IR preview renders escaped JSON, not raw HTML."""
+        definition = self._store_definition()
+        definition.ir_json = {**definition.ir_json, 'evil': '</pre><meta http-equiv="refresh" content="0">'}
+        definition.save(update_fields=['ir_json'])
+        self.client.force_login(self.user)
+
+        response = self.client.get(reverse('workflows2:definitions_edit', args=[definition.pk]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(b'</pre><meta', response.content)
+        self.assertIn(b'&lt;/pre&gt;', response.content)
+
     def test_approval_page_queues_expired_branches_without_running_them(self) -> None:
         """A GET must not execute workflow timeout steps inline."""
         from unittest.mock import patch

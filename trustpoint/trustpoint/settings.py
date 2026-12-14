@@ -72,11 +72,14 @@ MEDIA_URL = '/media/'
 
 # Throttle counters must be shared by all Gunicorn workers. The default
 # LocMemCache is per process, so configured DRF limits would be multiplied by
-# the worker count and reset on every restart.
+# the worker count and reset on every restart. Keep it outside MEDIA_ROOT so a
+# media-serving proxy rule or a debug media walk can never expose cache files.
+CACHE_DIR = BASE_DIR / Path('var/cache')
+CACHE_DIR.mkdir(parents=True, exist_ok=True)
 CACHES = {
     'default': {
         'BACKEND': 'django.core.cache.backends.filebased.FileBasedCache',
-        'LOCATION': str(MEDIA_ROOT / 'cache'),
+        'LOCATION': str(CACHE_DIR),
         'TIMEOUT': 300,
     },
 }
@@ -534,7 +537,6 @@ INSTALLED_APPS = [
     'rest_framework_simplejwt.token_blacklist',
     'drf_spectacular',
     'django_q',
-    'drf_yasg',
     'workflows2.apps.Workflows2Config',
 ]
 
@@ -860,8 +862,8 @@ REST_FRAMEWORK = {
 }
 
 SPECTACULAR_SETTINGS = {
-    # Reuse the self-hosted distributions shipped by the installed drf-yasg.
-    'SWAGGER_UI_DIST': '/static/drf-yasg/swagger-ui-dist',
+    # Self-hosted Swagger UI bundle under the project's static directory.
+    'SWAGGER_UI_DIST': '/static/swagger-ui-dist',
     'SWAGGER_UI_FAVICON_HREF': '/static/img/trustpoint_favicon.png',
     'TITLE': 'Trustpoint APIs',
     'DESCRIPTION': 'API documentation for Trustpoint project',

@@ -30,6 +30,7 @@ from users import audit, oidc
 from users.authentication import (
     OIDC_BROWSER_SESSION_KEY,
     OIDC_CONFIGURATION_SESSION_KEY,
+    OIDC_ERROR_SESSION_KEY,
     OIDC_REAUTHENTICATION_KEY,
     OIDC_ROLE_SESSION_KEY,
 )
@@ -63,6 +64,7 @@ class OidcLoginView(View):
             metadata = oidc.discover(config.issuer)
         except oidc.OidcError as exc:
             messages.error(request, str(exc))
+            request.session[OIDC_ERROR_SESSION_KEY] = True
             return redirect('users:login')
 
         state = secrets.token_urlsafe(32)
@@ -216,6 +218,7 @@ class OidcCallbackView(View):
     def _fail(request: HttpRequest, message: str, next_url: str = '') -> HttpResponse:
         """Show a safe error on the login page without revealing provider details."""
         messages.error(request, message)
+        request.session[OIDC_ERROR_SESSION_KEY] = True
         login_url = reverse('users:login')
         if next_url and url_has_allowed_host_and_scheme(
             next_url,

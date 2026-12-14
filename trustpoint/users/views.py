@@ -52,7 +52,11 @@ from setup_wizard.models import SetupWizardCompletedModel
 from trustpoint.logger import LoggerMixin
 from trustpoint.views.base import ContextDataMixin
 from users import audit, oidc
-from users.authentication import CERTIFICATE_LOGIN_ERROR_SESSION_KEY, REJECTED_CERTIFICATE_SESSION_KEY
+from users.authentication import (
+    CERTIFICATE_LOGIN_ERROR_SESSION_KEY,
+    OIDC_ERROR_SESSION_KEY,
+    REJECTED_CERTIFICATE_SESSION_KEY,
+)
 from users.form import TrustpointUserDetailsForm, UserClientCertificateForm
 from users.models import (
     MAX_TOKEN_LENGTH,
@@ -627,8 +631,9 @@ class TrustpointLoginView(LoginView):
             The HttpResponse object, which may be a redirect.
         """
         self.request.session.pop(PENDING_OTP_SESSION_KEY, None)
-        for _message in messages.get_messages(self.request):
-            pass
+        if not request.session.pop(OIDC_ERROR_SESSION_KEY, False):
+            for _message in messages.get_messages(request):
+                pass
 
         return super().get(request, *args, **kwargs)
 
@@ -644,8 +649,9 @@ class TrustpointLoginView(LoginView):
             The HttpResponse object, which may be a redirect.
         """
         self.request.session.pop(PENDING_OTP_SESSION_KEY, None)
-        for _message in messages.get_messages(self.request):
-            pass
+        if not request.session.pop(OIDC_ERROR_SESSION_KEY, False):
+            for _message in messages.get_messages(request):
+                pass
 
         return super().post(request, *args, **kwargs)
 

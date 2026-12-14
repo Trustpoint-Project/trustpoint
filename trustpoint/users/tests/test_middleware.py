@@ -9,10 +9,13 @@ from unittest.mock import Mock
 
 from django.contrib.auth import BACKEND_SESSION_KEY
 from django.contrib.sessions.backends.db import SessionStore
+from django.core.exceptions import ValidationError
 from django.test import RequestFactory
 
 from users.middleware import (
     INTERACTIVE_BACKEND,
+    ClientCertificateAuthenticationMiddleware,
+    IdleSessionTimeoutMiddleware,
     PasswordChangeRequiredMiddleware,
     TrustpointAuthenticationMiddleware,
 )
@@ -84,3 +87,45 @@ def test_navigation_renews_the_oidc_session() -> None:
     assert response.status_code == 302
     assert 'renew=1' in response['Location']
     assert request.session.get('oidc_reauthentication') == [1, 'https://idp.example', 'subject']
+
+
+def test_idle_human_session_is_logged_out() -> None:
+    """An expired interactive session is ended before the view runs."""
+    request = RequestFactory().get('/devices/')
+    request.user = TrustpointUser(account_type=TrustpointUser.AccountType.HUMAN)
+    request.session = SessionStore()
+    request.session[IdleSessionTimeoutMiddleware.SESSION_KEY] = 0.0
+    downstream = Mock()
+
+    response = IdleSessionTimeoutMiddleware(downstream)(request)
+
+    assert response.status_code == 302
+    assert response['Location'].startswith('/users/login/')
+    downstream.assert_not_called()
+
+
+def test_stale_client_certificate_does_not_end_a_password_session() -> None:
+    """A browser that also sends an old certificate keeps its password+OTP login."""
+    request = RequestFactory().get('/devices/')
+    request.META['HTTP_SSL_CLIENT_CERT'] = 'stale'
+    request.user = Mock(is_authenticated=True)
+    request.session = {BACKEND_SESSION_KEY: INTERACTIVE_BACKEND}
+    downstream = Mock(return_value='downstream')
+
+    response = ClientCertificateAuthenticationMiddleware(downstream)._authentication_failed(  # noqa: SLF001
+        request,
+        ValidationError('certificate rejected'),
+    )
+
+    assert response == 'downstream'
+    assert request.user.is_authenticated
+
+
+def test_public_paths_skip_client_certificate_authentication() -> None:
+    """A public endpoint must not be turned into a certificate login."""
+    request = RequestFactory().get('/static/app.css')
+    request.user = Mock(is_authenticated=False)
+    request.session = {}
+    middleware = ClientCertificateAuthenticationMiddleware(Mock())
+
+    assert middleware._skip_authentication(request, certificate_session=False) is True  # noqa: SLF001

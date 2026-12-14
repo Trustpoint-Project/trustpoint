@@ -388,6 +388,14 @@ class CertificateModel(LoggerMixin, CustomDeleteActionModel):
             models.Index(fields=['subject_public_bytes'], name='pki_cert_subj_pub_bytes_idx'),
             models.Index(fields=['issuer_public_bytes', 'issuer_id'], name='pki_cert_iss_pub_bytes_idx'),
         ]
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            # RFC 5280: an issuer must not reuse a serial number. Revocation is
+            # by serial, so two rows would make a CRL entry ambiguous.
+            models.UniqueConstraint(
+                fields=['issuer_public_bytes', 'serial_number'],
+                name='pki_cert_unique_issuer_serial',
+            ),
+        ]
 
     # ------------------------------------------ Magic and default methods -------------------------------------------
 
