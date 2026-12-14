@@ -246,6 +246,22 @@ class TestDeviceViewSetUpdate:
         device.refresh_from_db()
         assert device.serial_number == 'SN-UPDATED'
 
+    def test_patch_writes_a_device_update_audit_entry(
+        self, authenticated_client: APIClient, device: DeviceModel
+    ) -> None:
+        """A field change is recorded with the changed field and the actor."""
+        from management.models.audit_log import AuditLog
+
+        url = reverse('device-detail', args=[device.pk])
+
+        response = authenticated_client.patch(url, {'serial_number': 'SN-AUDITED'}, format='json')
+
+        assert response.status_code == status.HTTP_200_OK
+        entry = AuditLog.objects.get(operation_type=AuditLog.OperationType.DEVICE_UPDATED, target_object_id=str(device.pk))
+        assert entry.details['changed_fields'] == {
+            'serial_number': {'before': device.serial_number, 'after': 'SN-AUDITED'}
+        }
+
     def test_patch_missing_device_returns_404(self, authenticated_client: APIClient) -> None:
         """PATCH on a non-existent device returns 404."""
         response = authenticated_client.patch(

@@ -149,13 +149,35 @@ class ParentSupportsGetContextData(SupportsGetContextData, Protocol):
     """For typing to provide super().get_context_data()."""
 
 
+def safe_sort_param(
+    model: type[models.Model],
+    value: str,
+    *,
+    default: str,
+    allowed_relations: frozenset[str] = frozenset(),
+) -> str:
+    """Return the requested sort only when it is a local field or an allowlisted relation."""
+    name = value.lstrip('-')
+    if not name:
+        return default
+    if '__' in name:
+        return value if name in allowed_relations else default
+    try:
+        model._meta.get_field(name)  # noqa: SLF001 - Django model metadata is a supported public API.
+    except FieldError:
+        return default
+    return value
+
+
 class SortableTableMixin[T: models.Model]:
     """Adds utility for sorting a ListView query by URL parameters.
 
     default_sort_param must be set in the view to specify default sorting order.
+    Relation paths are only allowed when the view lists them in ``allowed_sort_relations``.
     """
 
     default_sort_param: str
+    allowed_sort_relations: frozenset[str] = frozenset()
     request: HttpRequest
     model: type[T]
     queryset: models.QuerySet[Any, Any] | None
@@ -167,7 +189,12 @@ class SortableTableMixin[T: models.Model]:
         else:
             queryset = self.model.objects.all()  # type: ignore[attr-defined]
 
-        sort_param = self.request.GET.get('sort', self.default_sort_param)
+        sort_param = safe_sort_param(
+            self.model,
+            self.request.GET.get('sort', self.default_sort_param),
+            default=self.default_sort_param,
+            allowed_relations=self.allowed_sort_relations,
+        )
         try:
             if hasattr(self.model, 'is_active'):
                 return queryset.order_by('-is_active', sort_param)

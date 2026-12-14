@@ -122,6 +122,7 @@ class AuditLog(models.Model):
         )
         AUDIT_CHECKPOINT_SIGNED = 'AUDIT_CHECKPOINT_SIGNED', _('Audit Checkpoint Signed')
         DEVICE_ADDED = 'DEVICE_ADDED', _('Device Added')
+        DEVICE_UPDATED = 'DEVICE_UPDATED', _('Device Updated')
         DEVICE_DELETED = 'DEVICE_DELETED', _('Device Deleted')
         CA_CREATED = 'CA_CREATED', _('CA Created')
         CA_DELETED = 'CA_DELETED', _('CA Deleted')

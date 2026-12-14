@@ -102,6 +102,30 @@ class TestDomainTableView:
 
         assert view.object_list.count() == 2
 
+    def test_unknown_relation_sort_falls_back(self, rf: RequestFactory, admin_user, issuing_ca_instance):
+        """A crafted relation path must not reach order_by."""
+        DomainModel.objects.create(unique_name='sorted-domain', issuing_ca=issuing_ca_instance['issuing_ca'])
+        request = rf.get(reverse('pki:domains'), {'sort': 'devices__common_name'})
+        request.user = admin_user
+
+        view = DomainTableView()
+        view.request = request
+        view.object_list = view.get_queryset()
+
+        assert view.object_list.query.order_by == ('unique_name',)
+
+    def test_allowlisted_relation_sort_is_used(self, rf: RequestFactory, admin_user, issuing_ca_instance):
+        """The column the table renders may still sort through its relation."""
+        DomainModel.objects.create(unique_name='sorted-domain', issuing_ca=issuing_ca_instance['issuing_ca'])
+        request = rf.get(reverse('pki:domains'), {'sort': 'issuing_ca__unique_name'})
+        request.user = admin_user
+
+        view = DomainTableView()
+        view.request = request
+        view.object_list = view.get_queryset()
+
+        assert view.object_list.query.order_by == ('issuing_ca__unique_name',)
+
     def test_table_view_context_data(self, rf: RequestFactory, admin_user):
         """Test that context data is properly set."""
         request = rf.get(reverse('pki:domains'))

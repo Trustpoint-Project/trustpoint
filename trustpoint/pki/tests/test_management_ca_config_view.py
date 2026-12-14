@@ -189,7 +189,7 @@ def test_selected_profile_controls_issued_user_certificate(
     CertificateAuthenticationConfig.objects.filter(issuing_ca=ca).update(enabled=True)
     response = superuser_client.post(
         reverse('users:profile_certificate_authentication'),
-        {'identifier': 'laptop', 'p12_password': P12_PASSWORD},
+        {'identifier': 'laptop', 'p12_password': P12_PASSWORD, 'current_password': 'test-password'},
     )
     assert response.status_code == 200
     key, certificate, _chain = pkcs12.load_key_and_certificates(
@@ -302,7 +302,7 @@ def test_unsupported_pkcs12_download_returns_form_error(superuser_client: Client
     with patch('users.views.CredentialSerializer.as_pkcs12', side_effect=TypeError(message)):
         response = superuser_client.post(
             reverse('users:profile_certificate_authentication'),
-            {'identifier': 'unsupported-key', 'p12_password': P12_PASSWORD},
+            {'identifier': 'unsupported-key', 'p12_password': P12_PASSWORD, 'current_password': 'test-password'},
         )
 
     assert response.status_code == 200

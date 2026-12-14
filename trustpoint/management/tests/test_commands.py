@@ -4,8 +4,10 @@
 """Test suite for Django management commands."""
 
 import importlib
+import os
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from io import StringIO
 from pathlib import Path
@@ -459,6 +461,41 @@ class TrustpointBackupCommandTest(TestCase):
         self.assertEqual(path.read_bytes(), b'first snapshot')
         self.assertEqual(manifest_path.read_bytes(), b'first snapshot')
         self.assertEqual(list(self.backup_dir.glob('*.dump.gz')), [path])
+
+    @patch('management.management.commands.trustpointbackup.write_backup_manifest')
+    @patch('management.management.commands.trustpointbackup.call_command')
+    def test_trustpointbackup_prunes_expired_backups_but_keeps_the_newest(
+        self,
+        mock_call_command: MagicMock,
+        mock_write_manifest: MagicMock,
+    ) -> None:
+        """Retention removes old local dumps and their manifests, never the newest."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            expired = root / 'backup_expired.dump.gz'
+            expired.write_bytes(b'expired')
+            backup_manifest_path(expired).write_bytes(b'expired')
+            newest = root / 'backup_newest.dump.gz'
+            newest.write_bytes(b'newest')
+            nine_days_ago = time.time() - 9 * 86400
+            eight_days_ago = time.time() - 8 * 86400
+            os.utime(expired, (nine_days_ago, nine_days_ago))
+            os.utime(newest, (eight_days_ago, eight_days_ago))
+
+            with self.settings(BACKUP_FILE_PATH=root):
+                call_command(
+                    'trustpointbackup',
+                    '--filename=backup_current.dump.gz',
+                    '--keep-days=7',
+                    stdout=StringIO(),
+                )
+
+            assert not expired.exists()
+            assert not backup_manifest_path(expired).exists()
+            assert newest.exists()
+
+        mock_call_command.assert_called_once()
+        mock_write_manifest.assert_called_once()
 
     @patch('management.management.commands.trustpointbackup.write_backup_manifest')
     @patch('management.management.commands.trustpointbackup.call_command')

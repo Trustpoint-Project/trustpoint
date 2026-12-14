@@ -524,7 +524,22 @@ class DeviceSerializer(serializers.ModelSerializer[DeviceModel]):
         """Metadata for DeviceSerializer, defining model and serialized fields."""
 
         model = DeviceModel
-        fields = '__all__'
+        fields: ClassVar[list[str]] = [
+            'id',
+            'common_name',
+            'serial_number',
+            'rfc_4122_uuid',
+            'ip_address',
+            'domain',
+            'created_at',
+            'device_type',
+            'onboarding_config',
+            'no_onboarding_config',
+            'opc_ua_gds_push_config',
+            'opc_server_port',
+            'initial_secrets',
+        ]
+        read_only_fields: ClassVar[list[str]] = ['id', 'rfc_4122_uuid', 'created_at']
 
     @transaction.atomic
     def create(self, validated_data: dict[str, Any]) -> DeviceModel:

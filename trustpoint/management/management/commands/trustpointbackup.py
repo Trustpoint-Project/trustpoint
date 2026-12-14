@@ -3,6 +3,7 @@
 
 """Management command to create a new local backup."""
 
+import time
 from contextlib import ExitStack, suppress
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,15 @@ class Command(BaseCommand):
     def add_arguments(self, parser: CommandParser) -> None:
         """Adds command arguments/options."""
         parser.add_argument('--filename', type=str, required=True, help='Backup filename (e.g. dump.sql.gz)')
+        parser.add_argument(
+            '--keep-days',
+            type=int,
+            default=None,
+            help=(
+                'Delete local backups older than this many days after a successful run '
+                f'(default: BACKUP_MAX_AGE_DAYS = {settings.BACKUP_MAX_AGE_DAYS}). Use 0 to keep every backup.'
+            ),
+        )
 
     def handle(self, *_args: tuple[str], **options: Any) -> None:
         """Executes the command."""
@@ -33,9 +43,10 @@ class Command(BaseCommand):
             self.stdout.write('ERROR: No filename provided.')
             msg = 'No filename provided.'
             raise CommandError(msg)
-        self.backup_trustpoint(filename)
+        keep_days = options.get('keep_days')
+        self.backup_trustpoint(filename, keep_days=settings.BACKUP_MAX_AGE_DAYS if keep_days is None else keep_days)
 
-    def backup_trustpoint(self, filename: str) -> None:
+    def backup_trustpoint(self, filename: str, *, keep_days: int = 0) -> None:
         """Checks current state of trustpoint and acts accordingly."""
         if Path(filename).name != filename:
             msg = 'Backup filename must not include path separators.'
@@ -73,4 +84,34 @@ class Command(BaseCommand):
                 )
                 raise
             resolve_operational_issue('BACKUP_FAILED')
+            removed = _prune_expired_backups(backup_path.parent, keep_days=keep_days, keep_path=backup_path)
         self.stdout.write(f'Backup manifest written: {manifest_path.name}')
+        for name in removed:
+            self.stdout.write(f'Removed expired backup: {name}')
+
+
+def _prune_expired_backups(backup_dir: Path, *, keep_days: int, keep_path: Path) -> list[str]:
+    """Delete backups older than the retention window, always keeping the newest one."""
+    if keep_days <= 0:
+        return []
+    cutoff = time.time() - keep_days * 86400
+    backups: list[tuple[float, Path]] = []
+    for path in backup_dir.glob('backup_*.dump.gz'):
+        try:
+            backups.append((path.stat().st_mtime, path))
+        except OSError:
+            continue
+    if not backups:
+        return []
+    newest = max(backups, key=lambda item: (item[0], item[1].name))[1]
+    removed: list[str] = []
+    for modified_at, path in backups:
+        if path in {keep_path, newest} or modified_at >= cutoff:
+            continue
+        try:
+            path.unlink()
+            backup_manifest_path(path).unlink(missing_ok=True)
+        except OSError:
+            continue
+        removed.append(path.name)
+    return removed

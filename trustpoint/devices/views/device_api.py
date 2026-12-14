@@ -28,6 +28,7 @@ from devices.models import (
 )
 from devices.secrets import assign_secret
 from devices.serializers import DeviceInventorySerializer, DeviceSerializer, SecretReplacementSerializer
+from management.security_change_audit import security_change
 from users.permissions import AppPermissions
 
 DeviceWithoutDomainErrorMsg = gettext_lazy('Device does not have an associated domain.')
@@ -115,6 +116,11 @@ class DeviceViewSet(viewsets.ModelViewSet[DeviceModel]):
     """
 
     permission_classes = (CanManageDevices,)
+
+    def perform_update(self, serializer: Any) -> None:
+        """Audit the device field change together with the save."""
+        with security_change(target=serializer.instance, actor=self.request.user):
+            serializer.save()
 
     @action(detail=True, methods=['post'], url_path='change-secret')
     def change_secret(self, request: Request, pk: str | None = None) -> Response:

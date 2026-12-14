@@ -88,6 +88,7 @@ from trustpoint.views.base import (
     ContextDataMixin,
     SortableTableMixin,
     UserPermissionRequiredMixin,
+    safe_sort_param,
 )
 from users.permissions import AppPermissions
 
@@ -202,6 +203,12 @@ class IssuingCaTableView(IssuingCaContextMixin, SortableTableMixin[CaModel], Lis
             sort_param = 'credential__certificate__common_name'
         elif sort_param == '-common_name':
             sort_param = '-credential__certificate__common_name'
+        sort_param = safe_sort_param(
+            self.model,
+            sort_param,
+            default=self.default_sort_param,
+            allowed_relations=frozenset({'credential__certificate__common_name', 'certificate__not_valid_after'}),
+        )
 
         try:
             if hasattr(self.model, 'is_active'):

@@ -49,6 +49,7 @@ from trustpoint.views.base import (
     ContextDataMixin,
     ListInDetailView,
     SortableTableMixin,
+    safe_sort_param,
 )
 from users.permissions import AppPermissions
 
@@ -72,6 +73,7 @@ class DomainTableView(ExportMixin, DomainContextMixin, SortableTableMixin[Domain
     """Domain Table View."""
 
     model = DomainModel
+    allowed_sort_relations = frozenset({'issuing_ca__unique_name'})
     template_name = 'pki/domains/domain_table.html'  # Template file
     context_object_name = 'domain-new'
     paginate_by = UIConfig.paginate_by
@@ -129,8 +131,14 @@ class DomainTableView(ExportMixin, DomainContextMixin, SortableTableMixin[Domain
         """Return all domains with the issuing CA relationship prefetched."""
         base_qs = DomainModel.objects.select_related('organization', 'issuing_ca__credential__certificate')
         qs = self.apply_filters(base_qs)
+        sort_param = safe_sort_param(
+            self.model,
+            self.request.GET.get('sort', self.default_sort_param),
+            default=self.default_sort_param,
+            allowed_relations=self.allowed_sort_relations,
+        )
         try:
-            return qs.order_by(self.request.GET.get('sort', self.default_sort_param))
+            return qs.order_by(sort_param)
         except FieldError:
             return qs.order_by(self.default_sort_param)
 

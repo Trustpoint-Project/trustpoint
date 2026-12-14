@@ -132,6 +132,19 @@ _SECURITY_AUDIT_SPECS: Final[dict[str, SecurityAuditSpec]] = {
         ),
         category=_SECURITY_CATEGORY,
     ),
+    'devices.DeviceModel': SecurityAuditSpec(
+        operation_prefix='DEVICE',
+        fields=(
+            'common_name',
+            'serial_number',
+            'domain',
+            'ip_address',
+            'device_type',
+            'onboarding_config',
+            'no_onboarding_config',
+        ),
+        category=_SECURITY_CATEGORY,
+    ),
     'pki.CaModel': SecurityAuditSpec(
         operation_prefix='CA',
         fields=(
