@@ -386,6 +386,17 @@ class CaModel(LoggerMixin, CustomDeleteActionModel):
         ca_chain.reverse()
         return ca_chain
 
+    @classmethod
+    def queryset_with_crl_summary(cls) -> QuerySet[CaModel]:
+        """Return CAs annotated with active-CRL existence and timestamp."""
+        active = CrlModel.objects.filter(ca=models.OuterRef('pk'), is_active=True)
+        return cls.objects.annotate(
+            has_active_crl=models.Exists(active),
+            active_crl_this_update=models.Subquery(
+                active.order_by('-this_update').values('this_update')[:1]
+            ),
+        )
+
     @property
     def last_crl_issued_at(self) -> dt.datetime | None:
         """Returns when the last CRL was issued (from active CRL).

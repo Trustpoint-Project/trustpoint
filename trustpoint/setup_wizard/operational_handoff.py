@@ -126,7 +126,10 @@ def build_operational_environment(config_model: SetupWizardConfigModel) -> dict[
         env_values['DATABASE_PASSWORD_FILE'] = password_file
     else:
         deployed_password = os.getenv('DATABASE_PASSWORD')
-    if deployed_password is None or not constant_time_compare(deployed_password, config_model.operational_db_password):
+    if not (config_model.operational_config_applied and not config_model.operational_db_password) and (
+        deployed_password is None
+        or not constant_time_compare(deployed_password, config_model.operational_db_password)
+    ):
         msg = (
             'Supply the operational database password through DATABASE_PASSWORD_FILE '
             '(a mounted secret) or DATABASE_PASSWORD in the deployment environment, '

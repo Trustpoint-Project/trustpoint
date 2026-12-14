@@ -6,14 +6,19 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from django.core.exceptions import ValidationError
+from django.db import models, transaction
 
+from management.security_change_audit import audit_security_change, security_change
 from workflows2.compiler.compiler import compile_workflow_yaml
 from workflows2.compiler.errors import CompileError
 from workflows2.compiler.yaml_format import dump_yaml_text, parse_yaml_text
 from workflows2.models import Workflow2Definition
+
+if TYPE_CHECKING:
+    from django.contrib.auth.models import AnonymousUser
 
 
 @dataclass(frozen=True)
@@ -113,6 +118,7 @@ class WorkflowDefinitionService:
         *,
         enabled: bool | None,
         yaml_text: str,
+        actor: models.Model | AnonymousUser | None = None,
     ) -> tuple[Workflow2Definition | None, CompileResult]:
         """Create a new definition from validated YAML text."""
         res = self.compile_yaml(
@@ -122,14 +128,16 @@ class WorkflowDefinitionService:
         if not res.ok or res.ir is None or res.formatted_yaml is None:
             return None, res
 
-        obj = Workflow2Definition.objects.create(
-            name=self._extract_name(res.ir),
-            enabled=self._extract_enabled(res.ir),
-            trigger_on=self._extract_trigger_on(res.ir),
-            yaml_text=res.formatted_yaml,
-            ir_json=res.ir,
-            ir_hash=self._extract_ir_hash(res.ir),
-        )
+        with transaction.atomic():
+            obj = Workflow2Definition.objects.create(
+                name=self._extract_name(res.ir),
+                enabled=self._extract_enabled(res.ir),
+                trigger_on=self._extract_trigger_on(res.ir),
+                yaml_text=res.formatted_yaml,
+                ir_json=res.ir,
+                ir_hash=self._extract_ir_hash(res.ir),
+            )
+            audit_security_change(target=obj, actor=actor, before=None, action='created')
         return obj, res
 
     def update_definition(
@@ -138,6 +146,7 @@ class WorkflowDefinitionService:
         definition: Workflow2Definition,
         enabled: bool | None,
         yaml_text: str,
+        actor: models.Model | AnonymousUser | None = None,
     ) -> tuple[Workflow2Definition | None, CompileResult]:
         """Update an existing definition from validated YAML text."""
         res = self.compile_yaml(
@@ -154,7 +163,8 @@ class WorkflowDefinitionService:
         definition.ir_json = res.ir
         definition.ir_hash = self._extract_ir_hash(res.ir)
         try:
-            definition.save(update_fields=['name', 'enabled', 'trigger_on', 'yaml_text', 'ir_json', 'ir_hash'])
+            with security_change(target=definition, actor=actor):
+                definition.save(update_fields=['name', 'enabled', 'trigger_on', 'yaml_text', 'ir_json', 'ir_hash'])
         except ValidationError as exc:
             return None, CompileResult(
                 ok=False, ir=res.ir, error=' '.join(exc.messages), formatted_yaml=res.formatted_yaml

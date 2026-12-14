@@ -107,8 +107,9 @@ def check_certificate_policy_notifications(
     curve: bool = True,
 ) -> None:
     """Evaluate the selected policy checks while streaming the certificate table once."""
-    config = SecurityConfig.objects.first()
-    if config is None:
+    try:
+        config = SecurityConfig.get_single()
+    except (SecurityConfig.DoesNotExist, SecurityConfig.MultipleObjectsReturned):
         return
 
     policy = CryptographicPolicy.from_config(config)

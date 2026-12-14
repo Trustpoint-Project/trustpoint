@@ -107,8 +107,11 @@ class ManagementCAService:
 @transaction.atomic
 def create_self_signed_ca(*, unique_name: str, key_type: str, ca_role: int = CaModel.CaRole.ISSUING) -> CaModel:
     """Create a self-signed CA using the default ``issuing_ca`` certificate profile."""
-    config = SecurityConfig.objects.select_for_update().first()
-    if config is None or not config.auto_gen_pki:
+    try:
+        config = SecurityConfig.objects.select_for_update().get()
+    except (SecurityConfig.DoesNotExist, SecurityConfig.MultipleObjectsReturned) as exc:
+        raise ValidationError(_('Exactly one security policy is required to create a self-signed CA.')) from exc
+    if not config.auto_gen_pki:
         raise ValidationError(_('Auto-generated PKI creation is disabled in the Security Settings.'))
     if ca_role == CaModel.CaRole.MANAGEMENT and not config.allow_self_signed_ca_creation:
         raise ValidationError(_('Self-signed management CA creation is disabled in the Security Settings.'))

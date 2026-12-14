@@ -45,15 +45,15 @@ class CapabilitiesViewSet(LoggerMixin, viewsets.GenericViewSet[Any]):
             'rest_username_password': True,
         }
 
-        security_config: SecurityConfig | None = None
         try:
-            security_config = SecurityConfig.objects.get()
+            security_config = SecurityConfig.get_single()
         except SecurityConfig.DoesNotExist:
             return {'onboarding': onboarding, 'no_onboarding': no_onboarding}
         except SecurityConfig.MultipleObjectsReturned:
-            security_config = SecurityConfig.objects.first()
-            if not security_config:
-                return {'onboarding': onboarding, 'no_onboarding': no_onboarding}
+            return {
+                'onboarding': dict.fromkeys(onboarding, False),
+                'no_onboarding': dict.fromkeys(no_onboarding, False),
+            }
 
         no_onb_protocols = security_config.permitted_no_onboarding_pki_protocols
         onb_protocols = security_config.permitted_onboarding_protocols

@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.hazmat.primitives.asymmetric.utils import Prehashed
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
 from django.db.models import ProtectedError, QuerySet
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, render
@@ -42,9 +43,12 @@ class SignerContextMixin(ContextDataMixin):
     context_page_name = 'signer'
 
 
-class SignerTableView(SignerContextMixin, SortableTableMixin[SignerModel], ListView[SignerModel]):
+class SignerTableView(
+    UserPermissionRequiredMixin, SignerContextMixin, SortableTableMixin[SignerModel], ListView[SignerModel]
+):
     """Signer Table View."""
 
+    permission_required = AppPermissions.MANAGE_SIGNER
     model = SignerModel
     template_name = 'signer/signers.html'
     context_object_name = 'signers'
@@ -166,9 +170,10 @@ class SignerAddFileImportSeparateFilesView(SignerFileImportView):
     form_class = SignerAddFileImportSeparateFilesForm
 
 
-class SignerConfigView(LoggerMixin, SignerContextMixin, DetailView[SignerModel]):
+class SignerConfigView(UserPermissionRequiredMixin, LoggerMixin, SignerContextMixin, DetailView[SignerModel]):
     """View to display the details of a Signer."""
 
+    permission_required = AppPermissions.MANAGE_SIGNER
     http_method_names = ('get',)
 
     model = SignerModel
@@ -189,9 +194,10 @@ class SignerConfigView(LoggerMixin, SignerContextMixin, DetailView[SignerModel])
         return super().get_context_data(**kwargs)
 
 
-class SignedMessagesListView(SignerContextMixin, ListView[SignedMessageModel]):
+class SignedMessagesListView(UserPermissionRequiredMixin, SignerContextMixin, ListView[SignedMessageModel]):
     """View to display all signed messages by a specific Signer."""
 
+    permission_required = AppPermissions.MANAGE_SIGNER
     model = SignedMessageModel
     template_name = 'signer/signed_messages.html'
     context_object_name = 'signed_messages'
@@ -249,15 +255,16 @@ class SignerBulkDeleteConfirmView(SignerContextMixin, BulkDeleteView):
         actor = user if user is not None and user.is_authenticated else None
 
         try:
-            response = super().form_valid(form)
+            with transaction.atomic():
+                response = super().form_valid(form)
 
-            for signer in signers_to_delete:
-                AuditLog.create_entry(
-                    operation_type=AuditLog.OperationType.SIGNER_DELETED,
-                    target=signer,
-                    target_display=f'Signer: {signer}',
-                    actor=actor,
-                )
+                for signer in signers_to_delete:
+                    AuditLog.create_entry(
+                        operation_type=AuditLog.OperationType.SIGNER_DELETED,
+                        target=signer,
+                        target_display=f'Signer: {signer}',
+                        actor=actor,
+                    )
 
         except (ProtectedError, ValidationError):
             messages.error(

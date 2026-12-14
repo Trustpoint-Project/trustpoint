@@ -72,4 +72,4 @@ class SecurityManager(LoggerMixin):
 
     def get_security_config_model(self) -> SecurityConfig:
         """Returns the model holding the security settings."""
-        return SecurityConfig.objects.first()
+        return SecurityConfig.get_single()

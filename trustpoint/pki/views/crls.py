@@ -23,6 +23,12 @@ from django.views.generic.edit import FormView
 
 from pki.filters import CrlFilter
 from pki.models import CaModel, CertificateModel, CrlModel
+from pki.services.credential_upload import (
+    CredentialFileKind,
+    CredentialUploadError,
+    CredentialUploadErrorCode,
+    read_credential_upload,
+)
 from pki.util.crl import crl_to_pkcs7_der, crl_to_pkcs7_pem
 from shared.exports import ExportConfig, ExportMixin
 from trustpoint.settings import UIConfig
@@ -361,7 +367,12 @@ class CrlImportView(UserPermissionRequiredMixin, CrlContextMixin, FormView[CrlIm
         set_active = form.cleaned_data['set_active']
 
         try:
-            file_content = crl_file.read()
+            try:
+                file_content = read_credential_upload(crl_file, kind=CredentialFileKind.CRL)
+            except CredentialUploadError as exc:
+                if exc.code == CredentialUploadErrorCode.TOO_LARGE:
+                    raise ValidationError(_('The CRL file is too large.')) from exc
+                raise ValidationError(_('Unable to read the CRL file.')) from exc
 
             crl_pem = self._convert_to_pem(file_content)
 

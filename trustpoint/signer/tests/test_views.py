@@ -125,6 +125,7 @@ class TestSignerTableView:
     def test_view_lists_signers(self, request_factory, sample_signer):
         """Test view lists all signers."""
         request = request_factory.get(reverse('signer:signer_list'))
+        request.user = Mock(is_authenticated=True, has_perm=Mock(return_value=True))
         view = SignerTableView.as_view()
         response = view(request)
 
@@ -320,6 +321,7 @@ class TestSignerConfigView:
     def test_view_displays_signer_details(self, request_factory, sample_signer):
         """Test view displays signer details."""
         request = request_factory.get(reverse('signer:signer-config', kwargs={'pk': sample_signer.pk}))
+        request.user = Mock(is_authenticated=True, has_perm=Mock(return_value=True))
         view = SignerConfigView.as_view()
         response = view(request, pk=sample_signer.pk)
 

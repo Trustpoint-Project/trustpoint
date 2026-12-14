@@ -9,6 +9,7 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model, update_session_auth_hash
 from django.contrib.auth.forms import PasswordChangeForm
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.contrib.auth.models import Group
 from django.contrib.auth.views import PasswordChangeView
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
@@ -50,6 +51,17 @@ def _reset_user_otp(user: TrustpointUser) -> None:
     device = UserOTPDevice.objects.select_for_update().filter(user=user).first()
     if device is not None:
         device.delete()
+
+
+def _role_name_for_value(value: object) -> str:
+    """Resolve a submitted role id to its display name for audit details."""
+    if value is None:
+        return ''
+    try:
+        role_name = Group.objects.filter(pk=str(value)).values_list('name', flat=True).first()
+    except (TypeError, ValueError):
+        role_name = None
+    return role_name or str(value)
 
 
 class UserContextMixin(ContextDataMixin):
@@ -103,7 +115,11 @@ class UserCreateView(
         """
         if not self.request.user.has_perm(AppPermissions.MANAGE_USERS):
             raise PermissionDenied
-        response = super().form_valid(form)
+        actor = self.request.user if self.request.user.is_authenticated else None
+        with transaction.atomic():
+            response = super().form_valid(form)
+            if self.object is not None:
+                audit.record_user_created(user=self.object, actor=actor)
         username = self.object.username if self.object else ''
         messages.success(
             self.request,
@@ -166,7 +182,12 @@ class UserDeleteView(
             self.request,
             _('User "%(username)s" deleted successfully.') % {'username': self.object.username},
         )
-        return super().form_valid(form)
+        actor = self.request.user if self.request.user.is_authenticated else None
+        deleted_user = self.object
+        deleted_snapshot = type(deleted_user).objects.get(pk=deleted_user.pk)
+        response = super().form_valid(form)
+        audit.record_user_deleted(user=deleted_snapshot, actor=actor)
+        return response
 
 
 class UserConfigurationMixin(UserContextMixin, LoginRequiredMixin, SuperuserRequiredMixin):
@@ -271,11 +292,23 @@ class UserChangeRoleView(
         """
         if not self.request.user.has_perm(AppPermissions.MANAGE_ROLES):
             raise PermissionDenied
+        actor = self.request.user if self.request.user.is_authenticated else None
         lock_admin_role()
         user: TrustpointUser = self.get_object()
+        role_before = user.role.name
         new_role = form.cleaned_data['role']
+        role_after = new_role.name
+        role_changed = new_role.pk != user.role_id
 
-        if new_role.pk != user.role_id and oidc.protects_local_emergency_account(user):
+        if role_changed and oidc.protects_local_emergency_account(user):
+            audit.record_role_changed(
+                user=user,
+                role_before=role_before,
+                role_after=role_after,
+                reason='administrator',
+                actor=actor,
+                blocked=True,
+            )
             messages.error(
                 self.request,
                 _('Cannot change role of "%(username)s": it is the local emergency account.')
@@ -284,6 +317,14 @@ class UserChangeRoleView(
             return self.render_to_response(self.get_context_data(form=form))
 
         if is_last_admin_user(user, lock=True) and new_role.name != BuiltinRole.ADMIN:
+            audit.record_role_changed(
+                user=user,
+                role_before=role_before,
+                role_after=role_after,
+                reason='administrator',
+                actor=actor,
+                blocked=True,
+            )
             messages.error(
                 self.request,
                 _('Cannot change role of "%(username)s": at least one admin must remain.')
@@ -293,6 +334,14 @@ class UserChangeRoleView(
 
         self.object = form.save(commit=False)
         self.object.save(update_fields=['role', 'organization'])
+        if role_changed:
+            audit.record_role_changed(
+                user=self.object,
+                role_before=role_before,
+                role_after=role_after,
+                reason='administrator',
+                actor=actor,
+            )
         messages.success(
             self.request,
             _('Role and organization of "%(username)s" saved.') % {'username': user.username},
@@ -425,6 +474,13 @@ class UserViewSet(viewsets.ModelViewSet[TrustpointUser]):
     permission_classes = (IsSuperUser,)
 
     @transaction.atomic
+    def perform_create(self, serializer: Any) -> None:
+        """Create the user and record the creation atomically."""
+        user = serializer.save()
+        actor = self.request.user if self.request.user.is_authenticated else None
+        audit.record_user_created(user=user, actor=actor)
+
+    @transaction.atomic
     def destroy(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         """Delete the user unless they are the last remaining admin.
 
@@ -445,7 +501,11 @@ class UserViewSet(viewsets.ModelViewSet[TrustpointUser]):
                 {'detail': 'Cannot delete this user: at least one admin must remain.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        return super().destroy(request, *args, **kwargs)
+        snapshot = TrustpointUser.objects.get(pk=instance.pk)
+        response = super().destroy(request, *args, **kwargs)
+        actor = request.user if request.user.is_authenticated else None
+        audit.record_user_deleted(user=snapshot, actor=actor)
+        return response
 
     @transaction.atomic
     def update(self, request: Request, *args: Any, **kwargs: Any) -> Response:
@@ -456,21 +516,47 @@ class UserViewSet(viewsets.ModelViewSet[TrustpointUser]):
         """
         if not request.user.has_perm(AppPermissions.MANAGE_USERS):
             raise PermissionDenied
+        actor = request.user if request.user.is_authenticated else None
         lock_admin_role()
         instance = self.get_object()
+        role_before = instance.role.name
         new_role = request.data.get('role') if isinstance(request.data, dict) else None
-        if (
-            new_role is not None
-            and str(new_role) != str(instance.role_id)
-            and oidc.protects_local_emergency_account(instance)
-        ):
+        role_after = _role_name_for_value(new_role)
+        role_change_requested = new_role is not None and str(new_role) != str(instance.role_id)
+        if role_change_requested and oidc.protects_local_emergency_account(instance):
+            audit.record_role_changed(
+                user=instance,
+                role_before=role_before,
+                role_after=role_after,
+                reason='administrator',
+                actor=actor,
+                blocked=True,
+            )
             return Response(
                 {'detail': 'Cannot change the role of the local emergency account while single sign-on is required.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        if is_last_admin_user(instance, lock=True) and new_role is not None and str(new_role) != str(instance.role_id):
+        if is_last_admin_user(instance, lock=True) and role_change_requested:
+            audit.record_role_changed(
+                user=instance,
+                role_before=role_before,
+                role_after=role_after,
+                reason='administrator',
+                actor=actor,
+                blocked=True,
+            )
             return Response(
                 {'detail': 'Cannot change role of this user: at least one admin must remain.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        return super().update(request, *args, **kwargs)
+        response = super().update(request, *args, **kwargs)
+        instance.refresh_from_db()
+        if instance.role.name != role_before:
+            audit.record_role_changed(
+                user=instance,
+                role_before=role_before,
+                role_after=instance.role.name,
+                reason='administrator',
+                actor=actor,
+            )
+        return response

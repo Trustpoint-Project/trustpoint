@@ -284,8 +284,14 @@ def enforce_profile_validity(validity: dict[str, Any], credential_type: str) -> 
         return
     from management.models import SecurityConfig  # noqa: PLC0415 - avoid a model import cycle
 
-    config = SecurityConfig.objects.order_by('pk').first()
-    max_days = getattr(config, 'max_cert_validity_days', None) if config is not None else None
+    try:
+        config = SecurityConfig.get_single()
+    except SecurityConfig.DoesNotExist:
+        return
+    except SecurityConfig.MultipleObjectsReturned as exc:
+        msg = 'Exactly one SecurityConfig row is required to enforce the validity policy.'
+        raise ValueError(msg) from exc
+    max_days = getattr(config, 'max_cert_validity_days', None)
     if max_days is None:
         return
     days = validity_days(validity)

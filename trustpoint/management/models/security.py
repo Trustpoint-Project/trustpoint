@@ -508,6 +508,11 @@ class SecurityConfig(models.Model):
                     }
                 )
 
+    @classmethod
+    def get_single(cls) -> SecurityConfig:
+        """Return the single security policy row, failing closed when missing or ambiguous."""
+        return cls.objects.get()
+
     def apply_security_settings(self, *, save: bool = True) -> None:
         """Reset all thresholds to the defaults for the current security mode."""
         if not self.security_mode:

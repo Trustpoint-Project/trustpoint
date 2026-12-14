@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, ClassVar
 
+from django.db import transaction
 from django.db.models import ProtectedError
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
@@ -14,9 +15,10 @@ from drf_spectacular.utils import (
     extend_schema,
 )
 from rest_framework import filters, status, viewsets
-from rest_framework.permissions import SAFE_METHODS, BasePermission
+from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
+from management.security_change_audit import security_change
 from pki.models import RemoteIssuedCredentialModel
 from pki.serializer.owner_credential import (
     OwnerCredentialFileImportSerializer,
@@ -30,15 +32,15 @@ if TYPE_CHECKING:
 
 
 class CanManageOwnerCredentials(BasePermission):
-    """Keep reads authenticated and guard DevOwnerID management."""
+    """Require the device-management permission for all DevOwnerID access."""
 
     def has_permission(self, request: Request, _view: Any) -> bool:
-        """Apply the existing device-management permission."""
-        if not request.user or not request.user.is_authenticated:
-            return False
-        if request.method in SAFE_METHODS:
-            return True
-        return request.user.has_perm(AppPermissions.MANAGE_DEVICES)
+        """Apply the existing device-management permission to reads and writes."""
+        return bool(
+            request.user
+            and request.user.is_authenticated
+            and request.user.has_perm(AppPermissions.MANAGE_DEVICES)
+        )
 
 
 @extend_schema(tags=['DevOwnerID'])
@@ -119,12 +121,14 @@ class DevOwnerIdViewSet(LoggerMixin, viewsets.GenericViewSet[RemoteIssuedCredent
             409: OpenApiTypes.OBJECT,
         },
     )
-    def destroy(self, _request: Request, pk: int | None = None, **_kwargs: Any) -> Response:
-        """Delete a DevOwnerID instance."""
+    def destroy(self, request: Request, pk: int | None = None, **_kwargs: Any) -> Response:
+        """Delete a DevOwnerID instance and audit its removal atomically."""
         del pk
         instance = self.get_object()
+        actor = request.user if request.user.is_authenticated else None
         try:
-            instance.delete()
+            with transaction.atomic(), security_change(target=instance, actor=actor, action='deleted'):
+                instance.delete()
         except ProtectedError:
             return Response(
                 {'detail': 'Cannot delete DevOwnerID: it is referenced by other objects.'},

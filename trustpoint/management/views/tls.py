@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from copy import copy
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from django.contrib import messages
@@ -489,9 +490,17 @@ class TlsViewSet(viewsets.ModelViewSet[Any]):
     search_fields: ClassVar = ['certificate__common_name']
     ordering_fields: ClassVar = ['created_at']
 
+    @transaction.atomic
     def perform_create(self, serializer: Any) -> None:
-        """Keep API-created credentials scoped to webserver TLS."""
-        serializer.save(credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER)
+        """Keep API-created credentials scoped to webserver TLS and audited."""
+        credential = serializer.save(credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER)
+        actor = self.request.user if self.request.user.is_authenticated else None
+        AuditLog.create_entry(
+            operation_type=AuditLog.OperationType.TLS_CERTIFICATE_CHANGED,
+            target=credential,
+            target_display=f'TLS Credential: {credential.pk} (API create)',
+            actor=actor,
+        )
 
     @transaction.atomic
     def perform_destroy(self, instance: CredentialModel) -> None:
@@ -500,4 +509,13 @@ class TlsViewSet(viewsets.ModelViewSet[Any]):
         if active is not None and active.credential_id == instance.pk:
             message = 'Cannot delete the active TLS credential.'
             raise ApiValidationError(message)
+        target = copy(instance)
+        display = f'TLS Credential: {instance.pk} (API delete)'
+        actor = self.request.user if self.request.user.is_authenticated else None
         instance.delete()
+        AuditLog.create_entry(
+            operation_type=AuditLog.OperationType.TLS_CERTIFICATE_DELETED,
+            target=target,
+            target_display=display,
+            actor=actor,
+        )

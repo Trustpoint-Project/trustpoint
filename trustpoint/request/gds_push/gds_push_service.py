@@ -254,10 +254,11 @@ class GdsPushService(LoggerMixin):
         """Return the central SecurityConfig, failing closed when it is not initialized."""
         if self._security_config is not None:
             return self._security_config
-        config = await sync_to_async(SecurityConfig.objects.first)()
-        if config is None:
-            msg = 'Security configuration is not initialized; OPC UA GDS Push cannot select a policy.'
-            raise GdsPushError(msg)
+        try:
+            config = await sync_to_async(SecurityConfig.get_single)()
+        except (SecurityConfig.DoesNotExist, SecurityConfig.MultipleObjectsReturned) as exc:
+            msg = 'Exactly one security configuration is required; OPC UA GDS Push cannot select a policy.'
+            raise GdsPushError(msg) from exc
         self._security_config = config
         return config
 

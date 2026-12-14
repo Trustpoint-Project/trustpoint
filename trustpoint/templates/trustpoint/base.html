@@ -251,12 +251,14 @@
                             {% trans 'Domains' %}
                         </a>
 
-                        <a
-                            href="{% url 'pki:cas' %}"
-                            class="tp-menu-item {% if page_name == 'cas' %}tp-menu-active{% endif %}"
-                        >
-                            {% trans 'Certificate Authorities' %}
-                        </a>
+                        {% if perms.users.manage_cas %}
+                            <a
+                                href="{% url 'pki:cas' %}"
+                                class="tp-menu-item {% if page_name == 'cas' %}tp-menu-active{% endif %}"
+                            >
+                                {% trans 'Certificate Authorities' %}
+                            </a>
+                        {% endif %}
 
                         <a
                             href="{% url 'pki:crls' %}"
@@ -272,19 +274,23 @@
                             {% trans 'Certificates' %}
                         </a>
 
-                        <a
-                            href="{% url 'pki:cert_profiles' %}"
-                            class="tp-menu-item {% if page_name == 'cert_profiles' %}tp-menu-active{% endif %}"
-                        >
-                            {% trans 'Certificate Profiles' %}
-                        </a>
+                        {% if perms.users.manage_certificate_profiles %}
+                            <a
+                                href="{% url 'pki:cert_profiles' %}"
+                                class="tp-menu-item {% if page_name == 'cert_profiles' %}tp-menu-active{% endif %}"
+                            >
+                                {% trans 'Certificate Profiles' %}
+                            </a>
+                        {% endif %}
 
-                        <a
-                            href="{% url 'pki:truststores' %}"
-                            class="tp-menu-item {% if page_name == 'truststores' %}tp-menu-active{% endif %}"
-                        >
-                            {% trans 'Truststores' %}
-                        </a>
+                        {% if perms.users.manage_truststores %}
+                            <a
+                                href="{% url 'pki:truststores' %}"
+                                class="tp-menu-item {% if page_name == 'truststores' %}tp-menu-active{% endif %}"
+                            >
+                                {% trans 'Truststores' %}
+                            </a>
+                        {% endif %}
                     </div>
                 </div>
 
@@ -355,14 +361,18 @@
                         >
                             {% trans "Crypto Backend" %}
                         </a>
-                    <a href="{% url 'management:traceability_credentials' %}" class="tp-menu-item {% if page_name == 'traceability_credentials' %}tp-menu-active{% endif %}">{% trans "Traceability Credentials" %}</a>
+                    {% if perms.users.manage_traceability_credentials %}
+                        <a href="{% url 'management:traceability_credentials' %}" class="tp-menu-item {% if page_name == 'traceability_credentials' %}tp-menu-active{% endif %}">{% trans "Traceability Credentials" %}</a>
+                    {% endif %}
 
-                        <a
-                            href="{% url 'management:notifications' %}"
-                            class="tp-menu-item {% if page_name == 'notifications' %}tp-menu-active{% endif %}"
-                        >
-                            {% trans "Notifications" %}
-                        </a>
+                        {% if perms.users.manage_notifications %}
+                            <a
+                                href="{% url 'management:notifications' %}"
+                                class="tp-menu-item {% if page_name == 'notifications' %}tp-menu-active{% endif %}"
+                            >
+                                {% trans "Notifications" %}
+                            </a>
+                        {% endif %}
 
                         <a
                             href="{% url 'management:organization' %}"
@@ -480,12 +490,14 @@
                     </a>
 
                     <div class="tp-menu-collapse {% if page_category == 'tools' %}show{% endif %}">
-                        <a
-                            href="{% url 'signer:signer_list' %}"
-                            class="tp-menu-item {% if page_name == 'signer' %}tp-menu-active{% endif %}"
-                        >
-                            {% trans 'Signing' %}
-                        </a>
+                        {% if perms.users.manage_signer %}
+                            <a
+                                href="{% url 'signer:signer_list' %}"
+                                class="tp-menu-item {% if page_name == 'signer' %}tp-menu-active{% endif %}"
+                            >
+                                {% trans 'Signing' %}
+                            </a>
+                        {% endif %}
 
                         <a
                             href="{% url 'discovery:device_list' %}"

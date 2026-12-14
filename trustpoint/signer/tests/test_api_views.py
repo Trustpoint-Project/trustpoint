@@ -16,6 +16,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from appsecrets.models import AppSecretBackendKind, AppSecretBackendModel, AppSecretSoftwareConfigModel
+from management.models import AuditLog
 from signer.models import SignerModel, SignedMessageModel
 
 
@@ -221,6 +222,19 @@ class TestSignerViewSet:
 
         # Verify SignedMessage was created
         assert SignedMessageModel.objects.filter(signer=sample_signer).exists()
+        assert AuditLog.objects.filter(operation_type=AuditLog.OperationType.HASH_SIGNED).exists()
+
+    def test_sign_hash_rejects_inactive_signer(self, authenticated_client, sample_signer):
+        """A deactivated signer cannot be used through the REST API."""
+        sample_signer.is_active = False
+        sample_signer.save(update_fields=['is_active'])
+        url = '/api/signers/sign/'
+        data = {'signer_id': sample_signer.pk, 'hash_value': 'a' * 64}
+
+        response = authenticated_client.post(url, data, format='json')
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert not SignedMessageModel.objects.filter(signer=sample_signer).exists()
 
     def test_sign_hash_with_ec_success(self, authenticated_client, sample_ec_signer):
         """Test sign_hash successfully signs with EC key."""
@@ -356,8 +370,7 @@ class TestSignerViewSet:
         """Test get_certificate with non-existent signer."""
         url = '/api/signers/99999/certificate/'
         response = authenticated_client.get(url)
-        # DRF's get_object_or_404 raises Http404 which gets caught by the view's exception handler
-        assert response.status_code in [status.HTTP_404_NOT_FOUND, status.HTTP_500_INTERNAL_SERVER_ERROR]
+        assert response.status_code == status.HTTP_404_NOT_FOUND
 
 
 @pytest.mark.django_db

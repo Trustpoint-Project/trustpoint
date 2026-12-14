@@ -6,6 +6,7 @@ import base64
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from django.test.client import RequestFactory
+from management.models import SecurityConfig
 from pki.util.cert_profile import JSONProfileVerifier
 from pki.util.cert_req_converter import JSONCertRequestConverter
 
@@ -27,6 +28,7 @@ class TestESTHelper(LoggerMixin):
             rsa_private_key
     ) -> None:
         """Test client certificate validation when the request does not contain the 'HTTP_SSL_CLIENT_CERT' header."""
+        SecurityConfig.objects.create()
         device = est_device_without_onboarding['device']
 
         operation = 'simpleenroll'
@@ -112,6 +114,7 @@ class TestESTHelper(LoggerMixin):
             rsa_private_key
     ) -> None:
         """Test EST client certificate authentication for a device WITH onboarding."""
+        SecurityConfig.objects.create()
         device = domain_credential_est_onboarding.get('device')
         domain_credential = domain_credential_est_onboarding.get('domain_credential')
 

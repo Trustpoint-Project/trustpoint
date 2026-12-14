@@ -41,10 +41,15 @@ if TYPE_CHECKING:
 
 
 class NotificationsListView(
-    PageContextMixin, SortableTableMixin[NotificationModel], LoggerMixin, ListView[NotificationModel]
+    UserPermissionRequiredMixin,
+    PageContextMixin,
+    SortableTableMixin[NotificationModel],
+    LoggerMixin,
+    ListView[NotificationModel],
 ):
     """Dedicated view for listing and filtering notifications under Management."""
 
+    permission_required = AppPermissions.MANAGE_NOTIFICATIONS
     template_name = 'management/notifications/list.html'
     model = NotificationModel
     context_object_name = 'notifications'
@@ -145,9 +150,12 @@ class NotificationsListView(
         return format_html('<span class="badge {}">{}</span>', badge_class, type_display)
 
 
-class NotificationDetailsView(PageContextMixin, LoggerMixin, DetailView[NotificationModel]):
+class NotificationDetailsView(
+    UserPermissionRequiredMixin, PageContextMixin, LoggerMixin, DetailView[NotificationModel]
+):
     """Renders the notification details page."""
 
+    permission_required = AppPermissions.MANAGE_NOTIFICATIONS
     template_name = 'management/notifications/details.html'
     model = NotificationModel
     context_object_name = 'notification'

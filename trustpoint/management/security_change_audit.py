@@ -194,6 +194,24 @@ _SECURITY_AUDIT_SPECS: Final[dict[str, SecurityAuditSpec]] = {
         fields=('unique_name', 'display_name', 'credential_type', 'profile_json', 'is_default'),
         category=_SECURITY_CATEGORY,
     ),
+    'pki.RemoteIssuedCredentialModel': SecurityAuditSpec(
+        operation_prefix='CREDENTIAL',
+        fields=(
+            'common_name',
+            'issued_credential_type',
+            'certificate_profile',
+            'credential',
+            'ca',
+            'device',
+            'domain',
+        ),
+        category=_SECURITY_CATEGORY,
+    ),
+    'workflows2.Workflow2Definition': SecurityAuditSpec(
+        operation_prefix='WORKFLOW_DEFINITION',
+        fields=('name', 'enabled', 'trigger_on', 'ir_hash'),
+        category=_SECURITY_CATEGORY,
+    ),
     'pki.DevIdRegistration': SecurityAuditSpec(
         operation_prefix='DEVID_REGISTRATION',
         fields=('unique_name', 'truststore', 'domain', 'serial_number_pattern'),
@@ -337,6 +355,8 @@ def audit_security_change(
     operation_name = f'{spec.operation_prefix}_{action.upper()}'
     if spec.operation_prefix == 'SECURITY_CONFIG' and action == 'updated':
         operation_name = 'SECURITY_CONFIG_CHANGED'
+    elif spec.operation_prefix == 'DEVICE' and action == 'created':
+        operation_name = 'DEVICE_ADDED'
     operation_type = AuditLog.OperationType[operation_name]
 
     return AuditLog.create_entry(

@@ -326,7 +326,7 @@ class IssuingCaCertificateDownloadView(
         return response
 
 
-class CertificateDownloadView(CertificatesContextMixin, DetailView[CertificateModel]):
+class CertificateDownloadView(CertificateViewPermissionMixin, CertificatesContextMixin, DetailView[CertificateModel]):
     """View for downloading a single certificate."""
 
     model = CertificateModel
@@ -488,7 +488,9 @@ class CertificateMultipleDownloadView(
         return response
 
 
-class TlsServerCertificateDownloadView(CertificatesContextMixin, DetailView[CertificateModel]):
+class TlsServerCertificateDownloadView(
+    CertificateViewPermissionMixin, CertificatesContextMixin, DetailView[CertificateModel]
+):
     """View for downloading the TLS server certificate of trustpoint."""
 
     model = CertificateModel

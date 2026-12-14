@@ -1653,7 +1653,14 @@ class FreshInstallSummaryView(BackendConfigurationMixin, FreshInstallModelFormBa
         result = run_operational_handoff(config_model)
         config_model.mark_step_submitted(self.step_state)
         config_model.operational_config_applied = True
-        config_model.save(update_fields=['fresh_install_summary_submitted', 'operational_config_applied'])
+        config_model.operational_db_password = ''
+        config_model.save(
+            update_fields=[
+                'fresh_install_summary_submitted',
+                'operational_config_applied',
+                'operational_db_password',
+            ]
+        )
         switch_result = run_operational_runtime_switch(result.pending_env_file)
         return result, switch_result
 
@@ -2686,6 +2693,7 @@ class ConnectExistingSummaryView(ConnectExistingWizardMixin[EmptyForm]):
             return self.render_to_response(self.get_context_data(form=form, compatibility_report=report))
 
         config_model.operational_config_applied = True
+        config_model.operational_db_password = ''
         config_model.mark_step_submitted(SetupWizardConfigModel.FreshInstallCurrentStep.SUMMARY)
         config_model.save()
         SetupWizardCompletedModel.mark_setup_complete_once()

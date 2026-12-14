@@ -269,17 +269,11 @@ class SecurityConfigAuthorization(AuthorizationComponent, LoggerMixin):
         )
 
         try:
-            cfg: SecurityConfig = SecurityConfig.objects.get()
-        except SecurityConfig.DoesNotExist:
-            self.logger.warning(
-                'SecurityConfigAuthorization: no SecurityConfig row found; skipping checks.'
-            )
-            return
-        except SecurityConfig.MultipleObjectsReturned:
-            cfg = SecurityConfig.objects.first()  # type: ignore[assignment]
-            self.logger.warning(
-                'SecurityConfigAuthorization: multiple SecurityConfig rows found; using first.'
-            )
+            cfg = SecurityConfig.get_single()
+        except (SecurityConfig.DoesNotExist, SecurityConfig.MultipleObjectsReturned) as exc:
+            msg = 'Exactly one security policy is required to authorize certificate requests.'
+            self.logger.warning('SecurityConfigAuthorization: %s', msg)
+            raise ValueError(msg) from exc
 
         policy = CryptographicPolicy.from_config(cfg)
         key = self._get_public_key(csr) if csr is not None else None

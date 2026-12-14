@@ -272,7 +272,7 @@ class FreshInstallDatabaseModelForm(FreshInstallModelBaseForm):
             'operational_db_password': gettext_lazy('Database password'),
         }
         widgets: ClassVar[dict[str, forms.Widget]] = {
-            'operational_db_password': forms.PasswordInput(render_value=True),
+            'operational_db_password': forms.PasswordInput(),
         }
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:

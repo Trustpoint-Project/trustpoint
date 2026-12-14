@@ -452,7 +452,8 @@ class TestSecurityConfigAuthorization:
         context.cert_requested = csr
         context.cert_requested_profile_validated = None
         with patch.object(SecurityConfig.objects, 'get', side_effect=SecurityConfig.DoesNotExist):
-            SecurityConfigAuthorization().authorize(context)
+            with pytest.raises(ValueError, match='Exactly one security policy'):
+                SecurityConfigAuthorization().authorize(context)
 
 
 class TestManualAndRestAuthorization:
@@ -751,6 +752,7 @@ class TestEstAuthorization:
 
     def test_est_authorization_full_success(self, domain_credential_est_onboarding) -> None:
         """Test full EST authorization success."""
+        SecurityConfig.objects.create()
         auth = EstAuthorization()
 
         # Create a context that should pass all authorization checks

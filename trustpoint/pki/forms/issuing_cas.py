@@ -1174,14 +1174,12 @@ class IssuingCaCrlCycleForm(forms.ModelForm[CaModel]):
         from management.models import SecurityConfig  # noqa: PLC0415
 
         try:
-            cfg = SecurityConfig.objects.get()
+            cfg = SecurityConfig.get_single()
         except SecurityConfig.DoesNotExist:
             return validity_float
-        except SecurityConfig.MultipleObjectsReturned:
-            cfg_or_none = SecurityConfig.objects.order_by('pk').first()
-            if cfg_or_none is None:
-                return validity_float
-            cfg = cfg_or_none
+        except SecurityConfig.MultipleObjectsReturned as exc:
+            msg = _('Exactly one security policy is required to validate CRL settings.')
+            raise ValidationError(msg) from exc
 
         max_days: int | None = cfg.max_crl_validity_days
         if max_days is not None:

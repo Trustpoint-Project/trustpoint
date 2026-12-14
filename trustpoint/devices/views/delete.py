@@ -7,6 +7,7 @@ from typing import Any
 
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.db.models import QuerySet
 from django.http import HttpResponse
 from django.http.request import HttpRequest
@@ -119,17 +120,18 @@ class AbstractBulkDeleteView(DeviceBulkSelectionMixin, PageContextMixin, ListVie
                 return redirect(redirect_name)
 
         try:
-            devices_to_delete = list(self.queryset)
-            TrustpointAgent.objects.filter(device__in=self.queryset).delete()
-            count, _ = self.queryset.delete()
-            actor = request.user if request.user.is_authenticated else None
-            for device in devices_to_delete:
-                AuditLog.create_entry(
-                    operation_type=AuditLog.OperationType.DEVICE_DELETED,
-                    target=device,
-                    target_display=f'Device: {device.common_name}',
-                    actor=actor,
-                )
+            with transaction.atomic():
+                devices_to_delete = list(self.queryset.select_for_update())
+                TrustpointAgent.objects.filter(device__in=self.queryset).delete()
+                count, _ = self.queryset.delete()
+                actor = request.user if request.user.is_authenticated else None
+                for device in devices_to_delete:
+                    AuditLog.create_entry(
+                        operation_type=AuditLog.OperationType.DEVICE_DELETED,
+                        target=device,
+                        target_display=f'Device: {device.common_name}',
+                        actor=actor,
+                    )
             success_msg_template = gettext_lazy(
                 'Successfully deleted {count} devices. All corresponding certificates have been revoked.'
             )

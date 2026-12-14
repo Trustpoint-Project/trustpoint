@@ -7,13 +7,19 @@ Defines classes that handle validation and transformation
 of Truststore model instances to and from JSON.
 """
 
-from typing import Any, ClassVar, cast
+from typing import Any, ClassVar
 
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import UploadedFile
 from rest_framework import serializers
 
 from pki.models.truststore import TruststoreModel
+from pki.services.credential_upload import (
+    CredentialFileKind,
+    CredentialUploadError,
+    CredentialUploadErrorCode,
+    read_credential_upload,
+)
 from util.field import UniqueNameValidator
 
 
@@ -53,9 +59,13 @@ class TruststoreSerializer(serializers.ModelSerializer[TruststoreModel]):
             msg = 'File must be PEM or PKCS#7 format.'
             raise ValidationError(msg)
         try:
-            return cast('bytes', file.read())
-        except (OSError, AttributeError) as original_exception:
-            error_message = (
-                'Unexpected error occurred while trying to get file contents. Please see logs for further details.'
-            )
-            raise ValidationError(error_message, code='unexpected-error') from original_exception
+            return read_credential_upload(file, kind=CredentialFileKind.TRUSTSTORE)
+        except CredentialUploadError as exc:
+            if exc.code == CredentialUploadErrorCode.TOO_LARGE:
+                msg = 'Truststore file is too large.'
+            else:
+                msg = (
+                    'Unexpected error occurred while trying to get file contents. '
+                    'Please see logs for further details.'
+                )
+            raise ValidationError(msg) from exc

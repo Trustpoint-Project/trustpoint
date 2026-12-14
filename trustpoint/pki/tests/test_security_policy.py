@@ -256,7 +256,7 @@ def test_snapshot_does_not_follow_later_config_mutations(policy_keys):
 def test_verification_reads_one_policy_snapshot(policy_keys):
     """All checks within certificate verification share one DB configuration read."""
     certificate, _ = _material(policy_keys['ec256'])
-    with patch('pki.util.x509.SecurityConfig.objects.first', return_value=_config()) as lookup:
+    with patch('pki.util.x509.SecurityConfig.get_single', return_value=_config()) as lookup:
         CertificateVerifier.verify_ca_cert(certificate, [certificate])
     lookup.assert_called_once_with()
 

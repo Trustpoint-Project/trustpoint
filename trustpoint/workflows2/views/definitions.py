@@ -130,6 +130,7 @@ class Workflow2DefinitionCreateView(WF2DefPermReqMixin, PageContextMixin, LoginR
         obj, res = svc.create_definition(
             enabled=bool(form.cleaned_data['enabled']),
             yaml_text=form.cleaned_data['yaml_text'],
+            actor=request.user,
         )
 
         if not res.ok:
@@ -217,6 +218,7 @@ class Workflow2DefinitionEditView(WF2DefPermReqMixin, PageContextMixin, LoginReq
             definition=obj,
             enabled=bool(form.cleaned_data['enabled']),
             yaml_text=form.cleaned_data['yaml_text'],
+            actor=request.user,
         )
 
         if not res.ok:

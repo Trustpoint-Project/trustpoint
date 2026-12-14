@@ -505,8 +505,12 @@ class CertificateVerifier:
     @staticmethod
     def _active_cryptographic_policy() -> CryptographicPolicy:
         """Read one configuration snapshot for the whole verification operation."""
-        config = SecurityConfig.objects.first()
-        if config is None or not config.security_mode:
+        try:
+            config = SecurityConfig.get_single()
+        except (SecurityConfig.DoesNotExist, SecurityConfig.MultipleObjectsReturned) as exc:
+            msg = 'Exactly one SecurityConfig row with security_mode is required.'
+            raise ValueError(msg) from exc
+        if not config.security_mode:
             msg = 'SecurityConfig or security_mode is not configured.'
             raise ValueError(msg)
         return CryptographicPolicy.from_config(config)
@@ -768,4 +772,23 @@ class CertificateVerifier:
         if untrusted_intermediates is None:
             untrusted_intermediates = []
 
-        return CertificateVerifier._build_ca_chain(cert, trusted_roots, untrusted_intermediates)
+        chain = CertificateVerifier._build_ca_chain(cert, trusted_roots, untrusted_intermediates)
+        for index, certificate in enumerate(chain):
+            if certificate is not cert:
+                CertificateVerifier._check_ca_basic_constraints(certificate)
+                CertificateVerifier._check_ca_key_usage(certificate)
+                CertificateVerifier._check_security_policy(certificate)
+                if not (certificate.not_valid_before_utc <= verification_time <= certificate.not_valid_after_utc):
+                    err_msg = (
+                        f'Certificate {certificate.subject.rfc4514_string()} is not valid at {verification_time}. '
+                        f'Valid from {certificate.not_valid_before_utc} to {certificate.not_valid_after_utc}.'
+                    )
+                    raise ValueError(err_msg)
+            constraints = certificate.extensions.get_extension_for_class(x509.BasicConstraints).value
+            if constraints.path_length is not None and max(0, index - 1) > constraints.path_length:
+                err_msg = (
+                    f'Certificate {certificate.subject.rfc4514_string()} violates its '
+                    'BasicConstraints.path_length constraint.'
+                )
+                raise ValueError(err_msg)
+        return chain

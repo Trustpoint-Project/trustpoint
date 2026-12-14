@@ -17,6 +17,7 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
+from management.security_change_audit import security_change
 from users.permissions import AppPermissions
 from workflows2.limits import MAX_WORKFLOW_YAML_BYTES
 from workflows2.models import Workflow2Approval, Workflow2Definition, Workflow2Instance, Workflow2Run
@@ -121,7 +122,7 @@ class Workflow2DefinitionViewSet(viewsets.ModelViewSet[Workflow2Definition]):
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
         svc = WorkflowDefinitionService()
-        obj, res = svc.create_definition(enabled=None, yaml_text=yaml_text)
+        obj, res = svc.create_definition(enabled=None, yaml_text=yaml_text, actor=request.user)
 
         if not res.ok:
             return Response({'detail': res.error or 'Workflow compilation failed.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -149,6 +150,7 @@ class Workflow2DefinitionViewSet(viewsets.ModelViewSet[Workflow2Definition]):
             definition=definition,
             enabled=None,
             yaml_text=yaml_text,
+            actor=request.user,
         )
 
         if not res.ok:
@@ -158,6 +160,11 @@ class Workflow2DefinitionViewSet(viewsets.ModelViewSet[Workflow2Definition]):
 
         serializer = self.get_serializer(updated)
         return Response(serializer.data)
+
+    def perform_destroy(self, instance: Workflow2Definition) -> None:
+        """Delete the definition and audit it in one transaction."""
+        with security_change(target=instance, actor=self.request.user, action='deleted'):
+            instance.delete()
 
     @extend_schema(
         request={'application/yaml': OpenApiTypes.STR},

@@ -172,8 +172,9 @@ def scep_permitted_by_security_config() -> bool:
     """SCEP is enabled like the other protocols: through the SecurityConfig allow-list."""
     from management.models import SecurityConfig  # noqa: PLC0415
 
-    cfg = SecurityConfig.objects.first()
-    if cfg is None:
+    try:
+        cfg = SecurityConfig.get_single()
+    except (SecurityConfig.DoesNotExist, SecurityConfig.MultipleObjectsReturned):
         return False
     return NoOnboardingPkiProtocol.SCEP.value in (cfg.permitted_no_onboarding_pki_protocols or [])
 

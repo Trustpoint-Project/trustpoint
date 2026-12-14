@@ -22,6 +22,12 @@ from trustpoint_core.serializer import (
 from management.models import SecurityConfig
 from pki.models.certificate import CertificateModel
 from pki.models.truststore import TruststoreModel, TruststoreOrderModel
+from pki.services.credential_upload import (
+    CredentialFileKind,
+    CredentialUploadError,
+    CredentialUploadErrorCode,
+    read_credential_upload,
+)
 from pki.util.x509 import CertificateVerifier
 from util.field import UniqueNameValidator, get_certificate_name
 
@@ -90,7 +96,7 @@ class TruststoreAddForm(forms.Form):
         """Raise a form validation error."""
         raise ValidationError(message)
 
-    def clean(self) -> None:  # noqa: C901 - Upload parsing and validation is inherently multi-branch.
+    def clean(self) -> None:  # noqa: C901, PLR0912 - Upload parsing and validation is inherently multi-branch.
         """Clean and validate the uploaded truststore."""
         cleaned_data = cast('dict[str, Any]', super().clean())
         unique_name = cleaned_data.get('unique_name')
@@ -103,12 +109,20 @@ class TruststoreAddForm(forms.Form):
             self._raise_validation_error('Truststore file is required.')
 
         try:
-            trust_store_file = cast('bytes', trust_store_file.read())
-        except (OSError, AttributeError) as original_exception:
-            error_message = _(
-                'Unexpected error occurred while trying to get file contents. Please see logs for further details.'
-            )
-            raise ValidationError(error_message, code='unexpected-error') from original_exception
+            trust_store_file = read_credential_upload(trust_store_file, kind=CredentialFileKind.TRUSTSTORE)
+        except CredentialUploadError as exc:
+            if exc.code == CredentialUploadErrorCode.TOO_LARGE:
+                message: str = str(_('The truststore file is too large.'))
+                code = 'too-large'
+            else:
+                message = str(
+                    _(
+                        'Unexpected error occurred while trying to get file contents. '
+                        'Please see logs for further details.'
+                    )
+                )
+                code = 'unexpected-error'
+            raise ValidationError(message, code=code) from exc
 
         try:
             certificate_collection_serializer = CertificateCollectionSerializer.from_bytes(trust_store_file)

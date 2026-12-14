@@ -29,7 +29,13 @@ from pki.key_types import KEY_TYPE_CHOICES
 from pki.models import CaModel, RemoteIssuedCredentialModel
 from pki.models.certificate import CertificateModel
 from pki.models.domain import DomainModel
-from pki.services.credential_upload import parse_pkcs12
+from pki.services.credential_upload import (
+    CredentialFileKind,
+    CredentialUploadError,
+    CredentialUploadErrorCode,
+    parse_pkcs12,
+    read_credential_upload,
+)
 from pki.services.key_generation import supported_key_type_choices
 from trustpoint.logger import LoggerMixin
 from util.field import UniqueNameValidator, get_certificate_name
@@ -330,7 +336,7 @@ class OwnerCredentialOnboardingSetupForm(forms.Form):
         self.owner_credential: RemoteIssuedCredentialModel = kwargs.pop('owner_credential')
         super().__init__(*args, **kwargs)
 
-    def clean(self) -> dict[str, Any] | None:
+    def clean(self) -> dict[str, Any] | None:  # noqa: C901, PLR0915 - multi-branch upload validation
         """Validate and create the truststore + DevIdRegistration."""
         from pki.models.devid_registration import DevIdRegistration  # noqa: PLC0415
         from pki.models.truststore import TruststoreModel  # noqa: PLC0415
@@ -347,9 +353,13 @@ class OwnerCredentialOnboardingSetupForm(forms.Form):
 
         # Read and parse truststore file
         try:
-            file_bytes = trust_store_file.read()
-        except (OSError, AttributeError) as original_exception:
-            raise ValidationError(_('Unexpected error reading the truststore file.')) from original_exception
+            file_bytes = read_credential_upload(trust_store_file, kind=CredentialFileKind.TRUSTSTORE)
+        except CredentialUploadError as exc:
+            if exc.code == CredentialUploadErrorCode.TOO_LARGE:
+                message = _('The truststore file is too large.')
+            else:
+                message = _('Unexpected error reading the truststore file.')
+            raise ValidationError(message) from exc
 
         try:
             certificate_collection_serializer = CertificateCollectionSerializer.from_bytes(file_bytes)

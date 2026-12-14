@@ -11,7 +11,7 @@ from uuid import uuid4
 from cryptography.hazmat.primitives import serialization
 from django.contrib import messages
 from django.core.exceptions import FieldError, PermissionDenied, ValidationError
-from django.db.models import ProtectedError
+from django.db import transaction
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse, reverse_lazy
@@ -22,6 +22,7 @@ from django.views.generic.list import ListView
 
 from crypto.domain.policies import KeyPolicy, SigningExecutionMode
 from devices.presentation import credential_expiry_display
+from management.security_change_audit import security_change
 from pki.forms import (
     CertificateIssuanceForm,
     OwnerCredentialAddManagementCaForm,
@@ -47,12 +48,11 @@ from pki.util.certificate_request import build_cert_content_summary
 from pki.views.mixins import CertificateProfileSelectionMixin
 from request.clients import EstClientError
 from request.clients.cmp_client import CmpClientError
-from shared.views import FormErrorMessageMixin
+from shared.views import AuditedBulkDeleteView, FormErrorMessageMixin
 from trustpoint.logger import LoggerMixin
 from trustpoint.page_context import DEVICES_PAGE_CATEGORY, DEVICES_PAGE_ZERO_TOUCH_SUBCATEGORY
 from trustpoint.settings import UIConfig
 from trustpoint.views.base import (
-    BulkDeleteView,
     ContextDataMixin,
     SortableTableMixin,
     UserPermissionRequiredMixin,
@@ -62,7 +62,6 @@ from users.permissions import AppPermissions
 
 if TYPE_CHECKING:
     from django.db.models import QuerySet
-    from django.forms import Form
 
 DEV_OWNER_ID = RemoteIssuedCredentialModel.RemoteIssuedCredentialType.DEV_OWNER_ID
 
@@ -500,15 +499,20 @@ class OwnerCredentialCLMView(ZeroTouchContextMixin, DetailView[RemoteIssuedCrede
         return context
 
 
-class OwnerCredentialBulkDeleteConfirmView(UserPermissionRequiredMixin, ZeroTouchContextMixin, BulkDeleteView):
+class OwnerCredentialBulkDeleteConfirmView(UserPermissionRequiredMixin, ZeroTouchContextMixin, AuditedBulkDeleteView):
     """View to confirm the deletion of multiple DevOwnerID credentials."""
 
     permission_required = AppPermissions.MANAGE_DEVICES
+    delete_permission = AppPermissions.MANAGE_DEVICES
     model = RemoteIssuedCredentialModel
     success_url = reverse_lazy('devices:zero_touch_credentials')
     ignore_url = reverse_lazy('devices:zero_touch_credentials')
     template_name = 'devices/zero_touch_credentials/confirm_delete.html'
     context_object_name = 'owner_credentials'
+    protected_error_message = _(
+        'Cannot delete the selected DevOwnerID(s) because they are referenced by other objects.'
+    )
+    delete_success_message = _('Successfully deleted {count} DevOwnerID(s).')
 
     def get_queryset(self) -> QuerySet[RemoteIssuedCredentialModel]:
         """Limit deletion to DevOwnerID rows."""
@@ -521,27 +525,6 @@ class OwnerCredentialBulkDeleteConfirmView(UserPermissionRequiredMixin, ZeroTouc
             messages.error(request, _('No DevOwnerIDs selected for deletion.'))
             return HttpResponseRedirect(self.success_url)
         return super().get(request, *args, **kwargs)
-
-    def form_valid(self, form: Form) -> HttpResponse:
-        """Delete the selected credentials on valid form."""
-        queryset = self.get_queryset()
-        deleted_count = queryset.count() if queryset else 0
-
-        try:
-            response = super().form_valid(form)
-        except ProtectedError:
-            messages.error(
-                self.request,
-                _('Cannot delete the selected DevOwnerID(s) because they are referenced by other objects.'),
-            )
-            return HttpResponseRedirect(self.success_url)
-        except ValidationError as exc:
-            messages.error(self.request, exc.message)
-            return HttpResponseRedirect(self.success_url)
-
-        messages.success(self.request, _('Successfully deleted {count} DevOwnerID(s).').format(count=deleted_count))
-
-        return response
 
 
 class IssuedCredentialDeleteView(
@@ -562,8 +545,10 @@ class IssuedCredentialDeleteView(
         """Delete the DevOwnerID credential and redirect back to the list."""
         credential = self.get_object()
         cn = credential.common_name
+        actor = request.user if request.user.is_authenticated else None
         try:
-            credential.delete()
+            with transaction.atomic(), security_change(target=credential, actor=actor, action='deleted'):
+                credential.delete()
         except Exception as exc:  # broad catch to surface any deletion error to the user
             self.logger.exception('Failed to delete RemoteIssuedCredentialModel pk=%s', credential.pk)
             messages.error(

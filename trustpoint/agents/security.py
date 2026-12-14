@@ -31,11 +31,11 @@ class AgentSecurity(LoggerMixin):
         from management.models import SecurityConfig  # noqa: PLC0415
 
         try:
-            cfg: SecurityConfig = SecurityConfig.objects.get()
+            cfg = SecurityConfig.get_single()
         except SecurityConfig.DoesNotExist:
             return True
         except SecurityConfig.MultipleObjectsReturned:
-            cfg = SecurityConfig.objects.first()  # type: ignore[assignment]
+            return False
 
         permitted: list[int] = cfg.permitted_onboarding_protocols or []
         return OnboardingProtocol.AGENT.value in permitted

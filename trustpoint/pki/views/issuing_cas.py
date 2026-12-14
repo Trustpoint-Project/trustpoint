@@ -183,9 +183,12 @@ class SelfSignedManagementCaAddView(IssuingCaContextMixin, LoggerMixin, FormView
         return self.form_invalid(form)
 
 
-class IssuingCaTableView(IssuingCaContextMixin, SortableTableMixin[CaModel], ListView[CaModel]):
+class IssuingCaTableView(
+    UserPermissionRequiredMixin, IssuingCaContextMixin, SortableTableMixin[CaModel], ListView[CaModel]
+):
     """Issuing CA Table View."""
 
+    permission_required = AppPermissions.MANAGE_CAS
     model = CaModel
     template_name = 'pki/issuing_cas/issuing_cas.html'  # Template file
     context_object_name = 'issuing_ca'
@@ -227,7 +230,10 @@ class IssuingCaAddMethodSelectView(IssuingCaContextMixin, FormView[IssuingCaAddM
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         """Expose self-signed creation availability and the selected role."""
         context = super().get_context_data(**kwargs)
-        security_config = SecurityConfig.objects.first()
+        try:
+            security_config = SecurityConfig.get_single()
+        except (SecurityConfig.DoesNotExist, SecurityConfig.MultipleObjectsReturned):
+            security_config = None
         allowed = bool(security_config and security_config.auto_gen_pki)
         ca_role = selected_ca_role(self.request)
         if ca_role == CaModel.CaRole.MANAGEMENT:
@@ -895,9 +901,10 @@ class IssuingCaDefineCertContentCmpView(
     cancel_url_name = 'pki:issuing_cas'
 
 
-class IssuingCaConfigView(LoggerMixin, IssuingCaContextMixin, DetailView[CaModel]):
+class IssuingCaConfigView(UserPermissionRequiredMixin, LoggerMixin, IssuingCaContextMixin, DetailView[CaModel]):
     """View to display the details of an Issuing CA."""
 
+    permission_required = AppPermissions.MANAGE_CAS
     model = CaModel
     success_url = reverse_lazy('pki:issuing_cas')
     ignore_url = reverse_lazy('pki:issuing_cas')
@@ -1336,9 +1343,11 @@ class CanManageIssuingCas(BasePermission):
 class IssuingCaViewSet(LoggerMixin, viewsets.ModelViewSet[CaModel]):
     """ViewSet for managing Issuing CA instances via REST API."""
 
-    queryset = CaModel.objects.exclude(
-        ca_type__in=[CaModel.CaTypeChoice.KEYLESS, CaModel.CaTypeChoice.AUTOGEN_ROOT]
-    ).order_by('-created_at')
+    queryset = (
+        CaModel.queryset_with_crl_summary()
+        .exclude(ca_type__in=[CaModel.CaTypeChoice.KEYLESS, CaModel.CaTypeChoice.AUTOGEN_ROOT])
+        .order_by('-created_at')
+    )
     serializer_class = IssuingCaSerializer
     permission_classes = (CanManageIssuingCas,)
     filter_backends = (

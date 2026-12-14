@@ -42,6 +42,7 @@ from trustpoint.settings import UIConfig
 from trustpoint.views.base import (
     PrimaryKeyListFromPrimaryKeyString,
     SortableTableMixin,
+    UserPermissionRequiredMixin,
 )
 from users.permissions import AppPermissions
 
@@ -67,10 +68,15 @@ class TruststoresContextMixin(PageContextMixin):
 
 
 class TruststoreTableView(
-    ExportMixin, TruststoresContextMixin, SortableTableMixin[TruststoreModel], ListView[TruststoreModel]
+    UserPermissionRequiredMixin,
+    ExportMixin,
+    TruststoresContextMixin,
+    SortableTableMixin[TruststoreModel],
+    ListView[TruststoreModel],
 ):
     """Truststore Table View."""
 
+    permission_required = AppPermissions.MANAGE_TRUSTSTORES
     model = TruststoreModel
     template_name = 'pki/truststores/truststores.html'
     context_object_name = 'truststores'
@@ -198,9 +204,10 @@ class TruststoreCreateView(TruststoresContextMixin, FormView[TruststoreAddForm])
 OID_MAP = {oid.dotted_string: oid.verbose_name for oid in NameOid}
 
 
-class TruststoreDetailView(TruststoresContextMixin, DetailView[TruststoreModel]):
+class TruststoreDetailView(UserPermissionRequiredMixin, TruststoresContextMixin, DetailView[TruststoreModel]):
     """The truststore detail view."""
 
+    permission_required = AppPermissions.MANAGE_TRUSTSTORES
     model = TruststoreModel
     success_url = reverse_lazy('pki:truststores')
     ignore_url = reverse_lazy('pki:truststores')
@@ -250,9 +257,10 @@ class TruststoreDetailView(TruststoresContextMixin, DetailView[TruststoreModel])
         return context
 
 
-class TruststoreDownloadView(TruststoresContextMixin, DetailView[TruststoreModel]):
+class TruststoreDownloadView(UserPermissionRequiredMixin, TruststoresContextMixin, DetailView[TruststoreModel]):
     """View for downloading a single truststore."""
 
+    permission_required = AppPermissions.MANAGE_TRUSTSTORES
     model = TruststoreModel
     success_url = reverse_lazy('pki:truststores')
     ignore_url = reverse_lazy('pki:truststores')
@@ -308,10 +316,14 @@ class TruststoreDownloadView(TruststoresContextMixin, DetailView[TruststoreModel
 
 
 class TruststoreMultipleDownloadView(
-    TruststoresContextMixin, PrimaryKeyListFromPrimaryKeyString, ListView[TruststoreModel]
+    UserPermissionRequiredMixin,
+    TruststoresContextMixin,
+    PrimaryKeyListFromPrimaryKeyString,
+    ListView[TruststoreModel],
 ):
     """View for downloading multiple truststores at once as archived files."""
 
+    permission_required = AppPermissions.MANAGE_TRUSTSTORES
     model = TruststoreModel
     success_url = reverse_lazy('pki:truststores')
     ignore_url = reverse_lazy('pki:truststores')

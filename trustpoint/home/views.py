@@ -155,7 +155,10 @@ def get_security_posture_payload(*, as_of: datetime | None = None) -> dict[str, 
             'expires_at': certificate.not_valid_after.isoformat(),
             'days_remaining': max(0, (certificate.not_valid_after - now).days),
         }
-    security = SecurityConfig.objects.order_by('pk').first()
+    try:
+        security = SecurityConfig.get_single()
+    except (SecurityConfig.DoesNotExist, SecurityConfig.MultipleObjectsReturned):
+        security = None
     security_mode = {
         'value': security.security_mode if security else None,
         'label': str(security.get_security_mode_display()) if security else 'Not configured',

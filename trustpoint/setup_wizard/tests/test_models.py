@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from django.core.exceptions import ValidationError
+from django.db import connection
 
 from setup_wizard.models import (
     SetupWizardCompletedModel,
@@ -17,6 +18,26 @@ from setup_wizard.models import (
     default_tls_ipv4_addresses,
     default_tls_ipv6_addresses,
 )
+
+
+@pytest.mark.django_db
+def test_operational_db_password_is_encrypted_at_rest() -> None:
+    """The bootstrap database holds ciphertext while model access returns plaintext."""
+    config = SetupWizardConfigModel.get_singleton()
+    config.operational_db_password = 'plaintext-db-password'
+    config.save()
+    config.refresh_from_db()
+    assert config.operational_db_password == 'plaintext-db-password'
+    with connection.cursor() as cursor:
+        table = SetupWizardConfigModel._meta.db_table  # noqa: SLF001 - raw storage assertion.
+        pk_column = SetupWizardConfigModel._meta.pk.column  # noqa: SLF001 - raw storage assertion.
+        cursor.execute(
+            f'SELECT operational_db_password FROM {table} WHERE {pk_column} = %s',
+            [config.pk],
+        )
+        stored = cursor.fetchone()[0]
+    assert stored.startswith('enc:v1:')
+    assert 'plaintext-db-password' not in stored
 
 
 # ---------------------------------------------------------------------------

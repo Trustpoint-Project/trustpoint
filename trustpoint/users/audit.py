@@ -158,6 +158,60 @@ def record_session_revoked(
     )
 
 
+def record_user_created(*, user: TrustpointUser, actor: TrustpointUser | None = None) -> None:
+    """Record creation of a human user account."""
+    AuditLog.create_entry(
+        operation_type=AuditLog.OperationType.USER_CREATED,
+        target=user,
+        target_display=_user_label(user),
+        actor=actor,
+        details={'event': 'user.created', 'role': _bounded(user.role.name if user.role_id else '')},
+    )
+
+
+def record_user_deleted(*, user: TrustpointUser, actor: TrustpointUser | None = None) -> None:
+    """Record deletion of a human user account."""
+    AuditLog.create_entry(
+        operation_type=AuditLog.OperationType.USER_DELETED,
+        target=user,
+        target_display=_user_label(user),
+        actor=actor,
+        details={'event': 'user.deleted', 'role': _bounded(user.role.name if user.role_id else '')},
+    )
+
+
+def record_role_definition_changed(
+    *,
+    role: Group,
+    action: str,
+    actor: TrustpointUser | None = None,
+    before: dict[str, object] | None = None,
+    after: dict[str, object] | None = None,
+) -> None:
+    """Record creation, update, or deletion of a role definition."""
+    operation_types = {
+        'created': AuditLog.OperationType.ROLE_CREATED,
+        'updated': AuditLog.OperationType.ROLE_UPDATED,
+        'deleted': AuditLog.OperationType.ROLE_DELETED,
+    }
+    if action not in operation_types:
+        msg = f'Unsupported role audit action {action!r}.'
+        raise ValueError(msg)
+    AuditLog.create_entry(
+        operation_type=operation_types[action],
+        target=role,
+        target_display=_bounded(f'Role: {role.name}'),
+        actor=actor,
+        details={
+            'event': 'role.definition_changed',
+            'action': action,
+            'role_name': _bounded(role.name),
+            'before': before,
+            'after': after,
+        },
+    )
+
+
 def record_account_state_changed(  # noqa: PLR0913 - one explicit value per audit field
     *,
     user: TrustpointUser,

@@ -77,14 +77,12 @@ def check_validity_days_against_security_config(total_days: float, *, credential
     ):
         return
     try:
-        cfg = SecurityConfig.objects.get()
+        cfg = SecurityConfig.get_single()
     except SecurityConfig.DoesNotExist:
         return
-    except SecurityConfig.MultipleObjectsReturned:
-        cfg_or_none = SecurityConfig.objects.order_by('pk').first()
-        if cfg_or_none is None:
-            return
-        cfg = cfg_or_none
+    except SecurityConfig.MultipleObjectsReturned as exc:
+        msg = _('Exactly one security policy is required to check certificate validity.')
+        raise ValidationError(msg) from exc
 
     max_days: int | None = cfg.max_cert_validity_days
     if max_days is None:

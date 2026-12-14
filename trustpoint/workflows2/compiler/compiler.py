@@ -1748,4 +1748,8 @@ class WorkflowCompiler:
 
 def compile_workflow_yaml(yaml_text: str, *, compiler_version: str = 'dev') -> dict[str, Any]:
     """Convenience wrapper that compiles Workflow 2 YAML into IR."""
-    return WorkflowCompiler(compiler_version=compiler_version).compile(yaml_text)
+    try:
+        return WorkflowCompiler(compiler_version=compiler_version).compile(yaml_text)
+    except RecursionError as exc:
+        msg = 'Workflow YAML is nested too deeply or contains a cycle.'
+        raise CompileError(msg) from exc

@@ -105,13 +105,10 @@ def _get_permitted_onboarding_protocols(
     protocol_choices = protocol_choices or ONBOARDING_PROTOCOLS_ALLOWED_FOR_FORMS
 
     try:
-        cfg: SecurityConfig = SecurityConfig.objects.get()
-        permitted: list[int] = cfg.permitted_onboarding_protocols or []
-    except SecurityConfig.DoesNotExist:
+        cfg = SecurityConfig.get_single()
+    except (SecurityConfig.DoesNotExist, SecurityConfig.MultipleObjectsReturned):
         return protocol_choices
-    except SecurityConfig.MultipleObjectsReturned:
-        cfg = SecurityConfig.objects.first()  # type: ignore[assignment]
-        permitted = cfg.permitted_onboarding_protocols or [] if cfg else []
+    permitted: list[int] = cfg.permitted_onboarding_protocols or []
 
     if not permitted:
         return []

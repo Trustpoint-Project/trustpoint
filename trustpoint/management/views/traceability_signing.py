@@ -11,7 +11,6 @@ from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import ec
 from django import forms
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.exceptions import ValidationError
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect
@@ -125,12 +124,13 @@ class TraceabilityCertificateForm(CertificateIssuanceForm):
 
 
 class TraceabilityCredentialListView(
-    LoginRequiredMixin,
+    UserPermissionRequiredMixin,
     TraceabilityCredentialContextMixin,
     ListView[TraceabilityCredentialModel],
 ):
     """List logical Traceability Credentials."""
 
+    permission_required = AppPermissions.MANAGE_TRACEABILITY_CREDENTIALS
     model = TraceabilityCredentialModel
     template_name = 'management/traceability_credential/list.html'
     context_object_name = 'credentials'
@@ -138,12 +138,13 @@ class TraceabilityCredentialListView(
 
 
 class TraceabilityCredentialDetailView(
-    LoginRequiredMixin,
+    UserPermissionRequiredMixin,
     TraceabilityCredentialContextMixin,
     DetailView[TraceabilityCredentialModel],
 ):
     """Display a credential and its immutable generation history."""
 
+    permission_required = AppPermissions.MANAGE_TRACEABILITY_CREDENTIALS
     model = TraceabilityCredentialModel
     template_name = 'management/traceability_credential/detail.html'
     context_object_name = 'credential'
