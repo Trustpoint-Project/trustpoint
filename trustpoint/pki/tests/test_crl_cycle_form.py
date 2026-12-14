@@ -102,7 +102,7 @@ def test_crl_cycle_form_various_validity_values(issuing_ca_instance: dict[str, A
         }
 
         form = IssuingCaCrlCycleForm(data=form_data, instance=issuing_ca)
-        assert form.is_valid(), f"Form should be valid for validity={validity}"
+        assert form.is_valid(), f'Form should be valid for validity={validity}'
 
 
 @pytest.mark.django_db

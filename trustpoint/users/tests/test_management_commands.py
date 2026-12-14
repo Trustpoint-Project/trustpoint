@@ -47,6 +47,7 @@ class TestCreateBuiltinGroupsCommand:
         call_command('create_builtin_groups', stdout=output)
         assert Group.objects.filter(name__in=BuiltinRole.values).count() == len(BuiltinRole)
 
+
 @pytest.mark.django_db
 class TestCreateServiceAccountCommand:
     """Service accounts must not receive administrator or unusable roles."""

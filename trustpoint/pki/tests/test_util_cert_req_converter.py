@@ -31,17 +31,17 @@ def private_key() -> rsa.RSAPrivateKey:
 @pytest.fixture
 def basic_csr(private_key: rsa.RSAPrivateKey) -> x509.CertificateSigningRequest:
     """Create a basic CSR for testing."""
-    subject = x509.Name([
-        x509.NameAttribute(NameOID.COUNTRY_NAME, 'US'),
-        x509.NameAttribute(NameOID.STATE_OR_PROVINCE_NAME, 'California'),
-        x509.NameAttribute(NameOID.LOCALITY_NAME, 'San Francisco'),
-        x509.NameAttribute(NameOID.ORGANIZATION_NAME, 'Test Org'),
-        x509.NameAttribute(NameOID.COMMON_NAME, 'test.example.com'),
-    ])
-    
-    csr = x509.CertificateSigningRequestBuilder().subject_name(subject).sign(
-        private_key, hashes.SHA256()
+    subject = x509.Name(
+        [
+            x509.NameAttribute(NameOID.COUNTRY_NAME, 'US'),
+            x509.NameAttribute(NameOID.STATE_OR_PROVINCE_NAME, 'California'),
+            x509.NameAttribute(NameOID.LOCALITY_NAME, 'San Francisco'),
+            x509.NameAttribute(NameOID.ORGANIZATION_NAME, 'Test Org'),
+            x509.NameAttribute(NameOID.COMMON_NAME, 'test.example.com'),
+        ]
     )
+
+    csr = x509.CertificateSigningRequestBuilder().subject_name(subject).sign(private_key, hashes.SHA256())
     return csr
 
 
@@ -50,63 +50,73 @@ class TestJSONCertRequestConverterSANValueToJson:
 
     def test_san_with_dns_names(self) -> None:
         """Test SAN conversion with DNS names."""
-        san = x509.SubjectAlternativeName([
-            x509.DNSName('example.com'),
-            x509.DNSName('www.example.com'),
-        ])
-        
+        san = x509.SubjectAlternativeName(
+            [
+                x509.DNSName('example.com'),
+                x509.DNSName('www.example.com'),
+            ]
+        )
+
         result = JSONCertRequestConverter._san_value_to_json(san)
-        
+
         assert 'dns_names' in result
         assert result['dns_names'] == ['example.com', 'www.example.com']
 
     def test_san_with_rfc822_names(self) -> None:
         """Test SAN conversion with email addresses."""
-        san = x509.SubjectAlternativeName([
-            x509.RFC822Name('test@example.com'),
-            x509.RFC822Name('admin@example.com'),
-        ])
-        
+        san = x509.SubjectAlternativeName(
+            [
+                x509.RFC822Name('test@example.com'),
+                x509.RFC822Name('admin@example.com'),
+            ]
+        )
+
         result = JSONCertRequestConverter._san_value_to_json(san)
-        
+
         assert 'rfc822_names' in result
         assert result['rfc822_names'] == ['test@example.com', 'admin@example.com']
 
     def test_san_with_uris(self) -> None:
         """Test SAN conversion with URIs."""
-        san = x509.SubjectAlternativeName([
-            x509.UniformResourceIdentifier('https://example.com'),
-            x509.UniformResourceIdentifier('https://www.example.com'),
-        ])
-        
+        san = x509.SubjectAlternativeName(
+            [
+                x509.UniformResourceIdentifier('https://example.com'),
+                x509.UniformResourceIdentifier('https://www.example.com'),
+            ]
+        )
+
         result = JSONCertRequestConverter._san_value_to_json(san)
-        
+
         assert 'uris' in result
         assert result['uris'] == ['https://example.com', 'https://www.example.com']
 
     def test_san_with_ip_addresses(self) -> None:
         """Test SAN conversion with IP addresses."""
-        san = x509.SubjectAlternativeName([
-            x509.IPAddress(ipaddress.IPv4Address('192.168.1.1')),
-            x509.IPAddress(ipaddress.IPv6Address('2001:db8::1')),
-        ])
-        
+        san = x509.SubjectAlternativeName(
+            [
+                x509.IPAddress(ipaddress.IPv4Address('192.168.1.1')),
+                x509.IPAddress(ipaddress.IPv6Address('2001:db8::1')),
+            ]
+        )
+
         result = JSONCertRequestConverter._san_value_to_json(san)
-        
+
         assert 'ip_addresses' in result
         assert '192.168.1.1' in result['ip_addresses']
         assert '2001:db8::1' in result['ip_addresses']
 
     def test_san_with_mixed_types(self) -> None:
         """Test SAN conversion with multiple types."""
-        san = x509.SubjectAlternativeName([
-            x509.DNSName('example.com'),
-            x509.RFC822Name('test@example.com'),
-            x509.IPAddress(ipaddress.IPv4Address('192.168.1.1')),
-        ])
-        
+        san = x509.SubjectAlternativeName(
+            [
+                x509.DNSName('example.com'),
+                x509.RFC822Name('test@example.com'),
+                x509.IPAddress(ipaddress.IPv4Address('192.168.1.1')),
+            ]
+        )
+
         result = JSONCertRequestConverter._san_value_to_json(san)
-        
+
         assert 'dns_names' in result
         assert 'rfc822_names' in result
         assert 'ip_addresses' in result
@@ -128,9 +138,9 @@ class TestJSONCertRequestConverterKUValueToJson:
             encipher_only=False,
             decipher_only=False,
         )
-        
+
         result = JSONCertRequestConverter._ku_value_to_json(ku)
-        
+
         assert result['digital_signature'] is True
         assert 'content_commitment' not in result
 
@@ -147,9 +157,9 @@ class TestJSONCertRequestConverterKUValueToJson:
             encipher_only=True,
             decipher_only=False,
         )
-        
+
         result = JSONCertRequestConverter._ku_value_to_json(ku)
-        
+
         assert result['key_agreement'] is True
         assert result['encipher_only'] is True
 
@@ -166,9 +176,9 @@ class TestJSONCertRequestConverterKUValueToJson:
             encipher_only=False,
             decipher_only=True,
         )
-        
+
         result = JSONCertRequestConverter._ku_value_to_json(ku)
-        
+
         assert result['key_agreement'] is True
         assert result['decipher_only'] is True
 
@@ -185,9 +195,9 @@ class TestJSONCertRequestConverterKUValueToJson:
             encipher_only=True,
             decipher_only=True,
         )
-        
+
         result = JSONCertRequestConverter._ku_value_to_json(ku)
-        
+
         assert result['digital_signature'] is True
         assert result['content_commitment'] is True
         assert result['key_encipherment'] is True
@@ -208,7 +218,7 @@ class TestJSONCertRequestConverterToJson:
     def test_to_json_basic_csr(self, basic_csr: x509.CertificateSigningRequest) -> None:
         """Test to_json with a basic CSR."""
         result = JSONCertRequestConverter.to_json(basic_csr)
-        
+
         assert result['type'] == 'cert_request'
         assert 'subj' in result
         assert 'ext' in result
@@ -217,7 +227,7 @@ class TestJSONCertRequestConverterToJson:
     def test_to_json_csr_with_san(self, private_key: rsa.RSAPrivateKey) -> None:
         """Test to_json with CSR containing SAN extension."""
         subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'test.example.com')])
-        
+
         csr = (
             x509.CertificateSigningRequestBuilder()
             .subject_name(subject)
@@ -227,16 +237,16 @@ class TestJSONCertRequestConverterToJson:
             )
             .sign(private_key, hashes.SHA256())
         )
-        
+
         result = JSONCertRequestConverter.to_json(csr)
-        
+
         assert 'san' in result['ext']
         assert 'dns_names' in result['ext']['san']
 
     def test_to_json_csr_with_key_usage(self, private_key: rsa.RSAPrivateKey) -> None:
         """Test to_json with CSR containing KeyUsage extension."""
         subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'test.example.com')])
-        
+
         csr = (
             x509.CertificateSigningRequestBuilder()
             .subject_name(subject)
@@ -256,9 +266,9 @@ class TestJSONCertRequestConverterToJson:
             )
             .sign(private_key, hashes.SHA256())
         )
-        
+
         result = JSONCertRequestConverter.to_json(csr)
-        
+
         assert 'key_usage' in result['ext']
         assert result['ext']['key_usage']['digital_signature'] is True
         assert result['ext']['key_usage']['critical'] is True
@@ -266,29 +276,29 @@ class TestJSONCertRequestConverterToJson:
     def test_to_json_csr_with_extended_key_usage(self, private_key: rsa.RSAPrivateKey) -> None:
         """Test to_json with CSR containing ExtendedKeyUsage extension."""
         subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'test.example.com')])
-        
+
         csr = (
             x509.CertificateSigningRequestBuilder()
             .subject_name(subject)
             .add_extension(
-                x509.ExtendedKeyUsage([
-                    x509.oid.ExtendedKeyUsageOID.SERVER_AUTH,
-                    x509.oid.ExtendedKeyUsageOID.CLIENT_AUTH,
-                ]),
+                x509.ExtendedKeyUsage(
+                    [
+                        x509.oid.ExtendedKeyUsageOID.SERVER_AUTH,
+                        x509.oid.ExtendedKeyUsageOID.CLIENT_AUTH,
+                    ]
+                ),
                 critical=False,
             )
             .sign(private_key, hashes.SHA256())
         )
-        
+
         result = JSONCertRequestConverter.to_json(csr)
-        
+
         assert 'extended_key_usage' in result['ext']
         assert 'server_auth' in result['ext']['extended_key_usage']['usages']
         assert 'client_auth' in result['ext']['extended_key_usage']['usages']
 
-    def test_to_json_csr_with_basic_constraints_ca_true(
-        self, private_key: rsa.RSAPrivateKey
-    ) -> None:
+    def test_to_json_csr_with_basic_constraints_ca_true(self, private_key: rsa.RSAPrivateKey) -> None:
         """Test to_json with a CSR containing BasicConstraints ca=True preserves the value."""
         subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'test.example.com')])
 
@@ -311,7 +321,7 @@ class TestJSONCertRequestConverterToJson:
     def test_to_json_with_certificate_builder(self, private_key: rsa.RSAPrivateKey) -> None:
         """Test to_json with CertificateBuilder instead of CSR."""
         subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'test.example.com')])
-        
+
         builder = (
             x509.CertificateBuilder()
             .subject_name(subject)
@@ -321,9 +331,9 @@ class TestJSONCertRequestConverterToJson:
             .not_valid_before(datetime.datetime.now(datetime.UTC))
             .not_valid_after(datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=365))
         )
-        
+
         result = JSONCertRequestConverter.to_json(builder)
-        
+
         assert result['type'] == 'cert_request'
         assert 'subj' in result
 
@@ -350,48 +360,48 @@ class TestJSONCertRequestConverterValidityPeriodFromJson:
     def test_validity_with_days(self) -> None:
         """Test parsing validity with days."""
         validity = {'days': 30}
-        
+
         result = JSONCertRequestConverter.validity_period_from_json(validity)
-        
+
         assert result == datetime.timedelta(days=30)
 
     def test_validity_with_hours(self) -> None:
         """Test parsing validity with hours."""
         validity = {'hours': 24}
-        
+
         result = JSONCertRequestConverter.validity_period_from_json(validity)
-        
+
         assert result == datetime.timedelta(hours=24)
 
     def test_validity_with_minutes(self) -> None:
         """Test parsing validity with minutes."""
         validity = {'minutes': 60}
-        
+
         result = JSONCertRequestConverter.validity_period_from_json(validity)
-        
+
         assert result == datetime.timedelta(minutes=60)
 
     def test_validity_with_seconds(self) -> None:
         """Test parsing validity with seconds."""
         validity = {'seconds': 3600}
-        
+
         result = JSONCertRequestConverter.validity_period_from_json(validity)
-        
+
         assert result == datetime.timedelta(seconds=3600)
 
     def test_validity_with_mixed_units(self) -> None:
         """Test parsing validity with multiple units."""
         validity = {'days': 1, 'hours': 2, 'minutes': 30, 'seconds': 45}
-        
+
         result = JSONCertRequestConverter.validity_period_from_json(validity)
-        
+
         expected = datetime.timedelta(days=1, hours=2, minutes=30, seconds=45)
         assert result == expected
 
     def test_validity_zero_raises_error(self) -> None:
         """Test that zero validity raises ValueError."""
         validity = {'days': 0}
-        
+
         with pytest.raises(ValueError, match='Validity period must be specified'):
             JSONCertRequestConverter.validity_period_from_json(validity)
 
@@ -407,9 +417,9 @@ class TestJSONCertRequestConverterFromJson:
             'extensions': {},
             'validity': {'days': 30},
         }
-        
+
         builder = JSONCertRequestConverter.from_json(json_data)
-        
+
         assert isinstance(builder, x509.CertificateBuilder)
 
     def test_from_json_with_san(self) -> None:
@@ -425,9 +435,9 @@ class TestJSONCertRequestConverterFromJson:
             },
             'validity': {'days': 30},
         }
-        
+
         builder = JSONCertRequestConverter.from_json(json_data)
-        
+
         assert isinstance(builder, x509.CertificateBuilder)
 
     def test_from_json_with_key_usage(self) -> None:
@@ -444,9 +454,9 @@ class TestJSONCertRequestConverterFromJson:
             },
             'validity': {'days': 30},
         }
-        
+
         builder = JSONCertRequestConverter.from_json(json_data)
-        
+
         assert isinstance(builder, x509.CertificateBuilder)
 
     def test_from_json_with_extended_key_usage(self) -> None:
@@ -462,9 +472,9 @@ class TestJSONCertRequestConverterFromJson:
             },
             'validity': {'days': 30},
         }
-        
+
         builder = JSONCertRequestConverter.from_json(json_data)
-        
+
         assert isinstance(builder, x509.CertificateBuilder)
 
     @pytest.mark.parametrize('usage', ['clientAuth', 'client_auth', 'CLIENT_AUTH', '1.3.6.1.5.5.7.3.2'])
@@ -564,9 +574,9 @@ class TestJSONCertRequestConverterFromJson:
             },
             'validity': {'days': 30},
         }
-        
+
         builder = JSONCertRequestConverter.from_json(json_data)
-        
+
         assert isinstance(builder, x509.CertificateBuilder)
 
 
@@ -582,9 +592,9 @@ class TestJSONCertRequestCommandExtractor:
                 'country': 'US',
             }
         }
-        
+
         result = JSONCertRequestCommandExtractor.sample_request_to_openssl_subj(sample_req)
-        
+
         assert '/commonName=test.example.com' in result
         assert '/organization=Test Org' in result
         assert '/country=US' in result
@@ -592,9 +602,9 @@ class TestJSONCertRequestCommandExtractor:
     def test_sample_request_to_openssl_subj_empty(self) -> None:
         """Test converting empty subject to OpenSSL format."""
         sample_req = {'subject': {}}
-        
+
         result = JSONCertRequestCommandExtractor.sample_request_to_openssl_subj(sample_req)
-        
+
         assert result == '/'
 
     def test_sample_request_to_openssl_cmp_sans(self) -> None:
@@ -608,9 +618,9 @@ class TestJSONCertRequestCommandExtractor:
                 }
             }
         }
-        
+
         result = JSONCertRequestCommandExtractor.sample_request_to_openssl_cmp_sans(sample_req)
-        
+
         assert 'example.com' in result
         assert 'www.example.com' in result
         assert 'https://example.com' in result
@@ -625,9 +635,9 @@ class TestJSONCertRequestCommandExtractor:
                 }
             }
         }
-        
+
         result = JSONCertRequestCommandExtractor.sample_request_to_openssl_cmp_sans(sample_req)
-        
+
         assert result.startswith('critical,')
 
     def test_sample_request_to_openssl_req_sans(self) -> None:
@@ -642,9 +652,9 @@ class TestJSONCertRequestCommandExtractor:
                 }
             }
         }
-        
+
         result = JSONCertRequestCommandExtractor.sample_request_to_openssl_req_sans(sample_req)
-        
+
         assert 'DNS:example.com' in result
         assert 'DNS:www.example.com' in result
         assert 'URI:https://example.com' in result
@@ -660,19 +670,17 @@ class TestJSONCertRequestCommandExtractor:
                 }
             }
         }
-        
+
         result = JSONCertRequestCommandExtractor.sample_request_to_openssl_req_sans(sample_req)
-        
+
         assert result.startswith('critical,')
 
     def test_sample_request_to_openssl_days(self) -> None:
         """Test extracting validity days."""
-        sample_req = {
-            'validity': {'days': 365}
-        }
-        
+        sample_req = {'validity': {'days': 365}}
+
         result = JSONCertRequestCommandExtractor.sample_request_to_openssl_days(sample_req)
-        
+
         assert result == 365
 
     def test_sample_request_to_openssl_days_from_duration(self) -> None:
@@ -680,7 +688,7 @@ class TestJSONCertRequestCommandExtractor:
         sample_req = {
             'validity': {'duration': 86400 * 30}  # 30 days
         }
-        
+
         result = JSONCertRequestCommandExtractor.sample_request_to_openssl_days(sample_req)
-        
+
         assert result == 30

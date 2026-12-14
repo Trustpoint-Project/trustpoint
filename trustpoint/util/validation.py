@@ -16,18 +16,18 @@ STANDARD_HTTP_PORTS = (80, 8080, 8888)
 STANDARD_HTTPS_PORTS = (443, 8443)
 
 DANGEROUS_PORTS = {
-    22,   # SSH
-    23,   # Telnet
-    25,   # SMTP
-    53,   # DNS
+    22,  # SSH
+    23,  # Telnet
+    25,  # SMTP
+    53,  # DNS
     110,  # POP3
     143,  # IMAP
     993,  # IMAPS
     995,  # POP3S
-    3306, # MySQL
-    5432, # PostgreSQL
-    6379, # Redis
-    27017,# MongoDB
+    3306,  # MySQL
+    5432,  # PostgreSQL
+    6379,  # Redis
+    27017,  # MongoDB
 }
 
 
@@ -44,6 +44,7 @@ def validate_common_name_characters(common_name: str) -> None:
     if parsed.scheme or parsed.netloc:
         msg = 'Common name cannot contain URL-like constructs.'
         raise ValidationError(msg)
+
 
 def validate_application_uri(application_uri: str) -> None:
     """Validate that the application URI has a valid scheme and is not HTTP/HTTPS."""
@@ -73,17 +74,17 @@ def _is_ip_blocked(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     webhooks are expected to deliver to internal services.
     """
     blocked_ranges = [
-        ipaddress.ip_network('0.0.0.0/8'),       # This host
-        ipaddress.ip_network('100.64.0.0/10'),   # RFC 6598 (carrier-grade NAT)
-        ipaddress.ip_network('127.0.0.0/8'),     # Loopback
+        ipaddress.ip_network('0.0.0.0/8'),  # This host
+        ipaddress.ip_network('100.64.0.0/10'),  # RFC 6598 (carrier-grade NAT)
+        ipaddress.ip_network('127.0.0.0/8'),  # Loopback
         ipaddress.ip_network('169.254.0.0/16'),  # Link-local
-        ipaddress.ip_network('192.0.0.0/24'),    # RFC 6890 (IETF protocol assignments)
-        ipaddress.ip_network('192.0.2.0/24'),    # RFC 5737 (documentation)
-        ipaddress.ip_network('198.18.0.0/15'),   # RFC 2544 (benchmarking)
-        ipaddress.ip_network('198.51.100.0/24'), # RFC 5737 (documentation)
+        ipaddress.ip_network('192.0.0.0/24'),  # RFC 6890 (IETF protocol assignments)
+        ipaddress.ip_network('192.0.2.0/24'),  # RFC 5737 (documentation)
+        ipaddress.ip_network('198.18.0.0/15'),  # RFC 2544 (benchmarking)
+        ipaddress.ip_network('198.51.100.0/24'),  # RFC 5737 (documentation)
         ipaddress.ip_network('203.0.113.0/24'),  # RFC 5737 (documentation)
-        ipaddress.ip_network('224.0.0.0/4'),     # Multicast
-        ipaddress.ip_network('240.0.0.0/4'),     # Reserved
+        ipaddress.ip_network('224.0.0.0/4'),  # Multicast
+        ipaddress.ip_network('240.0.0.0/4'),  # Reserved
     ]
 
     return any(ip in network for network in blocked_ranges)
@@ -122,10 +123,7 @@ def _validate_port(parsed: ParseResult, *, allow_dangerous_ports: bool = False) 
 
 
 def _validate_hostname_and_ip(
-    hostname: str,
-    *,
-    allow_localhost: bool = False,
-    skip_dns_resolution: bool = False
+    hostname: str, *, allow_localhost: bool = False, skip_dns_resolution: bool = False
 ) -> None:
     """Validate hostname and resolve to safe IP addresses.
 
