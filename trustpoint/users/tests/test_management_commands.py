@@ -11,7 +11,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.management import call_command
 
 from users.management.commands.create_builtin_groups import ROLE_PERMISSION_CODENAMES
-from users.models import AppPermission, BuiltinRole, GroupProfile
+from users.models import AppPermission, BuiltinRole, GroupProfile, ServiceAccountCredential, TrustpointUser
 
 
 @pytest.mark.django_db
@@ -46,3 +46,54 @@ class TestCreateBuiltinGroupsCommand:
 
         call_command('create_builtin_groups', stdout=output)
         assert Group.objects.filter(name__in=BuiltinRole.values).count() == len(BuiltinRole)
+
+@pytest.mark.django_db
+class TestCreateServiceAccountCommand:
+    """Service accounts must not receive administrator or unusable roles."""
+
+    @staticmethod
+    def _provision_builtin_groups() -> None:
+        content_type = ContentType.objects.get_for_model(AppPermission)
+        for codename in set().union(*(codenames or set() for codenames in ROLE_PERMISSION_CODENAMES.values())):
+            Permission.objects.get_or_create(
+                content_type=content_type,
+                codename=codename,
+                defaults={'name': codename},
+            )
+        call_command('create_builtin_groups', stdout=StringIO())
+
+    def test_rejects_the_admin_role(self) -> None:
+        self._provision_builtin_groups()
+        output = StringIO()
+
+        call_command('create_service_account', 'svc-admin', role=BuiltinRole.ADMIN.value, stdout=output)
+
+        assert not TrustpointUser.objects.filter(username='svc-admin').exists()
+        assert not ServiceAccountCredential.objects.exists()
+        assert 'cannot be assigned to a service account' in output.getvalue()
+
+    def test_rejects_a_role_without_the_rest_api_permission(self) -> None:
+        self._provision_builtin_groups()
+        output = StringIO()
+
+        call_command(
+            'create_service_account',
+            'svc-approver',
+            role=BuiltinRole.WORKFLOW_APPROVER.value,
+            stdout=output,
+        )
+
+        assert not TrustpointUser.objects.filter(username='svc-approver').exists()
+        assert not ServiceAccountCredential.objects.exists()
+        assert 'cannot be assigned to a service account' in output.getvalue()
+
+    def test_accepts_the_service_role(self) -> None:
+        self._provision_builtin_groups()
+        output = StringIO()
+
+        call_command('create_service_account', 'svc-api', stdout=output)
+
+        user = TrustpointUser.objects.get(username='svc-api')
+        assert user.account_type == TrustpointUser.AccountType.SERVICE
+        assert ServiceAccountCredential.objects.filter(service_account=user).exists()
+        assert 'Created service account' in output.getvalue()

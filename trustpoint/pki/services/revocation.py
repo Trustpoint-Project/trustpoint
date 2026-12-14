@@ -88,20 +88,27 @@ def revoke_certificates(
     return revoked
 
 
+@transaction.atomic
 def revoke_primary_certificate(issued_credential_id: int, reason: str) -> tuple[bool, str]:
-    """Revoke an issued credential's primary certificate using operator-facing results."""
+    """Revoke every certificate of an issued credential using operator-facing results.
+
+    The credential is what the operator acts on. Leaving an earlier certificate
+    from a re-enrolment unrevoked would keep it accepted by relying parties that
+    check the CA's CRLs.
+    """
     try:
         issued_credential = IssuedCredentialModel.objects.select_related(
-            'credential__certificate',
+            'credential',
             'domain__issuing_ca',
         ).get(pk=issued_credential_id)
     except IssuedCredentialModel.DoesNotExist:
         return False, 'The credential to revoke does not exist.'
 
-    certificate = issued_credential.credential.certificate
-    if certificate is None:
+    credential = issued_credential.credential
+    if credential.certificate is None:
         return False, 'The associated certificate to revoke was not found.'
+    certificates = list(credential.certificates.all()) or [credential.certificate]
     ca = issued_credential.domain.issuing_ca if issued_credential.domain else None
-    if not revoke_certificate(certificate, reason=reason, ca=ca):
+    if not revoke_certificates(certificates, reason=reason, ca=ca, only_unexpired=False):
         return False, 'The certificate is already revoked.'
     return True, 'Certificate successfully revoked.'

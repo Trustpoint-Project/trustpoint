@@ -484,6 +484,7 @@ class TestManualAndRestAuthorization:
         assert [type(component).__name__ for component in auth.components] == [
             'DomainScopeValidation',
             'CertificateProfileAuthorization',
+            'RestReenrollmentProfileAuthorization',
             'OnboardingDomainCredentialAuthorization',
             'ProtocolAuthorization',
             'DeviceHttpProtocolAuthorization',

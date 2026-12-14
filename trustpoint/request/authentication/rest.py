@@ -3,7 +3,6 @@
 
 """Provides the 'RestAuthentication' class using the Composite pattern for modular REST authentication."""
 
-
 from request.request_context import BaseRequestContext, RestBaseRequestContext
 
 from .base import (

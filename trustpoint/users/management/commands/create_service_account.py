@@ -62,6 +62,15 @@ class Command(BaseCommand):
             self.stdout.write(self.style.ERROR(f"Role '{role_name}' does not exist"))
             return
 
+        if role.name == BuiltinRole.ADMIN.value or not role.permissions.filter(codename='use_rest_api').exists():
+            self.stdout.write(
+                self.style.ERROR(
+                    f"Role '{role_name}' cannot be assigned to a service account. "
+                    'Choose a role that grants the REST API permission but is not the Admin role.'
+                )
+            )
+            return
+
         try:
             service_account = TrustpointUser.objects.create(
                 username=username,
@@ -72,9 +81,7 @@ class Command(BaseCommand):
             service_account.set_unusable_password()
             service_account.save()
 
-            self.stdout.write(self.style.SUCCESS(
-                f'Created service account: {username}'
-            ))
+            self.stdout.write(self.style.SUCCESS(f'Created service account: {username}'))
         except Exception as e:  # noqa: BLE001  # any creation failure is reported to the operator, not raised
             self.stdout.write(self.style.ERROR(f'Failed to create service account: {e}'))
             return
@@ -107,9 +114,7 @@ class Command(BaseCommand):
             self.stdout.write(f'Secret:      {secret}')
             if expires_at:
                 self.stdout.write(f'Expires:     {expires_at}')
-            self.stdout.write(self.style.WARNING(
-                '\n⚠️  IMPORTANT: Save the secret now! It cannot be retrieved later.'
-            ))
+            self.stdout.write(self.style.WARNING('\n⚠️  IMPORTANT: Save the secret now! It cannot be retrieved later.'))
             self.stdout.write(self.style.SUCCESS('\nOAuth 2.0 client_credentials example:'))
             self.stdout.write('  POST /api/token/')
             self.stdout.write(
