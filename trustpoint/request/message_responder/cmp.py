@@ -1109,7 +1109,7 @@ class CmpErrorMessageResponder(CmpMessageResponder):
             issuer_credential=issuing_ca_credential,
             context=context,
         )
-        if context.operation == 'getcacerts' or context.cmp_authenticated:
+        if context.cmp_authenticated:
             if context.cmp_shared_secret:
                 pki_message = CmpErrorMessageResponder._add_protection_shared_secret(
                     pki_message=pki_message, context=context

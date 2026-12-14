@@ -1091,16 +1091,16 @@ def test_log_redaction_masks_pins_passphrases_and_lowercase_keys() -> None:
     assert _redact('private key material') == '[redacted private key material]'
 
 
-def test_source_address_trusts_configured_proxy(settings: Any) -> None:
+def test_client_address_trusts_configured_proxy(settings: Any) -> None:
     from django.test import RequestFactory  # noqa: PLC0415
 
-    from mcp_api.config import source_address  # noqa: PLC0415
+    from util.client_address import client_address  # noqa: PLC0415
 
     settings.TRUSTPOINT_TRUSTED_PROXY_IPS = ('10.0.0.5',)
     proxied = RequestFactory().get('/', REMOTE_ADDR='10.0.0.5', HTTP_X_REAL_IP='198.51.100.7')
     direct = RequestFactory().get('/', REMOTE_ADDR='203.0.113.9', HTTP_X_REAL_IP='198.51.100.7')
-    assert source_address(proxied) == '198.51.100.7'
-    assert source_address(direct) == '203.0.113.9'
+    assert client_address(proxied) == '198.51.100.7'
+    assert client_address(direct) == '203.0.113.9'
 
 
 def test_human_authorization_code_flow_issues_bound_tokens(client: Any, enabled_config: McpServerConfig) -> None:

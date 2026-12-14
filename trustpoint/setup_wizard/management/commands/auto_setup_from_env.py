@@ -20,7 +20,7 @@ from appsecrets.models import (
     AppSecretBackendModel,
     AppSecretSoftwareConfigModel,
 )
-from appsecrets.service import clear_app_secret_cache, get_app_secret_service
+from appsecrets.service import clear_app_secret_cache, get_app_secret_service, load_software_kek, software_kek_path
 from crypto.models import (
     BackendKind,
     CryptoProviderProfileModel,
@@ -104,11 +104,13 @@ class Command(BaseCommand):
                     profile.active = True
                     profile.save()
 
+                # Resolve the secret before writing the config so a missing deployment secret fails here.
+                load_software_kek(allow_development_creation=True)
                 software_config, _ = CryptoProviderSoftwareConfigModel.objects.get_or_create(
                     profile=profile,
                     defaults={
-                        'encryption_source': SoftwareKeyEncryptionSource.DEV_PLAINTEXT,
-                        'encryption_source_ref': '',
+                        'encryption_source': SoftwareKeyEncryptionSource.FILE,
+                        'encryption_source_ref': software_kek_path(),
                         'allow_exportable_private_keys': True,
                     },
                 )

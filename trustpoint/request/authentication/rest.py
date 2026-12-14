@@ -14,6 +14,21 @@ from .base import (
 )
 
 
+class RestReenrollmentAuthentication(ReenrollmentAuthentication):
+    """Authenticate an existing application credential only for explicit re-enrollment.
+
+    Initial enrollment must present a domain credential. Otherwise an application
+    certificate could obtain the domain-credential profile and become enrollment
+    authority for the device.
+    """
+
+    def authenticate(self, context: BaseRequestContext) -> None:
+        """Skip application-credential identity outside re-enrollment."""
+        if context.operation != 'reenroll':
+            return
+        super().authenticate(context)
+
+
 class RestUsernamePasswordAuthentication(DevicePasswordAuthentication):
     """Handles authentication via username/password credentials for REST requests."""
 
@@ -46,6 +61,6 @@ class RestAuthentication(CompositeAuthentication):
     def __init__(self) -> None:
         """Initialize the REST authenticator with a set of authentication methods."""
         super().__init__()
-        self.add(ReenrollmentAuthentication())
+        self.add(RestReenrollmentAuthentication())
         self.add(RestUsernamePasswordAuthentication())
         self.add(ClientCertificateAuthentication())

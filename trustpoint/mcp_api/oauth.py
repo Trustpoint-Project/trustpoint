@@ -43,10 +43,11 @@ from rest_framework_simplejwt.utils import get_md5_hash_password
 
 from mcp_api.audit import record_mcp_event_safely
 from mcp_api.auth import human_mcp_user
-from mcp_api.config import enabled_config, mcp_enabled, mcp_resource_url, oauth_issuer, source_address
+from mcp_api.config import enabled_config, mcp_enabled, mcp_resource_url, oauth_issuer
 from mcp_api.constants import MAX_REQUEST_BYTES
 from mcp_api.models import McpAuthorizationCode, McpOAuthClient, McpRefreshTokenUse
 from mcp_api.revocation import current_epoch, is_token_revoked
+from util.client_address import client_address
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponseBase
@@ -435,7 +436,7 @@ class ClientRegistrationView(View):
             )
         try:
             payload = json.loads(body or b'{}')
-            registration = register_client(payload, source_address(request))
+            registration = register_client(payload, client_address(request))
         except OAuthError as exception:
             return _json(
                 {'error': exception.code, 'error_description': exception.description},

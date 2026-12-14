@@ -298,21 +298,34 @@ SOFTWARE_ENVELOPE_PAYLOAD_BYTES: Final[int] = 72  # 32-byte KEK fingerprint and 
 SOFTWARE_DEK_PREFIX: Final[bytes] = b'tpsec:software:aes256-kwp:v1:'
 
 
+def _development_software_kek_path() -> Path:
+    """Return the local development KEK path used when no file is configured."""
+    return settings.REPO_ROOT / 'var' / 'development' / 'software_kek'
+
+
+def _software_kek_location() -> tuple[Path, bool]:
+    """Resolve the KEK location and whether it is the creatable development default."""
+    configured = os.environ.get('TRUSTPOINT_SOFTWARE_KEK_FILE')
+    if configured:
+        return Path(configured), False
+    if (settings.DEBUG or settings.TRUSTPOINT_DEVELOPMENT_SERVER) and not settings.DOCKER_CONTAINER:
+        return _development_software_kek_path(), True
+    return Path('/run/secrets/trustpoint_software_kek'), False
+
+
+def software_kek_path() -> str:
+    """Return the configured software KEK path for crypto provider configuration."""
+    path, _development_default = _software_kek_location()
+    return str(path)
+
+
 def load_software_kek(*, allow_development_creation: bool = False) -> bytes:
     """Load the KEK; only fresh local initialization may create a development file."""
-    path = os.environ.get('TRUSTPOINT_SOFTWARE_KEK_FILE')
+    path, development_default = _software_kek_location()
     try:
-        if path is None:
-            if (settings.DEBUG or settings.TRUSTPOINT_DEVELOPMENT_SERVER) and not settings.DOCKER_CONTAINER:
-                path = str(
-                    development_software_kek(
-                        settings.REPO_ROOT / 'var' / 'development' / 'software_kek',
-                        allow_creation=allow_development_creation,
-                    )
-                )
-            else:
-                path = '/run/secrets/trustpoint_software_kek'
-        with Path(path).open(encoding='ascii', newline='') as stream:
+        if development_default:
+            path = development_software_kek(path, allow_creation=allow_development_creation)
+        with path.open(encoding='ascii', newline='') as stream:
             value = stream.read(65)
     except (OSError, UnicodeError, ImproperlyConfigured) as exception:
         msg = 'Software KEK file cannot be read. Set TRUSTPOINT_SOFTWARE_KEK_FILE to the original readable secret file.'
