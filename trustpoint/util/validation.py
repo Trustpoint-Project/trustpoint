@@ -37,7 +37,7 @@ class ValidationError(Exception):
 
 def validate_common_name_characters(common_name: str) -> None:
     """Validate that the common name contains only safe characters and no URL-like constructs."""
-    if not re.match(r'^[a-zA-Z0-9 _-]+$', common_name):
+    if not re.fullmatch(r'[a-zA-Z0-9 _-]+', common_name):
         msg = 'Common name can only contain letters, numbers, spaces, underscores, and hyphens.'
         raise ValidationError(msg)
     parsed = urlparse(common_name)
@@ -67,7 +67,11 @@ def validate_application_uri(application_uri: str) -> None:
 
 
 def _is_ip_blocked(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    """Check if an IP address is in a blocked range for SSRF prevention."""
+    """Check if an IP address is in a blocked range for webhook delivery.
+
+    Private (RFC 1918) and IPv6 ULA ranges are intentionally absent: workflow
+    webhooks are expected to deliver to internal services.
+    """
     blocked_ranges = [
         ipaddress.ip_network('0.0.0.0/8'),       # This host
         ipaddress.ip_network('100.64.0.0/10'),   # RFC 6598 (carrier-grade NAT)
@@ -185,15 +189,13 @@ def _resolve_and_check_ips(hostname: str, *, allow_localhost: bool) -> None:
 
 
 def validate_webhook_url(url: str) -> None:
-    """Validate that the webhook URL is safe and doesn't allow SSRF attacks.
+    """Validate a workflow webhook URL and reject hosts this server must not call.
 
-    Implements comprehensive SSRF protection following OWASP guidelines:
-    - Input validation and sanitization
-    - URL parsing and scheme validation
-    - Port number restrictions
-    - Hostname validation
-    - DNS resolution and IP address validation
-    - Blocking of private/internal networks
+    Workflow authors hold ``manage_workflows`` and are expected to reach services
+    on the internal network: the demo stack posts to ``webhook-echo``. Loopback,
+    link-local, carrier-grade NAT, multicast, reserved and documentation ranges
+    are rejected. RFC 1918 and IPv6 ULA ranges are allowed by design, so the
+    check is not an SSRF boundary against a trusted workflow author.
     """
     parsed = urlparse(url)
 

@@ -29,6 +29,7 @@ from workflows2.serializers import (
 from workflows2.services.approvals import resolve_approval
 from workflows2.services.definitions import WorkflowDefinitionService
 from workflows2.services.instances import (
+    NOT_CANCELLABLE,
     NOT_RESUMABLE,
     NOT_STOPPABLE,
     cancel_instance,
@@ -309,11 +310,11 @@ class Workflow2InstanceViewSet(
     @extend_schema(
         request=None,
         responses={200: Workflow2InstanceSerializer, 404: None},
-        description='Cancel an instance, its queued jobs and its pending approvals.',
+        description='Cancel an instance, its queued jobs and its pending approvals. Ended instances return `409`.',
     )
     @action(detail=True, methods=['post'], url_path='cancel')
     def cancel(self, _request: Request, pk: str | None = None) -> Response:
         """Cancel an instance and everything waiting on it."""
         del pk
         instance = self.get_object()
-        return self._respond(instance, cancel_instance(instance.id), '')
+        return self._respond(instance, cancel_instance(instance.id), NOT_CANCELLABLE)

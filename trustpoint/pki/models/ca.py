@@ -1046,8 +1046,15 @@ class CaModel(LoggerMixin, CustomDeleteActionModel):
             exc_msg = f'Cannot delete the CA {self} because it has issued unexpired certificate(s).'
             raise ValidationError(exc_msg)
 
+    def clear_crl_schedules(self) -> None:
+        """Remove the repeating and pending one-shot CRL generation schedules."""
+        base_name = f'crl_gen_{self.pk}'
+        Schedule.objects.filter(models.Q(name=base_name) | models.Q(name=f'{base_name}_now')).delete()
+        Schedule.objects.filter(func='pki.tasks.generate_crl_for_ca', args=str((self.pk,))).delete()
+
     def post_delete(self) -> None:
         """Deletes the underlying credential or certificate after deleting this CA."""
+        self.clear_crl_schedules()
         if self.is_keyless_ca:
             self.logger.debug('Deleting certificate of keyless CA %s', self)
             if self.certificate:

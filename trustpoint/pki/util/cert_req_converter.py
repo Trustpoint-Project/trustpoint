@@ -257,8 +257,9 @@ class JSONCertRequestConverter:
     def validity_period_from_json(validity: dict[str, Any]) -> dt.timedelta:
         """Parses validity period from JSON."""
         validity_period: dt.timedelta
-        if validity.get('duration'):
-            validity_period = dt.timedelta(seconds=validity['duration'])
+        duration = validity.get('duration')
+        if duration:
+            validity_period = duration if isinstance(duration, dt.timedelta) else dt.timedelta(seconds=duration)
         else:
             days = validity.get('days', 0)
             hours = validity.get('hours', 0)

@@ -25,6 +25,7 @@ NOT_RESUMABLE = 'not_resumable'
 STOPPED = 'stopped'
 NOT_STOPPABLE = 'not_stoppable'
 CANCELLED = 'cancelled'
+NOT_CANCELLABLE = 'not_cancellable'
 
 
 def resume_instance(instance_id: UUID) -> str:
@@ -94,10 +95,12 @@ def cancel_instance(instance_id: UUID) -> str:
     """Cancel an instance together with its queued jobs and pending approvals.
 
     Returns:
-        ``CANCELLED``.
+        ``CANCELLED``, or ``NOT_CANCELLABLE`` for an instance that already ended.
     """
     with transaction.atomic():
         instance = Workflow2Instance.objects.select_for_update().get(id=instance_id)
+        if WorkflowInstanceTransitionService.is_terminal(instance.status):
+            return NOT_CANCELLABLE
         Workflow2Job.objects.filter(
             instance=instance,
             status__in=[Workflow2Job.STATUS_QUEUED, Workflow2Job.STATUS_RUNNING],

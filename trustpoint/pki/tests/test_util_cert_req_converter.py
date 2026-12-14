@@ -334,10 +334,18 @@ class TestJSONCertRequestConverterValidityPeriodFromJson:
     def test_validity_with_duration(self) -> None:
         """Test parsing validity with duration in seconds."""
         validity = {'duration': 86400}  # 1 day
-        
+
         result = JSONCertRequestConverter.validity_period_from_json(validity)
-        
+
         assert result == datetime.timedelta(days=1)
+
+    def test_validity_with_timedelta_duration(self) -> None:
+        """A profile model stores duration as a timedelta, not as seconds."""
+        validity = {'duration': datetime.timedelta(days=30)}
+
+        result = JSONCertRequestConverter.validity_period_from_json(validity)
+
+        assert result == datetime.timedelta(days=30)
 
     def test_validity_with_days(self) -> None:
         """Test parsing validity with days."""

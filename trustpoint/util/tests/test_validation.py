@@ -45,6 +45,7 @@ class TestValidateCommonNameCharacters:
             'device.com/path',
             'device@evil.com',
             'device#fragment',
+            'device-1\n',
         ]
         for name in invalid_names:
             with pytest.raises(ValidationError):

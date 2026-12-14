@@ -70,7 +70,7 @@ class TestTrustpointLoginRequiredMiddleware:
         response = middleware(http_request)
 
         assert response.status_code == 302
-        assert response['Location'] == '/users/login/'
+        assert response['Location'] == '/users/login/?next=/private/resource/'
 
     def test_authenticated_user_access(self, middleware, http_request):
         """Authenticated users should pass through."""

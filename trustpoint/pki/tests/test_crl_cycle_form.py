@@ -9,6 +9,8 @@ from typing import Any
 
 import pytest
 
+from django_q.models import Schedule
+
 from management.models import SecurityConfig
 from pki.forms.issuing_cas import IssuingCaCrlCycleForm
 from pki.models import CaModel
@@ -148,8 +150,9 @@ def test_crl_cycle_form_save_disabled_no_scheduling(issuing_ca_instance: dict[st
     assert form.is_valid()
     saved_ca = form.save()
 
-    # Scheduled time should not change
+    # Scheduled time should not change, and the repeating task must be gone.
     assert saved_ca.last_crl_generation_started_at == old_scheduled
+    assert not Schedule.objects.filter(name__startswith=f'crl_gen_{issuing_ca.pk}').exists()
 
 
 @pytest.mark.django_db

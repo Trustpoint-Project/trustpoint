@@ -19,6 +19,7 @@ from trustpoint.page_context import PageContextMixin
 from workflows2.engine.executor import WorkflowExecutor
 from workflows2.models import Workflow2Approval, Workflow2Instance, Workflow2Job, Workflow2StepRun
 from workflows2.services.instances import (
+    NOT_CANCELLABLE,
     NOT_RESUMABLE,
     NOT_STOPPABLE,
     RESUMED_INLINE,
@@ -265,8 +266,10 @@ class Workflow2InstanceCancelView(WF2DefPermReqMixin, LoginRequiredMixin, View):
     def post(self, request: HttpRequest, instance_id: UUID) -> HttpResponse:
         """Cancel the selected instance."""
         get_object_or_404(Workflow2Instance, id=instance_id)
-        cancel_instance(instance_id)
-        messages.success(request, _('Instance cancelled.'))
+        if cancel_instance(instance_id) == NOT_CANCELLABLE:
+            messages.info(request, _('Only an instance that has not ended can be cancelled.'))
+        else:
+            messages.success(request, _('Instance cancelled.'))
         return redirect('workflows2:instances-detail', instance_id=instance_id)
 
 

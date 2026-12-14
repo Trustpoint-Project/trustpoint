@@ -112,3 +112,12 @@ audits; do not "fix" them without changing the trust model and its tests.
   block or corrupt traffic and cause a failed enrollment, but cannot forge an
   accepted response.
 
+- **Workflow webhooks may target private networks**
+  (`trustpoint/util/validation.py`, `validate_webhook_url`). Workflow authors
+  hold `manage_workflows` and are expected to deliver to internal services; the
+  demo stack posts to `webhook-echo`. Loopback, link-local, CGNAT, multicast,
+  reserved and documentation ranges are rejected, and RFC 1918 plus IPv6 ULA
+  ranges are allowed by design. Do not "fix" this by blocking private ranges
+  without providing an explicit allowlist for internal endpoints.
+
+

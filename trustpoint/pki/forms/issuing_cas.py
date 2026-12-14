@@ -1209,5 +1209,7 @@ class IssuingCaCrlCycleForm(forms.ModelForm[CaModel]):
             instance.save()
             if instance.crl_cycle_enabled:
                 instance.schedule_next_crl_generation()
+            else:
+                instance.clear_crl_schedules()
 
         return instance

@@ -107,7 +107,7 @@ def test_login_and_auth_redirect_headers(client: Client, *, secure: bool) -> Non
     assert_headers(response)
     response = client.get('/home/dashboard/', secure=secure)
     assert response.status_code == HTTPStatus.FOUND
-    assert response['Location'] == '/users/login/'
+    assert response['Location'] == '/users/login/?next=/home/dashboard/'
     assert_headers(response)
 
 

@@ -299,8 +299,9 @@ class PasswordChangeRequiredMiddleware:
                     and request.user.password_is_expired()
                 )
             )
-            and not request.session.get('password_change_current_session')
             and request.path != reverse('users:password-change-required')
+            and request.path != reverse('users:logout')
+            and not request.path.startswith('/static/')
         ):
             return redirect(reverse('users:password-change-required'))
         return self.get_response(request)
