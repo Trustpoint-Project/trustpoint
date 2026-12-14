@@ -39,9 +39,13 @@ class Command(BaseCommand):
         """Task to create a warning notification if a device has a revoked certificate."""
         new_status, _ = NotificationStatus.objects.get_or_create(status='NEW')
         # Find devices that have at least one revoked certificate
-        devices_with_revoked_certs = DeviceModel.objects.filter(
-            issued_credentials__credential__certificate__revoked_certificate__isnull=False,
-        ).distinct().select_related('domain')
+        devices_with_revoked_certs = (
+            DeviceModel.objects.filter(
+                issued_credentials__credential__certificate__revoked_certificate__isnull=False,
+            )
+            .distinct()
+            .select_related('domain')
+        )
         active_events: set[str] = set()
 
         for device in devices_with_revoked_certs:

@@ -64,6 +64,4 @@ class Command(BaseCommand):
                 )
                 notification.statuses.add(new_status)
 
-        resolve_absent_object_notifications(
-            event='DEVICE_NOT_ONBOARDED', field='device', keep_ids=pending_device_ids
-        )
+        resolve_absent_object_notifications(event='DEVICE_NOT_ONBOARDED', field='device', keep_ids=pending_device_ids)

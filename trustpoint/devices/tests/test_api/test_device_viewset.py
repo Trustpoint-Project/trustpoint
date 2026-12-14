@@ -257,7 +257,9 @@ class TestDeviceViewSetUpdate:
         response = authenticated_client.patch(url, {'serial_number': 'SN-AUDITED'}, format='json')
 
         assert response.status_code == status.HTTP_200_OK
-        entry = AuditLog.objects.get(operation_type=AuditLog.OperationType.DEVICE_UPDATED, target_object_id=str(device.pk))
+        entry = AuditLog.objects.get(
+            operation_type=AuditLog.OperationType.DEVICE_UPDATED, target_object_id=str(device.pk)
+        )
         assert entry.details['changed_fields'] == {
             'serial_number': {'before': device.serial_number, 'after': 'SN-AUDITED'}
         }
