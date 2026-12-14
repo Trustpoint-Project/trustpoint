@@ -258,6 +258,45 @@ class ExtensionsModel(BaseModel):
     # model_config = ConfigDict(validate_by_validation_alias=False, validate_by_name=True)  # noqa: ERA001
 
 
+SECONDS_PER_DAY = 86400.0
+
+
+def validity_days(validity: dict[str, Any]) -> float | None:
+    """Return a validity window in days from absolute dates, a duration, or components."""
+    not_before = validity.get('not_before')
+    not_after = validity.get('not_after')
+    if isinstance(not_before, datetime) and isinstance(not_after, datetime):
+        return (not_after - not_before).total_seconds() / SECONDS_PER_DAY
+    duration = validity.get('duration')
+    if isinstance(duration, timedelta):
+        return duration.total_seconds() / SECONDS_PER_DAY
+    total = 0.0
+    for key, per_day in (('days', 1.0), ('hours', 24.0), ('minutes', 1440.0), ('seconds', 86400.0)):
+        value = validity.get(key)
+        if isinstance(value, (int, float)):
+            total += float(value) / per_day
+    return total or None
+
+
+def enforce_profile_validity(validity: dict[str, Any], credential_type: str) -> None:
+    """Raise ValueError when a profile's validity exceeds the active security policy."""
+    if credential_type not in ('application', 'domain'):
+        return
+    from management.models import SecurityConfig  # noqa: PLC0415 - avoid a model import cycle
+
+    config = SecurityConfig.objects.order_by('pk').first()
+    max_days = getattr(config, 'max_cert_validity_days', None) if config is not None else None
+    if max_days is None:
+        return
+    days = validity_days(validity)
+    if days is not None and days > float(max_days):
+        msg = (
+            f'The certificate validity of {days:.1f} days exceeds the maximum of '
+            f'{max_days} days permitted by the active security policy.'
+        )
+        raise ValueError(msg)
+
+
 class ValidityModel(BaseModel):
     """Model for the validity period of a certificate profile."""
 

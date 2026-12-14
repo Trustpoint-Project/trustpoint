@@ -177,3 +177,37 @@ def test_dead_worker_state_expires_and_stale_job_cannot_release_new_scan(queued_
 def test_stop_when_idle_does_not_leave_stopping_status():
     ScanManager.request_stop()
     assert not ScanManager.get_state()['stop_pending']
+
+
+def test_rescan_preserves_values_a_failed_probe_did_not_observe():
+    """A temporary DNS or TLS failure must not erase learned inventory data."""
+    from discovery.tasks import _flush_batch
+    from pki.util.x509 import CertificateGenerator
+
+    root, _key = CertificateGenerator.create_root_ca('Discovery Root')
+    certificate = CertificateModel.save_certificate(root)
+    DiscoveredDevice.objects.create(
+        ip_address='10.0.0.5',
+        hostname='plc-5',
+        open_ports=[443],
+        ssl_info={'ssl_open': True},
+        certificate_record=certificate,
+    )
+
+    _flush_batch(
+        [
+            DiscoveredDevice(
+                ip_address='10.0.0.5',
+                hostname='',
+                open_ports=[],
+                ssl_info={},
+                certificate_record=None,
+            )
+        ]
+    )
+
+    device = DiscoveredDevice.objects.get(ip_address='10.0.0.5')
+    assert device.hostname == 'plc-5'
+    assert device.ssl_info == {'ssl_open': True}
+    assert device.certificate_record_id == certificate.pk
+    assert device.open_ports == []

@@ -16,7 +16,7 @@ from rest_framework import serializers
 
 from pki.models.cert_profile import CertificateProfileModel
 from pki.util.cert_profile import CertProfileModel as CertProfilePydanticModel
-from pki.util.cert_profile import validate_ca_credential_type
+from pki.util.cert_profile import enforce_profile_validity, validate_ca_credential_type
 
 
 def _validated_profile(value: Any) -> CertProfilePydanticModel:
@@ -47,6 +47,7 @@ class CertProfileSerializer(serializers.ModelSerializer[CertificateProfileModel]
         try:
             profile = _validated_profile(value)
             validate_ca_credential_type(profile)
+            enforce_profile_validity(profile.validity.model_dump(), profile.credential_type)
         except ValueError as exc:
             raise serializers.ValidationError(str(exc)) from exc
         self._validated_credential_type = profile.credential_type

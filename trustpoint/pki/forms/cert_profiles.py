@@ -16,7 +16,12 @@ from pydantic import ValidationError as PydanticValidationError
 
 from management.models import SecurityConfig
 from pki.models.cert_profile import CertificateProfileModel
-from pki.util.cert_profile import CERT_PROFILE_KEYWORDS, JSONProfileVerifier, validate_ca_credential_type
+from pki.util.cert_profile import (
+    CERT_PROFILE_KEYWORDS,
+    JSONProfileVerifier,
+    validate_ca_credential_type,
+    validity_days,
+)
 from pki.util.cert_profile import CertProfileModel as CertProfilePydanticModel
 from pki.util.cert_req_converter import JSONCertRequestConverter
 from pki.util.crl_urls import validate_crl_url
@@ -164,15 +169,8 @@ class CertProfileConfigForm(LoggerMixin, forms.ModelForm[CertificateProfileModel
 
     @staticmethod
     def _validity_total_days(validated: CertProfilePydanticModel) -> float:
-        """Return the total validity of *validated* expressed in days."""
-        v = validated.validity
-        return _validity_days_from_components(
-            days=v.days,
-            hours=v.hours,
-            minutes=v.minutes,
-            seconds=float(v.seconds) if v.seconds is not None else None,
-            duration_seconds=v.duration.total_seconds() if v.duration is not None else None,
-        )
+        """Return the total validity of *validated*, including absolute dates."""
+        return validity_days(validated.validity.model_dump()) or 0.0
 
     @staticmethod
     def _check_validity_against_security_config(validated: CertProfilePydanticModel) -> None:

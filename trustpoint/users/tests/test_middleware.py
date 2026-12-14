@@ -8,9 +8,14 @@ from __future__ import annotations
 from unittest.mock import Mock
 
 from django.contrib.auth import BACKEND_SESSION_KEY
+from django.contrib.sessions.backends.db import SessionStore
 from django.test import RequestFactory
 
-from users.middleware import INTERACTIVE_BACKEND, PasswordChangeRequiredMiddleware
+from users.middleware import (
+    INTERACTIVE_BACKEND,
+    PasswordChangeRequiredMiddleware,
+    TrustpointAuthenticationMiddleware,
+)
 from users.models import TrustpointUser
 
 
@@ -47,3 +52,35 @@ def test_must_change_password_still_blocks_other_paths() -> None:
     assert response.status_code == 302
     assert response['Location'] == '/users/password-change-required/'
     downstream.assert_not_called()
+
+
+def test_background_poll_does_not_end_the_oidc_session() -> None:
+    """A dashboard fetch must not be signed out by the 15-minute recheck."""
+    request = RequestFactory().get('/home/dashboard/', HTTP_ACCEPT='application/json')
+    request.session = SessionStore()
+    request.session['marker'] = 'present'
+
+    response = TrustpointAuthenticationMiddleware._reauthorize(  # noqa: SLF001
+        request,
+        Mock(pk=1, oidc_issuer='https://idp.example', oidc_subject='subject'),
+        0.0,
+    )
+
+    assert response.status_code == 401
+    assert request.session.get('marker') == 'present'
+
+
+def test_navigation_renews_the_oidc_session() -> None:
+    """A top-level page load starts the provider renewal flow instead of a silent logout."""
+    request = RequestFactory().get('/devices/', HTTP_ACCEPT='text/html')
+    request.session = SessionStore()
+
+    response = TrustpointAuthenticationMiddleware._reauthorize(  # noqa: SLF001
+        request,
+        Mock(pk=1, oidc_issuer='https://idp.example', oidc_subject='subject'),
+        0.0,
+    )
+
+    assert response.status_code == 302
+    assert 'renew=1' in response['Location']
+    assert request.session.get('oidc_reauthentication') == [1, 'https://idp.example', 'subject']

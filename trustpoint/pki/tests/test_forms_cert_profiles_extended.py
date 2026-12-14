@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import json
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -24,6 +24,8 @@ from pki.forms.cert_profiles import (
     check_validity_days_against_security_config,
 )
 from pki.models.cert_profile import CertificateProfileModel
+from pki.serializer.cert_profile import CertProfileSerializer
+from pki.util.cert_profile import enforce_profile_validity
 from request.profile_validator import ProfileValidator
 from request.request_context import ManualCredentialRequestContext
 
@@ -374,3 +376,42 @@ class TestProfileBasedFormFieldBuilder:
         fields = ProfileBasedFormFieldBuilder(self._builder_profile()).build_all_fields()
 
         assert fields['days'].initial == 7
+
+
+class TestValidityPolicyEnforcement:
+    """Absolute validity and API-created profiles are checked by the same policy."""
+
+    @staticmethod
+    def _absolute_validity() -> dict[str, Any]:
+        return {
+            'not_before': datetime(2026, 1, 1, tzinfo=UTC),
+            'not_after': datetime(2126, 1, 1, tzinfo=UTC),
+        }
+
+    @pytest.fixture(autouse=True)
+    def limit_policy(self) -> None:
+        SecurityConfig.objects.all().delete()
+        SecurityConfig.objects.create(security_mode=True, max_cert_validity_days=30)
+
+    def test_absolute_dates_count_toward_the_limit(self) -> None:
+        """A hundred-year absolute window exceeds a 30-day policy."""
+        with pytest.raises(ValueError, match='exceeds the maximum'):
+            enforce_profile_validity(self._absolute_validity(), 'application')
+
+    def test_api_profile_with_absolute_validity_is_rejected(self) -> None:
+        """The REST serializer applies the limit at save time."""
+        serializer = CertProfileSerializer(
+            data={
+                'unique_name': 'absolute-validity',
+                'display_name': 'Absolute validity',
+                'profile_json': _profile(validity=self._absolute_validity()),
+            }
+        )
+
+        assert not serializer.is_valid()
+        assert 'profile_json' in serializer.errors
+
+    def test_ca_profiles_remain_exempt(self) -> None:
+        """CA and traceability profiles are not subject to the application limit."""
+        enforce_profile_validity(self._absolute_validity(), 'ca')
+        enforce_profile_validity(self._absolute_validity(), 'traceability_credential')

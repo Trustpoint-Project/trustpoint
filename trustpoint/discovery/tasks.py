@@ -14,7 +14,21 @@ _WRITE_BATCH_SIZE = 200
 
 
 def _flush_batch(batch: list[DiscoveredDevice]) -> None:
-    """Write one batch of hosts with a single upsert statement."""
+    """Write one batch of hosts, keeping data a failed probe did not observe."""
+    previous_rows = {
+        row.ip_address: row
+        for row in DiscoveredDevice.objects.filter(ip_address__in=[device.ip_address for device in batch])
+    }
+    for device in batch:
+        previous = previous_rows.get(device.ip_address)
+        if previous is None:
+            continue
+        if not device.hostname:
+            device.hostname = previous.hostname
+        if not device.ssl_info:
+            device.ssl_info = previous.ssl_info
+        if device.certificate_record is None:
+            device.certificate_record = previous.certificate_record
     with transaction.atomic():
         DiscoveredDevice.objects.bulk_create(
             batch,

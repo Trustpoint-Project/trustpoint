@@ -388,7 +388,8 @@ class TestSignedMessageViewSet:
         url = reverse('signed-message-list')
         response = authenticated_client.get(url)
         assert response.status_code == status.HTTP_200_OK
-        assert len(response.data) >= 2
+        assert response.data['count'] >= 2
+        assert len(response.data['results']) >= 2
 
     def test_list_signed_messages_ordered_by_created_at(self, authenticated_client, sample_signer):
         """Test list endpoint returns messages ordered by created_at desc."""
@@ -399,7 +400,7 @@ class TestSignedMessageViewSet:
         response = authenticated_client.get(url)
         assert response.status_code == status.HTTP_200_OK
         # Most recent should be first
-        assert response.data[0]['id'] == msg2.id
+        assert response.data['results'][0]['id'] == msg2.id
 
     def test_list_signed_messages_filter_by_signer(self, authenticated_client, sample_signer, sample_ec_signer):
         """Test list endpoint can filter by signer."""
@@ -410,7 +411,7 @@ class TestSignedMessageViewSet:
         response = authenticated_client.get(url, {'signer': sample_signer.pk})
         assert response.status_code == status.HTTP_200_OK
         # Should only return messages for sample_signer
-        for msg in response.data:
+        for msg in response.data['results']:
             assert msg['signer'] == sample_signer.pk
 
     def test_retrieve_signed_message(self, authenticated_client, sample_signer):

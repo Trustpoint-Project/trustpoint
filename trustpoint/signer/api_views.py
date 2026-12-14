@@ -17,6 +17,7 @@ from drf_spectacular.utils import (
 )
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import BasePermission
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -181,6 +182,7 @@ class SignedMessageViewSet(viewsets.ReadOnlyModelViewSet[SignedMessageModel]):
     queryset = SignedMessageModel.objects.all().order_by('-created_at')
     serializer_class = SignedMessageSerializer
     permission_classes = (CanReadSignedMessages,)
+    pagination_class = PageNumberPagination
     filterset_fields: ClassVar[list[str]] = ['signer']
 
     @extend_schema(
