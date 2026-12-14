@@ -8,19 +8,24 @@ from typing import Any
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
-from django.db import connection
+from django.db import connection, transaction
 from django.db.models import Q
 from django.http import HttpRequest, HttpResponse, HttpResponseBase
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views import View
 
+from pki.models import CertificateModel
 from shared.exports import stream_csv_response
 from trustpoint.settings import UIConfig
 from trustpoint.views.base import ContextDataMixin, UserPermissionRequiredMixin
 from users.permissions import AppPermissions
 
-from .models import DiscoveredDevice, DiscoveryPort
+from .models import DiscoveredDevice, DiscoveryPort, DiscoveryScan
 from .services import ScanManager
+
+SELF_SIGNED_ENDPOINT = Q(ssl_info__has_self_signed_endpoint=True) | Q(
+    ssl_info__endpoints__isnull=True, certificate_record__is_self_signed=True
+)
 
 
 class DiscoveryContextMixin(ContextDataMixin):
@@ -54,9 +59,9 @@ class DeviceListView(UserPermissionRequiredMixin, DiscoveryContextMixin, View):
 
         if ssl_status:
             if ssl_status == 'self_signed':
-                queryset = queryset.filter(certificate_record__isnull=False, ssl_info__is_self_signed=True)
+                queryset = queryset.filter(SELF_SIGNED_ENDPOINT)
             elif ssl_status == 'pki_linked':
-                queryset = queryset.filter(certificate_record__isnull=False, ssl_info__is_self_signed=False)
+                queryset = queryset.filter(certificate_record__isnull=False).exclude(SELF_SIGNED_ENDPOINT)
             elif ssl_status == 'none':
                 queryset = queryset.filter(certificate_record__isnull=True)
             filters_active = True
@@ -70,7 +75,11 @@ class DeviceListView(UserPermissionRequiredMixin, DiscoveryContextMixin, View):
                 if connection.features.supports_json_field_contains:
                     queryset = queryset.filter(open_ports__contains=[port_num])
                 else:
-                    matching_ids = [device.pk for device in queryset if port_num in (device.open_ports or [])]
+                    matching_ids = [
+                        pk
+                        for pk, ports in queryset.values_list('pk', 'open_ports').iterator()
+                        if port_num in (ports or [])
+                    ]
                     queryset = queryset.filter(pk__in=matching_ids)
                 filters_active = True
 
@@ -106,7 +115,7 @@ class DeviceListView(UserPermissionRequiredMixin, DiscoveryContextMixin, View):
             industrial = 0
         stats = {
             'total': all_devs.count(),
-            'risks': all_devs.filter(ssl_info__is_self_signed=True).count(),
+            'risks': all_devs.filter(SELF_SIGNED_ENDPOINT).count(),
             'industrial': industrial,
         }
 
@@ -194,8 +203,13 @@ class AddPortView(View):
                 if not DiscoveryPort.MIN_PORT <= port_int <= DiscoveryPort.MAX_PORT:
                     messages.error(request, 'Invalid port number. Enter a value between 1 and 65535.')
                 else:
-                    DiscoveryPort.objects.get_or_create(port_number=port_int, description=desc)
-                    messages.success(request, f'Port {port_int} added to scan configuration.')
+                    _port, created = DiscoveryPort.objects.get_or_create(
+                        port_number=port_int, defaults={'description': desc}
+                    )
+                    if created:
+                        messages.success(request, f'Port {port_int} added to scan configuration.')
+                    else:
+                        messages.info(request, f'Port {port_int} is already in the scan configuration.')
 
         referer = request.META.get('HTTP_REFERER', '')
         if 'port-config' in referer:
@@ -245,7 +259,12 @@ class ClearDevicesView(View):
         """Delete all discovered devices from inventory."""
         if not request.user.has_perm(AppPermissions.MANAGE_CERTIFICATE_DISCOVERY):
             raise PermissionDenied
-        DiscoveredDevice.objects.all().delete()
+        with transaction.atomic():
+            state, _created = DiscoveryScan.objects.select_for_update().get_or_create(pk=1)
+            if state.is_running:
+                messages.error(request, 'Stop the active scan before clearing the inventory.')
+                return redirect('discovery:device_list')
+            DiscoveredDevice.objects.all().delete()
         messages.success(request, 'Discovery inventory cleared.')
         return redirect('discovery:device_list')
 
@@ -259,7 +278,14 @@ class DeviceDetailView(UserPermissionRequiredMixin, DiscoveryContextMixin, View)
     def get(self, request: HttpRequest, device_id: int) -> HttpResponse:
         """Render details for a single discovered device."""
         device = get_object_or_404(DiscoveredDevice, id=device_id)
-        context = self.get_context_data(device=device)
+        endpoints = (device.ssl_info or {}).get('endpoints', {})
+        certificate_ids = [data['certificate_id'] for data in endpoints.values() if 'certificate_id' in data]
+        certificates = CertificateModel.objects.in_bulk(certificate_ids)
+        tls_endpoints = [
+            (port, data, certificates.get(data.get('certificate_id')))
+            for port, data in sorted(endpoints.items(), key=lambda item: int(item[0]))
+        ]
+        context = self.get_context_data(device=device, tls_endpoints=tls_endpoints)
         return render(request, 'discovery/device_detail.html', context)
 
 

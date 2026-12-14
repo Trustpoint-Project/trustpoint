@@ -1037,7 +1037,7 @@ class IssuingCaRequestCertEstView(UserPermissionRequiredMixin, IssuingCaContextM
         self,
         credential: CredentialModel,
         issued_cert: Any,
-        _extra_certs: list[Any],
+        extra_certs: list[Any],
         truststore: TruststoreModel,
     ) -> CaModel:
         """Create the Issuing CA from the EST-issued certificate."""
@@ -1045,6 +1045,7 @@ class IssuingCaRequestCertEstView(UserPermissionRequiredMixin, IssuingCaContextM
         ca = finalize_est_issuing_ca(
             credential=credential,
             issued_cert=issued_cert,
+            extra_certs=extra_certs,
             truststore=truststore,
             cert_profile=profile,
             unique_name=self.state['unique_name'],

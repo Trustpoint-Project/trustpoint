@@ -402,16 +402,30 @@ class AgentJobsView(LoggerMixin, APIView):
 
         lease_cutoff = now - timedelta(seconds=JOB_LEASE_SECONDS)
         pending_jobs: list[dict[str, Any]] = []
-        for profile in assigned_profiles:
-            due_at = profile.next_certificate_update
+        due_profiles = sorted(
+            (
+                (
+                    profile.next_certificate_update
+                    if profile.last_certificate_update or profile.next_certificate_update_scheduled
+                    else profile.created_at,
+                    profile,
+                )
+                for profile in assigned_profiles
+            ),
+            key=lambda item: (item[0], item[1].pk),
+        )
+        for due_at, profile in due_profiles:
             if due_at > now:
-                continue
+                break
             claim_token = uuid.uuid4()
             claimed = (
                 AgentAssignedProfile.objects.filter(
                     pk=profile.pk,
                     enabled=True,
                     workflow_definition__is_active=True,
+                    next_certificate_update_scheduled=profile.next_certificate_update_scheduled,
+                    last_certificate_update=profile.last_certificate_update,
+                    renewal_threshold_days=profile.renewal_threshold_days,
                 )
                 .filter(Q(claimed_at__isnull=True) | Q(claimed_at__lt=lease_cutoff))
                 .update(claimed_at=now, claim_token=claim_token)

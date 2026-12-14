@@ -208,13 +208,12 @@ def test_backup_failure_preserves_original_error(monkeypatch, settings, tmp_path
     settings.BACKUP_FILE_PATH = tmp_path
     backup = Mock(side_effect=CommandError('sensitive backend error'))
     monkeypatch.setattr(trustpointbackup, 'call_command', backup)
-    monkeypatch.setattr(trustpointbackup, 'write_backup_manifest', lambda path: path.with_suffix('.json'))
     with pytest.raises(CommandError, match='sensitive backend error'):
         call_command('trustpointbackup', filename='test.dump.gz', stdout=StringIO())
     notification = NotificationModel.objects.get(event='BACKUP_FAILED')
     assert notification.notification_type == 'CRI'
     assert 'sensitive' not in str(notification.message_data)
-    backup.side_effect = None
+    backup.side_effect = lambda _name, _option, filename, _compress: (tmp_path / filename).write_bytes(b'backup')
     call_command('trustpointbackup', filename='test.dump.gz', stdout=StringIO())
     assert notification.statuses.filter(status='SOLV').exists()
 
@@ -250,16 +249,14 @@ def test_sftp_backup_failure_and_recovery(monkeypatch, settings, tmp_path, failu
         factory.side_effect = failure
     else:
         client.upload_file.side_effect = failure
-    view = backup.BackupManageView()
-    view.success_url = '/management/backups/'
-    response = view._handle_create_sftp_backup(Mock())
-    assert response.status_code == 302
+    with pytest.raises(SftpError):
+        backup.run_backup(upload=True)
     notification = NotificationModel.objects.get(event='BACKUP_UPLOAD_FAILED')
     assert notification.notification_type == 'CRI'
     assert 'sensitive' not in str(notification.message_data)
     factory.side_effect = None
     client.upload_file.side_effect = None
-    view._handle_create_sftp_backup(Mock())
+    backup.run_backup(upload=True)
     assert notification.statuses.filter(status='SOLV').exists()
 
 
@@ -548,12 +545,11 @@ def test_older_backup_success_does_not_clear_newer_failure(monkeypatch, settings
 
     def backup(name, *args):
         filename = args[1]
-        if filename == 'newer.dump.gz':
+        if filename == '.pending-newer.dump.gz':
             raise CommandError('newer backup failed')
         (tmp_path / filename).write_bytes(b'backup')
 
     monkeypatch.setattr(trustpointbackup, 'call_command', backup)
-    monkeypatch.setattr(trustpointbackup, 'write_backup_manifest', lambda path: path.with_suffix('.json'))
     notify = trustpointbackup.notify_operational_issue
     resolve = trustpointbackup.resolve_operational_issue
 

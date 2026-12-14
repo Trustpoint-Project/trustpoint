@@ -3,6 +3,8 @@
 
 """Background network discovery and inventory updates."""
 
+from typing import Any
+
 from django.db import transaction
 from django.utils import timezone
 
@@ -27,6 +29,10 @@ def _flush_batch(batch: list[DiscoveredDevice]) -> None:
             device.hostname = previous.hostname
         if not device.ssl_info:
             device.ssl_info = previous.ssl_info
+        elif 'endpoints' in device.ssl_info:
+            endpoints = (previous.ssl_info or {}).get('endpoints', {}) | device.ssl_info['endpoints']
+            device.ssl_info['endpoints'] = endpoints
+            device.ssl_info['has_self_signed_endpoint'] = any(data.get('is_self_signed') for data in endpoints.values())
         if device.certificate_record is None:
             device.certificate_record = previous.certificate_record
     with transaction.atomic():
@@ -36,6 +42,28 @@ def _flush_batch(batch: list[DiscoveredDevice]) -> None:
             unique_fields=['ip_address'],
             update_fields=['hostname', 'open_ports', 'ssl_info', 'certificate_record', 'last_seen'],
         )
+
+
+def _save_tls_observations(ssl_info: dict[str, Any]) -> CertificateModel | None:
+    """Store every certificate and return the first for legacy inventory views."""
+    pki_cert = None
+    endpoints = ssl_info.get('endpoints')
+    observations = endpoints.values() if endpoints else (ssl_info,)
+    for observation in observations:
+        cert_obj = observation.pop('cert_object', None)
+        if cert_obj is None:
+            continue
+        try:
+            with transaction.atomic():
+                certificate = CertificateModel.save_certificate(cert_obj)
+        except Exception:  # noqa: BLE001, S112
+            continue
+        if endpoints:
+            observation['certificate_id'] = certificate.pk
+        pki_cert = pki_cert or certificate
+    if endpoints:
+        ssl_info['has_self_signed_endpoint'] = any(data.get('is_self_signed') for data in endpoints.values())
+    return pki_cert
 
 
 def run_scan(scan_id: str) -> None:
@@ -51,22 +79,15 @@ def run_scan(scan_id: str) -> None:
         state = active.get()
         if should_stop():
             return
-        ports = list(DiscoveryPort.objects.values_list('port_number', flat=True))
+        ports = list(DiscoveryPort.objects.order_by('port_number').values_list('port_number', flat=True))
         scanner = OTScanner(target_ports=ports)
         results = scanner.scan_network(state.start_ip, state.end_ip, should_stop=should_stop)
         batch: list[DiscoveredDevice] = []
         for result in results:
             if should_stop():
                 break
-            pki_cert = None
             ssl_info = result.get('ssl_info')
-            if ssl_info and 'cert_object' in ssl_info:
-                try:
-                    cert_obj = ssl_info.pop('cert_object')
-                    with transaction.atomic():
-                        pki_cert = CertificateModel.save_certificate(cert_obj)
-                except Exception:  # noqa: BLE001, S110
-                    pass
+            pki_cert = _save_tls_observations(ssl_info) if ssl_info else None
             batch.append(
                 DiscoveredDevice(
                     ip_address=result['ip'],

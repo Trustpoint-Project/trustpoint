@@ -72,20 +72,12 @@ class CmpRevocationAuthorization(AuthorizationComponent, LoggerMixin):
         # or B) the client_certificate is the domain credential for the device the cert was issued to.
         try:
             signer_credential = get_credential_for_certificate(context.client_certificate)
-            signer_cert = signer_credential.credential.certificate_or_error
-            if signer_cert.serial_number == str(context.cert_serial_number):
-                if (
-                    context.device is None
-                    or signer_credential.device_id != context.device.id
-                    or signer_credential.domain_id != context.domain.id
-                ):
-                    error_message = 'Unauthorized revocation request: Signer is outside the request device scope.'
-                    self.logger.warning('Revocation authorization failed: Signer is outside the request scope')
-                    self._raise_authorization_error(error_message, context)
-                context.credential_to_revoke = signer_credential
-                self.logger.debug(
-                    'Revocation authorized: Self-revocation of credential %s', context.credential_to_revoke.common_name
-                )
+            signer_cert = context.client_certificate
+            issuer_bytes = signer_cert.issuer.public_bytes().hex().upper()
+            if format(signer_cert.serial_number, 'X') == context.cert_serial_number and (
+                context.cert_issuer_bytes is None or issuer_bytes == context.cert_issuer_bytes
+            ):
+                self._authorize_self_revocation(context, signer_credential)
                 return
             valid, _reason = signer_credential.is_valid_domain_credential()
             if valid:
@@ -108,6 +100,28 @@ class CmpRevocationAuthorization(AuthorizationComponent, LoggerMixin):
         """Raise a ValueError with the given message and sets generic Unauthorized as external response."""
         context.error('Unauthorized', http_status=403, cmp_code=PKIFailureInfo.NOT_AUTHORIZED)
         raise ValueError(message)
+
+    def _authorize_self_revocation(
+        self,
+        context: CmpRevocationRequestContext,
+        signer_credential: IssuedCredentialModel | RemoteIssuedCredentialModel,
+    ) -> None:
+        device, domain, serial = context.device, context.domain, context.cert_serial_number
+        if (
+            device is None
+            or domain is None
+            or serial is None
+            or signer_credential.device_id != device.pk
+            or signer_credential.domain_id != domain.pk
+        ):
+            msg = 'Unauthorized revocation request: Signer is outside the request device scope.'
+            self._raise_authorization_error(msg, context)
+        if context.cert_issuer_bytes is None:
+            target = get_credential_for_serial_number(domain, device, serial)
+            if target != signer_credential:
+                msg = 'The revocation request does not unambiguously identify the signer certificate.'
+                self._raise_authorization_error(msg, context)
+        context.credential_to_revoke = signer_credential
 
     def _authorize_domain_credential_revocation(
         self,
@@ -140,7 +154,7 @@ class CmpRevocationAuthorization(AuthorizationComponent, LoggerMixin):
             self._raise_authorization_error(error_message, context)
 
         context.credential_to_revoke = get_credential_for_serial_number(
-            context.domain, context.device, context.cert_serial_number
+            context.domain, context.device, context.cert_serial_number, issuer_bytes=context.cert_issuer_bytes
         )
         self.logger.info(
             'Revocation authorized: Domain credential revocation of credential %s',

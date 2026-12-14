@@ -475,16 +475,11 @@ def perform_gds_push_domain_credential_renewal(device_id: int) -> None:
             # A queued task may belong to settings that have since been replaced.
             return
         # Reserve this cycle before releasing the row lock so two workers cannot renew twice.
-        config.opc_gds_push_domain_credential_next_renewal_at = timezone.now() + timedelta(
-            hours=config.opc_gds_push_domain_credential_renewal_interval
-        )
-        config.save(update_fields=['opc_gds_push_domain_credential_next_renewal_at'])
+        config.schedule_next_gds_push_domain_credential_renewal()
 
     owner_token = _acquire_device_lock(device_id)
     if owner_token is None:
         logger.warning('GDS Push operation already running for device %s; skipping credential renewal', device_id)
-        # Re-arm the one-off task; otherwise a single collision stops all future renewals.
-        config.schedule_next_gds_push_domain_credential_renewal()
         return
 
     try:
@@ -509,6 +504,5 @@ def perform_gds_push_domain_credential_renewal(device_id: int) -> None:
             )
         else:
             resolve_operational_issue(f'GDS_PUSH_DOMAIN_CREDENTIAL_RENEWAL_FAILED_{device_id}')
-        config.schedule_next_gds_push_domain_credential_renewal()
     finally:
         _release_device_lock(device_id, owner_token)

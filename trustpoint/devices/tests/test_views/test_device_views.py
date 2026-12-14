@@ -9,7 +9,7 @@ from datetime import timedelta
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch, Mock
+from unittest.mock import patch
 
 import pytest
 from cryptography import x509
@@ -25,11 +25,12 @@ from django.urls import reverse
 from devices.models import DeviceModel
 from management.models import OrganizationModel, SecurityConfig
 from onboarding.models import OnboardingPkiProtocol, OnboardingProtocol, OnboardingStatus
-from pki.models import CertificateModel, CredentialModel, IssuedCredentialModel
+from pki.models import CredentialModel, IssuedCredentialModel
 from pki.models.cert_profile import CertificateProfileModel
 from pki.forms.cert_profiles import CertificateIssuanceForm
 from pki.models.domain import DomainAllowedCertificateProfileModel
 from pki.models.truststore import ActiveTrustpointTlsServerCredentialModel
+from pki.tests.credential_helpers import issue_test_credential
 from setup_wizard.tls_credential import TlsServerCredentialGenerator
 from users.permissions import AppPermissions
 
@@ -847,23 +848,14 @@ class TestIssuedCredentialRevocationView:
     def test_revoke_already_revoked_certificate_coverage(
         self, admin_client: Client, device_instance: dict[str, Any]
     ) -> None:
-        """Mocks the certificate status to REVOKED to hit the error message."""
+        """Show a clear error when all certificates are already revoked."""
         device = device_instance['device']
 
-        url = reverse('devices:devices_credential_revoke', kwargs={'pk': 1})
+        issued = issue_test_credential(device, 'tls_client', common_name='Already revoked')
+        issued.revoke()
+        url = reverse('devices:devices_credential_revoke', kwargs={'pk': issued.pk})
 
-        with patch('devices.views.revoke.AbstractIssuedCredentialRevocationView.get_object') as mock_get:
-            mock_issued_cred = Mock()
-            mock_cert = Mock()
-
-            mock_cert.certificate_status = CertificateModel.CertificateStatus.REVOKED
-            mock_issued_cred.credential.certificate_or_error = mock_cert
-            mock_issued_cred.device = device
-            mock_issued_cred.id = 1
-
-            mock_get.return_value = mock_issued_cred
-
-            response = admin_client.post(url, data={'revocation_reason': 'unspecified'}, follow=True)
+        response = admin_client.post(url, data={'revocation_reason': 'unspecified'}, follow=True)
 
         assert response.status_code == HTTPStatus.OK
         messages_list = [str(m) for m in list(response.context['messages'])]

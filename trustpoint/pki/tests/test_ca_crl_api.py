@@ -604,6 +604,7 @@ def test_upstream_ca_enrollment(api, ca, lab_config, protocol):
     upstream.assert_called_once()
     new_ca.refresh_from_db()
     assert new_ca.get_certificate().serial_number == cert.serial_number
+    assert new_ca.credential.get_certificate_chain() == [ca.get_certificate()]
     new_ca.credential.clean()
 
 

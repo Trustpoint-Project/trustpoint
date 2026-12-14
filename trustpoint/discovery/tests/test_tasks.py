@@ -12,7 +12,7 @@ from django_q.exceptions import TimeoutException
 from django_q.models import OrmQ
 
 from discovery.models import DiscoveredDevice, DiscoveryPort, DiscoveryScan
-from discovery.services import SCAN_RUN_TIMEOUT_SECONDS, SCAN_TIMEOUT_SECONDS, ScanManager
+from discovery.services import SCAN_RUN_TIMEOUT_SECONDS, ScanManager
 from discovery.tasks import run_scan
 from pki.models import CertificateModel
 
@@ -50,9 +50,9 @@ def test_enqueue_failure_rolls_back_reservation():
     assert not DiscoveryScan.objects.filter(is_running=True).exists()
 
 
-def test_queued_scan_expires_when_worker_never_starts():
-    """A lost queue entry must not block discovery forever."""
-    claim_age = timedelta(seconds=SCAN_TIMEOUT_SECONDS + 11)
+def test_queued_scan_survives_worker_backlog():
+    """Waiting in the queue does not consume any execution time."""
+    claim_age = timedelta(minutes=30)
     DiscoveryScan.objects.create(
         pk=1,
         is_running=True,
@@ -60,7 +60,7 @@ def test_queued_scan_expires_when_worker_never_starts():
         started_at=None,
     )
 
-    assert ScanManager.get_state()['scan_running'] is False
+    assert ScanManager.get_state()['scan_running'] is True
 
 
 def test_cancel_queued_scan_does_not_cancel_newer_scan(queued_scan):

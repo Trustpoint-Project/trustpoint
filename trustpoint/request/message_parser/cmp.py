@@ -550,6 +550,10 @@ class CmpRevocationBodyValidation(LoggerMixin):
 
         cert_details = rev_req_msg['certDetails']
 
+        issuer = cert_details['issuer']
+        if issuer.hasValue():
+            context.cert_issuer_bytes = der_encoder.encode(issuer.getComponent()).hex().upper()
+
         if cert_details['serialNumber'].hasValue():
             sn = int(cert_details['serialNumber'])
             # uppercase hex without '0x' prefix

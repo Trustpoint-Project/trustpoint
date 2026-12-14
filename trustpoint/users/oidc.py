@@ -8,8 +8,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import os
-import ssl
 import time
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, TypeIs
@@ -22,7 +20,6 @@ from django.contrib.auth.models import Group
 from django.core.cache import cache
 from django.utils.crypto import constant_time_compare
 from django.utils.translation import gettext as _
-from requests.utils import DEFAULT_CA_BUNDLE_PATH
 
 from management.models import OidcAuthenticationConfig
 from users.models import BuiltinRole
@@ -302,21 +299,37 @@ def role_from_claims(config: OidcAuthenticationConfig, claims: dict[str, Any]) -
     return role
 
 
-def _ssl_context() -> ssl.SSLContext:
-    """Trust the same CA bundle as requests, so private-CA providers also work for JWKS."""
-    cafile = os.environ.get('REQUESTS_CA_BUNDLE') or os.environ.get('CURL_CA_BUNDLE') or DEFAULT_CA_BUNDLE_PATH
-    return ssl.create_default_context(cafile=cafile)
+class _BoundedJwkClient(pyjwt.PyJWKClient):
+    """Fetch OIDC signing keys with the same response bounds as discovery."""
+
+    def fetch_data(self) -> dict[str, Any]:
+        """Cache a key set only after a bounded successful fetch."""
+        try:
+            with requests.get(
+                self.uri,
+                allow_redirects=False,
+                timeout=self.timeout,
+                stream=True,
+                headers=self.headers,
+            ) as response:
+                if response.status_code != requests.codes.ok:
+                    msg = 'The provider could not return its signing keys.'
+                    raise pyjwt.PyJWKClientConnectionError(msg)
+                payload = _bounded_json(response)
+        except (OidcError, OSError, ValueError, requests.RequestException) as exc:
+            msg = 'The provider signing keys could not be loaded.'
+            raise pyjwt.PyJWKClientConnectionError(msg) from exc
+        key_set = self._as_jwk_set_payload(payload)
+        if self.jwk_set_cache is not None:
+            self.jwk_set_cache.put(key_set)
+        self._last_successful_fetch = time.monotonic()
+        return key_set
 
 
 @lru_cache(maxsize=4)
 def _jwk_client(jwks_uri: str) -> pyjwt.PyJWKClient:
     """Reuse one JWKS client per URI; PyJWT refetches it when a key id is unknown."""
-    return pyjwt.PyJWKClient(
-        jwks_uri,
-        lifespan=JWKS_CACHE_SECONDS,
-        timeout=REQUEST_TIMEOUT_SECONDS,
-        ssl_context=_ssl_context(),
-    )
+    return _BoundedJwkClient(jwks_uri, lifespan=JWKS_CACHE_SECONDS, timeout=REQUEST_TIMEOUT_SECONDS)
 
 
 def _decode_signed_token(

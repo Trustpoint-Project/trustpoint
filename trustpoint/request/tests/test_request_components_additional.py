@@ -561,7 +561,9 @@ def test_cmp_revocation_body_validation_rejects_missing_details_and_parses_reaso
     }[key]
     crl_details = MagicMock(hasValue=Mock(return_value=True))
     crl_details.__getitem__.return_value = reason_extension
-    details.__getitem__.side_effect = lambda key: serial if key == 'serialNumber' else Mock(hasValue=Mock(return_value=True))
+    details.__getitem__.side_effect = lambda key: (
+        serial if key == 'serialNumber' else Mock(hasValue=Mock(return_value=False))
+    )
     request.__getitem__.side_effect = lambda key: (
         details if key == 'certDetails' else crl_details
     )

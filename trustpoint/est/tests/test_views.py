@@ -702,7 +702,8 @@ def test_default_cacerts_publishes_active_chains(client, domain_instance, suffix
     assert response['Content-Type'] == 'application/pkcs7-mime'
     assert 'Location' not in response
     assert load_der_pkcs7_certificates(base64.b64decode(response.content)) == [domain_instance['cert']]
-    assert {call.args[0].unique_name for call in get_chain.call_args_list} == {domain.unique_name, 'shared-ca'}
+    assert get_chain.call_count == 1
+    assert get_chain.call_args.args[0].issuing_ca_id == domain.issuing_ca_id
 
 
 def test_default_cacerts_without_active_ca(client):

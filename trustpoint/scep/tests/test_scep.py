@@ -25,6 +25,8 @@ from pki.models import IssuedCredentialModel
 from pki.models.certificate import CertificateModel, RevokedCertificateModel
 
 from scep.handler import ScepPkiOperationHandler
+from scep.models import ScepServerConfigModel
+from scep.services import ensure_server_credential, provision_server_credential
 from scep.protocol import cms
 from scep.protocol.oids import FailInfo, MessageType, PkiStatus
 from scep.tests import support
@@ -170,6 +172,20 @@ def test_rsa_initial_enrollment(client: Client, rsa_env: ScepEnv) -> None:
     assert rsa_env.config.scep_challenge_consumed_at is not None
     assert AuditLog.objects.filter(operation_type=AuditLog.OperationType.SCEP_ENROLLMENT).count() == 1
     assert rsa_env.secret not in str(list(AuditLog.objects.values_list('details', flat=True)))
+
+
+def test_initial_enrollment_accepts_the_previous_server_key_during_rotation(client: Client, rsa_env: ScepEnv) -> None:
+    """A client may finish enrollment after the server changes its advertised key."""
+    config = ScepServerConfigModel.objects.get(domain=rsa_env.domain)
+    config.previous_server_credential = ensure_server_credential(rsa_env.domain)
+    config.previous_server_credential_until = timezone.now() + datetime.timedelta(days=1)
+    config.server_credential = provision_server_credential(rsa_env.domain)
+    config.save()
+
+    _, reply, _ = _enroll(client, rsa_env, support.make_key('rsa'))
+    assert reply is not None
+    assert reply.status == PkiStatus.SUCCESS
+    assert reply.signature_valid
 
 
 def test_rsa_renewal_with_new_key(client: Client, rsa_env: ScepEnv) -> None:

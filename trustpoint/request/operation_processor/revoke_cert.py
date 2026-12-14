@@ -53,20 +53,25 @@ class LocalCaCertificateRevocationProcessor(CertificateRevocationProcessor, Logg
 
         ca = context.domain.get_issuing_ca_or_value_error()
 
-        cred_cert = context.credential_to_revoke.credential.certificate_or_error
+        credential = context.credential_to_revoke.credential
+        cred_cert = credential.certificate_or_error
         resolved_ca = resolve_revocation_ca(cred_cert, ca)
         context.issuer_credential = resolved_ca.get_credential() if resolved_ca is not None else None
 
-        if (cred_cert.certificate_status == CertificateModel.CertificateStatus.REVOKED):
-            exc_msg = 'The certificate is already revoked.'
-            context.error(exc_msg, http_status=422, cmp_code=PKIFailureInfo.CERT_REVOKED)
-            raise ValueError(exc_msg)
-        revoke_certificates(
-            context.credential_to_revoke.credential.certificates.all(),
+        revoked = revoke_certificates(
+            list(credential.certificates.all()) or [cred_cert],
             reason=context.revocation_reason,
             ca=resolved_ca,
             only_unexpired=True,
         )
+        if not revoked:
+            exc_msg = (
+                'The certificate is already revoked.'
+                if cred_cert.certificate_status == CertificateModel.CertificateStatus.REVOKED
+                else 'The credential has no remaining certificates eligible for revocation.'
+            )
+            context.error(exc_msg, http_status=422, cmp_code=PKIFailureInfo.CERT_REVOKED)
+            raise ValueError(exc_msg)
 
         domain_name = context.domain.unique_name
         device_name = context.device.common_name

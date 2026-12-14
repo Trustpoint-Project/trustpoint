@@ -52,11 +52,12 @@ def test_selected_logs_download_from_rendered_table(
 
     assert response.status_code == HTTPStatus.OK
     assert f'trustpoint-logs.{archive_format}' in response['Content-Disposition']
+    payload = io.BytesIO(b''.join(response.streaming_content))
     if archive_format == 'zip':
-        with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        with zipfile.ZipFile(payload) as archive:
             actual = {name: archive.read(name) for name in archive.namelist()}
     else:
-        with tarfile.open(fileobj=io.BytesIO(response.content), mode='r:gz') as archive:
+        with tarfile.open(fileobj=payload, mode='r:gz') as archive:
             actual = {}
             for name in archive.getnames():
                 member = archive.extractfile(name)

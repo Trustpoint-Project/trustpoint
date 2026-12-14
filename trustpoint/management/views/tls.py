@@ -422,10 +422,15 @@ class ActivateTlsServerView(View, LoggerMixin):
                 certificate__id=cert_id,
                 credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER,
             )
+            if tls_certificate.certificate_or_error.certificate_status != CertificateModel.CertificateStatus.OK:
+                messages.error(request, _('Select a TLS certificate that is currently valid.'))
+                return redirect(reverse('management:tls'))
             self.logger.info('Found TLS credential: %s', tls_certificate.id)
 
             with transaction.atomic():
-                active_tls, _ = ActiveTrustpointTlsServerCredentialModel.objects.select_for_update().get_or_create(id=1)
+                active_tls, _created = (
+                    ActiveTrustpointTlsServerCredentialModel.objects.select_for_update().get_or_create(id=1)
+                )
                 active_tls.credential = tls_certificate
                 active_tls.save()
                 UpdateTlsCommand().handle()

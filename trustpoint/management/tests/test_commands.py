@@ -428,8 +428,9 @@ class TrustpointBackupCommandTest(TestCase):
             storage.save(filename, ContentFile(b'first snapshot'))
 
         def write_manifest(payload_path):
-            manifest_path.write_bytes(payload_path.read_bytes())
-            return manifest_path
+            staged_manifest = backup_manifest_path(payload_path)
+            staged_manifest.write_bytes(payload_path.read_bytes())
+            return staged_manifest
 
         def run(second=False):
             if second:
@@ -457,7 +458,7 @@ class TrustpointBackupCommandTest(TestCase):
             self.assertIn('already exists', second.result(timeout=10))
 
         mock_dbbackup.assert_called_once()
-        mock_write_manifest.assert_called_once_with(path)
+        mock_write_manifest.assert_called_once_with(path.with_name(f'.pending-{path.name}'))
         self.assertEqual(path.read_bytes(), b'first snapshot')
         self.assertEqual(manifest_path.read_bytes(), b'first snapshot')
         self.assertEqual(list(self.backup_dir.glob('*.dump.gz')), [path])
@@ -482,6 +483,16 @@ class TrustpointBackupCommandTest(TestCase):
             os.utime(expired, (nine_days_ago, nine_days_ago))
             os.utime(newest, (eight_days_ago, eight_days_ago))
 
+            def dump(_command, _flag, filename, _compress):
+                (root / filename).write_bytes(b'backup')
+
+            def manifest(path):
+                target = backup_manifest_path(path)
+                target.write_bytes(b'manifest')
+                return target
+
+            mock_call_command.side_effect = dump
+            mock_write_manifest.side_effect = manifest
             with self.settings(BACKUP_FILE_PATH=root):
                 call_command(
                     'trustpointbackup',
@@ -492,7 +503,8 @@ class TrustpointBackupCommandTest(TestCase):
 
             assert not expired.exists()
             assert not backup_manifest_path(expired).exists()
-            assert newest.exists()
+            assert not newest.exists()
+            assert (root / 'backup_current.dump.gz').exists()
 
         mock_call_command.assert_called_once()
         mock_write_manifest.assert_called_once()
@@ -543,11 +555,23 @@ class TrustpointBackupCommandTest(TestCase):
     ) -> None:
         """Test trustpointbackup command with filename option."""
         out = StringIO()
+
+        def dump(_command, _flag, filename, _compress):
+            (self.backup_dir / filename).write_bytes(b'backup')
+
+        def manifest(path):
+            target = backup_manifest_path(path)
+            target.write_bytes(b'manifest')
+            return target
+
+        mock_call_command.side_effect = dump
+        mock_write_manifest.side_effect = manifest
         call_command('trustpointbackup', '--filename=test_backup.dump.gz', stdout=out)
+        self.assertTrue((self.backup_dir / 'test_backup.dump.gz').is_file())
 
         # Should call dbbackup with the filename
-        mock_call_command.assert_called_once_with('dbbackup', '-o', 'test_backup.dump.gz', '-z')
-        mock_write_manifest.assert_called_once_with(settings.BACKUP_FILE_PATH / 'test_backup.dump.gz')
+        mock_call_command.assert_called_once_with('dbbackup', '-o', '.pending-test_backup.dump.gz', '-z')
+        mock_write_manifest.assert_called_once_with(settings.BACKUP_FILE_PATH / '.pending-test_backup.dump.gz')
 
     def test_trustpointbackup_requires_filename(self) -> None:
         """Test trustpointbackup command requires filename."""

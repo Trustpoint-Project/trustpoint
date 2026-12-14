@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives import hashes
 from django.db import transaction
 
 from onboarding.authorization import PermittedProtocolsAuthorization
@@ -20,7 +20,7 @@ from pki.models.credential import CertificateChainOrderModel, PrimaryCredentialC
 from pki.models.issued_credential import RemoteIssuedCredentialModel
 from pki.services.cmp_enrollment import enroll_cmp
 from pki.services.est_enrollment import enroll_est
-from pki.services.external_csr import certificate_matches_credential
+from pki.services.external_csr import certificate_matches_credential, finalize_external_certificate
 from pki.util.certificate_request import build_ca_request_data
 from pki.util.x509 import CertificateVerifier
 from request.request_context import CmpCertificateRequestContext, EstCertificateRequestContext
@@ -44,6 +44,7 @@ def finalize_est_issuing_ca(  # noqa: PLR0913 - Mirrors the remote PKI configura
     *,
     credential: CredentialModel,
     issued_cert: x509.Certificate,
+    extra_certs: list[x509.Certificate],
     truststore: TruststoreModel,
     cert_profile: CertificateProfileModel,
     unique_name: str,
@@ -60,14 +61,7 @@ def finalize_est_issuing_ca(  # noqa: PLR0913 - Mirrors the remote PKI configura
         msg = 'The upstream certificate does not match the managed key.'
         raise ValueError(msg)
 
-    cert_model = CertificateModel.save_certificate(issued_cert)
-    credential.certificate = cert_model
-    credential.save(update_fields=['certificate'])
-    PrimaryCredentialCertificate.objects.update_or_create(
-        credential=credential,
-        certificate=cert_model,
-        defaults={'is_primary': True},
-    )
+    _attach_est_ca_certificate(credential, issued_cert, extra_certs, truststore)
 
     no_onboarding_config = NoOnboardingConfigModel.objects.create(
         pki_protocols=NoOnboardingPkiProtocol.EST_USERNAME_PASSWORD,
@@ -157,6 +151,19 @@ def cmp_issuer_chain(
     return chain
 
 
+def _attach_est_ca_certificate(
+    credential: CredentialModel,
+    issued_cert: x509.Certificate,
+    extra_certs: list[x509.Certificate],
+    truststore: TruststoreModel,
+) -> None:
+    anchors = truststore.get_certificate_collection_serializer().as_crypto()
+    chain = CertificateVerifier.verify_ca_cert(issued_cert, list(anchors), extra_certs)
+    for certificate in chain[1:]:
+        CaModel._validate_ca_certificate(certificate)  # noqa: SLF001
+    finalize_external_certificate(credential, issued_cert, chain)
+
+
 class EstCaEnrollmentService(LoggerMixin):
     """Shared upstream CA enrollment independent of browser sessions."""
 
@@ -184,22 +191,15 @@ class EstCaEnrollmentService(LoggerMixin):
         context.request_data = request_data
         context.owner_credential = ca.credential
 
-        issued_cert, _ = enroll_est(context)
-
+        issued_cert, extra_certs = enroll_est(context)
         credential = validate_ca_enrollment_certificate(ca, issued_cert)
-        cert_pem = issued_cert.public_bytes(encoding=serialization.Encoding.PEM).decode('utf-8')
-        cert_obj = x509.load_pem_x509_certificate(cert_pem.encode())
-        cert_model = CertificateModel.save_certificate(cert_obj)
+        truststore = ca.chain_truststore or context.est_server_truststore
+        if truststore is None:
+            msg = 'The EST issuing CA has no truststore.'
+            raise ValueError(msg)
+        _attach_est_ca_certificate(credential, issued_cert, extra_certs, truststore)
 
-        credential.certificate = cert_model
-        credential.save(update_fields=['certificate'])
-        PrimaryCredentialCertificate.objects.update_or_create(
-            credential=credential,
-            certificate=cert_model,
-            defaults={'is_primary': True},
-        )
-
-        cn_attrs = cert_obj.subject.get_attributes_for_oid(x509.oid.NameOID.COMMON_NAME)
+        cn_attrs = issued_cert.subject.get_attributes_for_oid(x509.oid.NameOID.COMMON_NAME)
         common_name_value = cn_attrs[0].value if cn_attrs else ''
         # Ensure common_name is a string
         if isinstance(common_name_value, bytes):

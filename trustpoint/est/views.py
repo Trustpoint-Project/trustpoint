@@ -183,7 +183,7 @@ class EstCACertsView(EstRequestedDomainExtractorMixin, View, LoggerMixin):
         active_rollovers = CaRolloverService.get_prepared_rollovers(issuing_ca_ids)
 
         certificates = []
-        for domain in domains:
+        for domain in {domain.issuing_ca_id: domain for domain in domains}.values():
             certificates.extend(self._get_domain_ca_chain(domain, active_rollovers=active_rollovers).as_crypto())
         if not certificates:
             return LoggedHttpResponse('No CA certificates are available.', status=503)

@@ -49,7 +49,7 @@ class TestDiscoveryViews:
             ip_address='192.168.1.70',
             hostname='sensor-70',
             open_ports=[1883, 22],
-            ssl_info={'is_self_signed': True},
+            ssl_info={'endpoints': {'1883': {'is_self_signed': True}}, 'has_self_signed_endpoint': True},
         )
         DiscoveredDevice.objects.create(
             ip_address='192.168.1.71',

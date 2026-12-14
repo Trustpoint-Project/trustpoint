@@ -46,9 +46,7 @@ ELF_MAGIC = b'\x7fELF'
 MAX_PKCS12_UPLOAD_BYTES = 256 * 1024
 
 CRYPTO_STORAGE_OPTION_DESCRIPTIONS = {
-    str(SetupWizardConfigModel.CryptoStorageType.SoftwareStorage): gettext_lazy(
-        'Use the built-in software backend.'
-    ),
+    str(SetupWizardConfigModel.CryptoStorageType.SoftwareStorage): gettext_lazy('Use the built-in software backend.'),
     str(SetupWizardConfigModel.CryptoStorageType.HsmStorage): gettext_lazy(
         'Use the PKCS#11 backend with a configured HSM, SoftHSM, or PKCS#11 proxy/module.'
     ),
@@ -78,7 +76,6 @@ TLS_CONFIG_OPTION_DESCRIPTIONS = {
 TLS_CONFIG_TYPE_CHOICES = tuple(
     (choice.value, choice.label) for choice in SetupWizardConfigModel.FreshInstallTlsConfigType
 )
-
 
 
 def _safe_existing_file(path: Path) -> Path | None:
@@ -485,13 +482,12 @@ class FreshInstallBackendConfigModelForm(FreshInstallModelBaseForm):
 
     def _apply_pkcs11_defaults(self) -> None:
         """Prefill the PKCS#11 step with staged values or current installation defaults."""
-        self.initial['fresh_install_pkcs11_token_label'] = (
-            self.instance.fresh_install_pkcs11_token_label or getattr(settings, 'HSM_DEFAULT_TOKEN_LABEL', '')
+        self.initial['fresh_install_pkcs11_token_label'] = self.instance.fresh_install_pkcs11_token_label or getattr(
+            settings, 'HSM_DEFAULT_TOKEN_LABEL', ''
         )
         self.initial['fresh_install_pkcs11_slot_id'] = self.instance.fresh_install_pkcs11_slot_id
-        self.initial['pkcs11_config_env_var'] = (
-            self.instance.fresh_install_pkcs11_config_env_var
-            or (local_dev_pkcs11_config_env_var() if self._existing_local_dev_pkcs11_config_file() else '')
+        self.initial['pkcs11_config_env_var'] = self.instance.fresh_install_pkcs11_config_env_var or (
+            local_dev_pkcs11_config_env_var() if self._existing_local_dev_pkcs11_config_file() else ''
         )
         self.staged_pkcs11_module_name = self._staged_pkcs11_module_name()
         self.has_staged_pkcs11_pin = (
@@ -689,11 +685,7 @@ class FreshInstallBackendConfigModelForm(FreshInstallModelBaseForm):
                 gettext_lazy('Enter the environment variable expected by this PKCS#11 provider config file.'),
             )
 
-        if (
-            module_upload is None
-            and existing_module is None
-            and not self.local_dev_pkcs11_handoff_available
-        ):
+        if module_upload is None and existing_module is None and not self.local_dev_pkcs11_handoff_available:
             self.add_error(
                 'pkcs11_module_upload',
                 gettext_lazy('Upload a PKCS#11 library.'),
@@ -726,7 +718,12 @@ class RestoreBackupImportForm(forms.Form):
         required=False,
         label=gettext_lazy('Backup password'),
         help_text=gettext_lazy('Optional. Required only for password-encrypted GPG backup archives.'),
-        widget=forms.PasswordInput(render_value=True),
+        widget=forms.PasswordInput(),
+    )
+
+    replace_existing = forms.BooleanField(
+        required=False,
+        label=gettext_lazy('Replace the backup previously restored by this wizard'),
     )
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -736,6 +733,8 @@ class RestoreBackupImportForm(forms.Form):
         self.fields['backup_archive'].widget.attrs.setdefault('class', 'form-control')
         self.fields['backup_archive_password'].widget.attrs.setdefault('class', 'form-control')
         self.staged_backup_name = ''
+        if self.config_model is None or not self.config_model.restore_backup_restored_at:
+            self.fields['replace_existing'].widget = forms.HiddenInput()
         if self.config_model is not None:
             original_name = getattr(self.config_model, 'restore_backup_archive_original_name', '')
             archive_path = getattr(self.config_model, 'restore_backup_archive_path', '')
@@ -973,20 +972,29 @@ class FreshInstallTlsConfigForm(forms.Form):
 
     def clean_ipv4_addresses(self) -> list[str]:
         """Normalize and validate IPv4 SAN input."""
-        return [str(address) for address in clean_ipv4_sans(
-            self.cleaned_data['ipv4_addresses'], error_message=gettext_lazy('Contains an invalid IPv4 address.'),
-        )]
+        return [
+            str(address)
+            for address in clean_ipv4_sans(
+                self.cleaned_data['ipv4_addresses'],
+                error_message=gettext_lazy('Contains an invalid IPv4 address.'),
+            )
+        ]
 
     def clean_ipv6_addresses(self) -> list[str]:
         """Normalize and validate IPv6 SAN input."""
-        return [str(address) for address in clean_ipv6_sans(
-            self.cleaned_data['ipv6_addresses'], error_message=gettext_lazy('Contains an invalid IPv6 address.'),
-        )]
+        return [
+            str(address)
+            for address in clean_ipv6_sans(
+                self.cleaned_data['ipv6_addresses'],
+                error_message=gettext_lazy('Contains an invalid IPv6 address.'),
+            )
+        ]
 
     def clean_domain_names(self) -> list[str]:
         """Normalize and validate DNS SANs using setup's hostname-only policy."""
         return clean_dns_sans(
-            self.cleaned_data['domain_names'], allow_wildcard=False,
+            self.cleaned_data['domain_names'],
+            allow_wildcard=False,
             error_message=gettext_lazy('Contains an invalid DNS name.'),
         )
 
@@ -1036,19 +1044,22 @@ class StartupWizardTlsCertificateForm(forms.Form):
     def clean_ipv4_addresses(self) -> list[ipaddress.IPv4Address]:
         """Normalize and validate IPv4 SAN input."""
         return clean_ipv4_sans(
-            self.cleaned_data['ipv4_addresses'], error_message='Contains an invalid IPv4-Address.',
+            self.cleaned_data['ipv4_addresses'],
+            error_message='Contains an invalid IPv4-Address.',
         )
 
     def clean_ipv6_addresses(self) -> list[ipaddress.IPv6Address]:
         """Normalize and validate IPv6 SAN input."""
         return clean_ipv6_sans(
-            self.cleaned_data['ipv6_addresses'], error_message='Contains an invalid IPv6-Address.',
+            self.cleaned_data['ipv6_addresses'],
+            error_message='Contains an invalid IPv6-Address.',
         )
 
     def clean_domain_names(self) -> list[str]:
         """Normalize and validate DNS SANs using setup's hostname-only policy."""
         return clean_dns_sans(
-            self.cleaned_data['domain_names'], allow_wildcard=False,
+            self.cleaned_data['domain_names'],
+            allow_wildcard=False,
             error_message=gettext_lazy('Contains an invalid DNS name.'),
         )
 

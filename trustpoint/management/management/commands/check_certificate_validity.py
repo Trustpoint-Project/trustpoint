@@ -33,6 +33,7 @@ class Command(BaseCommand):
 
     _existing_notifications: set[tuple[str, int, int | None]]
     _domains_by_certificate: dict[int, int]
+    _open_expiring_warnings: set[tuple[int, int | None]]
 
     def handle(self, *args: Any, **kwargs: dict[str, Any]) -> None:  # noqa: ARG002
         """Entrypoint for the command.Args.
@@ -74,6 +75,11 @@ class Command(BaseCommand):
                 event__in=('CERTIFICATE_EXPIRING', 'CERTIFICATE_EXPIRED'),
                 certificate__isnull=False,
             ).values_list('event', 'certificate_id', 'domain_id')
+        )
+        self._open_expiring_warnings = set(
+            NotificationModel.objects.filter(event='CERTIFICATE_EXPIRING', certificate__isnull=False)
+            .exclude(statuses__status=NotificationStatus.StatusChoices.SOLVED)
+            .values_list('certificate_id', 'domain_id')
         )
         self._domains_by_certificate = dict(
             IssuedCredentialModel.objects.filter(
@@ -159,7 +165,10 @@ class Command(BaseCommand):
             )
 
         issued_credential_domain_id = self._domains_by_certificate.get(certificate.pk)
-        if event == 'CERTIFICATE_EXPIRED':
+        if (
+            event == 'CERTIFICATE_EXPIRED'
+            and (certificate.pk, issued_credential_domain_id) in self._open_expiring_warnings
+        ):
             self._solve_expiring_alert(certificate, issued_credential_domain_id)
         key: tuple[str, int, int | None]
 

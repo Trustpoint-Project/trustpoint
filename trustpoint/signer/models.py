@@ -36,9 +36,13 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+SIGNER_NAME_MAX_LENGTH = 30
+
+
 class SignerModel(CustomDeleteActionModel):
     """Contains fields for signer model."""
-    unique_name = models.CharField(max_length=30, unique=True)
+
+    unique_name = models.CharField(max_length=SIGNER_NAME_MAX_LENGTH, unique=True)
 
     credential = models.OneToOneField(
         CredentialModel,
@@ -198,6 +202,7 @@ class SignerModel(CustomDeleteActionModel):
 
 class SignedMessageModel(models.Model):
     """Model to store signed messages, its signature and certificate(with public key)."""
+
     signer = models.ForeignKey(SignerModel, on_delete=models.CASCADE, related_name='signed_messages')
     hash_value = models.CharField(max_length=256)
     signature = models.TextField()

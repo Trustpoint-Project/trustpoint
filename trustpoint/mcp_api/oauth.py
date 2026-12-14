@@ -268,6 +268,7 @@ def exchange_authorization_code(
         return _issue_tokens(row.user)
 
 
+@transaction.atomic
 def refresh_access_token(*, refresh_token: object) -> dict[str, Any]:  # noqa: C901 - explicit grant checks
     """Mint a new MCP-bound access token from a valid refresh token."""
     if not mcp_enabled():
@@ -318,10 +319,8 @@ def authorization_response(request: HttpRequest, *, source: dict[str, Any]) -> H
         return redirect_to_login(request.get_full_path(), resolve_url(settings.LOGIN_URL))
     user = cast('TrustpointUser', user)
 
-    params = {
-        name: _text(source.get(name), MAX_STATE_LENGTH if name == 'state' else MAX_FIELD_LENGTH)
-        for name in AUTHORIZATION_PARAMETERS
-    }
+    params = {name: _text(source.get(name)) for name in AUTHORIZATION_PARAMETERS if name != 'state'}
+    params['state'] = source.get('state', '')
     try:
         client, redirect_uri = _validate_authorization_request(params, user)
     except OAuthError as exception:
@@ -369,6 +368,8 @@ def authorization_response(request: HttpRequest, *, source: dict[str, Any]) -> H
 
 def _validate_authorization_request(params: dict[str, str], user: Any) -> tuple[McpOAuthClient, str]:
     """Return the registered client and redirect URI, or raise a safe OAuth error."""
+    if len(params['state']) > MAX_STATE_LENGTH:
+        raise OAuthError('invalid_request', _('The state parameter is too long.'))
     if params['response_type'] != 'code':
         raise OAuthError('unsupported_response_type', _('Only response_type=code is supported.'))
     if not params['client_id']:

@@ -17,12 +17,14 @@ from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.core.management import call_command
-from django.core.management.base import CommandError
+from django.db import DatabaseError
 from django.http import FileResponse, Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect
-from django.urls import reverse_lazy
+from django.urls import reverse, reverse_lazy
 from django.views.generic import ListView, View
 from django_filters.rest_framework import DjangoFilterBackend
+from django_q.models import Task
+from django_q.tasks import async_task
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import filters, status, viewsets
@@ -36,7 +38,7 @@ from management.backup_artifacts import backup_manifest_path
 from management.forms import BackupOptionsForm
 from management.models import BackupOptions, NotificationModel
 from management.notifications import notify_operational_issue, resolve_operational_issue
-from management.serializer.backup import BackupFileSerializer, BackupSerializer
+from management.serializer.backup import BackupFileSerializer, BackupJobSerializer, BackupSerializer
 from trustpoint.logger import LoggerMixin
 from trustpoint.views.base import SortableTableFromListMixin, UserPermissionRequiredMixin
 from users.permissions import AppPermissions
@@ -45,7 +47,7 @@ from util.sftp import SftpClient, SftpError
 
 def _safe_backup_file_path(backup_dir: Path, filename: str) -> Path | None:
     """Return a backup file path only for plain filenames inside the backup directory."""
-    if Path(filename).name != filename:
+    if Path(filename).name != filename or filename.startswith('.'):
         return None
 
     path = backup_dir / filename
@@ -104,6 +106,62 @@ def create_db_backup() -> str:
     return filename
 
 
+BACKUP_JOB_FUNCTION = 'management.views.backup.run_backup'
+
+
+def queue_backup(*, upload: bool = False) -> str:
+    """Enqueue backup creation on the existing background worker."""
+    return str(async_task(BACKUP_JOB_FUNCTION, upload=upload, timeout=900, ack_failure=True))
+
+
+def _backup_job(task_id: str) -> dict[str, Any]:
+    task = Task.objects.filter(pk=task_id, func=BACKUP_JOB_FUNCTION).first()
+    if task is None:
+        return {'job_id': task_id, 'status': 'pending'}
+    if task.success:
+        return {'job_id': task_id, 'status': 'complete', 'filename': task.result}
+    return {'job_id': task_id, 'status': 'failed'}
+
+
+def run_backup(*, upload: bool) -> str:
+    """Create the local artifact and optionally publish it to the configured SFTP server."""
+    filename = create_db_backup()
+    if not upload:
+        return filename
+    try:
+        options = BackupOptions.objects.get(pk=1, enable_sftp_storage=True)
+        client = SftpClient(
+            overrides={
+                'host': options.host,
+                'host_key': options.host_key,
+                'port': options.port,
+                'user': options.user,
+                'auth_method': options.auth_method,
+                'password': options.password or '',
+                'private_key': options.private_key or '',
+                'key_passphrase': options.key_passphrase or '',
+                'remote_directory': options.remote_directory or '',
+            }
+        )
+        payload = settings.BACKUP_FILE_PATH / filename
+        manifest = backup_manifest_path(payload)
+        remote_directory = client.remote_directory or ''
+        remote_prefix = f'{remote_directory.rstrip("/")}/' if remote_directory else ''
+        # A visible payload marks completion. Publish it only after its manifest.
+        client.upload_file(manifest, f'{remote_prefix}{manifest.name}')
+        client.upload_file(payload, f'{remote_prefix}{filename}')
+    except (BackupOptions.DoesNotExist, SftpError):
+        notify_operational_issue(
+            'BACKUP_UPLOAD_FAILED',
+            NotificationModel.NotificationMessageType.BACKUP_FAILED,
+            NotificationModel.NotificationTypes.CRITICAL,
+            {'stage': 'SFTP backup upload'},
+        )
+        raise
+    resolve_operational_issue('BACKUP_UPLOAD_FAILED')
+    return filename
+
+
 class BackupManageView(UserPermissionRequiredMixin, SortableTableFromListMixin, LoggerMixin, ListView):  # type: ignore[type-arg,misc]
     """Display existing backups and handle backup-related actions.
 
@@ -147,6 +205,8 @@ class BackupManageView(UserPermissionRequiredMixin, SortableTableFromListMixin, 
         context['backup_options_form'] = BackupOptionsForm(instance=instance)
         # Check if settings have been saved (not default values)
         context['has_saved_settings'] = instance.enable_sftp_storage and bool(instance.host) and bool(instance.user)
+        if task_id := self.request.session.get('backup_job'):
+            context['backup_job'] = _backup_job(task_id)
         return context
 
     def post(self, request: Any, *_args: Any, **_kwargs: Any) -> HttpResponse:
@@ -171,99 +231,22 @@ class BackupManageView(UserPermissionRequiredMixin, SortableTableFromListMixin, 
 
         return redirect(self.success_url)
 
-    @staticmethod
-    def _remote_backup_path(remote_directory: str, filename: str) -> str:
-        """Build the remote path for a backup artifact."""
-        if remote_directory.endswith('/'):
-            return f'{remote_directory}{filename}'
-        if remote_directory:
-            return f'{remote_directory}/{filename}'
-        return filename
+    def _handle_create_local_backup(self, request: HttpRequest) -> HttpResponse:
+        """Queue a local database backup."""
+        return self._queue_backup(request, upload=False)
 
-    def _handle_create_local_backup(self, request: Any) -> HttpResponse:
-        """Create a new backup file locally only."""
+    def _handle_create_sftp_backup(self, request: HttpRequest) -> HttpResponse:
+        """Queue a database backup and off-site upload."""
+        return self._queue_backup(request, upload=True)
+
+    def _queue_backup(self, request: HttpRequest, *, upload: bool) -> HttpResponse:
         try:
-            filename = create_db_backup()
-            msg = f'Database backup created locally: {filename}'
-            self.logger.info(msg)
-            messages.success(request, msg)
-        except (OSError, CommandError) as exc:
-            err_msg = f'Error creating database backup: {exc}'
-            self.logger.exception(err_msg)
-            messages.error(request, err_msg)
-        return redirect(self.success_url)
-
-    def _handle_create_sftp_backup(self, request: Any) -> HttpResponse:
-        """Create a new backup file and upload it via SFTP."""
-        try:
-            filename = create_db_backup()
-            msg = f'Database backup created: {filename}'
-            self.logger.info(msg)
-            messages.success(request, msg)
-        except (OSError, CommandError) as exc:
-            err_msg = f'Error creating database backup: {exc}'
-            self.logger.exception(err_msg)
-            messages.error(request, err_msg)
-            return redirect(self.success_url)
-
-        try:
-            opts = BackupOptions.objects.get(pk=1)
-        except BackupOptions.DoesNotExist:
-            warn_msg = 'Backup created locally; no SFTP settings found.'
-            self.logger.warning(warn_msg)
-            messages.warning(request, warn_msg)
-            return redirect(self.success_url)
-
-        overrides = {
-            'host': opts.host,
-            'host_key': opts.host_key,
-            'port': opts.port,
-            'user': opts.user,
-            'auth_method': opts.auth_method,
-            'password': opts.password or '',
-            'private_key': opts.private_key or '',
-            'key_passphrase': opts.key_passphrase or '',
-            'remote_directory': opts.remote_directory or '',
-        }
-
-        try:
-            client = SftpClient(overrides=overrides)
-        except SftpError as exc:
-            err_msg = f'Failed to create SFTP client: {exc}'
-            self.logger.exception(err_msg)
-            messages.error(request, err_msg)
-            notify_operational_issue(
-                'BACKUP_UPLOAD_FAILED',
-                NotificationModel.NotificationMessageType.BACKUP_FAILED,
-                NotificationModel.NotificationTypes.CRITICAL,
-                {'stage': 'SFTP backup upload'},
-            )
-            return redirect(self.success_url)
-
-        local_file = settings.BACKUP_FILE_PATH / filename
-        rd = client.remote_directory or ''
-        remote_path = self._remote_backup_path(rd, filename)
-
-        try:
-            client.upload_file(local_file, remote_path)
-            manifest_file = backup_manifest_path(local_file)
-            if manifest_file.is_file():
-                client.upload_file(manifest_file, self._remote_backup_path(rd, manifest_file.name))
-            msg = f'Uploaded {filename} via SFTP to {remote_path}.'
-            self.logger.info(msg)
-            messages.success(request, msg)
-            resolve_operational_issue('BACKUP_UPLOAD_FAILED')
-        except SftpError as exc:
-            err_msg = f'Backup created locally; SFTP upload failed: {exc}'
-            self.logger.exception(err_msg)
-            messages.error(request, err_msg)
-            notify_operational_issue(
-                'BACKUP_UPLOAD_FAILED',
-                NotificationModel.NotificationMessageType.BACKUP_FAILED,
-                NotificationModel.NotificationTypes.CRITICAL,
-                {'stage': 'SFTP backup upload'},
-            )
-
+            request.session['backup_job'] = queue_backup(upload=upload)
+        except (DatabaseError, OSError):
+            self.logger.exception('Could not queue backup')
+            messages.error(request, 'Could not queue the backup.')
+        else:
+            messages.info(request, 'Backup queued.')
         return redirect(self.success_url)
 
     def _handle_test_sftp(self, request: Any) -> HttpResponse:
@@ -590,11 +573,7 @@ class BackupViewSet(viewsets.ReadOnlyModelViewSet[Any]):
 
 @extend_schema(tags=['Backup'])
 class BackupFileViewSet(viewsets.GenericViewSet[Any]):
-    """Create, list and download database backup artifacts.
-
-    Backup creation runs the same command as the management page and blocks until the dump is written; a large
-    database keeps the request open for as long as the dump takes.
-    """
+    """Queue backups and list or download completed artifacts."""
 
     permission_classes: ClassVar = [CanManageBackup]  # type: ignore[misc]
     pagination_class: ClassVar = PageNumberPagination  # type: ignore[misc]
@@ -635,25 +614,27 @@ class BackupFileViewSet(viewsets.GenericViewSet[Any]):
 
     @extend_schema(
         request=None,
-        responses={201: BackupFileSerializer, 500: None},
-        description=(
-            'Create a database backup with the same command the management page uses. The request blocks until '
-            "the dump is written and returns the new file's metadata."
-        ),
+        responses={202: BackupJobSerializer, 503: None},
+        description='Queue a backup and return its job status URL in the Location header.',
     )
     def create(self, _request: Request) -> Response:
-        """Create a backup and return its metadata."""
+        """Queue a backup job."""
         try:
-            filename = create_db_backup()
-        except (OSError, CommandError) as exc:
-            return Response({'detail': f'Backup failed: {exc}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        entry = get_backup_file_data(filename)
-        if not entry:
-            return Response(
-                {'detail': 'The backup command finished without writing a file.'},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
-        return Response(BackupFileSerializer(entry).data, status=status.HTTP_201_CREATED)
+            task_id = queue_backup()
+        except (DatabaseError, OSError):
+            return Response({'detail': 'Could not queue the backup.'}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        location = reverse('backup-file-job-status', kwargs={'job_id': task_id})
+        return Response(
+            {'job_id': task_id, 'status': 'pending'},
+            status=status.HTTP_202_ACCEPTED,
+            headers={'Location': location},
+        )
+
+    @extend_schema(responses={200: BackupJobSerializer}, description='Read the status of an accepted backup job.')
+    @action(detail=False, methods=['get'], url_path=r'jobs/(?P<job_id>[a-f0-9]{32})', url_name='job-status')
+    def job_status(self, _request: Request, job_id: str) -> Response:
+        """Show the current state of a queued backup."""
+        return Response(_backup_job(job_id))
 
     @extend_schema(
         responses={(200, 'application/octet-stream'): OpenApiTypes.BINARY, 404: None},

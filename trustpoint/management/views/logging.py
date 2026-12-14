@@ -8,8 +8,12 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
+import tarfile
+import zipfile
+from contextlib import ExitStack
 from functools import lru_cache
 from pathlib import Path
+from tempfile import TemporaryFile
 from typing import TYPE_CHECKING, Any
 
 from django.http import FileResponse, Http404, HttpResponse
@@ -30,7 +34,6 @@ from trustpoint.page_context import PageContextMixin
 from trustpoint.settings import DATE_FORMAT, LOG_DIR_PATH
 from trustpoint.views.base import SortableTableFromListMixin, UserPermissionRequiredMixin
 from users.permissions import AppPermissions
-from util.archives import archive_named_files
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
@@ -278,7 +281,7 @@ class LoggingFilesDownloadMultipleView(UserPermissionRequiredMixin, PageContextM
     page_name = 'logging'
 
     @classmethod
-    def get(cls, *_args: Any, **kwargs: Any) -> HttpResponse:
+    def get(cls, *_args: Any, **kwargs: Any) -> FileResponse:
         """The HTTP GET method for the view."""
         archive_format = kwargs.get('archive_format')
         filenames = kwargs.get('filenames')
@@ -303,13 +306,26 @@ class LoggingFilesDownloadMultipleView(UserPermissionRequiredMixin, PageContextM
                 exc_msg = f'Invalid filename: {filename}'
                 raise Http404(exc_msg) from exc
 
-        file_collection = [(filename, resolved_path.read_bytes()) for filename, resolved_path in valid_log_files]
-
         selected_format = ArchiveFormat.ZIP if archive_format == 'zip' else ArchiveFormat.TAR_GZ
-        archive_bytes = archive_named_files(file_collection, selected_format)
-        response = HttpResponse(archive_bytes, content_type=selected_format.mime_type)
-        response['Content-Disposition'] = f'attachment; filename=trustpoint-logs{selected_format.file_extension}'
-        return response
+        with ExitStack() as stack:
+            output = stack.enter_context(TemporaryFile())
+            if selected_format == ArchiveFormat.ZIP:
+                with zipfile.ZipFile(output, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+                    for filename, path in valid_log_files:
+                        archive.write(path, arcname=filename)
+            else:
+                with tarfile.open(fileobj=output, mode='w:gz') as archive_tar:
+                    for filename, path in valid_log_files:
+                        archive_tar.add(path, arcname=filename)
+            output.seek(0)
+            response = FileResponse(
+                output,
+                as_attachment=True,
+                filename=f'trustpoint-logs{selected_format.file_extension}',
+                content_type=selected_format.mime_type,
+            )
+            stack.pop_all()  # FileResponse now owns the file.
+            return response
 
 
 class CanManageLogging(BasePermission):

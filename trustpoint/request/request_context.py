@@ -194,6 +194,7 @@ class BaseRevocationRequestContext(BaseRequestContext):
     """Shared context for all revocation request operations."""
 
     cert_serial_number: str | None = None
+    cert_issuer_bytes: str | None = None
     credential_to_revoke: IssuedCredentialModel | RemoteIssuedCredentialModel | None = None
     revocation_reason: x509.ReasonFlags = x509.ReasonFlags.unspecified
 

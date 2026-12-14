@@ -1043,21 +1043,23 @@ def test_admin_details_clears_a_link(client: Client) -> None:
     assert (user.oidc_issuer, user.oidc_subject) == ('', '')
 
 
-def test_ssl_context_uses_the_requests_ca_bundle(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A private-CA provider must be trusted for the JWKS fetch, not only via requests."""
-    monkeypatch.setenv('REQUESTS_CA_BUNDLE', '/run/secrets/demo-ca.pem')
-    monkeypatch.setattr(oidc.ssl, 'create_default_context', lambda cafile=None: cafile)
+def test_jwks_download_stops_at_response_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Signing-key discovery uses the same bounded reader as other OIDC responses."""
+    client = oidc._jwk_client(JWKS_URI)  # noqa: SLF001 - exercise the production key client
+    response = Mock(status_code=200)
+    response.iter_content.return_value = iter((b'large response',))
+    stream = Mock()
+    stream.__enter__ = Mock(return_value=response)
+    stream.__exit__ = Mock(return_value=False)
+    fetch = Mock(return_value=stream)
+    monkeypatch.setattr(oidc, 'MAX_OIDC_RESPONSE_BYTES', 2)
+    monkeypatch.setattr(oidc.requests, 'get', fetch)
 
-    assert oidc._ssl_context() == '/run/secrets/demo-ca.pem'  # noqa: SLF001 - test the trust configuration
-
-
-def test_ssl_context_falls_back_to_the_requests_bundle(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Without a bundle override the CA store of requests is used, not the OS store."""
-    monkeypatch.delenv('REQUESTS_CA_BUNDLE', raising=False)
-    monkeypatch.delenv('CURL_CA_BUNDLE', raising=False)
-    monkeypatch.setattr(oidc.ssl, 'create_default_context', lambda cafile=None: cafile)
-
-    assert oidc._ssl_context() == oidc.DEFAULT_CA_BUNDLE_PATH  # noqa: SLF001 - test the trust configuration
+    with pytest.raises(pyjwt.PyJWKClientConnectionError, match='could not be loaded'):
+        client.fetch_data()
+    assert fetch.call_args.kwargs['stream'] is True
+    assert fetch.call_args.kwargs['allow_redirects'] is False
+    response.close.assert_called_once()
 
 
 @pytest.mark.django_db

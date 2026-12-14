@@ -10,6 +10,7 @@ import gzip
 import logging
 import os
 import subprocess
+import tempfile
 import uuid
 import zipfile
 from pathlib import Path
@@ -36,18 +37,20 @@ if TYPE_CHECKING:
 MAX_RESTORE_OUTPUT_LENGTH = 4000
 MAX_RESTORE_DECOMPRESSED_BYTES = 8 * 1024 * 1024 * 1024
 RESTORE_COPY_CHUNK_BYTES = 1024 * 1024
+MAX_RESTORE_MANIFEST_BYTES = 1024 * 1024
 GPG_EXECUTABLE = '/usr/bin/gpg'
 
 logger = logging.getLogger(__name__)
 
 
-def _write_restore_bytes(chunks: Iterable[bytes], destination: Any) -> None:
+def _write_restore_bytes(chunks: Iterable[bytes], destination: Any, *, limit: int | None = None) -> None:
     """Copy restore payload chunks and refuse to exceed the decompressed-byte limit."""
+    max_bytes = MAX_RESTORE_DECOMPRESSED_BYTES if limit is None else limit
     written = 0
     for chunk in chunks:
         written += len(chunk)
-        if written > MAX_RESTORE_DECOMPRESSED_BYTES:
-            msg = f'Backup restore payload exceeds the {MAX_RESTORE_DECOMPRESSED_BYTES} byte limit.'
+        if written > max_bytes:
+            msg = f'Backup restore payload exceeds the {max_bytes} byte limit.'
             raise DjangoValidationError(msg)
         destination.write(chunk)
 
@@ -93,9 +96,13 @@ def stage_restore_backup_archive(uploaded_archive: Any) -> str:
     staging_root.mkdir(parents=True, exist_ok=True)
     staging_root.chmod(0o700)
     archive_path = staging_root / f'restore-{uuid.uuid4().hex}{suffix}'
-    with archive_path.open('wb') as destination:
-        _write_restore_bytes(uploaded_archive.chunks(), destination)
-    archive_path.chmod(0o600)
+    try:
+        with archive_path.open('xb') as destination:
+            _write_restore_bytes(uploaded_archive.chunks(), destination)
+        archive_path.chmod(0o600)
+    except (OSError, DjangoValidationError):
+        archive_path.unlink(missing_ok=True)
+        raise
     return str(archive_path)
 
 
@@ -158,14 +165,6 @@ def _restore_failed_on_transaction_timeout(completed_process: subprocess.Complet
     return 'unrecognized configuration parameter "transaction_timeout"' in output
 
 
-def _strip_transaction_timeout_from_plain_restore(sql_payload: bytes) -> bytes:
-    """Remove pg_dump's PostgreSQL-17 transaction_timeout SET for older restore targets."""
-    filtered_lines = [
-        line for line in sql_payload.splitlines(keepends=True) if line.strip() != b'SET transaction_timeout = 0;'
-    ]
-    return b''.join(filtered_lines)
-
-
 def _retry_custom_restore_without_transaction_timeout(
     *,
     materialized_restore_path: Path,
@@ -181,24 +180,25 @@ def _retry_custom_restore_without_transaction_timeout(
         '--file=-',
         str(materialized_restore_path),
     ]
-    dump_to_sql = subprocess.run(  # noqa: S603
-        dump_to_sql_command,
-        env=env,
-        capture_output=True,
-        check=False,
-    )
-    if dump_to_sql.returncode != 0:
-        return dump_to_sql
+    with tempfile.TemporaryFile(dir=restore_backup_staging_root()) as sql:
+        dump_to_sql = subprocess.run(  # noqa: S603
+            dump_to_sql_command, env=env, stdout=sql, stderr=subprocess.PIPE, check=False
+        )
+        if dump_to_sql.returncode != 0:
+            return dump_to_sql
 
-    filtered_sql = _strip_transaction_timeout_from_plain_restore(dump_to_sql.stdout)
-    psql_command = ['psql', '--set', 'ON_ERROR_STOP=1', '--single-transaction', *common_args]
-    return subprocess.run(  # noqa: S603
-        psql_command,
-        input=filtered_sql,
-        env=env,
-        capture_output=True,
-        check=False,
-    )
+        # pg_restore writes the session settings before any schema or COPY data.
+        sql.seek(0)
+        header = sql.read(RESTORE_COPY_CHUNK_BYTES)
+        setting = b'SET transaction_timeout = 0;'
+        offset = header.find(setting + b'\n')
+        if offset < 0:
+            return subprocess.CompletedProcess(dump_to_sql_command, 1, stderr=b'Missing transaction_timeout setting.')
+        sql.seek(offset)
+        sql.write(b' ' * len(setting))
+        sql.seek(0)
+        psql_command = ['psql', '--set', 'ON_ERROR_STOP=1', '--single-transaction', *common_args]
+        return subprocess.run(psql_command, stdin=sql, env=env, capture_output=True, check=False)  # noqa: S603
 
 
 def _decrypt_restore_archive_if_needed(archive_path: Path, backup_password: str) -> Path | None:
@@ -225,6 +225,8 @@ def _decrypt_restore_archive_if_needed(archive_path: Path, backup_password: str)
             'loopback',
             '--passphrase-fd',
             '0',
+            '--max-output',
+            str(MAX_RESTORE_DECOMPRESSED_BYTES),
             '--output',
             str(decrypted_path),
             '--decrypt',
@@ -280,6 +282,7 @@ def _extract_restore_bundle_if_needed(archive_path: Path) -> Path | None:
 
     payload_path: Path | None = None
     manifest_path: Path | None = None
+    extracted = False
     try:
         with zipfile.ZipFile(archive_path) as backup_bundle:
             payload_infos = _backup_payload_infos(backup_bundle)
@@ -310,19 +313,26 @@ def _extract_restore_bundle_if_needed(archive_path: Path) -> Path | None:
             with backup_bundle.open(payload_info) as source, payload_path.open('wb') as destination:
                 _write_restore_bytes(iter(lambda: source.read(RESTORE_COPY_CHUNK_BYTES), b''), destination)
             with backup_bundle.open(manifest_info) as source, manifest_path.open('wb') as destination:
-                _write_restore_bytes(iter(lambda: source.read(RESTORE_COPY_CHUNK_BYTES), b''), destination)
+                _write_restore_bytes(
+                    iter(lambda: source.read(RESTORE_COPY_CHUNK_BYTES), b''),
+                    destination,
+                    limit=min(MAX_RESTORE_MANIFEST_BYTES, MAX_RESTORE_DECOMPRESSED_BYTES),
+                )
 
             payload_path.chmod(0o600)
             manifest_path.chmod(0o600)
             verify_backup_manifest(payload_path)
+            extracted = True
             return payload_path
     except (BackupManifestError, OSError, zipfile.BadZipFile) as exc:
-        for temporary_path in (manifest_path, payload_path):
-            if temporary_path is not None:
-                with contextlib.suppress(OSError):
-                    temporary_path.unlink()
         msg = f'Backup bundle is invalid: {exc}'
         raise DjangoValidationError(msg) from exc
+    finally:
+        if not extracted:
+            for temporary_path in (manifest_path, payload_path):
+                if temporary_path is not None:
+                    with contextlib.suppress(OSError):
+                        temporary_path.unlink()
 
 
 def _operational_target(config_model: SetupWizardConfigModel) -> OperationalDatabaseConfig:
@@ -336,10 +346,19 @@ def _operational_target(config_model: SetupWizardConfigModel) -> OperationalData
     )
 
 
-def _ensure_restore_target_is_empty(config_model: SetupWizardConfigModel) -> None:
+def restore_target_identity(config_model: SetupWizardConfigModel) -> list[str]:
+    """Identify the database that this wizard is permitted to replace."""
+    target = _operational_target(config_model)
+    return [target.host, str(target.port), target.name, target.user]
+
+
+def _ensure_restore_target_is_empty(config_model: SetupWizardConfigModel, *, replace_existing: bool = False) -> None:
     """Refuse to overwrite a database that already contains schema objects."""
-    if config_model.restore_backup_restored_at is not None:
-        # This wizard already restored into the target; an explicit re-upload may replace it.
+    if (
+        replace_existing
+        and config_model.restore_backup_restored_at is not None
+        and config_model.restore_backup_target == restore_target_identity(config_model)
+    ):
         return
     target = _operational_target(config_model)
     try:
@@ -412,6 +431,7 @@ def restore_operational_database_from_backup(
     config_model: SetupWizardConfigModel,
     *,
     backup_password: str = '',
+    replace_existing: bool = False,
 ) -> None:
     """Restore the staged backup archive into the configured operational PostgreSQL database."""
     archive_path = staged_restore_archive(config_model)
@@ -450,7 +470,7 @@ def restore_operational_database_from_backup(
                 'Trustpoint backup bundle. Plain SQL archives are not accepted.'
             )
             raise DjangoValidationError(msg)
-        _ensure_restore_target_is_empty(config_model)
+        _ensure_restore_target_is_empty(config_model, replace_existing=replace_existing)
         command = [
             'pg_restore',
             '--format=custom',

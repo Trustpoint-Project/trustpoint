@@ -75,7 +75,9 @@ from setup_wizard.backend_configuration import BackendConfigurationMixin
 from setup_wizard.backup_restore import (
     cleanup_staged_restore_archive,
     restore_operational_database_from_backup,
+    restore_target_identity,
     stage_restore_backup_archive,
+    staged_restore_archive,
 )
 from setup_wizard.operational_attach import (
     CompatibilityCheck,
@@ -2791,14 +2793,12 @@ class RestoreBackupImportView(ConnectExistingWizardMixin[RestoreBackupImportForm
             config_model.restore_backup_archive_path = ''
             config_model.restore_backup_archive_original_name = ''
             config_model.restore_backup_import_submitted = False
-            config_model.restore_backup_restored_at = None
             config_model.restore_backup_restore_error = ''
             config_model.save(
                 update_fields=[
                     'restore_backup_archive_path',
                     'restore_backup_archive_original_name',
                     'restore_backup_import_submitted',
-                    'restore_backup_restored_at',
                     'restore_backup_restore_error',
                 ]
             )
@@ -2817,28 +2817,47 @@ class RestoreBackupImportView(ConnectExistingWizardMixin[RestoreBackupImportForm
         config_model = SetupWizardConfigModel.get_singleton()
         uploaded_archive = form.cleaned_data.get('backup_archive')
         if uploaded_archive is not None:
-            cleanup_staged_restore_archive(config_model)
-            config_model.restore_backup_archive_path = stage_restore_backup_archive(uploaded_archive)
+            old_archive = staged_restore_archive(config_model)
+            try:
+                new_archive = stage_restore_backup_archive(uploaded_archive)
+            except (OSError, DjangoValidationError):
+                logger.exception('Could not stage the replacement backup archive.')
+                form.add_error('backup_archive', 'Could not stage the backup archive.')
+                return self.render_to_response(self.get_context_data(form=form))
+            config_model.restore_backup_archive_path = new_archive
             config_model.restore_backup_archive_original_name = str(getattr(uploaded_archive, 'name', 'backup.dump'))
-            config_model.restore_backup_restored_at = None
             config_model.restore_backup_restore_error = ''
             config_model.restore_backup_import_submitted = True
-            config_model.save()
+            try:
+                config_model.save(
+                    update_fields=[
+                        'restore_backup_archive_path',
+                        'restore_backup_archive_original_name',
+                        'restore_backup_restore_error',
+                        'restore_backup_import_submitted',
+                    ]
+                )
+            except DatabaseError:
+                with contextlib.suppress(OSError):
+                    Path(new_archive).unlink(missing_ok=True)
+                raise
+            if old_archive is not None:
+                with contextlib.suppress(OSError):
+                    old_archive.unlink(missing_ok=True)
 
         try:
             restore_operational_database_from_backup(
                 config_model,
                 backup_password=form.cleaned_data.get('backup_archive_password') or '',
+                replace_existing=form.cleaned_data.get('replace_existing', False),
             )
         except DjangoValidationError as exception:
             logger.warning('Database restore from uploaded setup-wizard backup failed: %s', exception)
             config_model.restore_backup_restore_error = str(exception)
-            config_model.restore_backup_restored_at = None
             config_model.restore_backup_import_submitted = True
             config_model.save(
                 update_fields=[
                     'restore_backup_restore_error',
-                    'restore_backup_restored_at',
                     'restore_backup_import_submitted',
                 ]
             )
@@ -2846,11 +2865,13 @@ class RestoreBackupImportView(ConnectExistingWizardMixin[RestoreBackupImportForm
             return self.render_to_response(self.get_context_data(form=form))
 
         config_model.restore_backup_restored_at = timezone.now()
+        config_model.restore_backup_target = restore_target_identity(config_model)
         config_model.restore_backup_restore_error = ''
         config_model.restore_backup_import_submitted = True
         config_model.save(
             update_fields=[
                 'restore_backup_restored_at',
+                'restore_backup_target',
                 'restore_backup_restore_error',
                 'restore_backup_import_submitted',
             ]

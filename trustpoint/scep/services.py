@@ -198,8 +198,19 @@ def ensure_server_credential(domain: DomainModel) -> CredentialModel:
         )
 
         if not server_credential_is_usable(config):
-            config.server_credential = provision_server_credential(locked_domain)
-            config.save(update_fields=['server_credential'])
+            replacement = provision_server_credential(locked_domain)
+            config.previous_server_credential = config.server_credential
+            config.previous_server_credential_until = (
+                dt.datetime.now(dt.UTC) + SERVER_CERT_RENEW_BEFORE if config.server_credential_id else None
+            )
+            config.server_credential = replacement
+            config.save(
+                update_fields=[
+                    'server_credential',
+                    'previous_server_credential',
+                    'previous_server_credential_until',
+                ]
+            )
 
         credential = config.server_credential
 

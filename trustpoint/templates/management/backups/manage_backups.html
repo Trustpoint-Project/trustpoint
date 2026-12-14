@@ -3,6 +3,18 @@
 {% load internationalization_tags %}
 
 {% block content %}
+    {% if backup_job %}
+        <div class="alert alert-info" role="status">
+            {% if backup_job.status == "complete" %}
+                {% blocktranslate with filename=backup_job.filename %}Backup completed: {{ filename }}{% endblocktranslate %}
+            {% elif backup_job.status == "failed" %}
+                {% trans "The backup job failed. Check the system logs for details." %}
+            {% else %}
+                {% trans "Backup queued or in progress. Refresh this page to check its status." %}
+            {% endif %}
+        </div>
+    {% endif %}
+
 <div class="card">
     <div class="card-header">
         <h1 class="mb-1">

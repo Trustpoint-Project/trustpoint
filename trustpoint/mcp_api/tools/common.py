@@ -14,13 +14,13 @@ if TYPE_CHECKING:
 
     from django.db.models import QuerySet
 
-    from pki.models import CaModel, CertificateModel, IssuedCredentialModel
+    from pki.models import CaModel, CertificateModel, IssuedCredentialModel, RemoteIssuedCredentialModel
 
 COMMON_NAME_OID = '2.5.4.3'
 SORTABLE_FIELDS = frozenset({'common_name', 'created_at', 'unique_name', 'name'})
 PAGING_PROPERTIES: dict[str, dict[str, Any]] = {
     'limit': {'type': 'integer', 'minimum': 1, 'maximum': MAX_PAGE_SIZE},
-    'offset': {'type': 'integer', 'minimum': 0},
+    'offset': {'type': 'integer', 'minimum': 0, 'maximum': MAX_PAGE_OFFSET},
 }
 
 
@@ -38,12 +38,15 @@ def page_args(arguments: dict[str, Any]) -> tuple[int, int]:
 
 def page_result(items: list[dict[str, Any]], total: int, limit: int, offset: int) -> dict[str, Any]:
     """Wrap a bounded page with navigation metadata."""
+    next_offset = offset + len(items)
+    more_rows = next_offset < total
     return {
         'items': items,
         'total': total,
         'limit': limit,
         'offset': offset,
-        'has_more': offset + len(items) < total,
+        'has_more': more_rows and next_offset <= MAX_PAGE_OFFSET,
+        'offset_limit_reached': more_rows and next_offset > MAX_PAGE_OFFSET,
     }
 
 
@@ -67,12 +70,17 @@ def issuer_common_name(certificate: CertificateModel) -> str | None:
     return None
 
 
-def issued_credential_for(certificate: CertificateModel) -> IssuedCredentialModel | None:
+def issued_credential_for(
+    certificate: CertificateModel,
+) -> IssuedCredentialModel | RemoteIssuedCredentialModel | None:
     """Return the first issued-credential owner, if any, using prefetched relations."""
     for credential in certificate.credential.all():
         issued = cast('IssuedCredentialModel | None', getattr(credential, 'issued_credential', None))
         if issued is not None:
             return issued
+        remote = cast('RemoteIssuedCredentialModel | None', getattr(credential, 'remote_issued_credential', None))
+        if remote is not None and remote.device_id is not None:
+            return remote
     return None
 
 
@@ -92,8 +100,8 @@ def certificate_summary(certificate: CertificateModel, *, include_owner: bool = 
         'signature_algorithm_oid': certificate.signature_algorithm_oid,
         'is_ca': certificate.is_ca,
         'is_self_signed': certificate.is_self_signed,
-        'device': issued.device.common_name if issued is not None else None,
-        'device_id': issued.device.rfc_4122_uuid_str if issued is not None else None,
+        'device': issued.device.common_name if issued is not None and issued.device is not None else None,
+        'device_id': issued.device.rfc_4122_uuid_str if issued is not None and issued.device is not None else None,
         'domain': issued.domain.unique_name if issued is not None and issued.domain is not None else None,
     }
 

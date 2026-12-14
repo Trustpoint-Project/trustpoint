@@ -52,6 +52,10 @@ class Command(BaseCommand):
             msg = 'Backup filename must not include path separators.'
             raise CommandError(msg)
         backup_path = settings.BACKUP_FILE_PATH / filename
+        pending_path = backup_path.with_name(f'.pending-{filename}')
+        manifest_path = backup_manifest_path(backup_path)
+        pending_metadata = pending_path.with_name(f'{pending_path.name}.metadata')
+        metadata_path = backup_path.with_name(f'{filename}.metadata')
         # Hold the shared file lock until the matching alert update has finished.
         with ExitStack() as resources:
             payload_started = False
@@ -66,16 +70,27 @@ class Command(BaseCommand):
                     msg = f'Backup file already exists: {filename}'
                     raise CommandError(msg)  # noqa: TRY301
                 payload_started = True
-                call_command('dbbackup', '-o', filename, '-z')
-                manifest_path = write_backup_manifest(backup_path)
+                pending_path.unlink(missing_ok=True)
+                pending_metadata.unlink(missing_ok=True)
+                call_command('dbbackup', '-o', pending_path.name, '-z')
+                write_backup_manifest(pending_path).replace(manifest_path)
+                if pending_metadata.is_file():
+                    pending_metadata.replace(metadata_path)
+                pending_path.replace(backup_path)
             except Exception:
                 # Do not leave a truncated dump that looks downloadable. Never
                 # touch a pre-existing file that the guard above rejected.
                 if payload_started:
                     with suppress(OSError):
-                        backup_path.unlink(missing_ok=True)
+                        pending_path.unlink(missing_ok=True)
                     with suppress(OSError):
-                        backup_manifest_path(backup_path).unlink(missing_ok=True)
+                        backup_manifest_path(pending_path).unlink(missing_ok=True)
+                    with suppress(OSError):
+                        manifest_path.unlink(missing_ok=True)
+                    with suppress(OSError):
+                        pending_metadata.unlink(missing_ok=True)
+                    with suppress(OSError):
+                        metadata_path.unlink(missing_ok=True)
                 notify_operational_issue(
                     'BACKUP_FAILED',
                     NotificationModel.NotificationMessageType.BACKUP_FAILED,
@@ -111,6 +126,7 @@ def _prune_expired_backups(backup_dir: Path, *, keep_days: int, keep_path: Path)
         try:
             path.unlink()
             backup_manifest_path(path).unlink(missing_ok=True)
+            path.with_name(f'{path.name}.metadata').unlink(missing_ok=True)
         except OSError:
             continue
         removed.append(path.name)

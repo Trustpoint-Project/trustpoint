@@ -29,7 +29,7 @@ from management.models import (
     NotificationStatus,
     PasswordPolicy,
 )
-from mcp_api.constants import MAX_PAGE_OFFSET, MAX_REQUEST_BYTES
+from mcp_api.constants import MAX_REQUEST_BYTES
 from mcp_api.models import McpOAuthClient, McpServerConfig, McpUserRevocation
 from mcp_api.revocation import is_token_revoked
 from pki.models import CertificateModel, RevokedCertificateModel
@@ -42,9 +42,9 @@ ISSUER = 'https://testserver'
 
 
 @pytest.fixture(autouse=True)
-def mcp_settings(settings: Any) -> None:
+def mcp_settings(settings: Any, tmp_path: Any) -> None:
     """Use a deterministic deployment URL independent of the developer host."""
-    cache.clear()
+    settings.CACHES = {'default': {**settings.CACHES['default'], 'LOCATION': str(tmp_path / 'mcp-cache')}}
     settings.TRUSTPOINT_MCP_RESOURCE_URL = RESOURCE
     settings.TRUSTPOINT_OAUTH_ISSUER = ISSUER
     settings.TRUSTPOINT_MCP_RATE_PER_MINUTE = 1000
@@ -609,8 +609,8 @@ def test_protocol_errors_and_origin_validation(client: Any, enabled_config: McpS
             'method': 'tools/call',
             'params': {'name': 'list_certificates', 'arguments': {'offset': 10**9}},
         },
-    ).json()['result']['structuredContent']
-    assert capped['offset'] == MAX_PAGE_OFFSET
+    ).json()
+    assert capped['error']['code'] == -32602
 
 
 def test_tool_argument_format_is_enforced(client: Any, enabled_config: McpServerConfig) -> None:

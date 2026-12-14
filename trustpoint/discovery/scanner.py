@@ -12,6 +12,7 @@ from threading import Event
 from typing import Any
 
 from cryptography import x509
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.backends import default_backend
 
 
@@ -65,10 +66,15 @@ class OTScanner:
                 if not cert_bin:
                     return {'ssl_open': False}
                 cert = x509.load_der_x509_certificate(cert_bin, default_backend())
+                try:
+                    cert.verify_directly_issued_by(cert)
+                    self_signed = True
+                except (InvalidSignature, UnsupportedAlgorithm, TypeError, ValueError):
+                    self_signed = False
                 return {
                     'ssl_open': True,
                     'cert_object': cert,
-                    'is_self_signed': (cert.issuer == cert.subject),
+                    'is_self_signed': self_signed,
                     'issuer': cert.issuer.rfc4514_string(),
                     'subject': cert.subject.rfc4514_string(),
                 }
@@ -82,6 +88,7 @@ class OTScanner:
 
         found_ports: list[int] = []
         result: dict[str, Any] = {'ip': ip, 'hostname': '', 'ports': found_ports, 'ssl_info': {}}
+        tls_endpoints: dict[str, dict[str, Any]] = {}
         found = False
 
         for port in self.target_ports:
@@ -94,13 +101,15 @@ class OTScanner:
 
                     ssl_data = self._get_ssl_info(ip, port)
                     if ssl_data.get('ssl_open'):
-                        result['ssl_info'] = ssl_data
+                        tls_endpoints[str(port)] = ssl_data
             except (OSError, TimeoutError):
                 continue
 
         if not found or self.stop_requested.is_set():
             return None
 
+        if tls_endpoints:
+            result['ssl_info'] = {'endpoints': tls_endpoints}
         result['hostname'] = self._resolve_hostname(ip)
         return result
 

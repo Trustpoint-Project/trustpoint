@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from functools import cached_property
 from typing import TYPE_CHECKING, Any, ClassVar, Never
 
 from cryptography import x509
@@ -184,6 +185,11 @@ class CrlModel(LoggerMixin, CustomDeleteActionModel):
         crl_model.save()
 
         return crl_model
+
+    @cached_property
+    def parsed_crl(self) -> x509.CertificateRevocationList:
+        """Reuse the parsed contents when serializing several fields of this CRL."""
+        return self.get_crl_as_crypto()
 
     def get_crl_as_crypto(self) -> x509.CertificateRevocationList:
         """Returns the CRL as a cryptography CertificateRevocationList object.

@@ -149,12 +149,12 @@ class WorkflowDispatchService:
             heartbeat_enabled=False,
         )
 
-        started = time.monotonic()
+        deadline = time.monotonic() + MAX_INLINE_DRAIN_SECONDS
         for i in range(max_ticks):
-            if time.monotonic() - started >= MAX_INLINE_DRAIN_SECONDS:
+            if time.monotonic() >= deadline:
                 return
             try:
-                stats = worker.tick(run_id=run_id)
+                stats = worker.tick(run_id=run_id, deadline=deadline)
             except OperationalError as e:
                 msg = str(e).lower()
                 if connection.vendor == 'sqlite' and 'database is locked' in msg:

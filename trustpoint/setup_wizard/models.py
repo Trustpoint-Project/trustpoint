@@ -231,6 +231,7 @@ class SetupWizardConfigModel(models.Model):
         blank=True,
         help_text='Timestamp when the staged backup archive was restored into the target database.',
     )
+    restore_backup_target = models.JSONField(default=list, blank=True)
     restore_backup_restore_error = models.TextField(
         blank=True,
         default='',

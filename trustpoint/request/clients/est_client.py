@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import requests
-from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from trustpoint_core.serializer import CertificateCollectionSerializer
 
@@ -20,6 +19,7 @@ from trustpoint.logger import LoggerMixin
 from trustpoint.settings import DOCKER_CONTAINER
 
 if TYPE_CHECKING:
+    from cryptography import x509
     from cryptography.x509 import CertificateSigningRequest
 
     from request.request_context import EstBaseRequestContext
@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 # Constants for RFC 7030 compliance
 DEFAULT_EST_PORT = 443
 DEFAULT_EST_TIMEOUT = 30
+MAX_EST_RESPONSE_BYTES = 1024 * 1024
 
 
 class EstClientError(Exception):
@@ -105,22 +106,15 @@ class EstClient(LoggerMixin):
 
         return csr_b64, content_type
 
-    @staticmethod
-    def _is_ca_certificate(cert: x509.Certificate) -> bool:
-        """Return whether the certificate asserts BasicConstraints cA=TRUE."""
-        try:
-            return cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca
-        except x509.ExtensionNotFound:
-            return False
-
     def _parse_response(
-        self, response_data: bytes, content_type: str
+        self, response_data: bytes, content_type: str, *, public_key_bytes: bytes
     ) -> tuple[x509.Certificate, list[x509.Certificate]]:
         """Parse the EST server response containing the issued certificate.
 
         Args:
             response_data: Raw response data from the server.
             content_type: Content-Type header from the response.
+            public_key_bytes: DER-encoded SubjectPublicKeyInfo from the CSR.
 
         Returns:
             The issued certificate and the other certificates supplied by the server.
@@ -141,8 +135,18 @@ class EstClient(LoggerMixin):
                 msg = 'No certificates found in PKCS#7 response'
                 raise EstClientError(msg)
 
-            # PKCS#7 certificate order is not guaranteed; the issued certificate is the non-CA one.
-            issued_cert = next((cert for cert in certificates if not self._is_ca_certificate(cert)), certificates[0])
+            matches = [
+                cert
+                for cert in dict.fromkeys(certificates)
+                if cert.public_key().public_bytes(
+                    serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+                )
+                == public_key_bytes
+            ]
+            if len(matches) != 1:
+                msg = 'The EST response does not contain exactly one certificate matching the CSR key.'
+                raise EstClientError(msg)
+            issued_cert = matches[0]
 
         except (ValueError, TypeError) as e:
             msg = f'Failed to parse EST server response: {e!s}'
@@ -155,7 +159,12 @@ class EstClient(LoggerMixin):
         """Write PEM content to a temporary file and return its path."""
         text = content if isinstance(content, str) else content.decode('utf-8')
         with tempfile.NamedTemporaryFile(mode='w', suffix=suffix, delete=False) as tmp:
-            tmp.write(text)
+            try:
+                tmp.write(text)
+                tmp.flush()
+            except OSError:
+                Path(tmp.name).unlink(missing_ok=True)
+                raise
             return tmp.name
 
     def _prepare_ca_bundle(self) -> str:
@@ -174,7 +183,11 @@ class EstClient(LoggerMixin):
         if self.context.est_client_cert_pem and self.context.est_client_key_pem:
             self.logger.debug('Using mTLS client certificate authentication')
             cert_path = self._write_temp_pem(self.context.est_client_cert_pem)
-            key_path = self._write_temp_pem(self.context.est_client_key_pem)
+            try:
+                key_path = self._write_temp_pem(self.context.est_client_key_pem)
+            except (OSError, UnicodeError):
+                Path(cert_path).unlink(missing_ok=True)
+                raise
             temp_files.extend([cert_path, key_path])
             return None, (cert_path, key_path), temp_files
 
@@ -210,9 +223,6 @@ class EstClient(LoggerMixin):
             'Accept': 'application/pkcs7-mime',
         }
 
-        temp_ca_bundle_path = self._prepare_ca_bundle()
-        auth, client_cert, auth_temp_files = self._prepare_auth()
-
         if self.context.est_client_cert_pem and not DOCKER_CONTAINER:
             # When using mTLS, also forward the client certificate as an HTTP
             # header.  In production nginx terminates TLS and sets the
@@ -225,7 +235,10 @@ class EstClient(LoggerMixin):
             )
             headers['SSL-CLIENT-CERT'] = urllib.parse.quote(raw_pem, safe='')
 
+        temp_ca_bundle_path = self._prepare_ca_bundle()
+        auth_temp_files: list[str] = []
         try:
+            auth, client_cert, auth_temp_files = self._prepare_auth()
             response = requests.post(
                 url,
                 data=csr_data,
@@ -234,15 +247,29 @@ class EstClient(LoggerMixin):
                 cert=client_cert,
                 verify=temp_ca_bundle_path,
                 timeout=self.timeout,
+                stream=True,
+                allow_redirects=False,
             )
+            try:
+                if response.status_code != requests.codes.ok:
+                    msg = f'EST server returned error status {response.status_code}'
+                    raise EstClientError(msg)
 
-            if response.status_code != 200:  # noqa: PLR2004
-                msg = f'EST server returned error status {response.status_code}: {response.text}'
-                raise EstClientError(msg)
-
-            content_type_header = response.headers.get('Content-Type', '')
-            issued_cert, chain = self._parse_response(response.content, content_type_header)
-
+                body = bytearray()
+                for chunk in response.iter_content(chunk_size=8192):
+                    body.extend(chunk)
+                    if len(body) > MAX_EST_RESPONSE_BYTES:
+                        msg = 'EST response is too large.'
+                        raise EstClientError(msg)
+                issued_cert, chain = self._parse_response(
+                    bytes(body),
+                    response.headers.get('Content-Type', ''),
+                    public_key_bytes=csr.public_key().public_bytes(
+                        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+                    ),
+                )
+            finally:
+                response.close()
         except requests.exceptions.SSLError as e:
             msg = (
                 'EST enrollment requires an HTTPS endpoint, but the TLS handshake with '
@@ -256,6 +283,6 @@ class EstClient(LoggerMixin):
             self.logger.info('Successfully enrolled certificate via EST')
             return issued_cert, chain
         finally:
-            Path(temp_ca_bundle_path).unlink()
+            Path(temp_ca_bundle_path).unlink(missing_ok=True)
             for path in auth_temp_files:
                 Path(path).unlink(missing_ok=True)

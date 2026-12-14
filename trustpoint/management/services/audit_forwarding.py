@@ -83,7 +83,9 @@ def forward_pending_events(
     for _batch_number in range(MAX_BATCHES_PER_RUN):
         if timezone.now() >= deadline:
             break
-        config.refresh_from_db(fields=['last_forwarded_sequence'])
+        config.refresh_from_db()
+        if not config.enabled or not config.target_url:
+            break
         entries = list(
             AuditLog.objects.filter(sequence__gt=config.last_forwarded_sequence).order_by('sequence')[:BATCH_SIZE]
         )
@@ -109,6 +111,9 @@ def forward_pending_events(
         updated = AuditForwardingConfig.objects.filter(
             pk=config.pk,
             last_forwarded_sequence=previous_cursor,
+            enabled=True,
+            target_url=config.target_url,
+            updated_at=config.updated_at,
         ).update(
             last_forwarded_sequence=entries[-1].sequence,
             last_attempt_at=now,

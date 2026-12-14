@@ -18,7 +18,7 @@ from trustpoint_core.oid import HashAlgorithm, HmacAlgorithm
 
 from cmp.models import CmpTransactionModel
 from management.models import SecurityConfig
-from pki.models import IssuedCredentialModel
+from pki.models import IssuedCredentialModel, RemoteIssuedCredentialModel
 from pki.models.ca_rollover import CaRolloverState
 from request.authorization.base import (
     CertificateProfileAuthorization,
@@ -68,7 +68,7 @@ class TestCmpAuthorizationRemainingBranches:
         context = CmpRevocationRequestContext(
             operation='revocation',
             cert_serial_number='1234',
-            client_certificate=Mock(),
+            client_certificate=Mock(serial_number=0x5678),
             domain=Mock(),
         )
         credential = Mock(
@@ -84,7 +84,7 @@ class TestCmpAuthorizationRemainingBranches:
         context = CmpRevocationRequestContext(
             operation='revocation',
             cert_serial_number='1234',
-            client_certificate=Mock(),
+            client_certificate=Mock(serial_number=0x5678),
             domain=Mock(),
             device=device,
         )
@@ -97,6 +97,10 @@ class TestCmpAuthorizationRemainingBranches:
         with (
             patch.object(IssuedCredentialModel, 'get_credential_for_certificate', return_value=signer),
             patch.object(IssuedCredentialModel, 'get_credential_for_serial_number', return_value=target),
+            patch.object(
+                RemoteIssuedCredentialModel, 'get_credential_for_serial_number',
+                side_effect=RemoteIssuedCredentialModel.DoesNotExist,
+            ),
         ):
             CmpRevocationAuthorization().authorize(context)
         assert context.credential_to_revoke is target
@@ -319,17 +323,21 @@ class TestCmpTypedMalformedBodies:
         with pytest.raises(ValueError, match='initialization or certification'):
             CmpBodyValidation()._validate_pollreq_operation('revocation')
 
-    def test_rr_decodes_crl_reason_and_defaults_unknown_reason(self) -> None:
+    def test_rr_decodes_issuer_and_crl_reason_and_defaults_unknown_reason(self) -> None:
         body = rfc4210.PKIBody()
         body['rr'].setComponentByPosition(0)
         request = body['rr'][0]
         request['certDetails']['serialNumber'] = 0x10
+        issuer = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, 'Issuer')]).public_bytes()
+        rdn_sequence, _ = der_decoder.decode(issuer, asn1Spec=rfc2459.RDNSequence())
+        request['certDetails']['issuer'].setComponentByPosition(0, rdn_sequence)
         reason_extension = rfc2459.Extension()
         reason_extension['extnID'] = '2.5.29.21'
         reason_extension['extnValue'] = der_encode(rfc5280.CRLReason('keyCompromise'))
         request['crlEntryDetails'].append(reason_extension)
         context = Mock()
         CmpRevocationBodyValidation().parse_rr_body(context, body)
+        assert context.cert_issuer_bytes == issuer.hex().upper()
         assert context.revocation_reason is x509.ReasonFlags.key_compromise
 
         request['crlEntryDetails'][0]['extnID'] = '1.2.3.4'

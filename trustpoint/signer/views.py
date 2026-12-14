@@ -195,6 +195,7 @@ class SignedMessagesListView(SignerContextMixin, ListView[SignedMessageModel]):
     model = SignedMessageModel
     template_name = 'signer/signed_messages.html'
     context_object_name = 'signed_messages'
+    paginate_by = UIConfig.paginate_by
 
     def get_queryset(self) -> QuerySet[SignedMessageModel]:
         """Gets the required and filtered QuerySet.
@@ -204,7 +205,7 @@ class SignedMessagesListView(SignerContextMixin, ListView[SignedMessageModel]):
         """
         signer = get_object_or_404(SignerModel, pk=self.kwargs['pk'])
 
-        return SignedMessageModel.objects.filter(signer=signer).order_by('-created_at')
+        return SignedMessageModel.objects.filter(signer=signer).order_by('-created_at', '-pk')
 
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         """Adds the signer model object to the context.

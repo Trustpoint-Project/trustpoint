@@ -108,6 +108,9 @@ def revoke_primary_certificate(issued_credential_id: int, reason: str) -> tuple[
     if credential.certificate is None:
         return False, 'The associated certificate to revoke was not found.'
     certificates = list(credential.certificates.all()) or [credential.certificate]
+    now = timezone.now()
+    if all(certificate.not_valid_after <= now for certificate in certificates):
+        return False, 'Credential is already expired. Cannot revoke expired certificates.'
     ca = issued_credential.domain.issuing_ca if issued_credential.domain else None
     if not revoke_certificates(certificates, reason=reason, ca=ca, only_unexpired=False):
         return False, 'The certificate is already revoked.'

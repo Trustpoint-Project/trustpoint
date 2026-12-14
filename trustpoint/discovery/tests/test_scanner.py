@@ -76,6 +76,7 @@ class TestOTScanner:
         cert = Mock()
         cert.issuer = issuer
         cert.subject = subject
+        cert.verify_directly_issued_by.side_effect = ValueError
 
         with (
             patch('discovery.scanner.socket.create_connection', return_value=_context_manager(socket_mock)),
@@ -129,7 +130,7 @@ class TestOTScanner:
             'ip': '192.168.10.20',
             'hostname': 'plc-01.local',
             'ports': [443, 502],
-            'ssl_info': {'ssl_open': True, 'subject': 'CN=device', 'issuer': 'CN=device'},
+            'ssl_info': {'endpoints': {'443': {'ssl_open': True, 'subject': 'CN=device', 'issuer': 'CN=device'}}},
         }
         assert mock_ssl_info.call_count == 2
         mock_hostname.assert_called_once_with('192.168.10.20')

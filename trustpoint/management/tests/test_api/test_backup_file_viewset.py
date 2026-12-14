@@ -59,22 +59,21 @@ class TestBackupFileApi:
         assert detail.status_code == status.HTTP_200_OK
         assert detail.data['filename'] == BACKUP_NAME
 
-    def test_create_runs_the_backup_command(self, backup_client: APIClient, backup_dir: Path) -> None:
-        """Creating a backup reports the new file instead of a redirect."""
-        with patch('management.views.backup.create_db_backup', return_value=BACKUP_NAME) as create:
+    def test_create_queues_backup_and_returns_status_location(self, backup_client: APIClient) -> None:
+        """A backup job can be polled without running the dump in the request."""
+        task_id = 'a' * 32
+        with patch('management.views.backup.async_task', return_value=task_id) as enqueue:
             response = backup_client.post(reverse('backup-file-list'))
+        assert response.status_code == status.HTTP_202_ACCEPTED
+        assert response.data['job_id'] == task_id
+        enqueue.assert_called_once_with('management.views.backup.run_backup', upload=False, timeout=900, ack_failure=True)
+        assert backup_client.get(response['Location']).data['status'] == 'pending'
 
-        assert response.status_code == status.HTTP_201_CREATED
-        create.assert_called_once_with()
-        assert response.data['filename'] == BACKUP_NAME
-
-    def test_create_reports_a_failed_command(self, backup_client: APIClient, backup_dir: Path) -> None:
-        """A failing dump is a server error with a message, not a 202."""
-        with patch('management.views.backup.create_db_backup', side_effect=OSError('disk full')):
+    def test_create_reports_a_failed_enqueue(self, backup_client: APIClient) -> None:
+        """Return a service error if the job could not be queued."""
+        with patch('management.views.backup.async_task', side_effect=OSError('disk full')):
             response = backup_client.post(reverse('backup-file-list'))
-
-        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
-        assert 'disk full' in response.data['detail']
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
 
     def test_download_streams_the_file(self, backup_client: APIClient, backup_dir: Path) -> None:
         """The download is an attachment; without a manifest the raw dump is streamed."""

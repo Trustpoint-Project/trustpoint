@@ -156,14 +156,15 @@ def create_evidence_export(entries: QuerySet[AuditLog], filters: dict[str, str])
         msg = f'Export limited to {MAX_EXPORT_ENTRIES:,} entries. Narrow the audit log filters.'
         raise ValidationError(msg)
 
-    checkpoints = list(
-        AuditLogCheckpoint.objects.filter(last_sequence__lte=head_sequence)
-        .select_related(
-            'traceability_credential',
-            'traceability_generation__credential__certificate',
-        )
-        .order_by('checkpoint_number')[: MAX_EXPORT_CHECKPOINTS + 1]
+    eligible = AuditLogCheckpoint.objects.filter(last_sequence__lte=head_sequence).select_related(
+        'traceability_credential',
+        'traceability_generation__credential__certificate',
     )
+    if scope == 'full':
+        checkpoints = list(eligible.order_by('checkpoint_number')[: MAX_EXPORT_CHECKPOINTS + 1])
+    else:
+        # A filtered package proves its own selection with the snapshot signature.
+        checkpoints = list(eligible.order_by('-checkpoint_number')[:1])
     if len(checkpoints) > MAX_EXPORT_CHECKPOINTS:
         msg = f'Evidence export limited to {MAX_EXPORT_CHECKPOINTS:,} checkpoints.'
         raise ValidationError(msg)

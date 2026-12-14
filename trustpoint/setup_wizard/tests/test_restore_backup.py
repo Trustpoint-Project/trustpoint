@@ -36,6 +36,7 @@ def _restore_config(backup_path: Path) -> SetupWizardConfigModel:
     return SetupWizardConfigModel(
         restore_backup_archive_path=str(backup_path),
         restore_backup_restored_at=timezone.now(),
+        restore_backup_target=['localhost', '5432', 'trustpoint_db', 'admin'],
         operational_db_host='localhost',
         operational_db_port=5432,
         operational_db_name='trustpoint_db',
@@ -86,7 +87,7 @@ def test_restore_dump_gz_uses_pg_restore_custom_format(monkeypatch: Any, tmp_pat
     monkeypatch.setattr(views, 'restore_backup_staging_root', lambda: tmp_path)
     monkeypatch.setattr(views.subprocess, 'run', _successful_restore_recorder(calls))
 
-    views.restore_operational_database_from_backup(_restore_config(backup_path))
+    views.restore_operational_database_from_backup(_restore_config(backup_path), replace_existing=True)
 
     assert len(calls) == 1
     assert calls[0]['command'][0] == 'pg_restore'
@@ -152,6 +153,16 @@ def test_restore_allows_an_empty_target(monkeypatch: Any, tmp_path: Path) -> Non
     assert len(calls) == 1
 
 
+def test_replacement_does_not_authorize_a_different_target(monkeypatch: Any, tmp_path: Path) -> None:
+    """A previous successful restore only authorizes replacing the recorded target."""
+    config = _restore_config(tmp_path / 'backup.dump.gz')
+    config.operational_db_name = 'unrelated_db'
+    monkeypatch.setattr(views.OperationalTargetInspector, 'database_has_objects', lambda *_args: True)
+
+    with pytest.raises(DjangoValidationError, match='not empty'):
+        views._ensure_restore_target_is_empty(config, replace_existing=True)  # noqa: SLF001
+
+
 def test_restore_custom_dump_retries_without_transaction_timeout(monkeypatch: Any, tmp_path: Path) -> None:
     """Custom dumps from newer PostgreSQL versions are retried without transaction_timeout setup."""
     backup_path = tmp_path / 'backup.dump.gz'
@@ -162,7 +173,7 @@ def test_restore_custom_dump_retries_without_transaction_timeout(monkeypatch: An
         calls.append(
             {
                 'command': command,
-                'input': kwargs.get('input'),
+                'input': kwargs['stdin'].read() if 'stdin' in kwargs else None,
             }
         )
         if command[0] == 'pg_restore' and '--dbname' in command:
@@ -173,28 +184,23 @@ def test_restore_custom_dump_retries_without_transaction_timeout(monkeypatch: An
                 stderr=b'ERROR: unrecognized configuration parameter "transaction_timeout"',
             )
         if command[0] == 'pg_restore' and '--file=-' in command:
-            return subprocess.CompletedProcess(
-                command,
-                0,
-                stdout=(
-                    b'SET transaction_timeout = 0;\n'
-                    b'DROP TABLE IF EXISTS app_secret_backend;\n'
-                    b'CREATE TABLE app_secret_backend(id integer);\n'
-                ),
-                stderr=b'',
+            kwargs['stdout'].write(
+                b'SET transaction_timeout = 0;\n'
+                b'DROP TABLE IF EXISTS app_secret_backend;\n'
+                b'CREATE TABLE app_secret_backend(id integer);\n'
             )
         return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
 
     monkeypatch.setattr(views, 'restore_backup_staging_root', lambda: tmp_path)
     monkeypatch.setattr(views.subprocess, 'run', fake_run)
 
-    views.restore_operational_database_from_backup(_restore_config(backup_path))
+    views.restore_operational_database_from_backup(_restore_config(backup_path), replace_existing=True)
 
     assert [call['command'][0] for call in calls] == ['pg_restore', 'pg_restore', 'psql']
     assert '--clean' in calls[1]['command']
     assert '--if-exists' in calls[1]['command']
     assert '--single-transaction' in calls[2]['command']
-    assert calls[2]['input'] == (
+    assert calls[2]['input'].lstrip() == (
         b'DROP TABLE IF EXISTS app_secret_backend;\nCREATE TABLE app_secret_backend(id integer);\n'
     )
 
@@ -225,7 +231,7 @@ def test_restore_zip_bundle_extracts_manifest_and_restores_payload(monkeypatch: 
     monkeypatch.setattr(views.subprocess, 'run', _successful_restore_recorder(calls))
     monkeypatch.setattr(views, '_stamp_restored_app_version', stamp)
 
-    views.restore_operational_database_from_backup(_restore_config(bundle_path))
+    views.restore_operational_database_from_backup(_restore_config(bundle_path), replace_existing=True)
 
     assert len(calls) == 1
     assert calls[0]['command'][0] == 'pg_restore'
@@ -260,7 +266,7 @@ def test_restore_zip_bundle_rejects_manifest_digest_mismatch(monkeypatch: Any, t
     monkeypatch.setattr(views.subprocess, 'run', _successful_restore_recorder(calls))
 
     with pytest.raises(DjangoValidationError, match='payload SHA-256'):
-        views.restore_operational_database_from_backup(_restore_config(bundle_path))
+        views.restore_operational_database_from_backup(_restore_config(bundle_path), replace_existing=True)
 
     assert calls == []
     assert not list(tmp_path.glob('extracted-*'))

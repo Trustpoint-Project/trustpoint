@@ -9,6 +9,7 @@ import pytest
 from django.contrib.auth.models import Group, Permission
 from django.contrib.contenttypes.models import ContentType
 from django.core.management import call_command
+from django.core.management.base import CommandError
 
 from users.management.commands.create_builtin_groups import ROLE_PERMISSION_CODENAMES
 from users.models import AppPermission, BuiltinRole, GroupProfile, ServiceAccountCredential, TrustpointUser
@@ -67,26 +68,26 @@ class TestCreateServiceAccountCommand:
         self._provision_builtin_groups()
         output = StringIO()
 
-        call_command('create_service_account', 'svc-admin', role=BuiltinRole.ADMIN.value, stdout=output)
+        with pytest.raises(CommandError, match='cannot be assigned to a service account'):
+            call_command('create_service_account', 'svc-admin', role=BuiltinRole.ADMIN.value, stdout=output)
 
         assert not TrustpointUser.objects.filter(username='svc-admin').exists()
         assert not ServiceAccountCredential.objects.exists()
-        assert 'cannot be assigned to a service account' in output.getvalue()
 
     def test_rejects_a_role_without_the_rest_api_permission(self) -> None:
         self._provision_builtin_groups()
         output = StringIO()
 
-        call_command(
-            'create_service_account',
-            'svc-approver',
-            role=BuiltinRole.WORKFLOW_APPROVER.value,
-            stdout=output,
-        )
+        with pytest.raises(CommandError, match='cannot be assigned to a service account'):
+            call_command(
+                'create_service_account',
+                'svc-approver',
+                role=BuiltinRole.WORKFLOW_APPROVER.value,
+                stdout=output,
+            )
 
         assert not TrustpointUser.objects.filter(username='svc-approver').exists()
         assert not ServiceAccountCredential.objects.exists()
-        assert 'cannot be assigned to a service account' in output.getvalue()
 
     def test_accepts_the_service_role(self) -> None:
         self._provision_builtin_groups()

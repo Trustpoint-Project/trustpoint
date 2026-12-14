@@ -5,9 +5,10 @@
 """Wrapper around Paramiko SFTP functionality and related exceptions."""
 
 import io
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from pathlib import Path, PurePosixPath
 from typing import Any
+from uuid import uuid4
 
 import paramiko
 from django.core.exceptions import ValidationError
@@ -215,11 +216,13 @@ class SftpClient:
                             msg = f'Failed to create remote directory {path_accum}: {e}'
                             raise SftpError(msg) from e
 
+            staged_path = str(PurePosixPath(remote_path).with_name(f'.pending-{uuid4().hex}'))
             try:
-                sftp.put(str(local_filepath), remote_path)
-            except paramiko.SSHException as e:
-                msg = f'SSH error during upload: {e}'
-                raise SftpError(msg) from e
+                sftp.put(str(local_filepath), staged_path)
+                sftp.rename(staged_path, remote_path)
+            finally:
+                with suppress(OSError, paramiko.SSHException):
+                    sftp.remove(staged_path)
 
             sftp.close()
         except (paramiko.SSHException, OSError) as e:

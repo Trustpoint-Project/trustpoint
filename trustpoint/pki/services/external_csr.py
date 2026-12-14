@@ -38,7 +38,7 @@ def parse_single_certificate(data: bytes) -> x509.Certificate:
     try:
         if data.lstrip().startswith(b'-----BEGIN'):
             certificate = x509.load_pem_x509_certificate(data)
-            if data.strip() != certificate.public_bytes(Encoding.PEM).strip():
+            if data.replace(b'\r\n', b'\n').strip() != certificate.public_bytes(Encoding.PEM).strip():
                 msg = 'Upload only the issued leaf certificate, not a bundle.'
                 raise ValidationError(msg)
         else:

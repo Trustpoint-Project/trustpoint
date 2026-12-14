@@ -14,7 +14,7 @@ from django.core.files.storage import FileSystemStorage
 from management.tests.ssh_helpers import SFTP_HOST_KEY
 from management.models import BackupOptions
 from management.backup_artifacts import verify_backup_manifest
-from management.views.backup import get_backup_file_data, create_db_backup
+from management.views.backup import get_backup_file_data, create_db_backup, run_backup
 from util.sftp import SftpError
 from pathlib import Path
 import tempfile
@@ -235,38 +235,25 @@ class BackupManageViewTest(TestCase):
 
         self.assertEqual(response.status_code, 302)
 
-    @patch('management.views.backup.create_db_backup')
-    def test_create_local_backup_success(self, mock_create_db_backup: MagicMock) -> None:
-        """Test creating a local backup successfully."""
-        mock_create_db_backup.return_value = 'backup_2025-10-30_12-00-00.dump.gz'
+    @patch('management.views.backup.queue_backup', return_value='a' * 32)
+    def test_create_local_backup_success(self, enqueue: MagicMock) -> None:
+        """Queue the job and show the pending backup on the management page."""
+        response = self.client.post(self.url, {'create_local_backup': ''}, follow=True)
+        self.assertContains(response, 'Backup queued or in progress')
+        enqueue.assert_called_once_with(upload=False)
 
-        response = self.client.post(self.url, {'create_local_backup': ''})
+    @patch('management.views.backup.queue_backup', side_effect=OSError('Disk full'))
+    def test_create_local_backup_oserror(self, enqueue: MagicMock) -> None:
+        """Report when the worker queue cannot accept a backup."""
+        response = self.client.post(self.url, {'create_local_backup': ''}, follow=True)
+        self.assertContains(response, 'Could not queue the backup.')
+        enqueue.assert_called_once_with(upload=False)
 
-        self.assertEqual(response.status_code, 302)
-        messages = list(get_messages(response.wsgi_request))
-        self.assertTrue(any('Database backup created locally' in str(message) for message in messages))
-
-    @patch('management.views.backup.create_db_backup')
-    def test_create_local_backup_oserror(self, mock_create_db_backup: MagicMock) -> None:
-        """Test creating a local backup with OSError."""
-        mock_create_db_backup.side_effect = OSError('Disk full')
-
-        response = self.client.post(self.url, {'create_local_backup': ''})
-
-        self.assertEqual(response.status_code, 302)
-        messages = list(get_messages(response.wsgi_request))
-        self.assertTrue(any('Error creating database backup' in str(message) for message in messages))
-
-    @patch('management.views.backup.create_db_backup')
-    def test_create_local_backup_command_error(self, mock_create_db_backup: MagicMock) -> None:
-        """Test creating a local backup with CommandError."""
-        mock_create_db_backup.side_effect = CommandError('Command failed')
-
-        response = self.client.post(self.url, {'create_local_backup': ''})
-
-        self.assertEqual(response.status_code, 302)
-        messages = list(get_messages(response.wsgi_request))
-        self.assertTrue(any('Error creating database backup' in str(message) for message in messages))
+    @patch('management.views.backup.queue_backup', return_value='a' * 32)
+    def test_sftp_backup_is_queued(self, enqueue: MagicMock) -> None:
+        """Queue off-site upload along with backup creation."""
+        self.client.post(self.url, {'create_sftp_backup': ''})
+        enqueue.assert_called_once_with(upload=True)
 
     @patch('management.views.backup.settings')
     @patch('management.views.backup.create_db_backup')
@@ -296,34 +283,25 @@ class BackupManageViewTest(TestCase):
             remote_directory='/remote/backups/',
         )
 
-        response = self.client.post(self.url, {'create_sftp_backup': ''})
-
-        self.assertEqual(response.status_code, 302)
-        mock_client.upload_file.assert_called_once()
-        messages = list(get_messages(response.wsgi_request))
-        self.assertTrue(any('Uploaded' in str(message) for message in messages))
+        filename = run_backup(upload=True)
+        uploads = [args[1] for args, _ in mock_client.upload_file.call_args_list]
+        self.assertEqual(uploads, [f'/remote/backups/{filename}.manifest.json', f'/remote/backups/{filename}'])
 
     @patch('management.views.backup.create_db_backup')
     def test_create_sftp_backup_db_error(self, mock_create_db_backup: MagicMock) -> None:
         """Test creating SFTP backup when database backup fails."""
         mock_create_db_backup.side_effect = OSError('Disk full')
 
-        response = self.client.post(self.url, {'create_sftp_backup': ''})
-
-        self.assertEqual(response.status_code, 302)
-        messages = list(get_messages(response.wsgi_request))
-        self.assertTrue(any('Error creating database backup' in str(message) for message in messages))
+        with self.assertRaisesRegex(OSError, 'Disk full'):
+            run_backup(upload=True)
 
     @patch('management.views.backup.create_db_backup')
     def test_create_sftp_backup_no_settings(self, mock_create_db_backup: MagicMock) -> None:
         """Test creating SFTP backup without saved settings."""
         mock_create_db_backup.return_value = 'backup_2025-10-30_12-00-00.dump.gz'
 
-        response = self.client.post(self.url, {'create_sftp_backup': ''})
-
-        self.assertEqual(response.status_code, 302)
-        messages = list(get_messages(response.wsgi_request))
-        self.assertTrue(any('no SFTP settings found' in str(message) for message in messages))
+        with self.assertRaises(BackupOptions.DoesNotExist):
+            run_backup(upload=True)
 
     @patch('management.views.backup.settings')
     @patch('management.views.backup.create_db_backup')
@@ -347,11 +325,8 @@ class BackupManageViewTest(TestCase):
             password='password',
         )
 
-        response = self.client.post(self.url, {'create_sftp_backup': ''})
-
-        self.assertEqual(response.status_code, 302)
-        messages = list(get_messages(response.wsgi_request))
-        self.assertTrue(any('Failed to create SFTP client' in str(message) for message in messages))
+        with self.assertRaisesRegex(SftpError, 'Connection failed'):
+            run_backup(upload=True)
 
     @patch('management.views.backup.settings')
     @patch('management.views.backup.create_db_backup')
@@ -381,12 +356,9 @@ class BackupManageViewTest(TestCase):
             password='password',
         )
 
-        response = self.client.post(self.url, {'create_sftp_backup': ''})
-
-        self.assertEqual(response.status_code, 302)
-        messages = list(get_messages(response.wsgi_request))
-        self.assertTrue(any('SFTP upload failed' in str(message) for message in messages))
-        self.assertTrue(any('Permission denied' in str(message) for message in messages))
+        local_file.with_name(f'{local_file.name}.manifest.json').write_text('manifest')
+        with self.assertRaisesRegex(SftpError, 'Permission denied'):
+            run_backup(upload=True)
         self.assertEqual(local_file.read_text(), 'test')
         ssh.close.assert_called_once()
 
@@ -420,7 +392,7 @@ class BackupManageViewTest(TestCase):
             remote_directory='/path/',
         )
 
-        self.client.post(self.url, {'create_sftp_backup': ''})
+        run_backup(upload=True)
 
         call_args = mock_client.upload_file.call_args
         self.assertEqual(call_args[0][1], '/path/backup_test.dump.gz')
@@ -455,7 +427,7 @@ class BackupManageViewTest(TestCase):
             remote_directory='/path',
         )
 
-        self.client.post(self.url, {'create_sftp_backup': ''})
+        run_backup(upload=True)
 
         call_args = mock_client.upload_file.call_args
         self.assertEqual(call_args[0][1], '/path/backup_test2.dump.gz')

@@ -20,6 +20,7 @@ from drf_spectacular.utils import extend_schema
 from rest_framework import filters, mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, MethodNotAllowed, ValidationError
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -59,6 +60,7 @@ from pki.serializer.ca_api import (
     CaTruststoreSerializer,
     CrlImportSerializer,
     CrlSerializer,
+    CrlSummarySerializer,
     EncodingSerializer,
 )
 from pki.services.ca_enrollment import CmpCaEnrollmentService, EstCaEnrollmentService
@@ -464,10 +466,15 @@ class CrlViewSet(
 
     queryset = CrlModel.objects.select_related('ca').order_by('-this_update', '-pk')
     serializer_class = CrlSerializer
+    pagination_class = PageNumberPagination
     permission_classes = (CanManageIssuingCas,)
     filter_backends = (DjangoFilterBackend, filters.OrderingFilter)
     filterset_fields: ClassVar = ['ca', 'is_active', 'crl_number']
     ordering_fields: ClassVar = ['this_update', 'next_update', 'created_at', 'crl_number']
+
+    def get_serializer_class(self) -> type[CrlSummarySerializer]:
+        """Keep list payloads bounded and leave CRL contents on detail responses."""
+        return CrlSummarySerializer if self.action == 'list' else CrlSerializer
 
     @extend_schema(request=CrlImportSerializer, responses={201: CrlSerializer})
     @transaction.atomic
