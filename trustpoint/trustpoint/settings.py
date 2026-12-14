@@ -75,7 +75,6 @@ MEDIA_URL = '/media/'
 # the worker count and reset on every restart. Keep it outside MEDIA_ROOT so a
 # media-serving proxy rule or a debug media walk can never expose cache files.
 CACHE_DIR = BASE_DIR / Path('var/cache')
-CACHE_DIR.mkdir(parents=True, exist_ok=True)
 CACHES = {
     'default': {
         'BACKEND': 'django.core.cache.backends.filebased.FileBasedCache',

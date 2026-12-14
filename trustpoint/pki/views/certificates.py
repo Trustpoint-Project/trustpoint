@@ -26,7 +26,7 @@ from rest_framework import filters, mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.pagination import PageNumberPagination
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from trustpoint_core.archiver import ArchiveFormat, Archiver
 from trustpoint_core.oid import NameOid
@@ -51,13 +51,50 @@ from trustpoint.page_context import (
     PageContextMixin,
 )
 from trustpoint.settings import UIConfig
-from trustpoint.views.base import PrimaryKeyListFromPrimaryKeyString, SortableTableMixin
+from trustpoint.views.base import (
+    PrimaryKeyListFromPrimaryKeyString,
+    SortableTableMixin,
+    UserPermissionRequiredMixin,
+    safe_sort_param,
+)
 from users.permissions import AppPermissions
 
 if TYPE_CHECKING:
     from typing import ClassVar
 
     from rest_framework.request import Request
+
+
+class CanViewCertificates(BasePermission):
+    """Allow certificate inventory access only to principals with a PKI/device permission."""
+
+    VIEW_PERMISSIONS = (
+        AppPermissions.ISSUE_CERTIFICATES,
+        AppPermissions.REVOKE_CERTIFICATES,
+        AppPermissions.MANAGE_CAS,
+        AppPermissions.MANAGE_DEVICES,
+        AppPermissions.VIEW_AUDIT_LOG,
+    )
+
+    def has_permission(self, request: Any, _view: Any) -> bool:
+        """Check one of the inventory permissions without granting service-account-only tokens."""
+        user = getattr(request, 'user', None)
+        if not user or not user.is_authenticated:
+            return False
+        return any(user.has_perm(permission) for permission in self.VIEW_PERMISSIONS)
+
+
+class CertificateViewPermissionMixin(UserPermissionRequiredMixin):
+    """Apply the certificate inventory permission gate to browser views."""
+
+    def has_permission(self) -> bool:
+        """Allow the same PKI/device/auditor permissions as the REST viewset."""
+        user = getattr(self.request, 'user', None)
+        return bool(
+            user
+            and user.is_authenticated
+            and any(user.has_perm(permission) for permission in CanViewCertificates.VIEW_PERMISSIONS)
+        )
 
 
 class CertificatesRedirectView(RedirectView):
@@ -75,7 +112,11 @@ class CertificatesContextMixin(PageContextMixin):
 
 
 class CertificateTableView(
-    ExportMixin, CertificatesContextMixin, SortableTableMixin[CertificateModel], ListView[CertificateModel]
+    CertificateViewPermissionMixin,
+    ExportMixin,
+    CertificatesContextMixin,
+    SortableTableMixin[CertificateModel],
+    ListView[CertificateModel],
 ):
     """Certificate Table View."""
 
@@ -149,7 +190,12 @@ class CertificateTableView(
         """Filter and sort the certificates queryset used by the list page."""
         base_qs = self.get_base_queryset()
         filtered_qs = self.apply_filters(base_qs)
-        sort_param = getattr(self, 'ordering', None) or self.default_sort_param
+        sort_param = safe_sort_param(
+            self.model,
+            getattr(self, 'ordering', None) or self.default_sort_param,
+            default=self.default_sort_param,
+            allowed_fields=frozenset({'certificate_status_sort'}),
+        )
         try:
             return filtered_qs.order_by(sort_param)
         except FieldError:
@@ -174,7 +220,7 @@ class CertificateTableView(
 OID_MAP = {oid.dotted_string: oid.verbose_name for oid in NameOid}
 
 
-class CertificateDetailView(CertificatesContextMixin, DetailView[CertificateModel]):
+class CertificateDetailView(CertificateViewPermissionMixin, CertificatesContextMixin, DetailView[CertificateModel]):
     """The certificate detail view."""
 
     model = CertificateModel
@@ -238,7 +284,9 @@ class CertificateDetailView(CertificatesContextMixin, DetailView[CertificateMode
         return context
 
 
-class IssuingCaCertificateDownloadView(CertificatesContextMixin, DetailView[CertificateModel]):
+class IssuingCaCertificateDownloadView(
+    CertificateViewPermissionMixin, CertificatesContextMixin, DetailView[CertificateModel]
+):
     """View for downloading a single certificate."""
 
     model = CertificateModel
@@ -345,7 +393,10 @@ class CertificateDownloadView(CertificatesContextMixin, DetailView[CertificateMo
 
 
 class CertificateMultipleDownloadView(
-    CertificatesContextMixin, PrimaryKeyListFromPrimaryKeyString, ListView[CertificateModel]
+    CertificateViewPermissionMixin,
+    CertificatesContextMixin,
+    PrimaryKeyListFromPrimaryKeyString,
+    ListView[CertificateModel],
 ):
     """View for downloading multiple certificates at once as archived files."""
 
@@ -478,7 +529,7 @@ class CertificateViewSet(
         'revoked_certificate', 'basic_constraints_extension', 'issuer_id'
     ).order_by('-created_at')
     serializer_class = CertificateSerializer
-    permission_classes = (IsAuthenticated,)
+    permission_classes = (CanViewCertificates,)
     pagination_class = PageNumberPagination
     filter_backends = (DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter)
     filterset_class = CertificateApiFilter

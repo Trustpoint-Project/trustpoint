@@ -5,10 +5,12 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime, time, timedelta
 from typing import Any
 
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.cache import cache
 from django.db.models import Case, CharField, Count, F, Q, QuerySet, Value, When
 from django.http import HttpRequest, JsonResponse
 from django.urls import reverse
@@ -308,6 +310,14 @@ class DashboardChartsAndCountsView(LoggerMixin, TemplateView):
         if isinstance(parsed_dates, JsonResponse):
             return parsed_dates
         start_date_object, end_date_object, reference_date_object = parsed_dates
+        cache_key = (
+            'home.dashboard.analytics.'
+            f'{hashlib.sha256(request.GET.urlencode().encode()).hexdigest()}'
+            f'.{int(timezone.now().timestamp() // 30)}'
+        )
+        cached = cache.get(cache_key)
+        if isinstance(cached, dict):
+            return JsonResponse(cached)
         dashboard_data: dict[str, Any] = {}
 
         device_dashboard_counts = self.get_device_dashboard_card_counts(reference_date_object)
@@ -339,6 +349,7 @@ class DashboardChartsAndCountsView(LoggerMixin, TemplateView):
         self.get_cert_charts_data(dashboard_data, start_date_object, end_date_object, reference_date_object)
         self.get_ca_charts_data(dashboard_data, start_date_object, end_date_object)
 
+        cache.set(cache_key, dashboard_data, 35)
         return JsonResponse(dashboard_data)
 
     def get_device_charts_data(

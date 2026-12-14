@@ -121,7 +121,6 @@ class TestJSONCertRequestConverterSANValueToJson:
         assert 'rfc822_names' in result
         assert 'ip_addresses' in result
 
-
     def test_san_with_other_name_round_trips(self) -> None:
         """OtherName is encoded as <oid>:<hex> and parsed back, not dropped."""
         other = x509.OtherName(x509.ObjectIdentifier('1.3.6.1.4.1.99999.1'), b'\x0c\x03abc')

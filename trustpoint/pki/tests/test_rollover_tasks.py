@@ -116,7 +116,7 @@ class TestScheduleTransitionCheck:
         rollover.start()
         return rollover
 
-    @patch('pki.models.ca_rollover.schedule')
+    @patch('pki.models.ca_rollover.upsert_schedule')
     @patch('pki.models.ca_rollover.Schedule')
     def test_schedule_with_specific_time(self, mock_schedule_model, mock_schedule, rollover_in_preparation):
         """Test scheduling a transition check with a specific time."""
@@ -130,12 +130,12 @@ class TestScheduleTransitionCheck:
         # Verify schedule was called with the correct parameters
         mock_schedule.assert_called_once()
         call_args = mock_schedule.call_args
-        assert call_args[0][0] == 'pki.tasks.check_rollover_transition'
-        assert call_args[0][1] == rollover_in_preparation.id
-        assert call_args[1]['schedule_type'] == 'O'
-        assert call_args[1]['next_run'] == transition_time
+        assert call_args.kwargs['func'] == 'pki.tasks.check_rollover_transition'
+        assert call_args.kwargs['defaults']['args'] == (rollover_in_preparation.id,)
+        assert call_args.kwargs['defaults']['schedule_type'] == 'O'
+        assert call_args.kwargs['defaults']['next_run'] == transition_time
 
-    @patch('pki.models.ca_rollover.schedule')
+    @patch('pki.models.ca_rollover.upsert_schedule')
     @patch('pki.models.ca_rollover.Schedule')
     def test_schedule_without_specific_time(self, mock_schedule_model, mock_schedule, rollover_in_preparation):
         """Test scheduling a periodic transition check when no specific time is set."""
@@ -148,11 +148,11 @@ class TestScheduleTransitionCheck:
         # Verify schedule was called
         mock_schedule.assert_called_once()
         call_args = mock_schedule.call_args
-        assert call_args[0][0] == 'pki.tasks.check_rollover_transition'
-        assert call_args[0][1] == rollover_in_preparation.id
-        assert call_args[1]['schedule_type'] == 'O'
+        assert call_args.kwargs['func'] == 'pki.tasks.check_rollover_transition'
+        assert call_args.kwargs['defaults']['args'] == (rollover_in_preparation.id,)
+        assert call_args.kwargs['defaults']['schedule_type'] == 'O'
 
-    @patch('pki.models.ca_rollover.schedule')
+    @patch('pki.models.ca_rollover.upsert_schedule')
     @patch('pki.models.ca_rollover.Schedule')
     def test_no_schedule_when_not_in_preparation(
         self, mock_schedule_model, mock_schedule, issuing_ca_model, second_issuing_ca_model

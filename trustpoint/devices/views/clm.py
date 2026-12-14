@@ -49,7 +49,7 @@ from trustpoint.page_context import (
     PageContextMixin,
 )
 from trustpoint.settings import UIConfig
-from trustpoint.views.base import UserPermissionRequiredMixin
+from trustpoint.views.base import UserPermissionRequiredMixin, safe_sort_param
 from users.permissions import AppPermissions
 
 if TYPE_CHECKING:
@@ -108,6 +108,8 @@ class AbstractCertificateLifecycleManagementSummaryView(PageContextMixin, Detail
                 )
             )
             sort_param = sort_param.replace('issued_using_cert_profile', 'profile_label')
+        else:
+            sort_param = safe_sort_param(self.model, sort_param, default=self.default_sort_param)
         try:
             return issued_creds_qs.order_by(sort_param)
         except FieldError:
@@ -129,6 +131,8 @@ class AbstractCertificateLifecycleManagementSummaryView(PageContextMixin, Detail
                 )
             )
             sort_param = sort_param.replace('issued_using_cert_profile', 'profile_label')
+        else:
+            sort_param = safe_sort_param(self.model, sort_param, default=self.default_sort_param)
         try:
             return issued_creds_qs.order_by(sort_param)
         except FieldError:

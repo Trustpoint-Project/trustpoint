@@ -18,6 +18,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
 from users.permissions import AppPermissions
+from workflows2.limits import MAX_WORKFLOW_YAML_BYTES
 from workflows2.models import Workflow2Approval, Workflow2Definition, Workflow2Instance, Workflow2Run
 from workflows2.serializers import (
     Workflow2ApprovalDecisionSerializer,
@@ -94,6 +95,9 @@ class Workflow2DefinitionViewSet(viewsets.ModelViewSet[Workflow2Definition]):
     @staticmethod
     def _request_yaml_text(request: Request) -> str:
         """Return UTF-8 YAML text from the raw request body."""
+        if len(request.body) > MAX_WORKFLOW_YAML_BYTES:
+            msg = f'Request body must not exceed {MAX_WORKFLOW_YAML_BYTES} bytes.'
+            raise ValueError(msg)
         try:
             yaml_text = request.body.decode('utf-8')
         except UnicodeDecodeError as exc:

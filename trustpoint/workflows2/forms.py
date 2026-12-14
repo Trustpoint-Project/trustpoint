@@ -8,6 +8,8 @@ from __future__ import annotations
 from django import forms
 from django.utils.translation import gettext_lazy as _
 
+from workflows2.limits import MAX_WORKFLOW_YAML_BYTES
+
 
 class Workflow2DefinitionForm(forms.Form):
     """Edit one Workflow 2 definition as YAML plus enabled metadata."""
@@ -30,3 +32,13 @@ class Workflow2DefinitionForm(forms.Form):
         ),
         help_text=_('YAML workflow definition.'),
     )
+
+    def clean_yaml_text(self) -> str:
+        """Reject a definition that is larger than the preview endpoint accepts."""
+        value = str(self.cleaned_data['yaml_text'])
+        if len(value.encode('utf-8')) > MAX_WORKFLOW_YAML_BYTES:
+            raise forms.ValidationError(
+                _('The YAML workflow definition must not exceed %(limit)d KiB.')
+                % {'limit': MAX_WORKFLOW_YAML_BYTES // 1024}
+            )
+        return value

@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 from typing import TYPE_CHECKING, Any, ClassVar, Never
 
 from cryptography import x509
@@ -17,8 +18,6 @@ from trustpoint.logger import LoggerMixin
 from util.db import CustomDeleteActionModel
 
 if TYPE_CHECKING:
-    import datetime as dt
-
     from pki.models import CaModel
 
 
@@ -99,10 +98,14 @@ class CrlModel(LoggerMixin, CustomDeleteActionModel):
         raise ValidationError(_('The CRL signature is invalid. This CRL was not signed by this CA.'))
 
     @staticmethod
-    def _require_active_crl_not_expired(next_update: dt.datetime | None) -> None:
-        """Refuse to make an already-expired CRL the active one."""
-        if next_update is not None and next_update <= timezone.now():
+    def _require_active_crl_current(next_update: dt.datetime | None, this_update: dt.datetime | None) -> None:
+        """Refuse to make an expired or future-dated CRL the active one."""
+        now = timezone.now()
+        if next_update is not None and next_update <= now:
             msg = _('The imported CRL has already expired and cannot be active.')
+            raise ValidationError(msg)
+        if this_update is not None and this_update > now + dt.timedelta(minutes=5):
+            msg = _('The imported CRL has a future thisUpdate and cannot be active.')
             raise ValidationError(msg)
 
     @classmethod
@@ -161,7 +164,7 @@ class CrlModel(LoggerMixin, CustomDeleteActionModel):
             next_update = this_update + next_update_delta
 
         if set_active and ca is not None:
-            cls._require_active_crl_not_expired(next_update)
+            cls._require_active_crl_current(next_update, this_update)
             active = cls.objects.select_for_update().filter(ca=ca, is_active=True).order_by('-this_update').first()
             if active is not None and (
                 this_update < active.this_update

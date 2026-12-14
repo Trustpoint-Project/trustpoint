@@ -9,7 +9,6 @@ import contextlib
 import gzip
 import logging
 import os
-import shutil
 import subprocess
 import uuid
 import zipfile
@@ -30,12 +29,27 @@ from management.backup_artifacts import (
 from setup_wizard.operational_attach import OperationalDatabaseConfig, OperationalTargetInspector
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from setup_wizard.models import SetupWizardConfigModel
 
 MAX_RESTORE_OUTPUT_LENGTH = 4000
+MAX_RESTORE_DECOMPRESSED_BYTES = 8 * 1024 * 1024 * 1024
+RESTORE_COPY_CHUNK_BYTES = 1024 * 1024
 GPG_EXECUTABLE = '/usr/bin/gpg'
 
 logger = logging.getLogger(__name__)
+
+
+def _write_restore_bytes(chunks: Iterable[bytes], destination: Any) -> None:
+    """Copy restore payload chunks and refuse to exceed the decompressed-byte limit."""
+    written = 0
+    for chunk in chunks:
+        written += len(chunk)
+        if written > MAX_RESTORE_DECOMPRESSED_BYTES:
+            msg = f'Backup restore payload exceeds the {MAX_RESTORE_DECOMPRESSED_BYTES} byte limit.'
+            raise DjangoValidationError(msg)
+        destination.write(chunk)
 
 
 def restore_backup_staging_root() -> Path:
@@ -80,8 +94,7 @@ def stage_restore_backup_archive(uploaded_archive: Any) -> str:
     staging_root.chmod(0o700)
     archive_path = staging_root / f'restore-{uuid.uuid4().hex}{suffix}'
     with archive_path.open('wb') as destination:
-        for chunk in uploaded_archive.chunks():
-            destination.write(chunk)
+        _write_restore_bytes(uploaded_archive.chunks(), destination)
     archive_path.chmod(0o600)
     return str(archive_path)
 
@@ -120,9 +133,9 @@ def _materialize_restore_archive(archive_path: Path) -> Path:
     materialized_path = restore_backup_staging_root() / f'pgrestore-{uuid.uuid4().hex}.dump'
     try:
         with gzip.open(archive_path, 'rb') as source, materialized_path.open('wb') as destination:
-            shutil.copyfileobj(source, destination)
+            _write_restore_bytes(iter(lambda: source.read(RESTORE_COPY_CHUNK_BYTES), b''), destination)
         materialized_path.chmod(0o600)
-    except OSError:
+    except (OSError, DjangoValidationError):
         with contextlib.suppress(OSError):
             materialized_path.unlink()
         raise
@@ -222,6 +235,10 @@ def _decrypt_restore_archive_if_needed(archive_path: Path, backup_password: str)
         check=False,
     )
     if completed_process.returncode == 0:
+        if decrypted_path.stat().st_size > MAX_RESTORE_DECOMPRESSED_BYTES:
+            decrypted_path.unlink()
+            msg = f'Backup restore payload exceeds the {MAX_RESTORE_DECOMPRESSED_BYTES} byte limit.'
+            raise DjangoValidationError(msg)
         decrypted_path.chmod(0o600)
         return decrypted_path
 
@@ -291,9 +308,9 @@ def _extract_restore_bundle_if_needed(archive_path: Path) -> Path | None:
             manifest_path = backup_manifest_path(payload_path)
 
             with backup_bundle.open(payload_info) as source, payload_path.open('wb') as destination:
-                shutil.copyfileobj(source, destination)
+                _write_restore_bytes(iter(lambda: source.read(RESTORE_COPY_CHUNK_BYTES), b''), destination)
             with backup_bundle.open(manifest_info) as source, manifest_path.open('wb') as destination:
-                shutil.copyfileobj(source, destination)
+                _write_restore_bytes(iter(lambda: source.read(RESTORE_COPY_CHUNK_BYTES), b''), destination)
 
             payload_path.chmod(0o600)
             manifest_path.chmod(0o600)

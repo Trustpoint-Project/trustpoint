@@ -23,7 +23,7 @@ from django.test import Client
 from django.urls import reverse
 
 from devices.models import DeviceModel
-from management.models import OrganizationModel
+from management.models import OrganizationModel, SecurityConfig
 from onboarding.models import OnboardingPkiProtocol, OnboardingProtocol, OnboardingStatus
 from pki.models import CertificateModel, CredentialModel, IssuedCredentialModel
 from pki.models.cert_profile import CertificateProfileModel
@@ -195,6 +195,7 @@ def test_opc_ua_domain_credential_issuance_uses_profile(
     admin_client: Client, opc_ua_domain_device: DeviceModel
 ) -> None:
     """Sign a domain credential with profile subject/validity and required OPC UA extensions."""
+    SecurityConfig.objects.get_or_create(pk=1)
     device = opc_ua_domain_device
     url = reverse('devices:devices_onboarding_clm_issue_domain_credential', kwargs={'pk': device.pk})
     response = admin_client.post(url, data={'uris': 'urn:trustpoint:test-device', 'days': 7})
@@ -227,6 +228,7 @@ def test_opc_ua_domain_credential_default_profile_fallback(
     opc_ua_domain_device: DeviceModel,
 ) -> None:
     """Use the standard domain profile when no custom profile is configured."""
+    SecurityConfig.objects.get_or_create(pk=1)
     device = opc_ua_domain_device
     profile, _ = CertificateProfileModel.objects.get_or_create(
         unique_name='domain_credential',
@@ -272,6 +274,7 @@ def test_manual_profile_issuance_still_issues_application_credential(
     device_instance: dict[str, Any],
 ) -> None:
     """The shared hooks preserve manual application issuance and device navigation."""
+    SecurityConfig.objects.get_or_create(pk=1)
     device = device_instance['device']
     profile = CertificateProfileModel.objects.create(
         unique_name='manual_application_test',
@@ -303,6 +306,7 @@ def test_manual_domain_credential_issuance_for_manual_onboarding(
     device_instance_onboarding: dict[str, Any],
 ) -> None:
     """Manual onboarding devices can issue a generated domain credential from the web UI."""
+    SecurityConfig.objects.get_or_create(pk=1)
     device = device_instance_onboarding['device']
     profile = CertificateProfileModel.objects.create(
         unique_name='manual_domain_test',
@@ -345,6 +349,7 @@ def test_manual_domain_credential_csr_issuance_for_manual_onboarding(
     device_instance_onboarding: dict[str, Any],
 ) -> None:
     """Manual onboarding devices can issue a domain credential from an uploaded CSR."""
+    SecurityConfig.objects.get_or_create(pk=1)
     device = device_instance_onboarding['device']
     profile = CertificateProfileModel.objects.create(
         unique_name='manual_domain_csr_test',
@@ -424,6 +429,7 @@ def test_manual_issuance_requires_issue_permission(
     route: str,
 ) -> None:
     """Deny before form processing, then issue with the same user's permission granted."""
+    SecurityConfig.objects.get_or_create(pk=1)
     if route == 'opc_ua':
         device = request.getfixturevalue('opc_ua_domain_device')
         url = reverse('devices:devices_onboarding_clm_issue_domain_credential', kwargs={'pk': device.pk})
@@ -874,6 +880,7 @@ def test_manual_profile_crl_urls_render_and_are_issued(
     mutable: bool,
 ) -> None:
     """Display CRL URLs and retain profile constraints through actual manual issuance."""
+    SecurityConfig.objects.get_or_create(pk=1)
     device = device_instance['device']
     profile_url = 'http://192.0.2.10/crl/{issuing_ca.id}'
     submitted_url = 'https://crl.example.test/crl/{issuing_ca.id}'

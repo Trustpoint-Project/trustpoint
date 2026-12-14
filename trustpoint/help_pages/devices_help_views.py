@@ -3329,9 +3329,14 @@ class AgentSetupProfileDownloadView(UserPermissionRequiredMixin, PageContextMixi
             raise Http404(_('TLS trust store root certificate is missing.'))
         tls_cert_pem: str = root_cert_model.get_certificate_serializer().as_pem().decode('utf-8')
 
-        host_ip = request.GET.get('host_ip', '127.0.0.1')
-        https_port = request.META.get('HTTP_X_FORWARDED_PORT', getattr(settings, 'TP_HTTPS_PORT', '443'))
-        host_base = f'https://{host_ip}:{https_port}' if str(https_port) != '443' else f'https://{host_ip}'
+        try:
+            host_address = ipaddress.ip_address(str(request.GET.get('host_ip', '127.0.0.1')).strip())
+        except ValueError as exc:
+            raise Http404(_('The host IP address is invalid.')) from exc
+        host_ip = str(host_address)
+        https_port = str(getattr(settings, 'TP_HTTPS_PORT', '443'))
+        host_literal = f'[{host_ip}]' if isinstance(host_address, ipaddress.IPv6Address) else host_ip
+        host_base = f'https://{host_literal}:{https_port}' if https_port != '443' else f'https://{host_literal}'
         domain_name: str = device.domain.unique_name
         enroll_path = f'/rest/{domain_name}/domain_credential/enroll/'
 

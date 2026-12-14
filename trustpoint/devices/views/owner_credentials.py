@@ -56,6 +56,7 @@ from trustpoint.views.base import (
     ContextDataMixin,
     SortableTableMixin,
     UserPermissionRequiredMixin,
+    safe_sort_param,
 )
 from users.permissions import AppPermissions
 
@@ -98,7 +99,11 @@ class OwnerCredentialTableView(
 
     def get_queryset(self) -> QuerySet[RemoteIssuedCredentialModel]:
         """Return DevOwnerID credential rows with their certificate information."""
-        sort_param = self.request.GET.get('sort', self.default_sort_param)
+        sort_param = safe_sort_param(
+            self.model,
+            self.request.GET.get('sort', self.default_sort_param),
+            default=self.default_sort_param,
+        )
         queryset = _dev_owner_id_credentials().select_related('credential__certificate', 'ca')
         try:
             return queryset.order_by(sort_param)

@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from users.models import TrustpointUser
 
 REQUEST_TIMEOUT_SECONDS = 5
+MAX_OIDC_RESPONSE_BYTES = 1024 * 1024
 DISCOVERY_CACHE_SECONDS = 3600
 DISCOVERY_FAILURE_CACHE_SECONDS = 30
 JWKS_CACHE_SECONDS = 300
@@ -62,6 +63,21 @@ class OidcSigningKeysUnavailableError(OidcError):
 def claim_digest(value: object) -> str:
     """Store and index opaque provider identifiers without retaining their raw values."""
     return hashlib.sha256(str(value).encode()).hexdigest() if value else ''
+
+
+def _bounded_json(response: Any) -> Any:
+    """Read a bounded OIDC response body before parsing it as JSON."""
+    if not hasattr(response, 'iter_content'):
+        return response.json()
+    raw = bytearray()
+    try:
+        for chunk in response.iter_content(8192):
+            raw.extend(chunk)
+            if len(raw) > MAX_OIDC_RESPONSE_BYTES:
+                raise OidcError(_('The identity provider response is too large.'))
+    finally:
+        response.close()
+    return json.loads(raw)
 
 
 def _discovery_cache_key(issuer: str) -> str:
@@ -96,11 +112,12 @@ def discover(issuer: str) -> dict[str, Any]:
             allow_redirects=False,
             timeout=REQUEST_TIMEOUT_SECONDS,
             headers={'Accept': 'application/json'},
+            stream=True,
         )
         if response.status_code != requests.codes.ok:
             cache.set(failure_key, 'failed', DISCOVERY_FAILURE_CACHE_SECONDS)
             raise OidcError(_('The identity provider configuration could not be loaded.'))
-        metadata = response.json()
+        metadata = _bounded_json(response)
     except (requests.RequestException, ValueError, OSError) as exc:
         # A short negative cache keeps an IdP outage from tying up every web worker.
         cache.set(failure_key, 'failed', DISCOVERY_FAILURE_CACHE_SECONDS)
@@ -179,10 +196,11 @@ def fetch_id_token(
             allow_redirects=False,
             timeout=REQUEST_TIMEOUT_SECONDS,
             headers={'Accept': 'application/json'},
+            stream=True,
         )
         if response.status_code != requests.codes.ok:
             raise OidcError(_('The identity provider rejected the sign-in request.'))
-        payload = response.json()
+        payload = _bounded_json(response)
     except (requests.RequestException, ValueError, OSError) as exc:
         raise OidcError(_('The identity provider rejected the sign-in request.')) from exc
     id_token = payload.get('id_token') if isinstance(payload, dict) else None

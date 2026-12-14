@@ -13,9 +13,9 @@ from django.db import models
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django_q.models import Schedule
-from django_q.tasks import schedule
 
 from trustpoint.logger import LoggerMixin
+from util.scheduling import upsert_schedule
 
 
 class CaRolloverStrategyType(models.TextChoices):
@@ -250,23 +250,27 @@ class CaRolloverModel(LoggerMixin, models.Model):
         Schedule.objects.filter(name__startswith=base_name).delete()
 
         if self.transition_scheduled_at:
-            schedule(
-                'pki.tasks.check_rollover_transition',
-                self.id,
-                schedule_type='O',
-                next_run=self.transition_scheduled_at,
+            upsert_schedule(
                 name=f'{base_name}_{self.transition_scheduled_at.timestamp()}',
+                func='pki.tasks.check_rollover_transition',
+                defaults={
+                    'args': (self.id,),
+                    'schedule_type': 'O',
+                    'next_run': self.transition_scheduled_at,
+                },
             )
             self.logger.info(
                 'Scheduled automatic transition check for rollover %s at %s', self.id, self.transition_scheduled_at
             )
         else:
             check_time = timezone.now() + timedelta(minutes=5)
-            schedule(
-                'pki.tasks.check_rollover_transition',
-                self.id,
-                schedule_type='O',
-                next_run=check_time,
+            upsert_schedule(
                 name=f'{base_name}_{check_time.timestamp()}',
+                func='pki.tasks.check_rollover_transition',
+                defaults={
+                    'args': (self.id,),
+                    'schedule_type': 'O',
+                    'next_run': check_time,
+                },
             )
             self.logger.info('Scheduled periodic transition check for rollover %s', self.id)

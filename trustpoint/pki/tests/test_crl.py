@@ -1107,3 +1107,25 @@ Q2Q2Q2Q2Q2Q2Q2Q2Q2Q2Q2Q2Q2Q2Q2Q2Q2Q2Q2Q2Q2Q2Q2Q2Q2Q2Q2Q2Q2Q2Q2Q2
     # Check that there are no errors about missing required CA field
     content = response.content.decode()
     assert 'This field is required' not in content  # CA should not be required
+
+
+def test_future_dated_crl_cannot_be_imported_as_active(issuing_ca_instance: dict[str, Any]) -> None:
+    """A CRL dated in the future must not suppress revocation until its nextUpdate."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from datetime import datetime, timedelta, timezone
+
+    issuing_ca = issuing_ca_instance['issuing_ca']
+    subject = issuing_ca.ca_certificate_model.get_certificate_serializer().as_crypto().subject
+    now = datetime.now(timezone.utc)
+    crl = (
+        x509.CertificateRevocationListBuilder()
+        .issuer_name(subject)
+        .last_update(now + timedelta(days=365))
+        .next_update(now + timedelta(days=730))
+        .sign(issuing_ca_instance['priv_key'], hashes.SHA256())
+    )
+    crl_pem = crl.public_bytes(serialization.Encoding.PEM).decode()
+
+    with pytest.raises(ValidationError, match='future thisUpdate'):
+        CrlModel.create_from_pem(issuing_ca, crl_pem)

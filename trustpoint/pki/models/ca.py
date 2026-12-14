@@ -12,7 +12,7 @@ from cryptography import x509
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, models, transaction
+from django.db import models, transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django_q.models import Schedule
@@ -26,6 +26,7 @@ from pki.util.signature_suite import format_signature_suite
 from trustpoint.logger import LoggerMixin
 from util.db import CustomDeleteActionModel
 from util.field import UniqueNameValidator
+from util.scheduling import upsert_schedule
 
 if TYPE_CHECKING:
     import datetime as dt
@@ -900,28 +901,19 @@ class CaModel(LoggerMixin, CustomDeleteActionModel):
         and has no unique constraint on the name, so collapse any duplicates
         once the upsert has finished.
         """
-        defaults = {
-            'func': 'pki.tasks.generate_crl_for_ca',
-            'args': (self.pk,),
-            # The scheduler lifts this out of the task keyword arguments.
-            'kwargs': {'q_options': {'ack_failure': True, 'timeout': 600}},
-            'schedule_type': schedule_type,
-            'minutes': minutes,
-            'repeats': repeats,
-            'next_run': next_run,
-        }
-        existing = Schedule.objects.filter(name=name).order_by('-pk').values_list('pk', flat=True).first()
-        if existing is not None:
-            Schedule.objects.filter(name=name).exclude(pk=existing).delete()
-        try:
-            with transaction.atomic():
-                Schedule.objects.update_or_create(name=name, defaults=defaults)
-        except IntegrityError:
-            # A concurrent insert won the name between our read and write.
-            Schedule.objects.filter(name=name).update(**defaults)
-        duplicates = list(Schedule.objects.filter(name=name).order_by('-pk').values_list('pk', flat=True)[1:])
-        if duplicates:
-            Schedule.objects.filter(pk__in=duplicates).delete()
+        upsert_schedule(
+            name=name,
+            func='pki.tasks.generate_crl_for_ca',
+            defaults={
+                'args': (self.pk,),
+                # The scheduler lifts this out of the task keyword arguments.
+                'kwargs': {'q_options': {'ack_failure': True, 'timeout': 600}},
+                'schedule_type': schedule_type,
+                'minutes': minutes,
+                'repeats': repeats,
+                'next_run': next_run,
+            },
+        )
 
     @transaction.atomic
     def schedule_next_crl_generation(self, *, post_revocation_crl: bool = False) -> None:

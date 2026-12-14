@@ -16,11 +16,9 @@ from django.views import View
 from trustpoint.logger import LoggerMixin
 from workflows2.compiler.compiler import compile_workflow_yaml
 from workflows2.compiler.errors import CompileError
+from workflows2.limits import MAX_WORKFLOW_DRAFT_REQUEST_BYTES, MAX_WORKFLOW_YAML_BYTES
 from workflows2.services.graph import WorkflowGraphService
 from workflows2.views.definitions import WF2DefPermReqMixin
-
-MAX_DRAFT_REQUEST_BYTES = 128 * 1024
-MAX_DRAFT_YAML_BYTES = 64 * 1024
 
 
 class Workflow2GraphFromYamlView(WF2DefPermReqMixin, LoginRequiredMixin, LoggerMixin, View):
@@ -36,7 +34,7 @@ class Workflow2GraphFromYamlView(WF2DefPermReqMixin, LoginRequiredMixin, LoggerM
         self, request: HttpRequest, *_args: Any, **_kwargs: Any
     ) -> HttpResponse:
         """Return graph JSON for the posted YAML draft."""
-        if len(request.body) > MAX_DRAFT_REQUEST_BYTES:
+        if len(request.body) > MAX_WORKFLOW_DRAFT_REQUEST_BYTES:
             return JsonResponse({'error': _('Request body is too large.')}, status=413)
         try:
             payload = json.loads(request.body.decode('utf-8') or '{}')
@@ -49,7 +47,7 @@ class Workflow2GraphFromYamlView(WF2DefPermReqMixin, LoginRequiredMixin, LoggerM
         yaml_text = payload.get('yaml_text', '')
         if not isinstance(yaml_text, str) or not yaml_text.strip():
             return JsonResponse({'error': _('yaml_text missing')}, status=400)
-        if len(yaml_text.encode('utf-8', errors='replace')) > MAX_DRAFT_YAML_BYTES:
+        if len(yaml_text.encode('utf-8', errors='replace')) > MAX_WORKFLOW_YAML_BYTES:
             return JsonResponse({'error': _('yaml_text is too large.')}, status=413)
 
         try:

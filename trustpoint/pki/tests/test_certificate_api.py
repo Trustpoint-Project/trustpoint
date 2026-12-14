@@ -27,6 +27,7 @@ from users.models import TrustpointUser
 def api():
     """Use the same authenticated access as the existing certificate API."""
     user = TrustpointUser.objects.create_user(username='certificate-reader', password='test-password')
+    user.user_permissions.add(Permission.objects.get(codename='issue_certificates'))
     client = APIClient()
     client.force_authenticate(user)
     return client
@@ -411,3 +412,15 @@ def test_list_can_be_filtered_by_device(api, leaf, device_instance):
     other_device = api.get('/api/certificates/?device=99999')
     assert other_device.status_code == 200
     assert other_device.data['results'] == []
+
+
+@pytest.mark.django_db
+def test_certificate_inventory_requires_a_pki_permission():
+    """A service-account token with only REST access cannot read the inventory."""
+    user = TrustpointUser.objects.create_user(username='certificate-service')
+    client = APIClient()
+    client.force_authenticate(user)
+
+    response = client.get('/api/certificates/')
+
+    assert response.status_code == 403

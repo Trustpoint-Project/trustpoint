@@ -31,9 +31,9 @@ def test_build_docs_allowed_user_starts_build(client: Client, admin_user: Any, s
     settings.MEDIA_ROOT = tmp_path
     client.force_login(admin_user)
 
-    with patch('management.views.docs.call_command') as build:
+    with patch('management.views.docs.async_task') as enqueue:
         response = client.post(reverse('management:trigger_build_docs'))
 
-    assert response.status_code == HTTPStatus.OK
-    assert response.json() == {'status': 'finished'}
-    build.assert_called_once()
+    assert response.status_code == HTTPStatus.ACCEPTED
+    assert response.json() == {'status': 'started'}
+    enqueue.assert_called_once()

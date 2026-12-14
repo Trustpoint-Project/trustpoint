@@ -2075,3 +2075,21 @@ def test_management_views_protect_the_emergency_account(client: Client) -> None:
     )
     emergency.refresh_from_db()
     assert emergency.role.name == BuiltinRole.ADMIN
+
+
+def test_discovery_rejects_an_oversized_response(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A provider cannot make the worker buffer an unbounded discovery body."""
+
+    class LargeResponse:
+        status_code = HTTPStatus.OK
+
+        def iter_content(self, _chunk_size: int):
+            yield b'x' * (oidc.MAX_OIDC_RESPONSE_BYTES + 1)
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(oidc.requests, 'get', Mock(return_value=LargeResponse()))
+
+    with pytest.raises(oidc.OidcError, match='too large'):
+        oidc.discover('https://oversized.example')

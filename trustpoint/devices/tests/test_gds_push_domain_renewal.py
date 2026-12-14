@@ -25,7 +25,7 @@ from devices.tasks import (
     _release_device_lock,
     perform_gds_push_domain_credential_renewal,
 )
-from management.models import NotificationConfig, NotificationModel, NotificationStatus
+from management.models import NotificationConfig, NotificationModel, NotificationStatus, SecurityConfig
 from pki.models import CredentialModel
 from pki.models.cert_profile import CertificateProfileModel
 from pki.models.certificate import RevokedCertificateModel
@@ -37,6 +37,7 @@ from setup_wizard.tls_credential import TlsServerCredentialGenerator
 def renewal_device(device_instance_onboarding, admin_client):
     from onboarding.models import OnboardingPkiProtocol, OnboardingProtocol
 
+    SecurityConfig.objects.get_or_create(pk=1)
     tls_credential = TlsServerCredentialGenerator(
         ipv4_addresses=[IPv4Address('192.0.2.10')],
         ipv6_addresses=[],

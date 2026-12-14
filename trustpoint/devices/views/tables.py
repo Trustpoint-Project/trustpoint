@@ -41,6 +41,7 @@ from trustpoint.page_context import (
     PageContextMixin,
 )
 from trustpoint.settings import UIConfig
+from trustpoint.views.base import safe_sort_param
 
 DeviceWithoutDomainErrorMsg = gettext_lazy('Device does not have an associated domain.')
 NamedCurveMissingForEccErrorMsg = gettext_lazy('Failed to retrieve named curve for ECC algorithm.')
@@ -151,7 +152,20 @@ class AbstractDeviceTableView(
             new_url = f'{request.path}?{query_dict.urlencode()}'
             return HttpResponseRedirect(new_url)
 
-        self.ordering = sort_params[0]
+        self.ordering = safe_sort_param(
+            self.model,
+            sort_params[0],
+            default=self.default_sort_param,
+            allowed_fields=frozenset(
+                {
+                    'enrollment_sort',
+                    'domain_credential_sort',
+                    'application_certificate_sort',
+                    'onboarding_protocol_sort',
+                    'pki_protocols_sort',
+                }
+            ),
+        )
 
         return super().get(request, *args, **kwargs)
 

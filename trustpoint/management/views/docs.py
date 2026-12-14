@@ -10,10 +10,10 @@ from urllib.parse import quote
 
 from django.conf import settings
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.core.management import call_command
 from django.http import FileResponse, HttpRequest, HttpResponseBase, JsonResponse
 from django.shortcuts import redirect
 from django.views import View
+from django_q.tasks import async_task
 
 from trustpoint.views.base import UserPermissionRequiredMixin
 from users.permissions import AppPermissions
@@ -58,13 +58,17 @@ class BuildDocsTriggerView(UserPermissionRequiredMixin, View):
 
         try:
             lock_file.touch()
-            call_command('build_docs', force_env=True, clean=True)
-            return JsonResponse({'status': 'finished'})
+            async_task(
+                'management.tasks.build_docs_task',
+                str(lock_file),
+                timeout=BUILD_TIMEOUT_SECONDS + 60,
+                ack_failure=True,
+            )
+            return JsonResponse({'status': 'started'}, status=202)
         except Exception as e:  # noqa: BLE001
-            return JsonResponse({'status': 'error', 'message': str(e)}, status=500)
-        finally:
             if lock_file.exists():
                 lock_file.unlink()
+            return JsonResponse({'status': 'error', 'message': str(e)}, status=500)
 
     def get(self, _request: HttpRequest, *_args: Any, **_kwargs: Any) -> JsonResponse:
         """It checks poll if the page is refreshed during a build."""

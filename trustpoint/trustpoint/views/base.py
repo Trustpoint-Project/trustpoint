@@ -155,11 +155,14 @@ def safe_sort_param(
     *,
     default: str,
     allowed_relations: frozenset[str] = frozenset(),
+    allowed_fields: frozenset[str] = frozenset(),
 ) -> str:
-    """Return the requested sort only when it is a local field or an allowlisted relation."""
+    """Return the requested sort only when it is a local field, annotation, or allowlisted relation."""
     name = value.lstrip('-')
     if not name:
         return default
+    if name in allowed_fields:
+        return value
     if '__' in name:
         return value if name in allowed_relations else default
     try:

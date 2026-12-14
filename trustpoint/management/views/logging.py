@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -125,6 +126,34 @@ def language(request: HttpRequest) -> HttpResponse:
 # ------------------------------------------------------- Logging ------------------------------------------------------
 
 
+@lru_cache(maxsize=256)
+def _read_log_date_range(
+    log_file_path: str,
+    _mtime_ns: int,
+    _size: int,
+) -> tuple[dt.datetime | None, dt.datetime | None]:
+    """Read one log file version once; the mtime and size are the cache key."""
+    date_regex = re.compile(r'\b\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\b')
+    with Path(log_file_path).open('rb') as log_file:
+        head = log_file.read(_LOG_DATE_SCAN_BYTES).decode('utf-8', errors='backslashreplace')
+        log_file.seek(0, os.SEEK_END)
+        size = log_file.tell()
+        if size > _LOG_DATE_SCAN_BYTES:
+            log_file.seek(-_LOG_DATE_SCAN_BYTES, os.SEEK_END)
+            tail = log_file.read().decode('utf-8', errors='backslashreplace')
+        else:
+            tail = head
+
+    head_matches = date_regex.findall(head)
+    tail_matches = date_regex.findall(tail) or head_matches
+    if not head_matches and not tail_matches:
+        return None, None
+
+    first_date = dt.datetime.strptime(head_matches[0], DATE_FORMAT).replace(tzinfo=dt.UTC) if head_matches else None
+    last_date = dt.datetime.strptime(tail_matches[-1], DATE_FORMAT).replace(tzinfo=dt.UTC) if tail_matches else None
+    return first_date, last_date
+
+
 class LoggingFilesTableView(  # type: ignore[misc]
     UserPermissionRequiredMixin,
     PageContextMixin,
@@ -139,7 +168,7 @@ class LoggingFilesTableView(  # type: ignore[misc]
     template_name = 'management/logging/logging_files.html'
     context_object_name = 'log_files'
     default_sort_param = '-updated_at'
-    paginate_by = None
+    paginate_by = 50
     permission_required = AppPermissions.VIEW_SYSTEM_LOGS
 
     page_category = 'management'
@@ -149,25 +178,11 @@ class LoggingFilesTableView(  # type: ignore[misc]
     def _get_first_and_last_entry_date(
         log_file_path: Path,
     ) -> tuple[dt.datetime | None, dt.datetime | None]:
-        date_regex = re.compile(r'\b\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\b')
-        with log_file_path.open('rb') as log_file:
-            head = log_file.read(_LOG_DATE_SCAN_BYTES).decode('utf-8', errors='backslashreplace')
-            log_file.seek(0, os.SEEK_END)
-            size = log_file.tell()
-            if size > _LOG_DATE_SCAN_BYTES:
-                log_file.seek(-_LOG_DATE_SCAN_BYTES, os.SEEK_END)
-                tail = log_file.read().decode('utf-8', errors='backslashreplace')
-            else:
-                tail = head
-
-        head_matches = date_regex.findall(head)
-        tail_matches = date_regex.findall(tail) or head_matches
-        if not head_matches and not tail_matches:
+        try:
+            stat = log_file_path.stat()
+        except OSError:
             return None, None
-
-        first_date = dt.datetime.strptime(head_matches[0], DATE_FORMAT).replace(tzinfo=dt.UTC) if head_matches else None
-        last_date = dt.datetime.strptime(tail_matches[-1], DATE_FORMAT).replace(tzinfo=dt.UTC) if tail_matches else None
-        return first_date, last_date
+        return _read_log_date_range(str(log_file_path), stat.st_mtime_ns, stat.st_size)
 
     def get_queryset(self) -> list[dict[str, str | dt.datetime | None]]:  # type: ignore[override]
         """Gets a queryset of all valid Trustpoint log files in the log directory."""

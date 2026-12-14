@@ -1,0 +1,25 @@
+# Copyright (c) 2026 The Trustpoint Project Authors
+# SPDX-License-Identifier: MIT
+
+"""Bounded decompression for setup-wizard restore archives."""
+
+import gzip
+from pathlib import Path
+
+import pytest
+from django.core.exceptions import ValidationError
+
+from setup_wizard import backup_restore
+
+
+def test_materialized_restore_payload_is_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A gzip bomb is stopped by the decompressed-byte limit."""
+    archive = tmp_path / 'backup.dump.gz'
+    archive.write_bytes(gzip.compress(b'x' * 100))
+    monkeypatch.setattr(backup_restore, 'restore_backup_staging_root', lambda: tmp_path)
+    monkeypatch.setattr(backup_restore, 'MAX_RESTORE_DECOMPRESSED_BYTES', 10)
+
+    with pytest.raises(ValidationError, match='exceeds'):
+        backup_restore._materialize_restore_archive(archive)  # noqa: SLF001
+
+    assert not list(tmp_path.glob('pgrestore-*.dump'))

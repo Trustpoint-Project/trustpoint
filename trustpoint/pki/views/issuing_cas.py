@@ -19,7 +19,7 @@ from django.forms import Form
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse, reverse_lazy
-from django.utils.http import url_has_allowed_host_and_scheme
+from django.utils.http import content_disposition_header, url_has_allowed_host_and_scheme
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 from django.views.generic.detail import DetailView
@@ -744,7 +744,9 @@ class IssuingCaExternalCsrView(LoggerMixin, IssuingCaContextMixin, FormView[Issu
                 return redirect('pki:issuing_cas-external-csr', pk=self.kwargs['pk'])
 
             response = HttpResponse(csr.public_bytes(serialization.Encoding.PEM), content_type='application/pkcs10')
-            response['Content-Disposition'] = f'attachment; filename="{self.get_ca().unique_name}.csr"'
+            response['Content-Disposition'] = content_disposition_header(
+                as_attachment=True, filename=f'{self.get_ca().unique_name}.csr'
+            )
             return response
         return super().get(request, *args, **kwargs)
 
@@ -1307,10 +1309,14 @@ class CrlDownloadView(IssuingCaContextMixin, DetailView[CaModel]):
                 return redirect('pki:issuing_cas')
 
             response = HttpResponse(crl_der, content_type='application/pkix-crl')
-            response['Content-Disposition'] = f'attachment; filename="{ca.unique_name}.crl.der"'
+            response['Content-Disposition'] = content_disposition_header(
+                as_attachment=True, filename=f'{ca.unique_name}.crl.der'
+            )
         else:
             response = HttpResponse(crl_pem, content_type='application/x-pem-file')
-            response['Content-Disposition'] = f'attachment; filename="{ca.unique_name}.crl"'
+            response['Content-Disposition'] = content_disposition_header(
+                as_attachment=True, filename=f'{ca.unique_name}.crl'
+            )
         return response
 
 
@@ -1616,13 +1622,17 @@ class IssuingCaViewSet(LoggerMixin, viewsets.ModelViewSet[CaModel]):
 
         if crl_format == 'pem':
             response = HttpResponse(crl_pem, content_type='application/x-pem-file')
-            response['Content-Disposition'] = f'attachment; filename="{ca.unique_name}.crl"'
+            response['Content-Disposition'] = content_disposition_header(
+                as_attachment=True, filename=f'{ca.unique_name}.crl'
+            )
         else:  # der
             try:
                 crl_obj = x509.load_pem_x509_crl(crl_pem.encode(), default_backend())
                 crl_der = crl_obj.public_bytes(encoding=serialization.Encoding.DER)
                 response = HttpResponse(crl_der, content_type='application/pkix-crl')
-                response['Content-Disposition'] = f'attachment; filename="{ca.unique_name}.crl"'
+                response['Content-Disposition'] = content_disposition_header(
+                    as_attachment=True, filename=f'{ca.unique_name}.crl'
+                )
             except (ValueError, TypeError):
                 self.logger.exception('Failed to convert CRL to DER format')
                 return Response(

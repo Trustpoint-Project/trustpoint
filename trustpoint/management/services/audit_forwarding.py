@@ -19,11 +19,11 @@ from typing import TYPE_CHECKING, Any
 from django.db import OperationalError, transaction
 from django.utils import timezone
 from django_q.models import Schedule
-from django_q.tasks import schedule
 
 from management.models.audit_forwarding import AuditForwardingConfig
 from management.models.audit_log import AuditLog
 from util.http import RequestsWebhookAdapter
+from util.scheduling import upsert_schedule
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -136,13 +136,15 @@ def sync_forwarding_schedule(*, enabled: bool, interval_minutes: int) -> None:
             AuditForwardingConfig.objects.select_for_update().get(pk=1)
             Schedule.objects.filter(name=SCHEDULE_NAME).delete()
             if enabled:
-                schedule(
-                    'management.tasks.forward_audit_events',
+                upsert_schedule(
                     name=SCHEDULE_NAME,
-                    schedule_type=Schedule.MINUTES,
-                    minutes=max(1, interval_minutes),
-                    next_run=timezone.now(),
-                    repeats=-1,
+                    func='management.tasks.forward_audit_events',
+                    defaults={
+                        'schedule_type': Schedule.MINUTES,
+                        'minutes': max(1, interval_minutes),
+                        'next_run': timezone.now(),
+                        'repeats': -1,
+                    },
                 )
     except (OperationalError, RuntimeError, ValueError):
         logger.warning('Could not synchronize the audit forwarding schedule.', exc_info=True)

@@ -19,7 +19,6 @@ from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 from django.utils.translation import gettext_lazy as _
 from django_q.models import Schedule
-from django_q.tasks import schedule
 from django_stubs_ext.db.models import TypedModelMeta
 
 from devices.utils import parse_opc_server_url
@@ -38,6 +37,7 @@ from pki.models.issued_credential import IssuedCredentialModel
 from pki.models.truststore import TruststoreModel
 from util.db import CustomDeleteActionModel
 from util.encrypted_fields import EncryptedCharField
+from util.scheduling import upsert_schedule
 
 if TYPE_CHECKING:
     from typing import Any
@@ -447,19 +447,23 @@ class OpcUaGdsPushConfig(models.Model):
             and self.device.device_type == DeviceModel.DeviceType.OPC_UA_GDS_PUSH
         ):
             scheduled_time = timezone.now() + timedelta(hours=self.opc_gds_push_renewal_interval)
-            schedule(
-                'devices.tasks.perform_gds_push_update',
-                self.device_id,
-                schedule_type='O',
-                next_run=scheduled_time,
+            upsert_schedule(
                 name=task_name,
-                q_options={'timeout': settings.GDS_PUSH_TASK_TIMEOUT_SECONDS},
+                func='devices.tasks.perform_gds_push_update',
+                defaults={
+                    'args': (self.device_id,),
+                    'schedule_type': 'O',
+                    'next_run': scheduled_time,
+                    'kwargs': {'q_options': {'timeout': settings.GDS_PUSH_TASK_TIMEOUT_SECONDS}},
+                },
             )
         self.opc_gds_push_last_update_scheduled_at = scheduled_time
         type(self).objects.filter(pk=self.pk).update(opc_gds_push_last_update_scheduled_at=scheduled_time)
 
+    @transaction.atomic
     def schedule_next_gds_push_domain_credential_renewal(self) -> None:
         """Replace the domain credential's pending one-off task, or cancel it when disabled."""
+        self.refresh_from_db(from_queryset=type(self).objects.select_for_update())
         task_name = f'gds_push_domain_credential_renewal_{self.device_id}'
         Schedule.objects.filter(name=task_name).delete()
         next_run = None
@@ -468,13 +472,15 @@ class OpcUaGdsPushConfig(models.Model):
             and self.device.device_type == DeviceModel.DeviceType.OPC_UA_GDS_PUSH
         ):
             next_run = timezone.now() + timedelta(hours=self.opc_gds_push_domain_credential_renewal_interval)
-            schedule(
-                'devices.tasks.perform_gds_push_domain_credential_renewal',
-                self.device_id,
-                schedule_type='O',
-                next_run=next_run,
+            upsert_schedule(
                 name=task_name,
-                q_options={'timeout': settings.GDS_PUSH_TASK_TIMEOUT_SECONDS},
+                func='devices.tasks.perform_gds_push_domain_credential_renewal',
+                defaults={
+                    'args': (self.device_id,),
+                    'schedule_type': 'O',
+                    'next_run': next_run,
+                    'kwargs': {'q_options': {'timeout': settings.GDS_PUSH_TASK_TIMEOUT_SECONDS}},
+                },
             )
         self.opc_gds_push_domain_credential_next_renewal_at = next_run
         type(self).objects.filter(pk=self.pk).update(opc_gds_push_domain_credential_next_renewal_at=next_run)
