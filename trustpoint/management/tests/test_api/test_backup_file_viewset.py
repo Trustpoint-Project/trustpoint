@@ -74,7 +74,8 @@ class TestBackupFileApi:
             response = backup_client.post(reverse('backup-file-list'))
 
         assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
-        assert 'disk full' in response.data['detail']
+        assert response.data['detail'] == 'Backup failed. Check the server log for details.'
+        assert 'disk full' not in response.data['detail']
 
     def test_download_streams_the_file(self, backup_client: APIClient, backup_dir: Path) -> None:
         """The download is an attachment; without a manifest the raw dump is streamed."""

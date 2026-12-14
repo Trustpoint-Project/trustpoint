@@ -1393,6 +1393,14 @@ def test_authorization_rejects_unregistered_redirect_uri(client: Any, enabled_co
     assert b'not registered' in response.content
 
 
+def test_redirect_helper_rejects_non_loopback_target() -> None:
+    """The redirect helper only allows loopback targets."""
+    from mcp_api.oauth import OAuthError, _redirect_with  # noqa: PLC0415
+
+    with pytest.raises(OAuthError):
+        _redirect_with('https://evil.example/callback', {'state': 's'})
+
+
 def test_rate_limit_uses_shared_cache(client: Any, enabled_config: McpServerConfig, settings: Any) -> None:
     settings.TRUSTPOINT_MCP_RATE_PER_MINUTE = 1
     _user, client_id, secret = _service_account({'issue_certificates'})
