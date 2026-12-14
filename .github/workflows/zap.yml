@@ -28,6 +28,9 @@ jobs:
     env:
       # Pinned so a new upstream :stable release cannot change CI results on its own.
       ZAP_IMAGE: ghcr.io/zaproxy/zaproxy@sha256:9624669db72f54d86c4b46a7064518bd9bf79d8c61a4c31befa9923489f328af
+      # Non-privileged host ports so a busy 80/443 on the runner cannot fail the job.
+      TP_HTTP_PORT: '8080'
+      TP_HTTPS_PORT: '8443'
     permissions:
       contents: read
       actions: read
@@ -63,7 +66,7 @@ jobs:
               .venv/bin/python trustpoint/manage.py shell -c \
               "from setup_wizard.models import SetupWizardCompletedModel; from django.contrib.auth import get_user_model; assert SetupWizardCompletedModel.objects.filter(pk=1, setup_completed_at__isnull=False).exists(); assert get_user_model().objects.filter(username='zap-admin', is_superuser=True).exists()" \
               > reports/zap/readiness.log 2>&1 &&
-              [ "$(curl -sk --max-time 5 -o /dev/null -w '%{http_code}' https://localhost/users/login/)" = 200 ]; then
+              [ "$(curl -sk --max-time 5 -o /dev/null -w '%{http_code}' "https://localhost:$TP_HTTPS_PORT/users/login/")" = 200 ]; then
               exit 0
             fi
             sleep 2
@@ -72,10 +75,13 @@ jobs:
           exit 1
 
       - name: Check deployed security headers and HTTP enrollment routing
-        run: python3 tests/docker_security/check_response_headers.py --insecure
+        run: |
+          python3 tests/docker_security/check_response_headers.py --insecure \
+            --http "http://localhost:$TP_HTTP_PORT" --https "https://localhost:$TP_HTTPS_PORT"
 
       - name: Check CSP compatibility in Chromium
         env:
+          TP_CSP_ORIGIN: https://localhost:8443
           TP_CSP_USERNAME: zap-admin
           TP_CSP_PASSWORD: synthetic-zap-ci-password-321
         run: |
@@ -93,10 +99,12 @@ jobs:
           docker pull "$ZAP_IMAGE"
           for protocol in http https; do
             status=0
+            port=$TP_HTTP_PORT
+            [ "$protocol" = https ] && port=$TP_HTTPS_PORT
             timeout 600 docker run --rm --network host \
               -v "$PWD/reports/zap:/zap/wrk:rw" \
               "$ZAP_IMAGE" zap-baseline.py \
-              -t "$protocol://localhost" -T 5 \
+              -t "$protocol://localhost:$port" -T 5 \
               -J "$protocol.json" -w "$protocol.md" -r "$protocol.html" \
               > "reports/zap/$protocol.log" 2>&1 || status=$?
             printf '%s\n' "$status" > "reports/zap/$protocol.exit"
