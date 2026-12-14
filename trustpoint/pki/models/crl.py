@@ -98,6 +98,13 @@ class CrlModel(LoggerMixin, CustomDeleteActionModel):
         """Raises a ValidationError indicating an invalid CRL signature."""
         raise ValidationError(_('The CRL signature is invalid. This CRL was not signed by this CA.'))
 
+    @staticmethod
+    def _require_active_crl_not_expired(next_update: dt.datetime | None) -> None:
+        """Refuse to make an already-expired CRL the active one."""
+        if next_update is not None and next_update <= timezone.now():
+            msg = _('The imported CRL has already expired and cannot be active.')
+            raise ValidationError(msg)
+
     @classmethod
     @transaction.atomic
     def create_from_pem(
@@ -154,6 +161,7 @@ class CrlModel(LoggerMixin, CustomDeleteActionModel):
             next_update = this_update + next_update_delta
 
         if set_active and ca is not None:
+            cls._require_active_crl_not_expired(next_update)
             active = cls.objects.select_for_update().filter(ca=ca, is_active=True).order_by('-this_update').first()
             if active is not None and (
                 this_update < active.this_update

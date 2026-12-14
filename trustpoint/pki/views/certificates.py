@@ -339,7 +339,7 @@ class CertificateDownloadView(CertificatesContextMixin, DetailView[CertificateMo
         file_bytes = certificate_serializer.as_format(file_format_enum)
 
         response = HttpResponse(file_bytes, content_type=file_format_enum.mime_type)
-        response['Content-Disposition'] = f'attachment; filename="{file_name}"'
+        response['Content-Disposition'] = content_disposition_header(as_attachment=True, filename=str(file_name))
 
         return response
 

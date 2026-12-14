@@ -11,6 +11,7 @@ import pytest
 from cryptography import x509
 from django.core.exceptions import ValidationError
 from django_q.models import Schedule
+from django.utils import timezone
 from trustpoint_core import oid
 
 from pki.models import CaModel
@@ -348,6 +349,24 @@ class TestCaCrlScheduling:
         schedules = Schedule.objects.filter(name__startswith=f'crl_gen_{root_ca.pk}')
         assert schedules.count() == 1
         assert root_ca.last_crl_generation_started_at is not None
+
+    def test_duplicate_one_shot_schedules_are_collapsed(self, ca_hierarchy: dict[str, Any]) -> None:
+        """SQLite can hold two rows with one name; a reschedule keeps only the newest."""
+        root_ca = ca_hierarchy['root_ca']
+        root_ca.crl_cycle_enabled = False
+        name = f'crl_gen_{root_ca.pk}_now'
+        for _ in range(2):
+            Schedule.objects.create(
+                name=name,
+                func='pki.tasks.generate_crl_for_ca',
+                args=str((root_ca.pk,)),
+                schedule_type='O',
+                next_run=timezone.now(),
+            )
+
+        root_ca.schedule_next_crl_generation(post_revocation_crl=True)
+
+        assert Schedule.objects.filter(name=name).count() == 1
 
     def test_post_revocation_schedule_bypasses_the_cycle_flag(self, ca_hierarchy: dict[str, Any]) -> None:
         """A post-revocation CRL is scheduled even when the cycle is off."""

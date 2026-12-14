@@ -122,6 +122,23 @@ class TestJSONCertRequestConverterSANValueToJson:
         assert 'ip_addresses' in result
 
 
+    def test_san_with_other_name_round_trips(self) -> None:
+        """OtherName is encoded as <oid>:<hex> and parsed back, not dropped."""
+        other = x509.OtherName(x509.ObjectIdentifier('1.3.6.1.4.1.99999.1'), b'\x0c\x03abc')
+        san = x509.SubjectAlternativeName([x509.DNSName('example.com'), other])
+
+        result = JSONCertRequestConverter._san_value_to_json(san)
+        names = JSONCertRequestConverter._general_name_from_json({'other_names': result['other_names']})
+
+        assert result['other_names'] == ['1.3.6.1.4.1.99999.1:0C03616263']
+        assert names == [other]
+
+    def test_malformed_other_name_is_rejected(self) -> None:
+        """A value without the <oid>:<hex> shape fails instead of disappearing."""
+        with pytest.raises(ValueError, match='expected'):
+            JSONCertRequestConverter._general_name_from_json({'other_names': ['not-an-other-name']})
+
+
 class TestJSONCertRequestConverterKUValueToJson:
     """Test _ku_value_to_json method."""
 

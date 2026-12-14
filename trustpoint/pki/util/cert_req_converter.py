@@ -48,6 +48,10 @@ class JSONCertRequestConverter:
                 san_dict.setdefault('uris', []).append(name.value)
             elif isinstance(name, x509.IPAddress):
                 san_dict.setdefault('ip_addresses', []).append(str(name.value))
+            elif isinstance(name, x509.OtherName):
+                san_dict.setdefault('other_names', []).append(
+                    f'{name.type_id.dotted_string}:{name.value.hex().upper()}'
+                )
             else:
                 san_dict.setdefault('other_names', []).append(str(name.value))
         return san_dict
@@ -173,6 +177,13 @@ class JSONCertRequestConverter:
                 general_names.extend([x509.UniformResourceIdentifier(v) for v in san_values])
             elif san_type == 'ip_addresses':
                 general_names.extend(x509.IPAddress(address) for address in parse_ip_addresses(san_values))
+            elif san_type == 'other_names':
+                for other_name in san_values:
+                    type_id, separator, value = str(other_name).partition(':')
+                    if not separator:
+                        exc_msg = f'Invalid other name {other_name!r}; expected "<oid>:<hex>"'
+                        raise ValueError(exc_msg)
+                    general_names.append(x509.OtherName(x509.ObjectIdentifier(type_id), bytes.fromhex(value)))
             else:
                 logger.debug('JSON Cert Request Converter: Skipping unsupported SAN type: %s', san_type)
         return general_names

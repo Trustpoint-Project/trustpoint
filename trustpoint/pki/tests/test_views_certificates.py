@@ -365,6 +365,21 @@ class TestCertificateDownloadView:
         assert response.status_code == 200
         assert 'my_cert.pem' in response['Content-Disposition']
 
+    def test_custom_filename_cannot_inject_a_header_parameter(
+        self, rf: RequestFactory, admin_user, issuing_ca_instance
+    ):
+        """Quotes in the URL filename stay inside the quoted filename value."""
+        cert_model = issuing_ca_instance['issuing_ca'].credential.certificate
+        request = rf.get('')
+        request.user = admin_user
+        view = CertificateDownloadView()
+        view.kwargs = {'pk': cert_model.pk, 'file_format': 'pem', 'file_name': 'a"; filename=evil.exe'}
+
+        response = view.get(request, pk=str(cert_model.pk), file_format='pem')
+
+        assert response.status_code == 200
+        assert response['Content-Disposition'] == 'attachment; filename="a\\"; filename=evil.exe"'
+
     def test_download_uses_common_name_for_filename(self, rf: RequestFactory, admin_user, issuing_ca_instance):
         """Test that common name is used for filename when available."""
         issuing_ca = issuing_ca_instance['issuing_ca']

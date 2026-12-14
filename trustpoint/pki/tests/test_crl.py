@@ -465,6 +465,31 @@ def test_crl_model_create_from_pem_valid_crl(issuing_ca_instance: dict[str, Any]
     assert crl_model.is_active is True
 
 
+def test_expired_crl_cannot_be_imported_as_active(issuing_ca_instance: dict[str, Any]) -> None:
+    """An already-expired CRL is only accepted for archival, never as the active CRL."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from datetime import datetime, timedelta, timezone
+
+    issuing_ca = issuing_ca_instance['issuing_ca']
+    subject = issuing_ca.ca_certificate_model.get_certificate_serializer().as_crypto().subject
+    now = datetime.now(timezone.utc)
+    crl = (
+        x509.CertificateRevocationListBuilder()
+        .issuer_name(subject)
+        .last_update(now - timedelta(days=2))
+        .next_update(now - timedelta(days=1))
+        .sign(issuing_ca_instance['priv_key'], hashes.SHA256())
+    )
+    crl_pem = crl.public_bytes(serialization.Encoding.PEM).decode()
+
+    with pytest.raises(ValidationError, match='already expired'):
+        CrlModel.create_from_pem(issuing_ca, crl_pem)
+
+    archived = CrlModel.create_from_pem(issuing_ca, crl_pem, set_active=False)
+    assert archived.is_active is False
+
+
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize('duplicate', [True, False])
 def test_failed_crl_save_preserves_active_list(issuing_ca_instance: dict[str, Any], duplicate: bool) -> None:

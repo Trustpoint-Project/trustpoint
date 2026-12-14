@@ -12,11 +12,10 @@ from cryptography import x509
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from django.core.exceptions import ValidationError
-from django.db import models, transaction
+from django.db import IntegrityError, models, transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django_q.models import Schedule
-from django_q.tasks import schedule
 from trustpoint_core import oid
 
 from pki.models.certificate import CertificateModel, RevokedCertificateModel
@@ -885,6 +884,45 @@ class CaModel(LoggerMixin, CustomDeleteActionModel):
             return None
         return active_crl.get_crl_as_crypto()
 
+    def _upsert_crl_schedule(
+        self,
+        *,
+        name: str,
+        schedule_type: str,
+        next_run: dt.datetime,
+        minutes: int | None = None,
+        repeats: int = -1,
+    ) -> None:
+        """Create or replace one named CRL schedule, even on SQLite.
+
+        ``django_q.schedule`` checks for the name and then inserts, which races
+        under concurrent revocations. SQLite also ignores ``select_for_update``
+        and has no unique constraint on the name, so collapse any duplicates
+        once the upsert has finished.
+        """
+        defaults = {
+            'func': 'pki.tasks.generate_crl_for_ca',
+            'args': (self.pk,),
+            # The scheduler lifts this out of the task keyword arguments.
+            'kwargs': {'q_options': {'ack_failure': True, 'timeout': 600}},
+            'schedule_type': schedule_type,
+            'minutes': minutes,
+            'repeats': repeats,
+            'next_run': next_run,
+        }
+        existing = Schedule.objects.filter(name=name).order_by('-pk').values_list('pk', flat=True).first()
+        if existing is not None:
+            Schedule.objects.filter(name=name).exclude(pk=existing).delete()
+        try:
+            with transaction.atomic():
+                Schedule.objects.update_or_create(name=name, defaults=defaults)
+        except IntegrityError:
+            # A concurrent insert won the name between our read and write.
+            Schedule.objects.filter(name=name).update(**defaults)
+        duplicates = list(Schedule.objects.filter(name=name).order_by('-pk').values_list('pk', flat=True)[1:])
+        if duplicates:
+            Schedule.objects.filter(pk__in=duplicates).delete()
+
     @transaction.atomic
     def schedule_next_crl_generation(self, *, post_revocation_crl: bool = False) -> None:
         """Schedule the next CRL generation task for this CA using Django-Q2.
@@ -901,32 +939,25 @@ class CaModel(LoggerMixin, CustomDeleteActionModel):
 
         type(self).objects.select_for_update().get(pk=self.pk)
         base_name = f'crl_gen_{self.pk}'
-        q_options = {'ack_failure': True, 'timeout': 600}
 
         if post_revocation_crl:
             # Keep the normal repeating cycle; replace the pending one-shot refresh.
             Schedule.objects.filter(name=f'{base_name}_now').delete()
-            schedule(
-                'pki.tasks.generate_crl_for_ca',
-                self.id,
+            self._upsert_crl_schedule(
+                name=f'{base_name}_now',
                 schedule_type=Schedule.ONCE,
                 next_run=scheduled_time,
-                name=f'{base_name}_now',
-                q_options=q_options,
             )
         else:
             # A repeating schedule survives a crash or timeout; a one-shot chain does not.
             # Match task arguments to replace legacy name-based schedules safely too.
             Schedule.objects.filter(func='pki.tasks.generate_crl_for_ca', args=str((self.pk,))).delete()
-            schedule(
-                'pki.tasks.generate_crl_for_ca',
-                self.id,
+            self._upsert_crl_schedule(
+                name=base_name,
                 schedule_type=Schedule.MINUTES,
                 minutes=max(1, round(float(self.crl_cycle_interval_hours) * 60)),
                 repeats=-1,
                 next_run=scheduled_time,
-                name=base_name,
-                q_options=q_options,
             )
 
         self.last_crl_generation_started_at = scheduled_time

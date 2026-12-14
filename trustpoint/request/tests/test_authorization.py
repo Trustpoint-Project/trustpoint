@@ -456,6 +456,15 @@ class TestSecurityConfigAuthorization:
 
 
 class TestManualAndRestAuthorization:
+    @pytest.mark.parametrize('count', [0, 2])
+    def test_manual_authorization_fails_closed_without_one_security_config(self, count: int) -> None:
+        """Manual issuance must not skip the hardened policy when the policy row is missing or ambiguous."""
+        context = MagicMock(spec=BaseCertificateRequestContext)
+        with patch.object(SecurityConfig.objects, 'count', return_value=count):
+            with pytest.raises(ValueError, match='exactly one SecurityConfig'):
+                ManualAuthorization().authorize(context)
+        context.error.assert_called_once_with('Security policy is unavailable.', http_status=503)
+
     def test_manual_authorization_contains_manual_protocol(self) -> None:
         protocols = next(
             component for component in ManualAuthorization().components if isinstance(component, ProtocolAuthorization)
