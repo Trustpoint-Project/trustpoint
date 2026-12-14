@@ -1599,6 +1599,26 @@ class TestAssignedProfileWebViews:
         assigned_profile.refresh_from_db()
         assert assigned_profile.next_certificate_update_scheduled <= timezone.now()
 
+    def test_force_update_refuses_disabled_assignment(
+        self,
+        web_client: Client,
+        agent: TrustpointAgent,
+        assigned_profile: AgentAssignedProfile,
+    ):
+        """The browser view must not promise a renewal the agent poll will never deliver."""
+        scheduled = timezone.now() + timedelta(days=30)
+        assigned_profile.next_certificate_update_scheduled = scheduled
+        assigned_profile.enabled = False
+        assigned_profile.save()
+        url = reverse(
+            'agents:assigned-profiles-force-update',
+            kwargs={'agent_id': agent.pk, 'pk': assigned_profile.pk},
+        )
+        response = web_client.post(url)
+        assert response.status_code == 302
+        assigned_profile.refresh_from_db()
+        assert assigned_profile.next_certificate_update_scheduled == scheduled
+
 
 @pytest.mark.django_db
 class TestProfileSecretsAndEditor:
@@ -1783,3 +1803,125 @@ class TestAuditAndThrottleFixes:
     def test_agent_is_an_authenticated_principal(self, agent: TrustpointAgent):
         assert agent.is_authenticated is True
         assert agent.is_anonymous is False
+
+
+@pytest.fixture
+def agent_reader_client(api_client: APIClient, admin_user: AbstractBaseUser) -> APIClient:
+    """Return an API client allowed to read agent records."""
+    api_client.force_authenticate(admin_user)
+    return api_client
+
+
+@pytest.mark.django_db
+class TestAgentReadApi:
+    """Service-account access to registered agents and their profile assignments."""
+
+    def test_requires_authentication(self, api_client: APIClient, agent: TrustpointAgent):
+        assert api_client.get('/api/agents/').status_code == status.HTTP_401_UNAUTHORIZED
+
+    def test_list_and_detail_expose_liveness(self, agent_reader_client: APIClient, agent: TrustpointAgent):
+        agent.last_seen_at = timezone.now()
+        agent.save(update_fields=['last_seen_at'])
+
+        listing = agent_reader_client.get('/api/agents/')
+        assert listing.status_code == status.HTTP_200_OK
+        entry = next(item for item in listing.data['results'] if item['id'] == agent.pk)
+        assert entry['agent_id'] == 'test-agent-1'
+        assert entry['last_seen_at'] is not None
+        assert 'claim_token' not in entry
+
+        detail = agent_reader_client.get(f'/api/agents/{agent.pk}/')
+        assert detail.status_code == status.HTTP_200_OK
+        assert detail.data['id'] == agent.pk
+
+    def test_assignments_expose_renewal_state_without_claim_token(
+        self,
+        agent_reader_client: APIClient,
+        agent: TrustpointAgent,
+        assigned_profile: AgentAssignedProfile,
+    ):
+        response = agent_reader_client.get(f'/api/agents/{agent.pk}/assignments/')
+
+        assert response.status_code == status.HTTP_200_OK
+        assert len(response.data) == 1
+        entry = response.data[0]
+        assert entry['id'] == assigned_profile.pk
+        assert entry['profile_name'] == 'Test Workflow'
+        assert entry['next_certificate_update'] is not None
+        assert entry['failure_count'] == 0
+        assert 'claim_token' not in entry
+
+    def test_force_update_schedules_and_audits(
+        self,
+        agent_reader_client: APIClient,
+        agent: TrustpointAgent,
+        assigned_profile: AgentAssignedProfile,
+    ):
+        assigned_profile.claimed_at = timezone.now()
+        assigned_profile.claim_token = uuid.uuid4()
+        assigned_profile.save(update_fields=['claimed_at', 'claim_token'])
+        before = timezone.now()
+
+        response = agent_reader_client.post(f'/api/agents/{agent.pk}/assignments/{assigned_profile.pk}/force-update/')
+
+        assert response.status_code == status.HTTP_202_ACCEPTED
+        assigned_profile.refresh_from_db()
+        assert assigned_profile.next_certificate_update_scheduled >= before
+        assert assigned_profile.claimed_at is None
+        assert assigned_profile.claim_token is None
+        assert AuditLog.objects.filter(
+            target_object_id=str(assigned_profile.pk),
+            details__action='force_renewal',
+        ).exists()
+
+    def test_force_update_rejects_foreign_assignment(
+        self,
+        agent_reader_client: APIClient,
+        agent: TrustpointAgent,
+        second_agent: TrustpointAgent,
+        workflow_definition: AgentProfileDefinition,
+    ):
+        foreign = AgentAssignedProfile.objects.create(agent=second_agent, workflow_definition=workflow_definition)
+
+        response = agent_reader_client.post(f'/api/agents/{agent.pk}/assignments/{foreign.pk}/force-update/')
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        foreign.refresh_from_db()
+        assert foreign.next_certificate_update_scheduled is None
+
+    @pytest.mark.parametrize('blocker', ['disabled', 'inactive_profile', 'inactive_agent'])
+    def test_force_update_rejects_undeliverable_assignment(
+        self,
+        agent_reader_client: APIClient,
+        agent: TrustpointAgent,
+        assigned_profile: AgentAssignedProfile,
+        workflow_definition: AgentProfileDefinition,
+        blocker: str,
+    ):
+        """An assignment the agent poll would never claim must not report success."""
+        original = assigned_profile.next_certificate_update_scheduled
+        if blocker == 'disabled':
+            assigned_profile.enabled = False
+            assigned_profile.save(update_fields=['enabled'])
+        elif blocker == 'inactive_profile':
+            workflow_definition.is_active = False
+            workflow_definition.save(update_fields=['is_active'])
+        else:
+            agent.is_active = False
+            agent.save(update_fields=['is_active'])
+
+        response = agent_reader_client.post(f'/api/agents/{agent.pk}/assignments/{assigned_profile.pk}/force-update/')
+
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assigned_profile.refresh_from_db()
+        assert assigned_profile.next_certificate_update_scheduled == original
+        assert not AuditLog.objects.filter(
+            target_object_id=str(assigned_profile.pk),
+            details__action='force_renewal',
+        ).exists()
+
+    def test_force_update_requires_authentication(
+        self, api_client: APIClient, agent: TrustpointAgent, assigned_profile: AgentAssignedProfile
+    ):
+        response = api_client.post(f'/api/agents/{agent.pk}/assignments/{assigned_profile.pk}/force-update/')
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED

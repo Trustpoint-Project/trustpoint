@@ -114,6 +114,23 @@ class TestDeviceViewSetList:
         for field in ('id', 'common_name', 'serial_number', 'device_type', 'created_at', 'rfc_4122_uuid'):
             assert field in item
 
+    def test_list_filters_by_device_type(self, authenticated_client: APIClient, device: DeviceModel) -> None:
+        """A caller can narrow the list instead of paging through every device."""
+        other_type = next(value for value, _label in DeviceModel.DeviceType.choices if value != device.device_type)
+
+        response = authenticated_client.get(reverse('device-list'), {'device_type': other_type})
+
+        assert response.status_code == status.HTTP_200_OK
+        assert device.pk not in [item['id'] for item in response.data['results']]
+
+    def test_list_searches_common_name(self, authenticated_client: APIClient, device: DeviceModel) -> None:
+        """Free-text search matches the device's main identifier."""
+        match = authenticated_client.get(reverse('device-list'), {'search': 'api-test-device'})
+        miss = authenticated_client.get(reverse('device-list'), {'search': 'no-such-device'})
+
+        assert [item['id'] for item in match.data['results']] == [device.pk]
+        assert miss.data['results'] == []
+
 
 @pytest.mark.django_db
 class TestDeviceViewSetRetrieve:

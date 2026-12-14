@@ -11,6 +11,7 @@ is a foreign key to ``django.contrib.auth.models.Group``.
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import secrets
 import sys
@@ -21,7 +22,8 @@ from zoneinfo import available_timezones
 
 from django.apps import apps
 from django.conf import settings
-from django.contrib.auth.models import AbstractUser, Group, Permission, UserManager
+from django.contrib.auth.hashers import make_password
+from django.contrib.auth.models import AbstractUser, AnonymousUser, Group, Permission, UserManager
 from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.db import models, transaction
@@ -38,8 +40,32 @@ if TYPE_CHECKING:
     from management.models.organization import OrganizationModel
 
 
+logger = logging.getLogger(__name__)
+
 SERVICE_ACCOUNT_PERMISSION_CODENAMES = frozenset({'use_rest_api'})
 USAGE_WRITE_INTERVAL = timedelta(minutes=1)
+
+
+def record_service_account_event(
+    account: TrustpointUser,
+    operation_type: str,
+    actor: TrustpointUser | AnonymousUser | None = None,
+    *,
+    details: dict[str, object] | None = None,
+) -> None:
+    """Append one service-account audit entry; a broken audit backend must not block the operation."""
+    from management.models import AuditLog  # noqa: PLC0415
+
+    try:
+        AuditLog.create_entry(
+            operation_type=operation_type,
+            target=account,
+            target_display=f'Service account: {account.username}',
+            actor=actor if isinstance(actor, TrustpointUser) else None,
+            details=details or {},
+        )
+    except Exception:
+        logger.exception('Failed to audit service account event %s for %s', operation_type, account.username)
 
 
 class BuiltinRole(models.TextChoices):
@@ -799,6 +825,41 @@ class ServiceAccountCredential(models.Model):
     def generate_secret() -> str:
         """Generate a secure random API secret."""
         return secrets.token_urlsafe(48)
+
+    @classmethod
+    def issue(
+        cls,
+        service_account: TrustpointUser,
+        *,
+        description: str = '',
+        actor: TrustpointUser | AnonymousUser | None = None,
+    ) -> tuple[ServiceAccountCredential, str]:
+        """Create one active credential and return it with its plaintext secret, which is never stored."""
+        secret = cls.generate_secret()
+        credential = cls.objects.create(
+            service_account=service_account,
+            client_id=cls.generate_client_id(),
+            hashed_secret=make_password(secret, hasher='unsalted_sha256'),
+            description=description or f'API key for {service_account.username}',
+        )
+        record_service_account_event(
+            service_account,
+            'SERVICE_ACCOUNT_CREDENTIAL_ISSUED',
+            actor,
+            details={'client_id': credential.client_id, 'description': credential.description},
+        )
+        return credential, secret
+
+    def revoke(self, *, actor: TrustpointUser | AnonymousUser | None = None) -> None:
+        """Deactivate this credential and record who revoked it."""
+        self.is_active = False
+        self.save(update_fields=['is_active'])
+        record_service_account_event(
+            self.service_account,
+            'SERVICE_ACCOUNT_CREDENTIAL_REVOKED',
+            actor,
+            details={'client_id': self.client_id},
+        )
 
 
 class UserClientCertificate(models.Model):

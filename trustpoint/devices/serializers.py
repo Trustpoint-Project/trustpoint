@@ -29,7 +29,7 @@ from onboarding.authorization import PermittedProtocolsAuthorization
 from onboarding.models import NoOnboardingConfigModel, OnboardingConfigModel, OnboardingPkiProtocol, OnboardingProtocol
 from pki.models.truststore import TruststoreModel
 
-from .models import DeviceModel, OpcUaGdsPushConfig
+from .models import DeviceModel, GdsPushCertificateMapping, OpcUaGdsPushConfig
 
 
 @extend_schema_field({'oneOf': [{'type': 'integer'}, {'type': 'string'}]})
@@ -389,6 +389,56 @@ class OpcUaGdsPushConfigSerializer(serializers.ModelSerializer[OpcUaGdsPushConfi
             'opc_gds_push_renewal_interval': {'min_value': 1},
             'opc_gds_push_domain_credential_renewal_interval': {'min_value': 1},
         }
+
+
+class GdsPushCertificateMappingSerializer(serializers.ModelSerializer[GdsPushCertificateMapping]):
+    """Expose one certificate-slot mapping and its last observed deployment state."""
+
+    class Meta:
+        """All fields are read-only evidence; mappings are written by the browser views."""
+
+        model = GdsPushCertificateMapping
+        fields = (
+            'id',
+            'issued_credential',
+            'last_issued_credential',
+            'certificate_group_id',
+            'certificate_group_name',
+            'certificate_type_id',
+            'certificate_type_name',
+            'profile_override',
+            'enabled',
+            'deployment_status',
+            'last_message',
+            'last_certificate_fingerprint',
+            'last_deployed_at',
+            'last_verified_at',
+        )
+        read_only_fields = fields
+
+
+class DeviceInventorySerializer(serializers.ModelSerializer[OpcUaGdsPushConfig]):
+    """Return the persisted GDS Push readback and per-slot deployment state of one device."""
+
+    mappings = serializers.SerializerMethodField()
+
+    class Meta:
+        """Expose observed evidence only, never connection secrets or renewal settings."""
+
+        model = OpcUaGdsPushConfig
+        fields = (
+            'device',
+            'opc_gds_push_certificate_inventory',
+            'opc_gds_push_certificate_inventory_updated_at',
+            'opc_gds_push_certificate_groups',
+            'opc_gds_push_managed_trustlist_state',
+            'mappings',
+        )
+        read_only_fields = fields
+
+    def get_mappings(self, obj: OpcUaGdsPushConfig) -> Any:
+        """Return the mapped certificate slots with their deployment status."""
+        return GdsPushCertificateMappingSerializer(obj.device.gds_push_certificate_mappings.all(), many=True).data
 
 
 class DeviceSerializer(serializers.ModelSerializer[DeviceModel]):

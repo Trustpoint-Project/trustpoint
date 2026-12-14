@@ -194,11 +194,12 @@ class TestOnboardingCreateForm:
         assert form.fields['onboarding_protocol'].choices == [
             (OnboardingProtocol.CMP_SHARED_SECRET.value, OnboardingProtocol.CMP_SHARED_SECRET.label),
             (OnboardingProtocol.REST_USERNAME_PASSWORD.value, OnboardingProtocol.REST_USERNAME_PASSWORD.label),
+            (OnboardingProtocol.MANUAL.value, OnboardingProtocol.MANUAL.label),
         ]
         rendered_field = str(form['onboarding_protocol'])
         assert '<option value="2"' in rendered_field
         assert '<option value="8"' in rendered_field
-        assert '<option value="0"' not in rendered_field
+        assert '<option value="0"' in rendered_field
         assert '<option value="4"' not in rendered_field
         assert str(OnboardingProtocol.CMP_SHARED_SECRET.label) in rendered_field
 
@@ -225,7 +226,7 @@ class TestOnboardingCreateForm:
 
         assert '<option value="2"' in rendered_field
         assert '<option value="1"' not in rendered_field
-        assert '<option value="0"' not in rendered_field
+        assert '<option value="0"' in rendered_field
         assert '<option value="4"' not in rendered_field
         assert '<option value="8"' not in rendered_field
 
@@ -352,6 +353,36 @@ class TestOnboardingCreateForm:
 
         assert device.onboarding_config.est_password is not None
         assert len(device.onboarding_config.est_password) > 0
+
+    @pytest.mark.usefixtures('permissive_protocol_policy')
+    def test_save_manual_onboarding_without_pki_protocols(self, device_instance: dict[str, Any]) -> None:
+        """Manual onboarding needs no PKI protocol for application credential issuance."""
+        form_data = {
+            'common_name': 'manual-onboard-device',
+            'serial_number': 'SN999999',
+            'domain': device_instance['domain'].pk,
+            'onboarding_protocol': str(OnboardingProtocol.MANUAL.value),
+            'onboarding_pki_protocols': [],
+        }
+
+        form = OnboardingCreateForm(data=form_data)
+        assert form.is_valid(), f'Form errors: {form.errors}'
+        device = form.save(device_type=DeviceModel.DeviceType.GENERIC_DEVICE)
+        assert device.onboarding_config.onboarding_protocol == OnboardingProtocol.MANUAL
+        assert device.onboarding_config.get_pki_protocols() == []
+
+    def test_non_manual_onboarding_requires_pki_protocol(self, device_instance: dict[str, Any]) -> None:
+        """CMP/EST/REST onboarding still needs at least one PKI protocol."""
+        form_data = {
+            'common_name': 'cmp-onboard-device',
+            'domain': device_instance['domain'].pk,
+            'onboarding_protocol': str(OnboardingProtocol.CMP_SHARED_SECRET.value),
+            'onboarding_pki_protocols': [],
+        }
+
+        form = OnboardingCreateForm(data=form_data)
+        assert not form.is_valid()
+        assert 'Select at least one PKI protocol.' in form.non_field_errors()
 
 
 @pytest.mark.django_db

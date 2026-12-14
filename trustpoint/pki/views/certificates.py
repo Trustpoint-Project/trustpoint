@@ -32,7 +32,7 @@ from trustpoint_core.archiver import ArchiveFormat, Archiver
 from trustpoint_core.oid import NameOid
 from trustpoint_core.serializer import CertificateCollectionSerializer, CertificateFormat
 
-from pki.filters import CertificateFilter
+from pki.filters import CertificateApiFilter, CertificateFilter
 from pki.models import CertificateModel
 from pki.models.truststore import ActiveTrustpointTlsServerCredentialModel
 from pki.serializer.certificate import (
@@ -481,7 +481,7 @@ class CertificateViewSet(
     permission_classes = (IsAuthenticated,)
     pagination_class = PageNumberPagination
     filter_backends = (DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter)
-    filterset_fields: ClassVar = ['serial_number', 'not_valid_before']
+    filterset_class = CertificateApiFilter
     search_fields: ClassVar = ['common_name', 'sha256_fingerprint']
     ordering_fields: ClassVar = ['common_name', 'created_at']
 

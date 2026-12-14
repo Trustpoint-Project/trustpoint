@@ -10,7 +10,7 @@ import django_filters
 from django.db.models import QuerySet
 from django.utils import timezone
 
-from management.models import NotificationModel
+from management.models import NotificationModel, NotificationStatus
 
 
 class NotificationFilter(django_filters.FilterSet):
@@ -19,6 +19,8 @@ class NotificationFilter(django_filters.FilterSet):
     notification_type = django_filters.CharFilter(method='filter_by_multiple_types', label='Notification Type')
     notification_source = django_filters.CharFilter(method='filter_by_multiple_sources', label='Notification Source')
     date_range = django_filters.CharFilter(method='filter_by_date_range', label='Date Range')
+    is_read = django_filters.BooleanFilter(method='filter_by_read_state', label='Read')
+    is_solved = django_filters.BooleanFilter(method='filter_by_solved_state', label='Solved')
 
     class Meta:
         """Configures the filter set's model and fields for filtering."""
@@ -63,6 +65,32 @@ class NotificationFilter(django_filters.FilterSet):
             sources = value.split(',')
             return queryset.filter(notification_source__in=sources)
         return queryset
+
+    @staticmethod
+    def filter_by_read_state(
+        queryset: QuerySet[NotificationModel],
+        _: str,
+        value: bool | None,  # noqa: FBT001 - filter signature is fixed
+    ) -> QuerySet[NotificationModel]:
+        """Filter by whether the NEW status is still attached."""
+        if value is None:
+            return queryset
+        if value:
+            return queryset.exclude(statuses__status=NotificationStatus.StatusChoices.NEW)
+        return queryset.filter(statuses__status=NotificationStatus.StatusChoices.NEW)
+
+    @staticmethod
+    def filter_by_solved_state(
+        queryset: QuerySet[NotificationModel],
+        _: str,
+        value: bool | None,  # noqa: FBT001 - filter signature is fixed
+    ) -> QuerySet[NotificationModel]:
+        """Filter by whether the SOLVED status is attached."""
+        if value is None:
+            return queryset
+        if value:
+            return queryset.filter(statuses__status=NotificationStatus.StatusChoices.SOLVED)
+        return queryset.exclude(statuses__status=NotificationStatus.StatusChoices.SOLVED)
 
     @staticmethod
     def filter_by_date_range(queryset: QuerySet[NotificationModel], _: str, value: str) -> QuerySet[NotificationModel]:

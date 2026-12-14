@@ -24,7 +24,7 @@ jobs:
     permissions:
       contents: read
     env:
-      # Non-privileged host ports so a busy 80/443 on the runner cannot fail the job.
+      # Runner images bind 127.0.0.2:443 (outbound proxy), so publishing host 443 fails.
       TP_HTTP_PORT: '8080'
       TP_HTTPS_PORT: '8443'
     steps:

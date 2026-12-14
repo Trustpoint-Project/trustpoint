@@ -20,6 +20,7 @@ class CertificateProfileModel(models.Model):
         APPLICATION = 'application', _('Application Credential')
         DOMAIN = 'domain', _('Domain Credential')
         EVIDENCE_SIGNING_CREDENTIAL = 'traceability_credential', _('Traceability Credential')
+        CA = 'ca', _('CA Certificate')
 
     unique_name = models.CharField(max_length=255, unique=True)
     display_name = models.CharField(max_length=255, blank=True, default='')

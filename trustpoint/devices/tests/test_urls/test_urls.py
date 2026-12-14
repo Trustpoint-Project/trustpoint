@@ -10,6 +10,7 @@ from devices import views
 
 # TODO(Air): Adjust paths to cover updated views.
 
+
 @pytest.mark.parametrize(
     ('url_name', 'kwargs', 'view_class'),
     [
@@ -17,7 +18,11 @@ from devices import views
         ('devices:devices', {}, views.DeviceTableView),
         ('devices:devices_create_onboarding', {}, views.DeviceCreateOnboardingView),
         # Certificate Lifecycle Management
-        ('devices:devices_certificate_lifecycle_management', {'pk': 1}, views.DeviceCertificateLifecycleManagementSummaryView),
+        (
+            'devices:devices_certificate_lifecycle_management',
+            {'pk': 1},
+            views.DeviceCertificateLifecycleManagementSummaryView,
+        ),
         (
             'devices:devices_certificate_lifecycle_management_choose_issuance_method',
             {'pk': 1, 'profile_id': 1},
@@ -27,6 +32,21 @@ from devices import views
             'devices:devices_certificate_lifecycle_management_issue_csr_credential',
             {'pk': 1, 'profile_id': 1},
             views.DeviceIssueCsrCredentialView,
+        ),
+        (
+            'devices:devices_certificate_lifecycle_management_choose_domain_credential_issuance_method',
+            {'pk': 1, 'profile_id': 1},
+            views.DeviceChooseDomainCredentialIssuanceMethodView,
+        ),
+        (
+            'devices:devices_certificate_lifecycle_management_issue_domain_credential',
+            {'pk': 1, 'profile_id': 1},
+            views.DeviceIssueDomainCredentialView,
+        ),
+        (
+            'devices:devices_certificate_lifecycle_management_issue_domain_credential_csr',
+            {'pk': 1, 'profile_id': 1},
+            views.DeviceIssueDomainCredentialCsrView,
         ),
         # Certificate Lifecycle Management - Credential Issuance
         # (
@@ -82,21 +102,21 @@ from devices import views
         #     {'pk': 1, 'certificate_template': 'template'},
         #     views.OnboardingEstApplicationCredentialsHelpView,
         # ),
-        #('devices:help-onboarding_est-ldevid', {'pk': 1}, views.OnboardingEstApplicationCredentialsHelpView),
-        #('devices:help-onboarding_est-idevid', {'pk': 1}, views.OnboardingEstIdevidHelpView),
-        #('devices:help-onboarding_est-idevid-registration', {'pk': 1}, views.OnboardingEstIdevidRegistrationHelpView),
-        #('devices:help-onboarding_method_select-idevid', {'pk': 1}, views.OnboardingMethodSelectIdevidHelpView),
+        # ('devices:help-onboarding_est-ldevid', {'pk': 1}, views.OnboardingEstApplicationCredentialsHelpView),
+        # ('devices:help-onboarding_est-idevid', {'pk': 1}, views.OnboardingEstIdevidHelpView),
+        # ('devices:help-onboarding_est-idevid-registration', {'pk': 1}, views.OnboardingEstIdevidRegistrationHelpView),
+        # ('devices:help-onboarding_method_select-idevid', {'pk': 1}, views.OnboardingMethodSelectIdevidHelpView),
         # Downloads
-        #('devices:download', {'pk': 1}, views.DownloadPageDispatcherView),
-        #('devices:certificate-download', {'pk': 1}, views.CertificateDownloadView),
+        # ('devices:download', {'pk': 1}, views.DownloadPageDispatcherView),
+        # ('devices:certificate-download', {'pk': 1}, views.CertificateDownloadView),
         ('devices:devices_credential-download', {'pk': 1}, views.DeviceManualCredentialDownloadView),
         ('devices:devices_browser_otp_view', {'pk': 1}, views.DeviceBrowserOnboardingOTPView),
         ('devices:browser_login', {}, views.DeviceOnboardingBrowserLoginView),
         ('devices:browser_domain_credential_download', {'pk': 1}, views.DeviceBrowserCredentialDownloadView),
         ('devices:devices_browser_cancel', {'pk': 1}, views.DeviceBrowserOnboardingCancelView),
         # Revoke Views
-        #('devices:credential_revocation', {'pk': 1, 'credential_pk': 1}, views.DeviceCredentialRevocationView),
-        #('devices:device_revocation', {'pk': 1}, views.DeviceRevocationView),
+        # ('devices:credential_revocation', {'pk': 1, 'credential_pk': 1}, views.DeviceCredentialRevocationView),
+        # ('devices:device_revocation', {'pk': 1}, views.DeviceRevocationView),
         ('devices:devices_device_delete', {'pks': '1/2/3'}, views.DeviceBulkDeleteView),
     ],
 )

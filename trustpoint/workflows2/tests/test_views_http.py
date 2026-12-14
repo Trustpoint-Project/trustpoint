@@ -3,9 +3,10 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
 import json
+from datetime import timedelta
 from unittest.mock import patch
+from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
@@ -26,7 +27,6 @@ from workflows2.models import (
     Workflow2WorkerHeartbeat,
 )
 from workflows2.services.dispatch import EventSource, WorkflowDispatchService
-
 
 GRAPH_YAML = """\
 schema: trustpoint.workflow.v2
@@ -608,6 +608,17 @@ workflow:
         run.refresh_from_db()
         self.assertEqual(run.status, Workflow2Run.STATUS_STOPPED)
         self.assertTrue(run.finalized)
+
+    def test_stop_and_cancel_unknown_instance_return_404(self) -> None:
+        """A stale link to a deleted instance is a 404, not a server error."""
+        self.client.force_login(self.user)
+        unknown = uuid4()
+
+        stop = self.client.post(reverse('workflows2:instances-stop', args=[unknown]))
+        cancel = self.client.post(reverse('workflows2:instances-cancel', args=[unknown]))
+
+        self.assertEqual(stop.status_code, 404)
+        self.assertEqual(cancel.status_code, 404)
 
     def test_release_run_idempotency_view_allows_same_request_again(self) -> None:
         self.client.force_login(self.user)
