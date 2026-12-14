@@ -42,8 +42,8 @@ def _json_object(value: Any) -> dict[str, Any]:
 
 
 def _expire_pending_approvals() -> None:
-    """Expire due approvals through the shared runtime service."""
-    expire_pending_approvals()
+    """Expire due approvals and queue the continuation; never run steps on a GET."""
+    expire_pending_approvals(drain_inline=False)
 
 
 def _build_timeout_context(

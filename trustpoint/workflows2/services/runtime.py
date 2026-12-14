@@ -716,7 +716,7 @@ class WorkflowRuntimeService:
         CmpTransactionState.sync_from_workflow2_run(run=run)
 
 
-def expire_pending_approvals(*, limit: int = 100) -> None:
+def expire_pending_approvals(*, limit: int = 100, drain_inline: bool = True) -> None:
     """Expire a bounded batch of due approvals and continue their instances once each.
 
     This runs from the worker as well as the approval pages, so a configured
@@ -762,4 +762,4 @@ def expire_pending_approvals(*, limit: int = 100) -> None:
             if inst.status == Workflow2Instance.STATUS_AWAITING and inst.current_step == approval.step_id:
                 continued = runtime.record_approval_timeout_locked(inst=inst, approval=approval)
                 if continued:
-                    dispatch.continue_instance(instance=inst)
+                    dispatch.continue_instance(instance=inst, drain=drain_inline)

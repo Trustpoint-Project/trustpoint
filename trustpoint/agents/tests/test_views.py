@@ -717,6 +717,13 @@ class TestAgentJobsView:
 class TestAgentJobResultView:
     """Test AgentJobResultView API endpoint."""
 
+    @staticmethod
+    def _claim(assigned_profile: AgentAssignedProfile) -> str:
+        token = uuid.uuid4()
+        AgentAssignedProfile.objects.filter(pk=assigned_profile.pk).update(claim_token=token)
+        assigned_profile.refresh_from_db()
+        return str(token)
+
     @patch('agents.api_views.AgentCertificateAuthentication.authenticate')
     def test_post_result_disabled_by_security_config(
         self,
@@ -753,6 +760,7 @@ class TestAgentJobResultView:
             'profile_id': assigned_profile.pk,
             'success': True,
             'error_message': '',
+            'job_token': self._claim(assigned_profile),
         }
 
         response = api_client.post('/api/agents/jobs/result/', payload, format='json')
@@ -783,6 +791,7 @@ class TestAgentJobResultView:
             'profile_id': assigned_profile.pk,
             'success': False,
             'error_message': 'Connection timeout',
+            'job_token': self._claim(assigned_profile),
         }
 
         response = api_client.post('/api/agents/jobs/result/', payload, format='json')
@@ -804,13 +813,72 @@ class TestAgentJobResultView:
         mock_auth.return_value = (agent, None)
         response = api_client.post(
             '/api/agents/jobs/result/',
-            {'profile_id': assigned_profile.pk, 'success': False, 'error_message': 'x' * 3000},
+            {
+                'profile_id': assigned_profile.pk,
+                'success': False,
+                'error_message': 'x' * 3000,
+                'job_token': self._claim(assigned_profile),
+            },
             format='json',
         )
 
         assert response.status_code == 200
         assigned_profile.refresh_from_db()
         assert len(assigned_profile.last_error) == 2000
+
+    @patch('agents.api_views.AgentCertificateAuthentication.authenticate')
+    def test_post_result_requires_a_matching_claim(
+        self,
+        mock_auth: Mock,
+        api_client: APIClient,
+        agent: TrustpointAgent,
+        assigned_profile: AgentAssignedProfile,
+    ):
+        """A result without the current claim token is refused."""
+        mock_auth.return_value = (agent, None)
+        token = self._claim(assigned_profile)
+
+        missing = api_client.post(
+            '/api/agents/jobs/result/',
+            {'profile_id': assigned_profile.pk, 'success': True},
+            format='json',
+        )
+        stale = api_client.post(
+            '/api/agents/jobs/result/',
+            {'profile_id': assigned_profile.pk, 'success': True, 'job_token': '00000000-0000-0000-0000-000000000000'},
+            format='json',
+        )
+
+        assert missing.status_code == 409
+        assert stale.status_code == 409
+        assigned_profile.refresh_from_db()
+        assert assigned_profile.claim_token is not None
+        assert str(assigned_profile.claim_token) == token
+
+    @patch('agents.api_views.AgentCertificateAuthentication.authenticate')
+    def test_post_result_replay_is_refused(
+        self,
+        mock_auth: Mock,
+        api_client: APIClient,
+        agent: TrustpointAgent,
+        assigned_profile: AgentAssignedProfile,
+    ):
+        """The same result cannot be applied twice after the claim was consumed."""
+        mock_auth.return_value = (agent, None)
+        payload = {
+            'profile_id': assigned_profile.pk,
+            'success': True,
+            'job_token': self._claim(assigned_profile),
+        }
+        assert api_client.post('/api/agents/jobs/result/', payload, format='json').status_code == 200
+        assigned_profile.refresh_from_db()
+        first_update = assigned_profile.last_certificate_update
+
+        replay = api_client.post('/api/agents/jobs/result/', payload, format='json')
+
+        assert replay.status_code == 409
+        assigned_profile.refresh_from_db()
+        assert assigned_profile.last_certificate_update == first_update
 
     @patch('agents.api_views.AgentCertificateAuthentication.authenticate')
     def test_post_result_profile_not_found(
@@ -1182,13 +1250,15 @@ class TestScheduleFromCertificate:
         now = timezone.now()
         assigned_profile.renewal_threshold_days = 5
         assigned_profile.save()
+        token = uuid.uuid4()
+        AgentAssignedProfile.objects.filter(pk=assigned_profile.pk).update(claim_token=token)
         with (
             patch('agents.api_views.AgentCertificateAuthentication.authenticate', return_value=(agent, None)),
             patch.object(AgentAssignedProfile, 'certificate_not_after', return_value=now + timedelta(days=20)),
         ):
             response = api_client.post(
                 '/api/agents/jobs/result/',
-                {'profile_id': assigned_profile.pk, 'success': True},
+                {'profile_id': assigned_profile.pk, 'success': True, 'job_token': str(token)},
                 format='json',
             )
         assert response.status_code == 200
@@ -1312,11 +1382,17 @@ class TestJobClaims:
         mock_auth.return_value = (agent, None)
         agent.device.domain = None
         agent.device.save()
-        assert api_client.get('/api/agents/jobs/').json()['jobs']
+        jobs = api_client.get('/api/agents/jobs/').json()['jobs']
+        assert jobs
         before = timezone.now()
         response = api_client.post(
             '/api/agents/jobs/result/',
-            {'profile_id': assigned_profile.pk, 'success': False, 'error_message': 'timeout'},
+            {
+                'profile_id': assigned_profile.pk,
+                'success': False,
+                'error_message': 'timeout',
+                'job_token': jobs[0]['job_token'],
+            },
             format='json',
         )
         assert response.status_code == 200
@@ -1581,6 +1657,37 @@ class TestAssignedProfileWebViews:
         assigned_profile.refresh_from_db()
         assert assigned_profile.next_certificate_update_scheduled is not None
         assert assigned_profile.next_certificate_update_scheduled > timezone.now() + timedelta(days=6)
+
+    def test_edit_keeps_an_inflight_claim(
+        self,
+        web_client: Client,
+        agent: TrustpointAgent,
+        assigned_profile: AgentAssignedProfile,
+    ):
+        """An admin edit must not clear the claim of a job the agent is running."""
+        token = uuid.uuid4()
+        AgentAssignedProfile.objects.filter(pk=assigned_profile.pk).update(
+            claim_token=token,
+            claimed_at=timezone.now(),
+        )
+
+        response = web_client.post(
+            reverse(
+                'agents:assigned-profiles-edit',
+                kwargs={'agent_id': agent.pk, 'pk': assigned_profile.pk},
+            ),
+            {
+                'renewal_threshold_days': assigned_profile.renewal_threshold_days,
+                'subject': 'edited-subject',
+                'subject_alt_name': assigned_profile.subject_alt_name,
+                'enabled': True,
+            },
+        )
+
+        assert response.status_code == 302
+        assigned_profile.refresh_from_db()
+        assert assigned_profile.claim_token == token
+        assert assigned_profile.subject == 'edited-subject'
 
     def test_force_update_sets_schedule(
         self,

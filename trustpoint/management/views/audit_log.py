@@ -38,6 +38,7 @@ from trustpoint.logger import LoggerMixin
 from trustpoint.page_context import PageContextMixin
 from trustpoint.views.base import UserPermissionRequiredMixin
 from users.permissions import AppPermissions
+from users.throttling import SafeScopedRateThrottle
 from util.audit_log_export import encode_json
 
 if TYPE_CHECKING:
@@ -400,7 +401,8 @@ class CanAddAuditLog(BasePermission):
 class AuditLogViewSet(mixins.CreateModelMixin, viewsets.GenericViewSet[AuditLog]):
     """Append an external event to the tamper-evident audit chain."""
 
-    # shortcut: payload size and rate rely on global Django/DRF limits; add a cap and throttle if ingestion grows.
     serializer_class = AuditLogIngestSerializer
     permission_classes = (CanAddAuditLog,)
+    throttle_classes = (SafeScopedRateThrottle,)
+    throttle_scope = 'audit_ingest'
     filter_backends = ()

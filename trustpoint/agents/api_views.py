@@ -485,7 +485,7 @@ class AgentJobResultRequestSerializer(serializers.Serializer):  # type: ignore[t
     job_token = serializers.UUIDField(
         required=False,
         allow_null=True,
-        help_text='Claim token returned by the jobs endpoint. Required for claimed jobs.',
+        help_text='Claim token returned by the jobs endpoint. Required; the result is refused without it.',
     )
 
 
@@ -606,7 +606,7 @@ class AgentJobResultView(LoggerMixin, APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        if job_token is not None and profile.claim_token is not None and profile.claim_token != job_token:
+        if profile.claim_token is None or job_token != profile.claim_token:
             self.logger.warning(
                 'Agent %s reported a stale or invalid claim token for profile %d',
                 agent.agent_id,

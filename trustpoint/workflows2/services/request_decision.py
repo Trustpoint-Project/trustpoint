@@ -30,30 +30,27 @@ def resolve_request_decision(run: Workflow2Run | Any) -> Workflow2RequestDecisio
     run_status = str(getattr(run, 'status', '') or '')
     approval_statuses = _approval_statuses_for_run(run)
 
-    decision = Workflow2RequestDecision.FAIL
-    if Workflow2Approval.STATUS_REJECTED in approval_statuses:
-        decision = Workflow2RequestDecision.REJECT
-    elif Workflow2Approval.STATUS_EXPIRED in approval_statuses:
-        decision = Workflow2RequestDecision.FAIL
-    elif run_status == Workflow2Run.STATUS_REJECTED:
-        decision = Workflow2RequestDecision.REJECT
-    elif run_status in {
+    # A terminal run state wins over the history: an approval that was rejected
+    # before an escalation may still sit in the table of a finished run.
+    if run_status in {Workflow2Run.STATUS_APPROVED, Workflow2Run.STATUS_FINISHED}:
+        return Workflow2RequestDecision.CONTINUE
+    if run_status == Workflow2Run.STATUS_REJECTED:
+        return Workflow2RequestDecision.REJECT
+    if run_status in {
         Workflow2Run.STATUS_TIMED_OUT,
         Workflow2Run.STATUS_CANCELLED,
         Workflow2Run.STATUS_STOPPED,
     }:
-        decision = Workflow2RequestDecision.FAIL
-    elif Workflow2Approval.STATUS_PENDING in approval_statuses or run_status in {
+        return Workflow2RequestDecision.FAIL
+    if Workflow2Approval.STATUS_PENDING in approval_statuses or run_status in {
         *WorkflowRunTransitionService.ACTIVE_STATUSES,
         *WorkflowRunTransitionService.BLOCKED_STATUSES,
     }:
-        decision = Workflow2RequestDecision.WAIT
-    elif run_status in {
-        Workflow2Run.STATUS_APPROVED,
-        Workflow2Run.STATUS_FINISHED,
-    }:
-        decision = Workflow2RequestDecision.CONTINUE
-    return decision
+        return Workflow2RequestDecision.WAIT
+    # No active or terminal run state recorded: fall back to the approval history.
+    if Workflow2Approval.STATUS_REJECTED in approval_statuses:
+        return Workflow2RequestDecision.REJECT
+    return Workflow2RequestDecision.FAIL
 
 
 def _approval_statuses_for_run(run: Workflow2Run | Any) -> set[str]:

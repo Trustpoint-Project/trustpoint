@@ -120,3 +120,48 @@ class ApprovalLifecycleTests(TestCase):
         )
 
         assert resolve_request_decision(run) == Workflow2RequestDecision.FAIL
+
+
+def test_finished_run_wins_over_a_historical_rejection() -> None:
+    """A rejected step that escalated must not turn a finished request into a rejection."""
+    definition = _definition()
+    run = Workflow2Run.objects.create(
+        trigger_on='workflows2.test',
+        event_json={},
+        status=Workflow2Run.STATUS_FINISHED,
+        finalized=True,
+    )
+    instance = Workflow2Instance.objects.create(
+        definition=definition,
+        run=run,
+        event_json={},
+        status=Workflow2Instance.STATUS_FINISHED,
+    )
+    Workflow2Approval.objects.create(
+        instance=instance,
+        step_id='review',
+        status=Workflow2Approval.STATUS_REJECTED,
+    )
+
+    assert resolve_request_decision(run) == Workflow2RequestDecision.CONTINUE
+
+
+def test_continue_instance_can_queue_without_draining() -> None:
+    """A page-triggered continuation must leave the step to the worker or drain."""
+    from unittest.mock import patch
+
+    from workflows2.models import Workflow2Job
+    from workflows2.services.dispatch import WorkflowDispatchService
+
+    definition = _definition()
+    instance = Workflow2Instance.objects.create(
+        definition=definition,
+        event_json={},
+        status=Workflow2Instance.STATUS_QUEUED,
+    )
+
+    with patch.object(WorkflowDispatchService, 'drain_pending_jobs_if_inline') as drain:
+        WorkflowDispatchService().continue_instance(instance=instance, drain=False)
+
+    drain.assert_not_called()
+    assert Workflow2Job.objects.filter(instance=instance, status=Workflow2Job.STATUS_QUEUED).exists()

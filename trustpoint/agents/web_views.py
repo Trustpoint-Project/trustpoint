@@ -506,20 +506,26 @@ class AgentAssignedProfileEditView(
         if not self.request.user.has_perm(AppPermissions.MANAGE_DEVICES):
             raise PermissionDenied
         assignment: AgentAssignedProfile = form.save(commit=False)
-        if 'renewal_threshold_days' in form.changed_data:
+        changed = set(form.changed_data)
+        if 'renewal_threshold_days' in changed:
             assignment.next_certificate_update_scheduled = next_update_after_success(
                 assignment,
                 timezone.now(),
             )
+            changed.add('next_certificate_update_scheduled')
         with transaction.atomic():
-            assignment.save()
-            AuditLog.create_entry(
-                operation_type=AuditLog.OperationType.MODEL_UPDATED,
-                target=assignment,
-                target_display=(f'Agent Assignment: {assignment.agent.name} / {assignment.workflow_definition.name}'),
-                actor=self.request.user if self.request.user.is_authenticated else None,
-                details={'changed_fields': list(form.changed_data)},
-            )
+            if changed:
+                # Save only the edited columns so a stale claim or schedule cannot be written back.
+                assignment.save(update_fields=sorted(changed))
+                AuditLog.create_entry(
+                    operation_type=AuditLog.OperationType.MODEL_UPDATED,
+                    target=assignment,
+                    target_display=(
+                        f'Agent Assignment: {assignment.agent.name} / {assignment.workflow_definition.name}'
+                    ),
+                    actor=self.request.user if self.request.user.is_authenticated else None,
+                    details={'changed_fields': sorted(changed)},
+                )
         messages.success(
             self.request,
             f"Profile assignment '{assignment.workflow_definition.name}' updated successfully.",

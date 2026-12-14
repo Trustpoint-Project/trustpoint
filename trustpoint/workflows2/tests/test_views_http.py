@@ -609,6 +609,17 @@ workflow:
         self.assertEqual(run.status, Workflow2Run.STATUS_STOPPED)
         self.assertTrue(run.finalized)
 
+    def test_approval_page_queues_expired_branches_without_running_them(self) -> None:
+        """A GET must not execute workflow timeout steps inline."""
+        from unittest.mock import patch
+
+        from workflows2.views.approvals import _expire_pending_approvals
+
+        with patch('workflows2.views.approvals.expire_pending_approvals') as expire:
+            _expire_pending_approvals()
+
+        expire.assert_called_once_with(drain_inline=False)
+
     def test_inline_run_refuses_a_running_instance(self) -> None:
         """A worker-owned instance must not be advanced a second time inline."""
         cfg = WorkflowExecutionConfig.load()

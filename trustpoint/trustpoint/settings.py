@@ -375,6 +375,7 @@ DATABASE_USER = (
     else os.environ.get('DATABASE_USER', 'admin')
 )
 _DATABASE_PASSWORD_FILE = os.getenv('DATABASE_PASSWORD_FILE')
+DATABASE_PASSWORD_CONFIGURED = bool(_DATABASE_PASSWORD_FILE or os.environ.get('DATABASE_PASSWORD'))
 if _DATABASE_PASSWORD_FILE:
     # An explicit mounted secret takes precedence over inherited development
     # defaults. A missing secret must stop startup rather than fall back.
@@ -712,6 +713,12 @@ if TRUSTPOINT_IS_BOOTSTRAP:
         }
     }
 elif TRUSTPOINT_OPERATIONAL_DATABASE == 'postgresql':
+    if not DATABASE_PASSWORD_CONFIGURED:
+        msg = (
+            'PostgreSQL requires DATABASE_PASSWORD or DATABASE_PASSWORD_FILE. '
+            'The development fallback password is not used for a configured database.'
+        )
+        raise RuntimeError(msg)
     DATABASES = {
         'default': {
             'ENGINE': DATABASE_ENGINE,
@@ -847,6 +854,7 @@ REST_FRAMEWORK = {
         'anon': os.getenv('TRUSTPOINT_ANON_RATE', '120/min'),
         'user': os.getenv('TRUSTPOINT_USER_RATE', '600/min'),
         'token': os.getenv('TRUSTPOINT_TOKEN_RATE', '10/min'),
+        'audit_ingest': os.getenv('TRUSTPOINT_AUDIT_INGEST_RATE', '60/min'),
     },
     'PAGE_SIZE': 100,
 }
@@ -872,7 +880,10 @@ Q_CLUSTER = {
     'workers': int(os.getenv('TRUSTPOINT_QCLUSTER_WORKERS', '2')),
     'recycle': 500,
     'timeout': 120,
-    'retry': 360,
+    # The ORM broker releases a dequeue lock after `retry` seconds, so it must
+    # exceed the longest per-task timeout (GDS Push: 900 s) or a running task is
+    # delivered again.
+    'retry': 1200,
     'queue_limit': 50,
     'bulk': 10,
     'orm': 'default',

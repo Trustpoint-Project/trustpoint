@@ -264,6 +264,10 @@ class WorkflowDispatchService:
         existing = list(Workflow2Instance.objects.filter(run=run).order_by('created_at'))
         if existing:
             self.runtime.recompute_run_status(run)
+            # A retried request is the only event in an inline deployment, so it
+            # must pick up jobs a previous drain left behind at its time cap.
+            if self.runs_inline():
+                self.drain_pending_jobs_if_inline(run_id=str(run.id))
             return run, existing
 
         defs = self._select_definitions(
@@ -328,8 +332,8 @@ class WorkflowDispatchService:
 
         return DispatchOutcome(status='running', run=run, instances=instances)
 
-    def continue_instance(self, *, instance: Workflow2Instance) -> Workflow2Job:
-        """Queue the next job for an existing instance and apply normal dispatch policy."""
+    def continue_instance(self, *, instance: Workflow2Instance, drain: bool = True) -> Workflow2Job:
+        """Queue the next job and, unless a caller defers it, apply the normal dispatch policy."""
         job, _created = Workflow2Job.get_or_create_active(
             instance=instance,
             kind=Workflow2Job.KIND_RUN,
@@ -341,7 +345,8 @@ class WorkflowDispatchService:
             run = Workflow2Run.objects.get(id=run_id)
             self.runtime.recompute_run_status(run)
 
-        self.drain_pending_jobs_if_inline(run_id=str(run_id) if run_id else None)
+        if drain:
+            self.drain_pending_jobs_if_inline(run_id=str(run_id) if run_id else None)
 
         return job
 

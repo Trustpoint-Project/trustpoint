@@ -83,6 +83,7 @@ def forward_pending_events(
     for _batch_number in range(MAX_BATCHES_PER_RUN):
         if timezone.now() >= deadline:
             break
+        config.refresh_from_db(fields=['last_forwarded_sequence'])
         entries = list(
             AuditLog.objects.filter(sequence__gt=config.last_forwarded_sequence).order_by('sequence')[:BATCH_SIZE]
         )
@@ -102,19 +103,26 @@ def forward_pending_events(
         if not HTTPStatus.OK <= response.status_code < HTTPStatus.MULTIPLE_CHOICES:
             _record_failure(config.pk, f'Destination returned HTTP {response.status_code}: {response.body!r}')
             return forwarded
-        config.last_forwarded_sequence = entries[-1].sequence
-        config.last_attempt_at = timezone.now()
-        config.last_success_at = config.last_attempt_at
-        config.last_error = ''
-        config.save(
-            update_fields=[
-                'last_forwarded_sequence',
-                'last_attempt_at',
-                'last_success_at',
-                'last_error',
-                'updated_at',
-            ]
+        now = timezone.now()
+        previous_cursor = config.last_forwarded_sequence
+        # Compare-and-swap so a slower concurrent run cannot move the cursor backwards.
+        updated = AuditForwardingConfig.objects.filter(
+            pk=config.pk,
+            last_forwarded_sequence=previous_cursor,
+        ).update(
+            last_forwarded_sequence=entries[-1].sequence,
+            last_attempt_at=now,
+            last_success_at=now,
+            last_error='',
+            updated_at=now,
         )
+        if not updated:
+            logger.info('Another audit forwarding run advanced the cursor first; stopping.')
+            return forwarded
+        config.last_forwarded_sequence = entries[-1].sequence
+        config.last_attempt_at = now
+        config.last_success_at = now
+        config.last_error = ''
         forwarded += len(entries)
         if len(entries) < BATCH_SIZE:
             break
