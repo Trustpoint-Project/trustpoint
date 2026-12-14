@@ -234,6 +234,13 @@ class CaModel(LoggerMixin, CustomDeleteActionModel):
         help_text=_('Timestamp when the last CRL generation task was started'),
     )
 
+    last_crl_number = models.PositiveBigIntegerField(
+        _('Last Issued CRL Number'),
+        default=0,
+        editable=False,
+        help_text=_('High-water mark so deleting a CRL cannot reuse its number'),
+    )
+
     auto_crl_on_revocation_enabled = models.BooleanField(
         _('Auto-Generate CRL on Revocation'),
         default=True,
@@ -754,7 +761,10 @@ class CaModel(LoggerMixin, CustomDeleteActionModel):
 
         crl_pem = crl.public_bytes(encoding=serialization.Encoding.PEM).decode()
 
-        CrlModel.create_from_pem(ca=self, crl_pem=crl_pem, set_active=True)
+        crl_model = CrlModel.create_from_pem(ca=self, crl_pem=crl_pem, set_active=True)
+        if crl_model.crl_number is not None and crl_model.crl_number > self.last_crl_number:
+            self.last_crl_number = crl_model.crl_number
+            type(self).objects.filter(pk=self.pk).update(last_crl_number=crl_model.crl_number)
 
         self.logger.info('CRL generation for CA %s finished.', self.unique_name)
 

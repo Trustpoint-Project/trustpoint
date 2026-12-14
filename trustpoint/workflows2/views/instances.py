@@ -192,6 +192,8 @@ class Workflow2InstanceDetailView(WF2DefPermReqMixin, PageContextMixin, LoginReq
         cfg_mode = _display_execution_mode(str(cfg.mode).lower())
         inline_skipped_statuses = {
             *WorkflowInstanceTransitionService.TERMINAL_STATUSES,
+            Workflow2Instance.STATUS_QUEUED,
+            Workflow2Instance.STATUS_RUNNING,
             Workflow2Instance.STATUS_AWAITING,
             Workflow2Instance.STATUS_PAUSED,
             Workflow2Instance.STATUS_ERROR,
@@ -244,6 +246,12 @@ class Workflow2InstanceRunInlineView(WF2DefPermReqMixin, LoginRequiredMixin, Vie
         try:
             with transaction.atomic():
                 inst = Workflow2Instance.objects.select_for_update().get(id=instance_id)
+                if inst.status in {Workflow2Instance.STATUS_QUEUED, Workflow2Instance.STATUS_RUNNING}:
+                    messages.info(
+                        request,
+                        _('A queued or running instance is advanced by the worker and cannot run inline.'),
+                    )
+                    return redirect('workflows2:instances-detail', instance_id=instance_id)
                 if WorkflowInstanceTransitionService.is_resumable(inst.status):
                     WorkflowInstanceTransitionService.mark_queued(inst)
                     save_instance_status(inst)

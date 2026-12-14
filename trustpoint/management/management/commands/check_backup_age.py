@@ -17,6 +17,7 @@ from django.utils import timezone
 
 from management.backup_artifacts import MANIFEST_SUFFIX, BackupManifestError, load_backup_manifest
 from management.models import NotificationModel, NotificationStatus
+from management.notifications import resolve_operational_issue
 from setup_wizard.operational_attach import SUPPORTED_BACKUP_MANIFEST_VERSION
 
 
@@ -52,6 +53,7 @@ class Command(BaseCommand):
             raise CommandError(msg) from exc
 
         if latest_backup is not None and (now - latest_backup).total_seconds() / 86400 <= max_age_days:
+            resolve_operational_issue('BACKUP_OVERDUE')
             self.stdout.write(self.style.SUCCESS(f'Latest completed local backup: {latest_backup.isoformat()}.'))
             return
 
@@ -67,7 +69,9 @@ class Command(BaseCommand):
                 },
             },
         )
-        if created:
+        solved = notification.statuses.filter(status=NotificationStatus.StatusChoices.SOLVED)
+        if created or solved.exists():
+            notification.statuses.remove(*solved)
             new_status, _ = NotificationStatus.objects.get_or_create(status=NotificationStatus.StatusChoices.NEW)
             notification.statuses.add(new_status)
         self.stdout.write(self.style.WARNING(f'No completed local backup found within the last {max_age_days:g} days.'))

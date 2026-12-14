@@ -144,11 +144,31 @@ class TestIssuingCaCertificateValidation:
         with pytest.raises(ValidationError, match=message):
             IssuingCaImportMixin()._validate_ca_certificate(certificate)
 
-    def test_chain_verification_is_skipped_without_chain(self) -> None:
-        """Self-signed imports without a chain skip path verification."""
-        root, _ = _ca_pair('Skip Root')
+    def test_self_signed_import_without_chain_passes_the_self_signed_check(self) -> None:
+        """A self-signed CA without a chain is verified against itself."""
+        root, _ = _ca_pair('Self Signed Root')
 
         assert IssuingCaImportMixin()._verify_ca_cert_with_chain(root, []) is None
+
+    def test_non_self_signed_ca_without_chain_is_rejected(self) -> None:
+        """An unanchored intermediate must not be imported as a CA."""
+        root, root_key = _ca_pair('Issuer Root')
+        key = ec.generate_private_key(ec.SECP256R1())
+        name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, 'Unanchored Intermediate')])
+        intermediate = (
+            x509.CertificateBuilder()
+            .subject_name(name)
+            .issuer_name(root.subject)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(root.not_valid_before_utc)
+            .not_valid_after(root.not_valid_after_utc)
+            .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+            .sign(root_key, root.signature_hash_algorithm)
+        )
+
+        with pytest.raises(ValidationError, match='verification failed'):
+            IssuingCaImportMixin()._verify_ca_cert_with_chain(intermediate, [])
 
     def test_mismatched_key_and_certificate_are_rejected(self) -> None:
         """A private key that does not match the certificate is rejected."""

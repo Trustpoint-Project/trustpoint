@@ -609,6 +609,28 @@ workflow:
         self.assertEqual(run.status, Workflow2Run.STATUS_STOPPED)
         self.assertTrue(run.finalized)
 
+    def test_inline_run_refuses_a_running_instance(self) -> None:
+        """A worker-owned instance must not be advanced a second time inline."""
+        cfg = WorkflowExecutionConfig.load()
+        cfg.mode = WorkflowExecutionConfig.Mode.AUTO
+        cfg.save()
+        definition = self._store_definition()
+        instance = Workflow2Instance.objects.create(
+            definition=definition,
+            event_json={},
+            status=Workflow2Instance.STATUS_RUNNING,
+            current_step='start',
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.post(reverse('workflows2:instances-run-inline', args=[instance.pk]))
+
+        self.assertEqual(response.status_code, 302)
+        instance.refresh_from_db()
+        self.assertEqual(instance.status, Workflow2Instance.STATUS_RUNNING)
+        self.assertEqual(instance.run_count, 0)
+        self.assertFalse(Workflow2StepRun.objects.filter(instance=instance).exists())
+
     def test_stop_and_cancel_unknown_instance_return_404(self) -> None:
         """A stale link to a deleted instance is a 404, not a server error."""
         self.client.force_login(self.user)

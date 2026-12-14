@@ -287,6 +287,22 @@ class TestCaCrlHelpers:
 
         assert root_ca.crl_number == first + 1
 
+    def test_deleting_the_newest_crl_does_not_reuse_its_number(self, ca_hierarchy: dict[str, Any]) -> None:
+        """The CRL number stays monotonic even after the newest CRL is deleted."""
+        root_ca = ca_hierarchy['root_ca']
+        root_ca.issue_crl()
+        root_ca.issue_crl()
+        newest = root_ca.get_latest_crl()
+        assert newest is not None
+        newest_number = newest.crl_number
+        newest.delete()
+
+        root_ca.issue_crl()
+
+        latest = root_ca.get_latest_crl()
+        assert latest is not None
+        assert latest.crl_number == newest_number + 1
+
     def test_keyless_ca_cannot_issue_a_crl(self) -> None:
         """A keyless CA has no signing key and cannot issue CRLs."""
         certificate, _ = CertificateGenerator.create_root_ca('Keyless CRL CA')

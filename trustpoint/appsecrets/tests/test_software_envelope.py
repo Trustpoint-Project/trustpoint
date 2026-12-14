@@ -186,3 +186,22 @@ def test_errors_and_logs_never_contain_key_material(fresh_service, caplog, capsy
 def test_first_dek_does_not_query_absent_bootstrap_table(fresh_service):
     with patch.object(connection.introspection, 'table_names', return_value=[]):
         assert len(fresh_service.require_dek()) == 32
+
+
+def test_existing_ciphertext_never_triggers_a_new_dek(fresh_service):
+    """A partial restore that lost the app-secret tables fails closed."""
+    from pki.models import CredentialModel
+
+    ciphertext = fresh_service.encrypt_text('existing protected value')
+    CredentialModel.objects.create(
+        credential_type=CredentialModel.CredentialTypeChoice.ISSUED_CREDENTIAL,
+        private_key=ciphertext,
+    )
+    AppSecretSoftwareConfigModel.objects.update(wrapped_dek=None)
+    AppSecretBackendModel.objects.update(dek_initialized=False)
+    clear_app_secret_cache()
+
+    with pytest.raises(AppSecretConfigurationError, match='no key was generated'):
+        SoftwareAppSecretService(AppSecretSoftwareConfigModel.objects.get()).ensure_backend_ready()
+
+    assert AppSecretSoftwareConfigModel.objects.get().wrapped_dek is None

@@ -11,6 +11,7 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from management.models import NotificationModel, NotificationStatus
+from management.notifications import resolve_absent_object_notifications
 from pki.models import DomainModel
 
 
@@ -34,7 +35,9 @@ class Command(BaseCommand):
         domains_without_issuing_ca = DomainModel.objects.filter(issuing_ca__isnull=True)
         new_status, _ = NotificationStatus.objects.get_or_create(status='NEW')
 
+        missing_domain_ids: set[int] = set()
         for domain in domains_without_issuing_ca:
+            missing_domain_ids.add(domain.pk)
             if not NotificationModel.objects.filter(event='DOMAIN_NO_ISSUING_CA', domain=domain).exists():
                 notification = NotificationModel.objects.create(
                     domain=domain,
@@ -46,3 +49,5 @@ class Command(BaseCommand):
                     message_data={'unique_name': domain.unique_name},
                 )
                 notification.statuses.add(new_status)
+
+        resolve_absent_object_notifications(event='DOMAIN_NO_ISSUING_CA', field='domain', keep_ids=missing_domain_ids)

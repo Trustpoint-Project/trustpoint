@@ -19,6 +19,7 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from management.models import NotificationConfig, NotificationModel, NotificationStatus
+from management.notifications import resolve_stale_events
 from pki.models import CrlModel
 
 
@@ -70,12 +71,14 @@ class Command(BaseCommand):
             )
         )
 
+        active_events: set[str] = set()
         for crl in active_crls:
             next_update = crl.next_update
             if next_update is None:
                 continue
 
             if next_update <= current_time:
+                active_events.add(f'CRL_EXPIRED_{crl.pk}')
                 self._create_notification(
                     crl=crl,
                     event=f'CRL_EXPIRED_{crl.pk}',
@@ -86,6 +89,7 @@ class Command(BaseCommand):
                     domains_by_ca=domains_by_ca,
                 )
             elif next_update <= expiring_threshold:
+                active_events.add(f'CRL_EXPIRING_{crl.pk}')
                 self._create_notification(
                     crl=crl,
                     event=f'CRL_EXPIRING_{crl.pk}',
@@ -95,6 +99,8 @@ class Command(BaseCommand):
                     existing=existing,
                     domains_by_ca=domains_by_ca,
                 )
+
+        resolve_stale_events(prefix='CRL_', active_events=active_events)
 
     def _create_notification(  # noqa: PLR0913 - one call site builds the full notification
         self,

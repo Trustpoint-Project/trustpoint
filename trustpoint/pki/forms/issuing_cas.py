@@ -138,6 +138,10 @@ class IssuingCaImportMixin:
             ValidationError: If certificate verification fails.
         """
         if not chain:
+            try:
+                cert.verify_directly_issued_by(cert)
+            except (ValueError, TypeError) as e:
+                self._raise_validation_error(f'CA certificate verification failed: {e}')
             return
 
         try:

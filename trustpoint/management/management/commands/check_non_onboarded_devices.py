@@ -12,6 +12,7 @@ from django.utils import timezone
 
 from devices.models import DeviceModel
 from management.models import NotificationModel, NotificationStatus
+from management.notifications import resolve_absent_object_notifications
 from onboarding.models import OnboardingStatus
 
 
@@ -42,7 +43,9 @@ class Command(BaseCommand):
             onboarding_config__onboarding_status=OnboardingStatus.PENDING
         ).select_related('domain')
 
+        pending_device_ids: set[int] = set()
         for device in non_onboarded_devices:
+            pending_device_ids.add(device.pk)
             if not NotificationModel.objects.filter(event='DEVICE_NOT_ONBOARDED', device=device).exists():
                 device_name = device.common_name
                 unique_name = device.domain.unique_name if device.domain is not None else ''
@@ -60,3 +63,7 @@ class Command(BaseCommand):
                     message_data=message_data,
                 )
                 notification.statuses.add(new_status)
+
+        resolve_absent_object_notifications(
+            event='DEVICE_NOT_ONBOARDED', field='device', keep_ids=pending_device_ids
+        )

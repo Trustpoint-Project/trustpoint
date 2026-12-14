@@ -431,7 +431,7 @@ class SoftwareAppSecretService(BaseAppSecretService):
                     raise AppSecretConfigurationError(msg)
                 load_software_kek()
                 return
-            if backend.dek_initialized or _setup_completed():
+            if backend.dek_initialized or _setup_completed() or _encrypted_data_exists():
                 msg = (
                     'Software DEK is missing in an initialized installation. '
                     'Restore the database; no key was generated.'
@@ -483,6 +483,28 @@ def _setup_completed() -> bool:
         'setup_wizard_setupwizardcompletedmodel' in tables
         and SetupWizardCompletedModel.objects.filter(pk=1, setup_completed_at__isnull=False).exists()
     )
+
+
+def _encrypted_data_exists() -> bool:
+    """Return whether the database already stores application-secret ciphertext.
+
+    Compare the stored column to the empty string, so no field is decrypted with a
+    missing DEK. A partial restore that lost the app-secret tables must never look
+    like a fresh installation.
+    """
+    from onboarding.models import NoOnboardingConfigModel, OnboardingConfigModel  # noqa: PLC0415
+    from pki.models import CredentialModel  # noqa: PLC0415
+
+    encrypted_fields = (
+        (CredentialModel, 'private_key'),
+        (OnboardingConfigModel, 'est_password'),
+        (OnboardingConfigModel, 'cmp_shared_secret'),
+        (OnboardingConfigModel, 'scep_challenge'),
+        (NoOnboardingConfigModel, 'est_password'),
+        (NoOnboardingConfigModel, 'cmp_shared_secret'),
+        (NoOnboardingConfigModel, 'scep_challenge'),
+    )
+    return any(model.objects.exclude(**{field: ''}).exists() for model, field in encrypted_fields)
 
 
 class Pkcs11AppSecretService(BaseAppSecretService):

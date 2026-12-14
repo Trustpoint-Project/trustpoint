@@ -145,7 +145,11 @@ def generate_crl_with_revoked_certs(
     ca_subject = issuing_ca.credential.certificate_or_error.get_certificate_serializer().as_crypto().subject
 
     latest_crl = issuing_ca.get_latest_crl()
-    next_crl_number = (latest_crl.crl_number + 1) if latest_crl and latest_crl.crl_number else 1
+    highest_issued = max(
+        latest_crl.crl_number if latest_crl and latest_crl.crl_number else 0,
+        issuing_ca.last_crl_number or 0,
+    )
+    next_crl_number = highest_issued + 1
 
     crl_builder = x509.CertificateRevocationListBuilder(
         issuer_name=ca_subject,
