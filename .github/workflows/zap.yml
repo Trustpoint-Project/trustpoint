@@ -42,12 +42,14 @@ jobs:
       - name: Configure disposable operational deployment
         run: |
           cp .env.example .env
-          cat >> .env <<'ENV'
+          cat >> .env <<ENV
 
           TP_AUTO_SETUP=true
           TP_ADMIN_USERNAME=zap-admin
           TP_ADMIN_PASSWORD=synthetic-zap-ci-password-321
           TP_INJECT_DEMO_DATA=false
+          TP_HTTP_PORT=$TP_HTTP_PORT
+          TP_HTTPS_PORT=$TP_HTTPS_PORT
           ENV
           sudo python3 docker/init_secret.py --type all
           rm -rf reports/zap
