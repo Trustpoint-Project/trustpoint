@@ -59,6 +59,9 @@ class AppSecretBackendModel(models.Model):
         self.full_clean()
         self.singleton_id = self.SINGLETON_ID
         super().save(*args, **kwargs)
+        from appsecrets.service import clear_app_secret_cache  # noqa: PLC0415 - avoids a service/model import cycle
+
+        clear_app_secret_cache()
 
     @classmethod
     def get_singleton(cls) -> AppSecretBackendModel:

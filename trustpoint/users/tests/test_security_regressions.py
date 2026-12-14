@@ -334,7 +334,9 @@ def test_password_rotation_blocks_existing_refresh_tokens(restriction):
     response = client.post('/api/token/', {'username': user.username, 'password': PASSWORD}, format='json')
     assert response.status_code == 200
     refresh = response.data['refresh']
-    assert client.post('/api/token/refresh/', {'refresh': refresh}, format='json').status_code == 200
+    rotated = client.post('/api/token/refresh/', {'refresh': refresh}, format='json')
+    assert rotated.status_code == 200
+    refresh = rotated.data['refresh']
     if restriction == 'required':
         TrustpointUser.objects.filter(pk=user.pk).update(must_change_password=True)
     else:
@@ -412,3 +414,21 @@ def test_user_save_holds_lock_when_reading_role_grants(creating):
     with patch.object(QuerySet, 'first', check_after_read):
         user.save()
     assert user.is_staff and user.is_superuser
+
+
+def test_replayed_rest_refresh_token_is_rejected():
+    """Rotation blacklists the presented token, so a replay cannot mint a second session."""
+    role = Group.objects.create(name='Rotating REST access')
+    role.permissions.add(Permission.objects.get(codename='use_rest_api'))
+    user = TrustpointUser.objects.create_user(username='rotate-user', password=PASSWORD, role=role)
+    client = APIClient()
+    obtained = client.post('/api/token/', {'username': user.username, 'password': PASSWORD}, format='json')
+    refresh = obtained.data['refresh']
+
+    first = client.post('/api/token/refresh/', {'refresh': refresh}, format='json')
+    assert first.status_code == 200
+    assert first.data['refresh'] != refresh
+
+    replay = client.post('/api/token/refresh/', {'refresh': refresh}, format='json')
+    assert replay.status_code == 401
+    assert client.post('/api/token/refresh/', {'refresh': first.data['refresh']}, format='json').status_code == 200

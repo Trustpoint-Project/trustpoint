@@ -12,10 +12,18 @@ from django.contrib.auth.models import Group, Permission
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 
-from management.models import OidcAuthenticationConfig
+from management.models import OidcAuthenticationConfig, PasswordPolicy
 from management.models.organization import OrganizationModel
 
-from .models import BuiltinRole, GroupProfile, TrustpointUser, UserClientCertificate, is_last_admin_user
+from .models import (
+    MAX_TOKEN_LENGTH,
+    BuiltinRole,
+    GroupProfile,
+    TrustpointUser,
+    UserClientCertificate,
+    UserOTPDevice,
+    is_last_admin_user,
+)
 
 
 class TrustpointUserCreationForm(UserCreationForm[TrustpointUser]):
@@ -176,6 +184,14 @@ class TrustpointPasswordSetForm(SetPasswordForm[TrustpointUser]):
         for field in self.fields.values():
             field.widget.attrs['class'] = 'form-control'
 
+    @override
+    def save(self, commit: bool = True) -> TrustpointUser:
+        """Persist only the password fields so a stale instance cannot revert account state."""
+        user = super().save(commit=False)
+        if commit:
+            user.save(update_fields=['password', 'previous_password', 'password_changed_at'])
+        return user
+
 
 class TrustpointUserDetailsForm(forms.ModelForm[TrustpointUser]):
     """Edit a user's name and email address."""
@@ -226,7 +242,7 @@ class TrustpointUserSsoLinkForm(TrustpointUserDetailsForm):
 
 
 class UserClientCertificateForm(forms.ModelForm[UserClientCertificate]):
-    """Choose an identifier that is unique among the current user's certificates."""
+    """Choose an identifier and re-authenticate before creating a login factor."""
 
     p12_password = forms.CharField(
         label=_('PKCS#12 password'),
@@ -236,12 +252,26 @@ class UserClientCertificateForm(forms.ModelForm[UserClientCertificate]):
         max_length=128,
         help_text=_('The downloaded PKCS#12 file is encrypted with this password.'),
     )
+    current_password = forms.CharField(
+        label=_('Current password'),
+        widget=forms.PasswordInput(attrs={'autocomplete': 'current-password'}),
+        strip=False,
+        required=False,
+        help_text=_('Confirm your password before creating an additional login factor.'),
+    )
+    otp_token = forms.CharField(
+        label=_('Authenticator code'),
+        widget=forms.TextInput(attrs={'autocomplete': 'one-time-code'}),
+        required=False,
+        max_length=MAX_TOKEN_LENGTH,
+        help_text=_('Required instead of the password when no local password is set or two-factor login is enforced.'),
+    )
 
     class Meta:
-        """Expose only the user-chosen identifier and the download password."""
+        """Expose only the user-chosen identifier, download password and re-authentication."""
 
         model = UserClientCertificate
-        fields: ClassVar = ['identifier', 'p12_password']
+        fields: ClassVar = ['identifier', 'p12_password', 'current_password', 'otp_token']
 
     def clean_identifier(self) -> str:
         """Reject identifiers already assigned to this user, including disabled certificates."""
@@ -249,6 +279,22 @@ class UserClientCertificateForm(forms.ModelForm[UserClientCertificate]):
         if UserClientCertificate.objects.filter(user_id=self.instance.user_id, identifier=identifier).exists():
             raise forms.ValidationError(_('You already have a client certificate with this identifier.'))
         return identifier
+
+    def clean(self) -> dict[str, Any]:
+        """Require the password (or an authenticator code) that a login would require."""
+        cleaned = super().clean() or {}
+        user = self.instance.user
+        has_password = user.has_usable_password()
+        if has_password and not user.check_password(str(cleaned.get('current_password') or '')):
+            self.add_error('current_password', _('The current password is not correct.'))
+            return cleaned
+        if has_password and not PasswordPolicy.is_otp_required():
+            return cleaned
+        token = str(cleaned.get('otp_token') or '')
+        device = UserOTPDevice.objects.filter(user=user, confirmed=True).first()
+        if device is None or not token or not device.verify_token(token):
+            self.add_error('otp_token', _('Enter a valid authenticator code.'))
+        return cleaned
 
 
 class TrustpointUserSetPasswordForm(SetPasswordForm[TrustpointUser]):

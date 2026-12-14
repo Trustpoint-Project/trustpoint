@@ -530,6 +530,7 @@ INSTALLED_APPS = [
     'django_filters',
     'dbbackup',
     'rest_framework',
+    'rest_framework_simplejwt.token_blacklist',
     'drf_spectacular',
     'django_q',
     'drf_yasg',
@@ -816,6 +817,9 @@ SIMPLE_JWT = {
     'USER_AUTHENTICATION_RULE': 'users.oauth2_views.api_user_authentication_rule',
     # Invalidate existing access/refresh tokens after a password change.
     'CHECK_REVOKE_TOKEN': True,
+    # Rotate REST refresh tokens and reject a replayed one.
+    'ROTATE_REFRESH_TOKENS': True,
+    'BLACKLIST_AFTER_ROTATION': True,
 }
 
 # Pagination is enabled per view while PAGE_SIZE is shared globally.

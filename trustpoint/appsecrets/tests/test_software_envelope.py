@@ -59,10 +59,10 @@ def test_field_roundtrip_and_persisted_ciphertext():
 
 
 def test_warm_field_decryption_uses_joined_configuration_reads(settings, django_assert_num_queries):
-    """Cached decryption still validates current state without separate queries for related rows."""
+    """Cached decryption validates current state with one joined read per field."""
     settings.TRUSTPOINT_AUTO_CONFIGURE_LOCAL_SOFTWARE_BACKEND = False
     ciphertext = encrypt_app_secret('protected field')
-    with django_assert_num_queries(20):
+    with django_assert_num_queries(10):
         for _ in range(10):
             assert decrypt_app_secret(ciphertext) == 'protected field'
 
@@ -175,6 +175,7 @@ def test_errors_and_logs_never_contain_key_material(fresh_service, caplog, capsy
     path = os.environ['TRUSTPOINT_SOFTWARE_KEK_FILE']
     with open(path) as stream:
         material = stream.read()
+    clear_app_secret_cache()
     with patch('appsecrets.service.Path.open', side_effect=PermissionError('denied')):
         with pytest.raises(AppSecretConfigurationError) as exception:
             fresh_service.require_dek()

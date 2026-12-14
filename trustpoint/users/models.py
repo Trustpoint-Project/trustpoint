@@ -448,11 +448,17 @@ class TrustpointUser(AbstractUser):
             existing_user = None
             if self.pk:
                 existing_user = (
-                    type(self).objects.select_for_update().filter(pk=self.pk).only('oidc_sessions_revoked_at').first()
+                    type(self)
+                    .objects.select_for_update()
+                    .filter(pk=self.pk)
+                    .only('oidc_sessions_revoked_at', 'oidc_lifecycle_observed_at', 'api_token_version')
+                    .first()
                 )
             if existing_user is not None and update_fields is None:
-                # A stale full save must preserve an administrator's session revocation.
+                # A stale full save must preserve a concurrent lifecycle decision.
                 self.oidc_sessions_revoked_at = existing_user.oidc_sessions_revoked_at
+                self.oidc_lifecycle_observed_at = existing_user.oidc_lifecycle_observed_at
+                self.api_token_version = existing_user.api_token_version
             if self.account_type == self.AccountType.SERVICE:
                 self.is_staff = False
                 self.is_superuser = False
