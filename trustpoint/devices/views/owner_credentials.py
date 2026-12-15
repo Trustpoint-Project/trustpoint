@@ -15,6 +15,7 @@ from django.db import transaction
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse, reverse_lazy
+from django.utils.decorators import method_decorator
 from django.utils.translation import gettext as _
 from django.views.generic.detail import DetailView
 from django.views.generic.edit import FormView
@@ -42,6 +43,7 @@ from pki.services.owner_credential import (
     create_pending_dev_owner_id,
     issue_owner_credential_from_management_ca,
     persist_owner_credential_certificate,
+    record_dev_owner_id_created,
 )
 from pki.util.cert_profile import ProfileValidationError
 from pki.util.certificate_request import build_cert_content_summary
@@ -86,10 +88,14 @@ class ZeroTouchContextMixin(ContextDataMixin):
 
 
 class OwnerCredentialTableView(
-    ZeroTouchContextMixin, SortableTableMixin[RemoteIssuedCredentialModel], ListView[RemoteIssuedCredentialModel]
+    UserPermissionRequiredMixin,
+    ZeroTouchContextMixin,
+    SortableTableMixin[RemoteIssuedCredentialModel],
+    ListView[RemoteIssuedCredentialModel],
 ):
     """DevOwnerID table view (Devices -> Zero-Touch Credentials)."""
 
+    permission_required = AppPermissions.MANAGE_DEVICES
     template_name = 'devices/zero_touch_credentials/zero_touch_credentials.html'
     model = RemoteIssuedCredentialModel
     context_object_name = 'owner_credentials'
@@ -110,9 +116,12 @@ class OwnerCredentialTableView(
             return queryset.order_by(self.default_sort_param)
 
 
-class OwnerCredentialDetailView(LoggerMixin, ZeroTouchContextMixin, DetailView[RemoteIssuedCredentialModel]):
+class OwnerCredentialDetailView(
+    UserPermissionRequiredMixin, LoggerMixin, ZeroTouchContextMixin, DetailView[RemoteIssuedCredentialModel]
+):
     """View to display the details of a DevOwnerID (Devices section)."""
 
+    permission_required = AppPermissions.MANAGE_DEVICES
     http_method_names = ('get',)
 
     success_url = reverse_lazy('devices:zero_touch_credentials')
@@ -152,6 +161,7 @@ class OwnerCredentialAddMethodSelectView(ZeroTouchContextMixin, FormView[OwnerCr
         return HttpResponseRedirect(reverse_lazy('devices:zero_touch_credentials-add'))
 
 
+@method_decorator(transaction.atomic, name='dispatch')
 class OwnerCredentialFileImportView(
     UserPermissionRequiredMixin, ZeroTouchContextMixin, FormView[OwnerCredentialFileImportForm]
 ):
@@ -165,6 +175,10 @@ class OwnerCredentialFileImportView(
     def form_valid(self, form: OwnerCredentialFileImportForm) -> HttpResponse:
         """Handle the case where the form is valid."""
         credential = form.cleaned_data['_dev_owner_id_credential']
+        record_dev_owner_id_created(
+            credential,
+            self.request.user if self.request.user.is_authenticated else None,
+        )
         messages.success(
             self.request,
             _('Successfully added Zero-Touch Credential {name}.').format(name=credential.common_name),
@@ -370,14 +384,19 @@ class OwnerCredentialExternalCsrView(
         """Persist the uploaded certificate and finish the CSR flow."""
         profile = get_object_or_404(CertificateProfileModel, pk=self.state.get('profile_pk'))
         certificate = form.cleaned_data['certificate'].as_crypto()
-        persist_owner_credential_certificate(
-            self.owner_credential,
-            profile,
-            self.csr,
-            certificate,
-            form.chain,
-            logger=self.logger,
-        )
+        with transaction.atomic():
+            persist_owner_credential_certificate(
+                self.owner_credential,
+                profile,
+                self.csr,
+                certificate,
+                form.chain,
+                logger=self.logger,
+            )
+            record_dev_owner_id_created(
+                self.owner_credential,
+                self.request.user if self.request.user.is_authenticated else None,
+            )
         del self.request.session[f'dev_owner_id_external_csr_{self.owner_credential.pk}']
         messages.success(
             self.request,
@@ -471,9 +490,12 @@ class OwnerCredentialOnboardingSetupView(
         return super().form_invalid(form)
 
 
-class OwnerCredentialCLMView(ZeroTouchContextMixin, DetailView[RemoteIssuedCredentialModel]):
+class OwnerCredentialCLMView(
+    UserPermissionRequiredMixin, ZeroTouchContextMixin, DetailView[RemoteIssuedCredentialModel]
+):
     """Certificate Lifecycle Management view for one DevOwnerID certificate."""
 
+    permission_required = AppPermissions.MANAGE_DEVICES
     http_method_names = ('get',)
     template_name = 'devices/zero_touch_credentials/clm.html'
     context_object_name = 'owner_credential'
@@ -703,7 +725,12 @@ class OwnerCredentialRequestCertManagementCaView(
             messages.error(request, _('Certificate content data not found. Please define it first.'))
             return redirect(self.define_content_url_name, pk=credential.pk)
         try:
-            self._perform_enrollment(credential, cert_content_data)
+            with transaction.atomic():
+                self._perform_enrollment(credential, cert_content_data)
+                record_dev_owner_id_created(
+                    credential,
+                    request.user if request.user.is_authenticated else None,
+                )
             del request.session[session_key]
             credential.refresh_from_db()
             messages.success(

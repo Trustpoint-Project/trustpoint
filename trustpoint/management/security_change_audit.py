@@ -372,6 +372,23 @@ def audit_security_change(
     )
 
 
+def record_operational_settings_change(
+    *,
+    target: models.Model,
+    actor: models.Model | None,
+    action: str,
+    details: dict[str, object] | None = None,
+) -> AuditLog:
+    """Record a non-security-object operational settings change."""
+    return AuditLog.create_entry(
+        operation_type=AuditLog.OperationType.MODEL_UPDATED,
+        target=target,
+        target_display=f'{target._meta.verbose_name}: {target.pk}',  # noqa: SLF001 - Django model metadata.
+        actor=actor,
+        details={'action': action, **(details or {})},
+    )
+
+
 @contextmanager
 def security_change(
     *,

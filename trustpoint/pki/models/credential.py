@@ -395,7 +395,6 @@ class CredentialModel(LoggerMixin, CustomDeleteActionModel):
             certificate=certificate_model, credential=self, is_primary=True
         )
 
-        certificate_chain.reverse()
         for order, certificate_in_chain in enumerate(certificate_chain):
             certificate_model = CertificateModel.save_certificate(certificate_in_chain)
             _, _ = CertificateChainOrderModel.objects.get_or_create(
@@ -522,7 +521,9 @@ class CredentialModel(LoggerMixin, CustomDeleteActionModel):
         Returns:
             CertificateCollectionSerializer: The credential certificate chain.
         """
-        certificate_chain_order_models = self.certificatechainordermodel_set.order_by('order')
+        certificate_chain_order_models = self.certificatechainordermodel_set.filter(
+            primary_certificate=self.certificate
+        ).order_by('order')
         return CertificateCollectionSerializer(
             [
                 certificate_chain_order_model.certificate.get_certificate_serializer().as_crypto()
@@ -532,7 +533,9 @@ class CredentialModel(LoggerMixin, CustomDeleteActionModel):
 
     def get_last_in_chain(self) -> CertificateModel | None:
         """Gets the root ca certificate model, if any."""
-        last_certificate_in_chain = self.certificatechainordermodel_set.order_by('order').last()
+        last_certificate_in_chain = (
+            self.certificatechainordermodel_set.filter(primary_certificate=self.certificate).order_by('order').last()
+        )
         if last_certificate_in_chain is None:
             return self.certificate
         return last_certificate_in_chain.certificate
@@ -546,7 +549,9 @@ class CredentialModel(LoggerMixin, CustomDeleteActionModel):
 
     def get_root_ca_certificate_serializer(self) -> CertificateSerializer | None:
         """Get the root CA certificate serializer or a self-signed main certificate."""
-        last_certificate_in_chain = self.certificatechainordermodel_set.order_by('order').last()
+        last_certificate_in_chain = (
+            self.certificatechainordermodel_set.filter(primary_certificate=self.certificate).order_by('order').last()
+        )
         if last_certificate_in_chain is not None and last_certificate_in_chain.certificate.is_root_ca:
             return last_certificate_in_chain.certificate.get_certificate_serializer()
 

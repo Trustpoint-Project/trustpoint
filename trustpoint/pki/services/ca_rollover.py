@@ -83,6 +83,9 @@ class CaRolloverService:
         if old_ca.ca_type not in local_types:
             msg = 'Only locally managed Issuing CAs can be rolled over.'
             raise CaRolloverError(msg)
+        if old_ca.ca_role != CaModel.CaRole.ISSUING:
+            msg = 'Only CAs with the Issuing role can be rolled over.'
+            raise CaRolloverError(msg)
 
         try:
             with transaction.atomic():

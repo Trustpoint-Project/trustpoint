@@ -15,6 +15,7 @@ from django.db.models import ProtectedError, QuerySet
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse_lazy
+from django.utils.decorators import method_decorator
 from django.utils.translation import gettext as _
 from django.views import View
 from django.views.generic import DetailView, ListView
@@ -89,16 +90,16 @@ class SignerGenerateView(SignerContextMixin, FormView[SignerGenerateForm]):
         """Generate the signer and create an audit-log entry."""
         if not self.request.user.has_perm(AppPermissions.MANAGE_SIGNER):
             raise PermissionDenied
-        signer = form.save()
         user = getattr(self.request, 'user', None)
         actor = user if user is not None and user.is_authenticated else None
-
-        AuditLog.create_entry(
-            operation_type=AuditLog.OperationType.SIGNER_ADDED,
-            target=signer,
-            target_display=f'Signer: {signer.unique_name}',
-            actor=actor,
-        )
+        with transaction.atomic():
+            signer = form.save()
+            AuditLog.create_entry(
+                operation_type=AuditLog.OperationType.SIGNER_ADDED,
+                target=signer,
+                target_display=f'Signer: {signer.unique_name}',
+                actor=actor,
+            )
         messages.success(
             self.request,
             _('Successfully generated Signer {name}.').format(name=signer.unique_name),
@@ -128,6 +129,7 @@ class SignerAddFileImportFileTypeSelectView(SignerContextMixin, FormView[SignerA
         return HttpResponseRedirect(reverse_lazy('signer:signer-add-file_import-file_type_select'))
 
 
+@method_decorator(transaction.atomic, name='dispatch')
 class SignerFileImportView(
     UserPermissionRequiredMixin,
     SignerContextMixin,
@@ -314,16 +316,16 @@ class SignHashView(UserPermissionRequiredMixin, LoggerMixin, SignerContextMixin,
 
             signature_hex = signature.hex()
 
-            SignedMessageModel.objects.create(signer=signer, hash_value=hash_value, signature=signature_hex)
-
             user = getattr(self.request, 'user', None)
             actor = user if user is not None and user.is_authenticated else None
-            AuditLog.create_entry(
-                operation_type=AuditLog.OperationType.HASH_SIGNED,
-                target=signer,
-                target_display=f'Signer: {signer}',
-                actor=actor,
-            )
+            with transaction.atomic():
+                SignedMessageModel.objects.create(signer=signer, hash_value=hash_value, signature=signature_hex)
+                AuditLog.create_entry(
+                    operation_type=AuditLog.OperationType.HASH_SIGNED,
+                    target=signer,
+                    target_display=f'Signer: {signer}',
+                    actor=actor,
+                )
 
             messages.success(
                 self.request,

@@ -10,6 +10,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from datetime import datetime, timedelta, UTC
+from unittest.mock import Mock, patch
 from django.core.exceptions import ValidationError
 
 from pki.models.truststore import TruststoreModel
@@ -100,6 +101,35 @@ class TestTruststoreService:
         """Test initializing TruststoreService."""
         service = TruststoreService()
         assert service is not None
+
+    @patch('pki.services.truststore.TruststoreAddForm.save_trust_store')
+    @patch('pki.services.truststore._sort_certificate_chain', return_value=['sorted'])
+    @patch('pki.services.truststore.validate_and_create_ca_chain')
+    @patch('pki.services.truststore.CertificateCollectionSerializer.from_bytes')
+    def test_create_validates_and_sorts_issuing_ca_chain(
+        self,
+        mock_from_bytes,
+        mock_validate,
+        mock_sort,
+        mock_save,
+    ):
+        """The service path used by the API validates and sorts issuing-CA chains."""
+        certs = [Mock()]
+        serializer = Mock()
+        serializer.as_crypto.return_value = certs
+        mock_from_bytes.return_value = serializer
+        mock_save.return_value = Mock()
+
+        result = self.service.create(
+            unique_name='api-chain',
+            intended_usage=str(TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN),
+            trust_store_file=b'data',
+        )
+
+        mock_validate.assert_called_once_with(certs, TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN)
+        mock_sort.assert_called_once_with(certs)
+        assert mock_save.call_args.kwargs['certificates'] == ['sorted']
+        assert result is mock_save.return_value
 
     def test_get_all_empty(self):
         """Test get_all returns empty queryset when no truststores exist."""

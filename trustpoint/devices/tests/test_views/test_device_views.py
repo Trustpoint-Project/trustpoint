@@ -493,6 +493,16 @@ class TestDeviceTableView:
         assert response.status_code == 200
         assert 'devices/devices.html' in [t.name for t in response.templates]
 
+    def test_device_table_requires_manage_devices(self) -> None:
+        """A logged-in user without device management cannot list devices."""
+        user = get_user_model().objects.create_user(username='no-device-table-permission')
+        client = Client()
+        client.force_login(user)
+
+        response = client.get(reverse('devices:devices'))
+
+        assert response.status_code == HTTPStatus.FORBIDDEN
+
     def test_device_table_view_filters_generic_devices(
         self, admin_client: Client, device_instance: dict[str, Any]
     ) -> None:
@@ -766,6 +776,17 @@ class TestDeviceCertificateLifecycleManagementSummaryView:
         response = admin_client.get(url)
 
         assert response.status_code == 404
+
+    def test_clm_summary_view_requires_manage_devices(self, device_instance: dict[str, Any]) -> None:
+        """A logged-in user without device management cannot read the CLM page."""
+        device = device_instance['device']
+        user = get_user_model().objects.create_user(username='no-clm-read-permission')
+        client = Client()
+        client.force_login(user)
+
+        response = client.get(reverse('devices:devices_certificate_lifecycle_management', kwargs={'pk': device.pk}))
+
+        assert response.status_code == HTTPStatus.FORBIDDEN
 
 
 @pytest.mark.django_db

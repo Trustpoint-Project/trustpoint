@@ -221,9 +221,12 @@ class IssuingCaTableView(
             return queryset.order_by(self.default_sort_param)
 
 
-class IssuingCaAddMethodSelectView(IssuingCaContextMixin, FormView[IssuingCaAddMethodSelectForm]):
+class IssuingCaAddMethodSelectView(
+    UserPermissionRequiredMixin, IssuingCaContextMixin, FormView[IssuingCaAddMethodSelectForm]
+):
     """View to select the method to add an Issuing CA."""
 
+    permission_required = AppPermissions.MANAGE_CAS
     template_name = 'pki/issuing_cas/add/method_select.html'
     form_class = IssuingCaAddMethodSelectForm
 
@@ -269,9 +272,10 @@ class IssuingCaAddAutoGenView(SelfSignedManagementCaAddView):
     ca_role = CaModel.CaRole.ISSUING
 
 
-class IssuingCaFileImportView(IssuingCaContextMixin, FormView[Form]):
+class IssuingCaFileImportView(UserPermissionRequiredMixin, IssuingCaContextMixin, FormView[Form]):
     """Audit imported CAs and return to the issuing-CA list."""
 
+    permission_required = AppPermissions.MANAGE_CAS
     template_name = 'pki/issuing_cas/add/file_import.html'
     success_url = reverse_lazy('pki:issuing_cas')
 
@@ -1119,9 +1123,10 @@ class IssuingCaRequestCertCmpView(UserPermissionRequiredMixin, IssuingCaContextM
         return redirect('pki:issuing_cas-config', pk=result.pk)
 
 
-class KeylessCaConfigView(LoggerMixin, KeylessCaContextMixin, DetailView[CaModel]):
+class KeylessCaConfigView(UserPermissionRequiredMixin, LoggerMixin, KeylessCaContextMixin, DetailView[CaModel]):
     """View to display the details of a Keyless CA."""
 
+    permission_required = AppPermissions.MANAGE_CAS
     http_method_names = ('get',)
 
     model = CaModel
@@ -1142,9 +1147,10 @@ class KeylessCaConfigView(LoggerMixin, KeylessCaContextMixin, DetailView[CaModel
         return context
 
 
-class IssuedCertificatesListView(IssuingCaContextMixin, ListView[CertificateModel]):
+class IssuedCertificatesListView(UserPermissionRequiredMixin, IssuingCaContextMixin, ListView[CertificateModel]):
     """View to display all certificates issued by a specific Issuing CA."""
 
+    permission_required = AppPermissions.MANAGE_CAS
     model = CertificateModel
     template_name = 'pki/issuing_cas/issued_certificates.html'
     context_object_name = 'issued_certificates'
@@ -1180,9 +1186,10 @@ class IssuedCertificatesListView(IssuingCaContextMixin, ListView[CertificateMode
         return context
 
 
-class IssuingCaDetailView(IssuingCaContextMixin, DetailView[CaModel]):
+class IssuingCaDetailView(UserPermissionRequiredMixin, IssuingCaContextMixin, DetailView[CaModel]):
     """Detail view for an Issuing CA."""
 
+    permission_required = AppPermissions.MANAGE_CAS
     model = CaModel
     success_url = reverse_lazy('pki:issuing_cas')
     ignore_url = reverse_lazy('pki:issuing_cas')

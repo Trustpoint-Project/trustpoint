@@ -61,7 +61,7 @@ class Command(BaseCommand):
                 issuing_ca=ca,
                 event='ISSUING_CA_EXPIRING',
                 notification_type=NotificationModel.NotificationTypes.WARNING,
-                message_type=NotificationModel.NotificationMessageType.CERT_EXPIRING,
+                message_type=NotificationModel.NotificationMessageType.ISSUING_CA_EXPIRING,
                 new_status=new_status,
             )
 
@@ -71,7 +71,7 @@ class Command(BaseCommand):
                 issuing_ca=ca,
                 event='ISSUING_CA_EXPIRED',
                 notification_type=NotificationModel.NotificationTypes.CRITICAL,
-                message_type=NotificationModel.NotificationMessageType.CERT_EXPIRED,
+                message_type=NotificationModel.NotificationMessageType.ISSUING_CA_EXPIRED,
                 new_status=new_status,
             )
 

@@ -1806,6 +1806,7 @@ class FreshInstallCancelView(LoginRequiredMixin, LoggerMixin, View):
         for path in (
             FINAL_WIZARD_PKCS11_MODULE_PATH,
             FINAL_WIZARD_PKCS11_PIN_PATH,
+            FINAL_WIZARD_PKCS11_CONFIG_PATH,
             Path(settings.HSM_DEFAULT_PKCS11_MODULE_PATH_FILE),
             NGINX_KEY_PATH,
             NGINX_CERT_PATH,
@@ -1827,8 +1828,10 @@ class FreshInstallCancelView(LoginRequiredMixin, LoggerMixin, View):
             return redirect('setup_wizard:index', permanent=False)
 
         config_model = SetupWizardConfigModel.get_singleton()
+        cleanup_staged_restore_archive(config_model)
         cleanup_wizard_pkcs11_staged_path(config_model.fresh_install_pkcs11_module_path)
         cleanup_wizard_pkcs11_staged_path(config_model.fresh_install_pkcs11_auth_source_ref)
+        cleanup_wizard_pkcs11_staged_path(config_model.fresh_install_pkcs11_config_path)
         clear_staged_tls_credential()
         self._cleanup_partial_runtime_artifacts()
 

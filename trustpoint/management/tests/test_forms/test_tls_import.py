@@ -94,6 +94,7 @@ class TlsAddFileImportPkcs12FormTest(TestCase):
         # Create a mock credential serializer
         mock_credential = Mock()
         mock_credential.certificate = self.certificate
+        mock_credential.private_key = self.private_key
         mock_from_pkcs12.return_value = mock_credential
         mock_save.return_value = Mock(spec=CredentialModel)
 
@@ -408,6 +409,7 @@ class TlsAddFileImportSeparateFilesFormTest(TestCase):
         mock_cert_serializer = Mock()
         mock_credential = Mock()
         mock_credential.certificate = self.certificate
+        mock_credential.private_key = self.private_key
 
         mock_key_from_bytes.return_value = mock_key_serializer
         mock_cert_from_bytes.return_value = mock_cert_serializer

@@ -157,6 +157,10 @@ class OwnerCredentialFileImportForm(LoggerMixin, forms.Form):
                 certificate_serializer=certificate_serializer,
                 certificate_collection_serializer=certificate_chain_serializer,
             )
+            certificate = credential_serializer.certificate
+            private_key = credential_serializer.private_key
+            if certificate is None or private_key is None or private_key.public_key() != certificate.public_key():
+                self._raise_validation_error('The provided private key does not match the DevOwnerID certificate.')
 
             cleaned_data['_dev_owner_id_credential'] = RemoteIssuedCredentialModel.create_imported_dev_owner_id(
                 common_name=common_name,
@@ -193,6 +197,9 @@ class OwnerCredentialPkcs12ImportForm(forms.Form):
             certificate = credential_serializer.certificate
             if certificate is None:
                 raise ValidationError(_('The PKCS#12 file does not contain a certificate.'))  # noqa: TRY301
+            private_key = credential_serializer.private_key
+            if private_key is None or private_key.public_key() != certificate.public_key():
+                raise ValidationError(_('The provided private key does not match the DevOwnerID certificate.'))  # noqa: TRY301
             common_name = get_certificate_name(certificate) or ''
             if not common_name:
                 raise ValidationError(_('Could not derive a common name from the certificate.'))  # noqa: TRY301

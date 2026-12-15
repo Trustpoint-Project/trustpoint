@@ -13,6 +13,7 @@ from django.contrib.auth.models import Group, Permission
 from django.test import Client
 from django.urls import reverse
 
+from management.models import AuditLog
 from users.models import BuiltinRole, TrustpointUser
 
 HTTP_OK = 200
@@ -56,6 +57,9 @@ def test_owner_can_confirm_self_deletion(client: Client) -> None:
     assert response.status_code == HTTP_REDIRECT
     assert response.url == reverse('users:login')
     assert not TrustpointUser.objects.filter(pk=user.pk).exists()
+    audit = AuditLog.objects.get(operation_type=AuditLog.OperationType.USER_DELETED)
+    assert audit.target_object_id == str(user.pk)
+    assert audit.actor_id is None
     assert '_auth_user_id' not in client.session
 
 
@@ -72,6 +76,7 @@ def test_user_manager_can_delete_another_human_user(client: Client) -> None:
     assert b'Delete Account' in profile_response.content
     assert reverse('users:user-profile-delete', kwargs={'pk': target.pk}).encode() in profile_response.content
     delete_url = reverse('users:user-profile-delete', kwargs={'pk': target.pk})
+    target_id = target.pk
 
     response = client.get(delete_url)
 
@@ -82,8 +87,11 @@ def test_user_manager_can_delete_another_human_user(client: Client) -> None:
 
     assert response.status_code == HTTP_REDIRECT
     assert response.url == reverse('users:profile')
-    assert not TrustpointUser.objects.filter(pk=target.pk).exists()
+    assert not TrustpointUser.objects.filter(pk=target_id).exists()
     assert TrustpointUser.objects.filter(pk=manager.pk).exists()
+    audit = AuditLog.objects.get(operation_type=AuditLog.OperationType.USER_DELETED)
+    assert audit.target_object_id == str(target_id)
+    assert audit.actor_id == manager.pk
 
 
 @pytest.mark.django_db

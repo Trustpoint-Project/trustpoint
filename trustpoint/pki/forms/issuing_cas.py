@@ -501,7 +501,9 @@ class IssuingCaAddFileImportPkcs12Form(IssuingCaImportMixin, LoggerMixin, forms.
 
         pkcs12_raw, pkcs12_password = self._read_and_encode_pkcs12_file(cleaned_data)
         credential_serializer = self._parse_and_prepare_credential(pkcs12_raw, pkcs12_password, unique_name)
-        cert_crypto = self._validate_ca_certificate_from_serializer(credential_serializer)
+        cert_crypto, private_key = self._validate_credential_components(credential_serializer)
+        self._prepare_credential_serializer(credential_serializer, unique_name, private_key)
+        self._validate_ca_certificate_from_serializer(credential_serializer)
 
         chain = list(credential_serializer.additional_certificates or [])
         self._finalize_issuing_ca_creation(unique_name, cert_crypto, credential_serializer, chain)

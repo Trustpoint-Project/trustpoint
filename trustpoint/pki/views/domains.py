@@ -41,6 +41,7 @@ from pki.models import (
 from pki.models.truststore import TruststoreModel
 from pki.serializer.devid_registration import DevIdRegistrationDetailSerializer, DevIdRegistrationSerializer
 from pki.serializer.domain import DomainDetailSerializer, DomainSerializer
+from pki.views.certificates import CertificateViewPermissionMixin
 from shared.api import AuditedModelViewSet
 from shared.exports import ExportColumn, ExportConfig, ExportMixin
 from shared.views import AuditedBulkDeleteView
@@ -49,6 +50,7 @@ from trustpoint.views.base import (
     ContextDataMixin,
     ListInDetailView,
     SortableTableMixin,
+    UserPermissionRequiredMixin,
     safe_sort_param,
 )
 from users.permissions import AppPermissions
@@ -69,9 +71,16 @@ class DomainContextMixin(ContextDataMixin):
     context_page_name = 'domains'
 
 
-class DomainTableView(ExportMixin, DomainContextMixin, SortableTableMixin[DomainModel], ListView[DomainModel]):
+class DomainTableView(
+    UserPermissionRequiredMixin,
+    ExportMixin,
+    DomainContextMixin,
+    SortableTableMixin[DomainModel],
+    ListView[DomainModel],
+):
     """Domain Table View."""
 
+    permission_required = AppPermissions.MANAGE_DOMAINS
     model = DomainModel
     allowed_sort_relations = frozenset({'issuing_ca__unique_name'})
     template_name = 'pki/domains/domain_table.html'  # Template file
@@ -213,9 +222,12 @@ class DomainDevIdRegistrationTableMixin(SortableTableMixin[DevIdRegistration], L
         return super().get_queryset()
 
 
-class DomainConfigView(DomainContextMixin, DomainDevIdRegistrationTableMixin, ListInDetailView):
+class DomainConfigView(
+    UserPermissionRequiredMixin, DomainContextMixin, DomainDevIdRegistrationTableMixin, ListInDetailView
+):
     """View to configure a domain, allows adding DevID registration patterns."""
 
+    permission_required = AppPermissions.MANAGE_DOMAINS
     detail_model = DomainModel
     template_name = 'pki/domains/config.html'
     detail_context_object_name = 'domain'
@@ -317,9 +329,12 @@ class DomainConfigView(DomainContextMixin, DomainDevIdRegistrationTableMixin, Li
             return HttpResponseRedirect(self.success_url)
 
 
-class DomainDetailView(DomainContextMixin, DomainDevIdRegistrationTableMixin, ListInDetailView):
+class DomainDetailView(
+    UserPermissionRequiredMixin, DomainContextMixin, DomainDevIdRegistrationTableMixin, ListInDetailView
+):
     """View to display domain details."""
 
+    permission_required = AppPermissions.MANAGE_DOMAINS
     detail_model = DomainModel
     template_name = 'pki/domains/details.html'
     detail_context_object_name = 'domain'
@@ -502,7 +517,7 @@ class DevIdMethodSelectView(DomainContextMixin, FormView[DevIdAddMethodSelectFor
         return HttpResponseRedirect(reverse('pki:devid_registration-method_select', kwargs={'pk': domain_pk}))
 
 
-class IssuedCertificatesView(ContextDataMixin, ListView[CertificateModel]):
+class IssuedCertificatesView(CertificateViewPermissionMixin, ContextDataMixin, ListView[CertificateModel]):
     """View to list certificates issued to devices in a specific domain."""
 
     model = CertificateModel

@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from copy import copy
 from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
@@ -61,10 +62,12 @@ class ServiceAccountViewSet(viewsets.ModelViewSet[TrustpointUser]):
     def perform_destroy(self, instance: TrustpointUser) -> None:
         """Delete the account and record who removed it and which credentials went with it."""
         client_ids = list(instance.service_credentials.values_list('client_id', flat=True))
-        super().perform_destroy(instance)
-        record_service_account_event(
-            instance, 'SERVICE_ACCOUNT_DELETED', self.request.user, details={'client_ids': client_ids}
-        )
+        audit_target = copy(instance)
+        with transaction.atomic():
+            super().perform_destroy(instance)
+            record_service_account_event(
+                audit_target, 'SERVICE_ACCOUNT_DELETED', self.request.user, details={'client_ids': client_ids}
+            )
 
     @extend_schema(
         request=ServiceAccountCreateSerializer,

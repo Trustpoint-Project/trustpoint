@@ -24,6 +24,7 @@ from pki.serializer.owner_credential import (
     OwnerCredentialFileImportSerializer,
     OwnerCredentialSerializer,
 )
+from pki.services.owner_credential import record_dev_owner_id_created
 from trustpoint.logger import LoggerMixin
 from users.permissions import AppPermissions
 
@@ -37,9 +38,7 @@ class CanManageOwnerCredentials(BasePermission):
     def has_permission(self, request: Request, _view: Any) -> bool:
         """Apply the existing device-management permission to reads and writes."""
         return bool(
-            request.user
-            and request.user.is_authenticated
-            and request.user.has_perm(AppPermissions.MANAGE_DEVICES)
+            request.user and request.user.is_authenticated and request.user.has_perm(AppPermissions.MANAGE_DEVICES)
         )
 
 
@@ -109,7 +108,12 @@ class DevOwnerIdViewSet(LoggerMixin, viewsets.GenericViewSet[RemoteIssuedCredent
         """Import a DevOwnerID from files."""
         serializer = OwnerCredentialFileImportSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
-        instance = serializer.save()
+        with transaction.atomic():
+            instance = serializer.save()
+            record_dev_owner_id_created(
+                instance,
+                request.user if request.user.is_authenticated else None,
+            )
         return Response(OwnerCredentialSerializer(instance).data, status=status.HTTP_201_CREATED)
 
     @extend_schema(

@@ -153,8 +153,10 @@ def authenticate_mcp_request(  # noqa: C901, PLR0912 - explicit fail-closed chec
         }
     ):
         _fail('invalid_token', 'The account is not active.')
-    if user.account_type == TrustpointUser.AccountType.HUMAN and (
-        user.must_change_password or user.password_is_expired()
+    if (
+        user.account_type == TrustpointUser.AccountType.HUMAN
+        and user.has_usable_password()
+        and (user.must_change_password or user.password_is_expired())
     ):
         _fail('invalid_token', 'The account must change its password before using MCP.')
     if not user.has_perm(AppPermissions.ACCESS_MCP):

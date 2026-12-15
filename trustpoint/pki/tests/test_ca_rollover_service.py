@@ -55,6 +55,18 @@ class TestCaRolloverServicePlan:
         finally:
             strategy.create_new_ca = original_create
 
+    def test_plan_rollover_rejects_management_role(self, issuing_ca_model: CaModel) -> None:
+        """A management CA must not be rolled over into an issuing-role replacement."""
+        issuing_ca_model.ca_role = CaModel.CaRole.MANAGEMENT
+        issuing_ca_model.save(update_fields=['ca_role'])
+
+        with pytest.raises(CaRolloverError, match='Issuing role'):
+            CaRolloverService.plan_rollover(
+                old_ca=issuing_ca_model,
+                strategy_type=CaRolloverStrategyType.IMPORT_CA,
+                form=MagicMock(),
+            )
+
     def test_plan_rollover_prevents_duplicate(self, issuing_ca_model, second_issuing_ca_model):
         """Test that planning a second active rollover raises an error."""
         import pki.rollover.import_ca  # noqa: F401

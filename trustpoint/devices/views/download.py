@@ -33,11 +33,13 @@ from pki.models import CaModel, IssuedCredentialModel
 from pki.models.certificate import CertificateModel
 from pki.models.credential import CredentialModel
 from pki.services.certificate_download import certificate_chain, certificate_filename
+from pki.views.certificates import CertificateViewPermissionMixin
 from trustpoint.page_context import (
     DEVICES_PAGE_CATEGORY,
     DEVICES_PAGE_DEVICES_SUBCATEGORY,
     PageContextMixin,
 )
+from trustpoint.views.base import UserPermissionRequiredMixin
 from users.permissions import AppPermissions
 
 logger = logging.getLogger(__name__)
@@ -368,9 +370,10 @@ class AbstractDeviceBaseCredentialDownloadView(PageContextMixin, DetailView[Issu
         return self.render_to_response(self.get_context_data(form=form))
 
 
-class DeviceManualCredentialDownloadView(AbstractDeviceBaseCredentialDownloadView):
+class DeviceManualCredentialDownloadView(UserPermissionRequiredMixin, AbstractDeviceBaseCredentialDownloadView):
     """View to download a password protected domain or application credential in the desired format."""
 
+    permission_required = AppPermissions.DOWNLOAD_CREDENTIALS
     page_name = DEVICES_PAGE_DEVICES_SUBCATEGORY
 
     def post(self, _request: HttpRequest, *_args: Any, **_kwargs: Any) -> HttpResponse:
@@ -467,7 +470,9 @@ class DeviceDownloadPageDispatcherView(AbstractDownloadPageDispatcherView):
 # --------------------------------------------- Certificate Download Help ----------------------------------------------
 
 
-class AbstractCertificateDownloadView(PageContextMixin, DetailView[IssuedCredentialModel]):
+class AbstractCertificateDownloadView(
+    CertificateViewPermissionMixin, PageContextMixin, DetailView[IssuedCredentialModel]
+):
     """View for downloading certificates."""
 
     http_method_names = ('get',)

@@ -91,6 +91,7 @@ class Command(BaseCommand, LoggerMixin):
                 if options.get('write_out'):
                     self.log_and_stdout(f'Writing TLS files to {NGINX_PATH}...')
                     NGINX_KEY_PATH.write_text(private_key_pem)
+                    NGINX_KEY_PATH.chmod(0o600)
                     self.log_and_stdout(f'Written private key to: {NGINX_KEY_PATH}')
                     NGINX_CERT_PATH.write_text(certificate_pem)
                     self.log_and_stdout(f'Written certificate to: {NGINX_CERT_PATH}')

@@ -41,7 +41,8 @@ from trustpoint.page_context import (
     PageContextMixin,
 )
 from trustpoint.settings import UIConfig
-from trustpoint.views.base import safe_sort_param
+from trustpoint.views.base import UserPermissionRequiredMixin, safe_sort_param
+from users.permissions import AppPermissions
 
 DeviceWithoutDomainErrorMsg = gettext_lazy('Device does not have an associated domain.')
 NamedCurveMissingForEccErrorMsg = gettext_lazy('Failed to retrieve named curve for ECC algorithm.')
@@ -54,6 +55,7 @@ PublicKeyInfoMissingErrorMsg = DeviceWithoutDomainErrorMsg
 
 
 class AbstractDeviceTableView(
+    UserPermissionRequiredMixin,
     DeviceHealthPresentationMixin,
     ExportMixin,
     PageContextMixin,
@@ -62,6 +64,7 @@ class AbstractDeviceTableView(
 ):
     """Device Table View."""
 
+    permission_required = AppPermissions.MANAGE_DEVICES
     http_method_names = ('get',)
 
     model = DeviceModel

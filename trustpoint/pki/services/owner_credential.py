@@ -13,6 +13,7 @@ from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from trustpoint_core.oid import KeyPairGenerator
 from trustpoint_core.serializer import PrivateKeySerializer
 
+from management.models.audit_log import AuditLog
 from pki.models import CaModel, RemoteIssuedCredentialModel
 from pki.models.certificate import CertificateModel
 from pki.models.credential import (
@@ -37,6 +38,20 @@ if TYPE_CHECKING:
 
     from pki.models.cert_profile import CertificateProfileModel
     from request.request_context import CmpCertificateRequestContext, EstCertificateRequestContext
+
+
+def record_dev_owner_id_created(
+    credential: RemoteIssuedCredentialModel,
+    actor: Any = None,
+) -> None:
+    """Record creation of a DevOwnerID trust anchor in the audit chain."""
+    AuditLog.create_entry(
+        operation_type=AuditLog.OperationType.CREDENTIAL_ISSUED,
+        target=credential,
+        target_display=f'DevOwnerID: {credential.common_name or credential.pk}',
+        actor=actor,
+        details={'credential_type': 'DEV_OWNER_ID'},
+    )
 
 
 def create_pending_dev_owner_id(management_ca: CaModel) -> RemoteIssuedCredentialModel:

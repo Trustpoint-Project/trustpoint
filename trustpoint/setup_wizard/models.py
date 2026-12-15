@@ -42,6 +42,14 @@ class EncryptedBootstrapSecretField(models.TextField[str, str]):
             return decrypt_bootstrap_secret(value)
         return value
 
+    def value_to_string(self, obj: Any) -> str:
+        """Serialize ciphertext so dumpdata does not expose the password."""
+        value = self.value_from_object(obj)
+        if value is None:
+            return ''
+        prepared = self.get_prep_value(value)
+        return prepared if prepared is not None else ''
+
 
 def default_tls_ipv4_addresses() -> list[str]:
     """Default IPv4 SAN values for the fresh-install TLS step."""

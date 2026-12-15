@@ -12,7 +12,7 @@ from cryptography.x509.base import CertificateBuilder
 
 from aoki.views import AokiServiceMixin
 from management.models import SecurityConfig
-from pki.models import IssuedCredentialModel
+from pki.models import IssuedCredentialModel, RemoteIssuedCredentialModel
 from pki.models.cert_profile import CertificateProfileModel
 from pki.security_policy import (
     CryptographicPolicy,
@@ -200,8 +200,15 @@ class OnboardingDomainCredentialAuthorization(AuthorizationComponent, LoggerMixi
             issued_credential_type=IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL,
             credential__certificate__isnull=False,
         ).select_related('credential__certificate')
+        remote_domain_creds = RemoteIssuedCredentialModel.objects.filter(
+            device=device,
+            issued_credential_type=RemoteIssuedCredentialModel.RemoteIssuedCredentialType.DOMAIN_CREDENTIAL,
+            credential__certificate__isnull=False,
+        ).select_related('credential__certificate')
 
-        has_valid = any(cred.is_valid_domain_credential()[0] for cred in domain_creds)
+        has_valid = any(cred.is_valid_domain_credential()[0] for cred in domain_creds) or any(
+            cred.is_valid_domain_credential()[0] for cred in remote_domain_creds
+        )
 
         if not has_valid:
             error_message = (

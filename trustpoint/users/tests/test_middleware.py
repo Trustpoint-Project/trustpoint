@@ -57,6 +57,18 @@ def test_must_change_password_still_blocks_other_paths() -> None:
     downstream.assert_not_called()
 
 
+def test_passwordless_certificate_session_is_not_trapped_in_password_change() -> None:
+    """A human without a usable local password must not be sent to the password form."""
+    request = _request('/devices/')
+    request.user.has_usable_password.return_value = False
+    downstream = Mock(return_value='downstream')
+
+    response = PasswordChangeRequiredMiddleware(downstream)(request)
+
+    assert response == 'downstream'
+    downstream.assert_called_once_with(request)
+
+
 def test_background_poll_does_not_end_the_oidc_session() -> None:
     """A dashboard fetch must not be signed out by the 15-minute recheck."""
     request = RequestFactory().get('/home/dashboard/', HTTP_ACCEPT='application/json')

@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import time
+from copy import copy
 from io import BytesIO
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import quote, urlencode
@@ -227,6 +228,14 @@ class TrustpointProfileView(LoginRequiredMixin, UpdateView[TrustpointUser, Trust
             return self.form_invalid(form)
         self.object = form.save(commit=False)
         self.object.save(update_fields=form.changed_data)
+        if role_changed and original_user.role_id != self.object.role_id:
+            audit.record_role_changed(
+                user=self.object,
+                role_before=original_user.role.name if original_user.role_id else '',
+                role_after=self.object.role.name if self.object.role_id else '',
+                reason='profile_update',
+                actor=cast('TrustpointUser', self.request.user),
+            )
         user = cast('TrustpointUser', self.request.user)
         translation.activate(user.language)
         timezone.activate(user.timezone)
@@ -284,7 +293,12 @@ class UserProfileDeleteView(LoginRequiredMixin, DeleteView[TrustpointUser, forms
             return redirect('users:user-profile', pk=self.object.pk)
 
         username = self.object.username
+        audit_target = copy(self.object)
         self.object.delete()
+        audit.record_user_deleted(
+            user=audit_target,
+            actor=None if is_self_delete else cast('TrustpointUser', self.request.user),
+        )
         if is_self_delete:
             logout(self.request)
             messages.success(self.request, _('Your account was deleted.'))

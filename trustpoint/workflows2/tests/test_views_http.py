@@ -655,6 +655,35 @@ workflow:
         self.assertEqual(instance.run_count, 0)
         self.assertFalse(Workflow2StepRun.objects.filter(instance=instance).exists())
 
+    def test_run_inline_skips_a_running_instance(self) -> None:
+        """The run-level inline action must not run a worker-owned instance twice."""
+        cfg = WorkflowExecutionConfig.load()
+        cfg.mode = WorkflowExecutionConfig.Mode.AUTO
+        cfg.save()
+        definition = self._store_definition()
+        run = Workflow2Run.objects.create(
+            trigger_on='workflows2.test',
+            event_json={},
+            source_json={},
+            status=Workflow2Run.STATUS_RUNNING,
+        )
+        instance = Workflow2Instance.objects.create(
+            run=run,
+            definition=definition,
+            event_json={},
+            status=Workflow2Instance.STATUS_RUNNING,
+            current_step='start',
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.post(reverse('workflows2:runs-run-inline', args=[run.pk]))
+
+        self.assertEqual(response.status_code, 302)
+        instance.refresh_from_db()
+        self.assertEqual(instance.status, Workflow2Instance.STATUS_RUNNING)
+        self.assertEqual(instance.run_count, 0)
+        self.assertFalse(Workflow2StepRun.objects.filter(instance=instance).exists())
+
     def test_stop_and_cancel_unknown_instance_return_404(self) -> None:
         """A stale link to a deleted instance is a 404, not a server error."""
         self.client.force_login(self.user)

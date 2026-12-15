@@ -308,6 +308,7 @@ class PasswordChangeRequiredMiddleware:
             not _is_api_request(request.path_info)
             and request.user.is_authenticated
             and request.session.get(BACKEND_SESSION_KEY) != OIDC_BACKEND
+            and request.user.has_usable_password()
             and (
                 getattr(request.user, 'must_change_password', False)
                 or (

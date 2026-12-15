@@ -15,6 +15,7 @@ from django.db.models import ProtectedError
 from django.http import HttpResponseRedirect
 from django.shortcuts import redirect
 from django.urls import reverse, reverse_lazy
+from django.utils.decorators import method_decorator
 from django.utils.translation import gettext as _
 from django.views.generic import FormView, TemplateView, View
 from django_filters.rest_framework import DjangoFilterBackend
@@ -274,6 +275,7 @@ class GenerateTlsCertificateView(TlsSettingsContextMixin, LoggerMixin, FormView[
             return redirect('management:tls', permanent=False)
 
 
+@method_decorator(transaction.atomic, name='dispatch')
 class TlsAddFileImportPkcs12View(TlsSettingsContextMixin, FormView[TlsAddFileImportPkcs12Form], LoggerMixin):
     """View to import an TLS-Server Credential from a PKCS12 file."""
 
@@ -299,6 +301,7 @@ class TlsAddFileImportPkcs12View(TlsSettingsContextMixin, FormView[TlsAddFileImp
         return super().form_valid(form)
 
 
+@method_decorator(transaction.atomic, name='dispatch')
 class TlsAddFileImportSeparateFilesView(
     TlsSettingsContextMixin, FormView[TlsAddFileImportSeparateFilesForm], LoggerMixin
 ):

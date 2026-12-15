@@ -905,6 +905,9 @@ class TlsAddFileImportPkcs12Form(LoggerMixin, forms.Form):
                 self._raise_validation_error('The provided PKCS#12 file does not contain a valid certificate.')
             if not isinstance(certificate, Certificate):
                 self._raise_validation_error('Invalid credential: certificate is not a valid x509.Certificate.')
+            private_key = tls_credential_serializer.private_key
+            if private_key is None or private_key.public_key() != certificate.public_key():
+                self._raise_validation_error('The provided private key does not match the TLS server certificate.')
 
             # At this point, both isinstance and None checks guarantee certificate is Certificate
             # For self-signed certificates, treat the certificate itself as a trusted root
@@ -1037,6 +1040,9 @@ class TlsAddFileImportSeparateFilesForm(LoggerMixin, forms.Form):
             self._raise_validation_error('Invalid credential: certificate is not a valid x509.Certificate.')
         if not isinstance(certificate, Certificate):
             self._raise_validation_error('Invalid credential: certificate is not a valid x509.Certificate.')
+        private_key = credential_serializer.private_key
+        if private_key is None or private_key.public_key() != certificate.public_key():
+            self._raise_validation_error('The provided private key does not match the TLS server certificate.')
 
         # At this point, both isinstance and None checks guarantee certificate is Certificate
         # For self-signed certificates, treat the certificate itself as a trusted root

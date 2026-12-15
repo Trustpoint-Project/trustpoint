@@ -312,6 +312,13 @@ class FreshInstallDatabaseModelForm(FreshInstallModelBaseForm):
             raise forms.ValidationError(gettext_lazy('Enter the PostgreSQL user name.'))
         return value
 
+    def clean_operational_db_password(self) -> str:
+        """Keep the stored password when the password field is left blank."""
+        value = str(self.cleaned_data.get('operational_db_password') or '')
+        if value:
+            return value
+        return str(self.instance.operational_db_password or '') if self.instance.pk else ''
+
 
 class FreshInstallCryptoStorageModelForm(FreshInstallModelBaseForm):
     """Form for selecting the cryptographic storage backend during setup."""

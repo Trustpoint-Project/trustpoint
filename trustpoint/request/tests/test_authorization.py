@@ -391,10 +391,14 @@ class TestOnboardingAndOwnerAuthorization:
         context.device = Mock(onboarding_config=Mock(), common_name='device')
         context.certificate_profile_model = Mock(unique_name='tls_server')
         context.domain = None
-        with patch('request.authorization.base.IssuedCredentialModel.objects.filter') as filter_mock:
+        with (
+            patch('request.authorization.base.IssuedCredentialModel.objects.filter') as filter_mock,
+            patch('request.authorization.base.RemoteIssuedCredentialModel.objects.filter') as remote_filter_mock,
+        ):
             filter_mock.return_value.select_related.return_value = [
                 Mock(is_valid_domain_credential=Mock(return_value=(False, 'expired')))
             ]
+            remote_filter_mock.return_value.select_related.return_value = []
             with pytest.raises(ValueError, match='no valid domain credential'):
                 OnboardingDomainCredentialAuthorization().authorize(context)
         assert context.http_response_status == 403

@@ -229,6 +229,8 @@ class Workflow2RunDetailView(WF2DefPermReqMixin, PageContextMixin, LoginRequired
             *WorkflowInstanceTransitionService.TERMINAL_STATUSES,
         }
         inline_skipped_statuses = terminal_instance_statuses | {
+            Workflow2Instance.STATUS_QUEUED,
+            Workflow2Instance.STATUS_RUNNING,
             Workflow2Instance.STATUS_AWAITING,
             Workflow2Instance.STATUS_PAUSED,
             Workflow2Instance.STATUS_ERROR,
@@ -314,6 +316,8 @@ class Workflow2RunRunInlineView(WF2DefPermReqMixin, LoginRequiredMixin, View):
             for inst in insts:
                 if inst.status in {
                     *WorkflowInstanceTransitionService.TERMINAL_STATUSES,
+                    Workflow2Instance.STATUS_QUEUED,
+                    Workflow2Instance.STATUS_RUNNING,
                     Workflow2Instance.STATUS_AWAITING,
                     Workflow2Instance.STATUS_PAUSED,
                     Workflow2Instance.STATUS_ERROR,

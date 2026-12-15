@@ -98,7 +98,8 @@ class TestCmpAuthorizationRemainingBranches:
             patch.object(IssuedCredentialModel, 'get_credential_for_certificate', return_value=signer),
             patch.object(IssuedCredentialModel, 'get_credential_for_serial_number', return_value=target),
             patch.object(
-                RemoteIssuedCredentialModel, 'get_credential_for_serial_number',
+                RemoteIssuedCredentialModel,
+                'get_credential_for_serial_number',
                 side_effect=RemoteIssuedCredentialModel.DoesNotExist,
             ),
         ):
@@ -152,7 +153,11 @@ class TestAuthorizationPolicyBranches:
         context.certificate_profile_model = Mock(unique_name='tls_server')
         queryset = Mock()
         queryset.select_related.return_value = [Mock(is_valid_domain_credential=Mock(return_value=(True, None)))]
-        with patch('request.authorization.base.IssuedCredentialModel.objects.filter', return_value=queryset):
+        with (
+            patch('request.authorization.base.IssuedCredentialModel.objects.filter', return_value=queryset),
+            patch('request.authorization.base.RemoteIssuedCredentialModel.objects.filter') as remote_filter,
+        ):
+            remote_filter.return_value.select_related.return_value = []
             OnboardingDomainCredentialAuthorization().authorize(context)
 
     def test_security_config_helpers_cover_empty_and_unknown_policies(self) -> None:

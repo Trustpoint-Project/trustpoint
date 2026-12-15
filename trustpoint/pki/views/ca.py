@@ -22,15 +22,16 @@ from management.security_change_audit import audit_security_change, snapshot_sec
 from pki.filters import CaFilter
 from pki.models import CaModel
 from shared.exports import ExportColumn, ExportConfig, ExportMixin
-from trustpoint.views.base import BulkDeleteView, ContextDataMixin
+from trustpoint.views.base import BulkDeleteView, ContextDataMixin, UserPermissionRequiredMixin
 from users.permissions import AppPermissions
 
 logger = logging.getLogger(__name__)
 
 
-class CaTableView(ExportMixin, ContextDataMixin, ListView[CaModel]):
+class CaTableView(UserPermissionRequiredMixin, ExportMixin, ContextDataMixin, ListView[CaModel]):
     """Table view for all CAs with hierarchy information."""
 
+    permission_required = AppPermissions.MANAGE_CAS
     model = CaModel
     template_name = 'pki/cas/cas.html'
     context_object_name = 'cas'
@@ -155,9 +156,10 @@ class CaTableView(ExportMixin, ContextDataMixin, ListView[CaModel]):
         return result
 
 
-class CaBulkDeleteConfirmView(BulkDeleteView):
+class CaBulkDeleteConfirmView(UserPermissionRequiredMixin, BulkDeleteView):
     """View to confirm the deletion of multiple CAs."""
 
+    permission_required = AppPermissions.MANAGE_CAS
     model = CaModel
     success_url = reverse_lazy('pki:cas')
     ignore_url = reverse_lazy('pki:cas')

@@ -291,8 +291,13 @@ class UserClientCertificateForm(forms.ModelForm[UserClientCertificate]):
         if has_password and not PasswordPolicy.is_otp_required():
             return cleaned
         token = str(cleaned.get('otp_token') or '')
-        device = UserOTPDevice.objects.filter(user=user, confirmed=True).first()
-        if device is None or not token or not device.verify_token(token):
+        if not token:
+            self.add_error('otp_token', _('Enter a valid authenticator code.'))
+            return cleaned
+        with transaction.atomic():
+            device = UserOTPDevice.objects.select_for_update().filter(user=user, confirmed=True).first()
+            valid = device is not None and device.verify_token(token)
+        if not valid:
             self.add_error('otp_token', _('Enter a valid authenticator code.'))
         return cleaned
 

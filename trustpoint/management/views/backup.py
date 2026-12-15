@@ -7,6 +7,7 @@ import datetime as dt
 import tarfile
 import zipfile
 from contextlib import ExitStack
+from copy import copy
 from pathlib import Path
 from shutil import copyfileobj
 from tempfile import TemporaryFile
@@ -17,7 +18,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.core.management import call_command
-from django.db import DatabaseError
+from django.db import DatabaseError, transaction
 from django.http import FileResponse, Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect
 from django.urls import reverse, reverse_lazy
@@ -38,6 +39,7 @@ from management.backup_artifacts import backup_manifest_path
 from management.forms import BackupOptionsForm
 from management.models import BackupOptions, NotificationModel
 from management.notifications import notify_operational_issue, resolve_operational_issue
+from management.security_change_audit import record_operational_settings_change
 from management.serializer.backup import BackupFileSerializer, BackupJobSerializer, BackupSerializer
 from trustpoint.logger import LoggerMixin
 from trustpoint.views.base import SortableTableFromListMixin, UserPermissionRequiredMixin
@@ -292,7 +294,14 @@ class BackupManageView(UserPermissionRequiredMixin, SortableTableFromListMixin, 
         instance, _ = BackupOptions.objects.get_or_create(pk=1)
         form = BackupOptionsForm(request.POST, instance=instance)
         if form.is_valid():
-            form.save()
+            with transaction.atomic():
+                saved = form.save()
+                record_operational_settings_change(
+                    target=saved,
+                    actor=request.user if request.user.is_authenticated else None,
+                    action='saved',
+                    details={'changed_fields': sorted(form.changed_data)},
+                )
             msg = 'Backup settings saved successfully.'
             self.logger.info(msg)
             messages.success(request, msg)
@@ -316,7 +325,16 @@ class BackupManageView(UserPermissionRequiredMixin, SortableTableFromListMixin, 
 
     def _handle_reset_settings(self, request: Any) -> HttpResponse:
         """Logic for resetting (deleting) backup/SFTP settings."""
-        BackupOptions.objects.filter(pk=1).delete()
+        instance = BackupOptions.objects.filter(pk=1).first()
+        audit_target = copy(instance) if instance is not None else None
+        with transaction.atomic():
+            BackupOptions.objects.filter(pk=1).delete()
+            if audit_target is not None:
+                record_operational_settings_change(
+                    target=audit_target,
+                    actor=request.user if request.user.is_authenticated else None,
+                    action='reset',
+                )
         msg = 'Backup settings have been reset.'
         self.logger.warning(msg)
         messages.warning(request, msg)

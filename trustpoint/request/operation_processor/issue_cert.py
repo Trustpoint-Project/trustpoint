@@ -27,7 +27,7 @@ from trustpoint_core.serializer import CredentialSerializer
 from devices.issuer import CredentialSaver
 from management.models import TlsSettings
 from management.models.audit_log import AuditLog
-from pki.models import CaModel, IssuedCredentialModel
+from pki.models import CaModel, IssuedCredentialModel, RemoteIssuedCredentialModel
 from pki.models.ca_rollover import CaRolloverState
 from pki.models.credential import CredentialModel
 from pki.services.ca_rollover import CaRolloverService
@@ -467,13 +467,19 @@ class RemoteCaCertificateIssueProcessor(CertificateIssueProcessor, LoggerMixin):
         common_names = certificate.subject.get_attributes_for_oid(x509.NameOID.COMMON_NAME)
         cn = common_names[0].value if common_names else '(no CN set)'
         common_name = cn.decode() if isinstance(cn, bytes) else cn
-        _, profile = self._get_credential_type_for_template(context)
+        issued_credential_type, profile = self._get_credential_type_for_template(context)
+        remote_type = (
+            RemoteIssuedCredentialModel.RemoteIssuedCredentialType.DOMAIN_CREDENTIAL
+            if issued_credential_type == IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL
+            else RemoteIssuedCredentialModel.RemoteIssuedCredentialType.RA_DEVICE
+        )
         with transaction.atomic():
             CredentialSaver(device=context.device, domain=context.domain).save_remote_keyless_credential(
                 certificate,
                 issuer_path,
                 common_name,
                 profile,
+                issued_credential_type=remote_type,
             )
             if isinstance(context, CmpCertificateRequestContext):
                 context.issuer_credential = self._get_keyless_issuer_credential(issuer_path)

@@ -146,6 +146,8 @@ class TestServiceAccountApi:
 
         assert response.status_code == status.HTTP_204_NO_CONTENT
         assert not ServiceAccountCredential.objects.filter(service_account_id=created.data['id']).exists()
+        audit = AuditLog.objects.get(operation_type=AuditLog.OperationType.SERVICE_ACCOUNT_DELETED)
+        assert audit.target_object_id == str(created.data['id'])
 
     def test_requires_manage_service_accounts(self, api_client: APIClient) -> None:
         """Reading service accounts needs the dedicated permission."""
