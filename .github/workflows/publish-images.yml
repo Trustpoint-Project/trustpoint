@@ -209,7 +209,7 @@ jobs:
     name: Validate and publish Margo artifacts
     needs: publish
     if: needs.publish.outputs.publish_margo == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       packages: write
