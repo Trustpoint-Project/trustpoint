@@ -5,23 +5,29 @@
 
 from typing import Any, ClassVar
 
+from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.utils import timezone
 from django.utils.translation import gettext_lazy
+from django_filters.rest_framework import DjangoFilterBackend
+from django_q.tasks import async_task
 from drf_spectacular.utils import OpenApiExample, extend_schema
-from rest_framework import serializers, viewsets
+from rest_framework import filters, serializers, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound
 from rest_framework.pagination import PageNumberPagination
-from rest_framework.permissions import BasePermission
+from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 
 # noinspection PyUnresolvedReferences
 from devices.models import (
     DeviceModel,
+    GdsPushOperationLock,
 )
 from devices.secrets import assign_secret
-from devices.serializers import DeviceSerializer, SecretReplacementSerializer
+from devices.serializers import DeviceInventorySerializer, DeviceSerializer, SecretReplacementSerializer
 from users.permissions import AppPermissions
 
 DeviceWithoutDomainErrorMsg = gettext_lazy('Device does not have an associated domain.')
@@ -33,6 +39,18 @@ ActiveTrustpointTlsServerCredentialModelMissingErrorMsg = gettext_lazy(
 # This only occurs if no domain is configured
 PublicKeyInfoMissingErrorMsg = DeviceWithoutDomainErrorMsg
 
+# Operation name -> existing task. All tasks share the (device_id, initiated_by_id) signature.
+GDS_PUSH_OPERATION_TASKS: dict[str, str] = {
+    'refresh_inventory': 'devices.tasks.refresh_gds_push_certificate_inventory',
+    'refresh_groups': 'devices.tasks.refresh_gds_push_certificate_groups',
+    'update_trustlist': 'devices.tasks.update_gds_push_trustlist',
+    'update_server_certificate': 'devices.tasks.update_gds_push_server_certificate',
+    'update_mapped_credentials': 'devices.tasks.update_gds_push_mapped_credentials',
+}
+# These create credentials; their browser views require issue_certificates instead of manage_devices.
+GDS_PUSH_ISSUING_OPERATIONS = frozenset({'update_server_certificate', 'update_mapped_credentials'})
+RECENT_OPERATIONS_LIMIT = 10
+
 
 class CanManageDevices(BasePermission):
     """Allow only users permitted to manage devices."""
@@ -42,6 +60,46 @@ class CanManageDevices(BasePermission):
         return bool(
             request.user and request.user.is_authenticated and request.user.has_perm(AppPermissions.MANAGE_DEVICES)
         )
+
+
+class DeviceOperationSerializer(serializers.Serializer[dict[str, str]]):
+    """Requested GDS Push lifecycle operation."""
+
+    operation = serializers.ChoiceField(
+        choices=tuple(GDS_PUSH_OPERATION_TASKS),
+        help_text='Name of an existing GDS Push task to queue for this device.',
+    )
+
+
+class DeviceOperationQueuedSerializer(serializers.Serializer[dict[str, str]]):
+    """Accepted operation acknowledgement."""
+
+    device = serializers.IntegerField(read_only=True)
+    operation = serializers.CharField(read_only=True)
+    status = serializers.CharField(read_only=True)
+    task_id = serializers.CharField(
+        read_only=True,
+        help_text='Identifier of the queued task. Use it to look the task up in the worker, for example in the '
+        'Django-Q admin, when the operation never appears in the status endpoint.',
+    )
+
+
+class DeviceOperationResultSerializer(serializers.Serializer[dict[str, Any]]):
+    """One completed GDS Push operation as recorded in the audit log."""
+
+    result = serializers.CharField()
+    message = serializers.CharField()
+    duration_seconds = serializers.FloatField(allow_null=True)
+    at = serializers.DateTimeField()
+
+
+class DeviceOperationStatusSerializer(serializers.Serializer[dict[str, Any]]):
+    """Whether a GDS Push operation is running and what the recent ones did."""
+
+    device = serializers.IntegerField()
+    running = serializers.BooleanField()
+    lock_expires_at = serializers.DateTimeField(allow_null=True)
+    recent_operations = DeviceOperationResultSerializer(many=True)
 
 
 @extend_schema(tags=['Device'])
@@ -90,6 +148,11 @@ class DeviceViewSet(viewsets.ModelViewSet[DeviceModel]):
     ).order_by('pk')
     serializer_class = DeviceSerializer
     pagination_class = PageNumberPagination
+    filter_backends = (DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter)
+    filterset_fields: ClassVar[list[str]] = ['device_type', 'domain']
+    search_fields: ClassVar[list[str]] = ['common_name', 'serial_number']
+    ordering_fields: ClassVar[list[str]] = ['common_name', 'created_at']
+    ordering: ClassVar[list[str]] = ['pk']
     action_descriptions: ClassVar[dict[str, str]] = {
         'list': 'Retrieve a list of all devices.',
         'retrieve': 'Retrieve a single device by id.',
@@ -260,6 +323,118 @@ class DeviceViewSet(viewsets.ModelViewSet[DeviceModel]):
         if not self.request.user.has_perm(AppPermissions.MANAGE_DEVICES):
             raise PermissionDenied
         return super().destroy(request, *args, **kwargs)
+
+    @extend_schema(
+        tags=['Device'],
+        responses={200: DeviceInventorySerializer, 404: None},
+        description=(
+            'Return the persisted OPC UA GDS Push inventory readback of one device.\n\n'
+            'This is observed evidence, not an issuance record: it can be stale, and an unknown '
+            'inventory is different from an observed empty inventory. Certificate bytes are '
+            'available from the certificate endpoints.'
+        ),
+    )
+    @action(detail=True, methods=['get'], url_path='inventory')
+    def inventory(self, _request: Request, pk: str | None = None) -> Response:
+        """Return the stored GDS Push certificate inventory and mapping deployment state."""
+        del pk
+        config = getattr(self.get_object(), 'opc_ua_gds_push_config', None)
+        if config is None:
+            msg = 'Device has no OPC UA GDS Push configuration.'
+            raise NotFound(msg)
+        return Response(DeviceInventorySerializer(config).data)
+
+    @extend_schema(
+        tags=['Device'],
+        request=DeviceOperationSerializer,
+        responses={202: DeviceOperationQueuedSerializer, 400: None, 403: None, 404: None, 409: None},
+        description=(
+            'Queue one GDS Push lifecycle operation for this device.\n\n'
+            'The operation runs in the background and returns `202` immediately; the result appears in the '
+            'inventory readback, the mapping state and the audit log.\n\n'
+            'Requires `manage_gds_push` plus `manage_devices` for the refresh and trust-list operations, '
+            'or `manage_gds_push` plus `issue_certificates` for the two operations that create credentials. '
+            'Returns `409` when another GDS Push operation is running for the device, because the worker '
+            'would refuse the lock and skip the queued work.'
+        ),
+    )
+    @action(detail=True, methods=['post'], url_path='operations', permission_classes=[IsAuthenticated])
+    def operations(self, request: Request, pk: str | None = None) -> Response:
+        """Queue an existing GDS Push task for this device."""
+        del pk
+        payload = DeviceOperationSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        operation = payload.validated_data['operation']
+        required_permission = (
+            AppPermissions.ISSUE_CERTIFICATES
+            if operation in GDS_PUSH_ISSUING_OPERATIONS
+            else AppPermissions.MANAGE_DEVICES
+        )
+        # Checked before get_object(): otherwise the 404/403 split tells a permissionless user which device ids exist.
+        if not request.user.has_perm(AppPermissions.MANAGE_GDS_PUSH) or not request.user.has_perm(required_permission):
+            raise PermissionDenied
+        device = self.get_object()
+        if getattr(device, 'opc_ua_gds_push_config', None) is None:
+            msg = 'Device has no OPC UA GDS Push configuration.'
+            raise NotFound(msg)
+        # shortcut: check-then-enqueue is not atomic; a concurrent request can still get 202 for a task the
+        # worker's lock then drops. Upgrade to a lock the view itself reserves if duplicates ever matter.
+        if GdsPushOperationLock.objects.filter(device_id=device.pk, expires_at__gt=timezone.now()).exists():
+            return Response(
+                {'detail': 'Another GDS Push operation is running for this device; nothing was queued.'},
+                status=status.HTTP_409_CONFLICT,
+            )
+        task_id = async_task(
+            GDS_PUSH_OPERATION_TASKS[operation],
+            device.pk,
+            request.user.pk,
+            timeout=settings.GDS_PUSH_TASK_TIMEOUT_SECONDS,
+        )
+        queued = {'device': device.pk, 'operation': operation, 'status': 'queued', 'task_id': task_id}
+        return Response(DeviceOperationQueuedSerializer(queued).data, status=status.HTTP_202_ACCEPTED)
+
+    @extend_schema(
+        tags=['Device'],
+        responses={200: DeviceOperationStatusSerializer, 404: None},
+        description=(
+            'Return whether a worker currently holds the GDS Push lock for this device and what the recent '
+            'operations did.\n\n'
+            'The lock only exists while a worker runs an operation, so `running: false` also covers an '
+            'operation that is still queued behind other tasks. Treat a new `recent_operations` entry as the '
+            'completion signal: compare its `at` with the time of the `202`, or poll until `recent_operations` '
+            'changes.'
+        ),
+    )
+    @action(detail=True, methods=['get'], url_path='operations/status')
+    def operation_status(self, _request: Request, pk: str | None = None) -> Response:
+        """Return the live lock state and the most recent recorded operations."""
+        del pk
+        from django.contrib.contenttypes.models import ContentType  # noqa: PLC0415
+
+        from management.models import AuditLog  # noqa: PLC0415
+
+        device = self.get_object()
+        lock = GdsPushOperationLock.objects.filter(device_id=device.pk, expires_at__gt=timezone.now()).first()
+        entries = AuditLog.objects.filter(
+            target_content_type=ContentType.objects.get_for_model(device),
+            target_object_id=str(device.pk),
+            operation_type=AuditLog.OperationType.GDS_PUSH_UPDATE,
+        ).order_by('-timestamp')[:RECENT_OPERATIONS_LIMIT]
+        payload = {
+            'device': device.pk,
+            'running': lock is not None,
+            'lock_expires_at': lock.expires_at if lock is not None else None,
+            'recent_operations': [
+                {
+                    'result': entry.details.get('result', ''),
+                    'message': entry.details.get('message', ''),
+                    'duration_seconds': entry.details.get('duration_seconds'),
+                    'at': entry.timestamp,
+                }
+                for entry in entries
+            ],
+        }
+        return Response(DeviceOperationStatusSerializer(payload).data)
 
     def get_view_description(self, html: bool = False) -> str:  # noqa: FBT001, FBT002
         """Return a description for the given action."""

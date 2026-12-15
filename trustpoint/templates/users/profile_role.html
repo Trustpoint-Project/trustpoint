@@ -10,7 +10,7 @@
     <div class="tp-scroll-body card-body text-start" >
         <dl class="row">
             <dt class="col-sm-3">{% trans 'Role' %}</dt>
-            <dd class="col-sm-9">{{ object.role.name }}</dd>
+            <dd class="col-sm-9">{% firstof object.oidc_role.name object.role.name %}</dd>
             <dt class="col-sm-3">{% trans 'Organization' %}</dt>
             <dd class="col-sm-9">{% if object.organization %}{{ object.organization }}{% else %}{% trans 'No organization' %}{% endif %}</dd>
         </dl>

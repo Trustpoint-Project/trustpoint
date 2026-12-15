@@ -463,7 +463,7 @@ def test_cmp_webhook_delivers_to_local_http_receiver(enrollment_context):
                 heartbeat_enabled=False,
             )
             # Allow this test's loopback receiver; adapter tests cover destination rejection.
-            with patch('workflows2.engine.adapters.validate_webhook_url'):
+            with patch('util.http.validate_webhook_url'):
                 worker.tick()
             assert received == [
                 {

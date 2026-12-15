@@ -17,6 +17,7 @@ from cryptography import x509
 from cryptography.x509 import Certificate
 from cryptography.x509.verification import VerificationError
 from django import forms
+from django.contrib.auth.models import Group
 from django.core.exceptions import ValidationError
 from django.core.validators import FileExtensionValidator, RegexValidator
 from django.db.models import Model
@@ -33,6 +34,7 @@ from management.models import (
     BackupOptions,
     LoggingConfig,
     NotificationConfig,
+    OidcAuthenticationConfig,
     PasswordPolicy,
     PrometheusConfig,
     SecurityConfig,
@@ -64,6 +66,8 @@ from pki.services.key_generation import supported_key_type_choices
 from pki.services.management_issuance import available_management_cas
 from pki.util.x509 import CertificateVerifier
 from trustpoint.logger import LoggerMixin
+from users import oidc
+from users.models import BuiltinRole, TrustpointUser
 
 if TYPE_CHECKING:
     from typing import ClassVar
@@ -1315,6 +1319,106 @@ class CertificateAuthenticationEnabledForm(forms.Form):
 
     enabled = forms.BooleanField(required=False, label=_('Enable certificate authentication'))
     issuing_ca_id = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+
+
+class OidcAuthenticationConfigForm(ReplacementSecretModelForm[OidcAuthenticationConfig]):
+    """Configure the external OpenID Connect identity provider."""
+
+    secret_fields = ('client_secret',)
+
+    class Meta:
+        """Metaclass limiting the form to the provider settings."""
+
+        model = OidcAuthenticationConfig
+        fields: ClassVar[list[str]] = [
+            'enabled',
+            'issuer',
+            'client_id',
+            'client_secret',
+            'scopes',
+            'groups_claim',
+            'role_mapping',
+            'sync_mapped_role',
+            'require_sso_for_admins',
+            'local_emergency_account',
+        ]
+        widgets: ClassVar[dict[str, Any]] = {
+            'client_secret': forms.PasswordInput(attrs={'autocomplete': 'new-password'}),
+        }
+
+    def clean_role_mapping(self) -> dict[str, str]:
+        """Keep only explicit group-to-role entries that name an existing Trustpoint role."""
+        mapping = self.cleaned_data['role_mapping']
+        if mapping is None and self['role_mapping'].data in (None, ''):
+            return {}
+        if not oidc.is_role_mapping(mapping):
+            raise forms.ValidationError(_('Map every identity provider group to one Trustpoint role name.'))
+        names = set(mapping.values())
+        if BuiltinRole.SERVICE in names:
+            raise forms.ValidationError(_('The Service Account role cannot be used for web sign-in.'))
+        unknown = names - set(Group.objects.filter(name__in=names).values_list('name', flat=True))
+        if unknown:
+            raise forms.ValidationError(
+                _('Unknown Trustpoint roles: %(roles)s.'), params={'roles': ', '.join(sorted(unknown))}
+            )
+        return mapping
+
+    def clean_issuer(self) -> str:
+        """Require an HTTPS issuer identifier and keep its exact value."""
+        issuer = str(self.cleaned_data.get('issuer') or '').strip()
+        if issuer and not issuer.startswith('https://'):
+            raise forms.ValidationError(_('The issuer must be an HTTPS URL.'))
+        return issuer
+
+    def validate_emergency_account(self) -> bool:
+        """Check the effective fallback under the lock shared with account updates."""
+        if not oidc.sso_required_for_administrators(self.instance):
+            return True
+        if TrustpointUser.objects.filter(
+            username=oidc.local_emergency_account(self.instance),
+            is_active=True,
+            is_superuser=True,
+            account_type=TrustpointUser.AccountType.HUMAN,
+        ).exists():
+            return True
+        self.add_error('local_emergency_account', _('The local emergency account must be an active human superuser.'))
+        return False
+
+    def clean(self) -> dict[str, Any]:
+        """Require complete settings and verify the provider configuration before enabling."""
+        cleaned = super().clean() or {}
+        if (
+            (self.initial.get('issuer') or self.initial.get('client_id'))
+            and {'issuer', 'client_id'}.intersection(self.changed_data)
+            and not {'client_secret', 'clear_client_secret'}.intersection(self.changed_data)
+        ):
+            self.add_error(
+                'client_secret', _('Replace or clear the stored secret when changing the issuer or client ID.')
+            )
+        if cleaned.get('sync_mapped_role') and not cleaned.get('role_mapping'):
+            self.add_error(
+                'sync_mapped_role',
+                _('Configure at least one group-to-role mapping before syncing the stored role.'),
+            )
+        if not cleaned.get('enabled'):
+            if cleaned.get('require_sso_for_admins'):
+                self.add_error('enabled', _('Enable single sign-on before requiring it for administrators.'))
+            return cleaned
+        missing = False
+        for name in ('issuer', 'client_id', 'client_secret'):
+            if not cleaned.get(name):
+                self.add_error(name, _('This field is required when single sign-on is enabled.'))
+                missing = True
+        if 'openid' not in str(cleaned.get('scopes') or '').split():
+            self.add_error('scopes', _('The openid scope is required.'))
+            missing = True
+        issuer = str(cleaned.get('issuer') or '')
+        if issuer and not missing:
+            try:
+                oidc.discover(issuer)
+            except oidc.OidcError as exc:
+                self.add_error('issuer', str(exc))
+        return cleaned
 
 
 class ManagementCASelectionForm(forms.Form):

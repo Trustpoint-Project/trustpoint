@@ -71,6 +71,36 @@ def test_api_accepts_nested_and_legacy_locations(opc_device, legacy):
     assert serializer.data['opc_ua_gds_push_config']['opc_server_port'] == 4841
 
 
+@pytest.mark.usefixtures('permissive_protocol_policy')
+def test_derived_inventory_state_is_not_writable_through_api(opc_device):
+    """Observed inventory and discovery results must not be forgeable through the device API."""
+    config = opc_device.opc_ua_gds_push_config
+    observed = {'certificate_groups': [{'name': 'server'}]}
+    discovered = [{'name': 'discovered'}]
+    config.opc_gds_push_certificate_inventory = observed
+    config.opc_gds_push_certificate_groups = discovered
+    config.save(update_fields=['opc_gds_push_certificate_inventory', 'opc_gds_push_certificate_groups'])
+
+    serializer = DeviceSerializer(
+        opc_device,
+        data={
+            'opc_ua_gds_push_config': {
+                'opc_gds_push_certificate_inventory': {'certificate_groups': []},
+                'opc_gds_push_certificate_groups': [{'name': 'forged'}],
+                'opc_gds_push_certificate_inventory_updated_at': '2020-01-01T00:00:00Z',
+            }
+        },
+        partial=True,
+    )
+    assert serializer.is_valid(), serializer.errors
+    serializer.save()
+
+    config.refresh_from_db()
+    assert config.opc_gds_push_certificate_inventory == observed
+    assert config.opc_gds_push_certificate_groups == discovered
+    assert config.opc_gds_push_certificate_inventory_updated_at is None
+
+
 def test_password_requires_user(opc_device):
     """A password without a user would be silently ignored, so reject it."""
     config = opc_device.opc_ua_gds_push_config

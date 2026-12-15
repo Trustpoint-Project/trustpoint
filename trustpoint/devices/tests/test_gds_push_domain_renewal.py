@@ -25,6 +25,7 @@ from devices.tasks import (
     _release_device_lock,
     perform_gds_push_domain_credential_renewal,
 )
+from management.models import NotificationConfig, NotificationModel, NotificationStatus
 from pki.models import CredentialModel
 from pki.models.cert_profile import CertificateProfileModel
 from pki.models.certificate import RevokedCertificateModel
@@ -201,6 +202,36 @@ def test_task_renews_and_schedules_next_run(admin_client, renewal_device):
     # A duplicate queued execution must not rotate the identity a second time.
     perform_gds_push_domain_credential_renewal(device.pk)
     assert device.issued_credentials.count() == 2
+
+
+def test_failed_renewal_alerts_and_success_solves_the_alert(admin_client, renewal_device):
+    """A failed renewal must be visible to operators; the next success resolves it."""
+    device = renewal_device
+    NotificationConfig.objects.update_or_create(pk=NotificationConfig.get().pk, defaults={'enabled': True})
+    enable_renewal(admin_client, device)
+    OpcUaGdsPushConfig.objects.filter(device=device).update(
+        opc_gds_push_domain_credential_next_renewal_at=timezone.now() - timedelta(seconds=1)
+    )
+    event = f'GDS_PUSH_DOMAIN_CREDENTIAL_RENEWAL_FAILED_{device.pk}'
+
+    with patch('devices.tasks.GdsPushService') as service:
+        service.return_value.verify_connection = AsyncMock(return_value=(False, 'device unreachable'))
+        perform_gds_push_domain_credential_renewal(device.pk)
+
+    notification = NotificationModel.objects.get(event=event)
+    assert notification.notification_type == NotificationModel.NotificationTypes.WARNING
+    assert notification.device_id == device.pk
+    assert 'device unreachable' in notification.message_data['error_message']
+    assert not notification.statuses.filter(status=NotificationStatus.StatusChoices.SOLVED).exists()
+
+    OpcUaGdsPushConfig.objects.filter(device=device).update(
+        opc_gds_push_domain_credential_next_renewal_at=timezone.now() - timedelta(seconds=1)
+    )
+    with patch('devices.tasks.GdsPushService') as service:
+        service.return_value.verify_connection = AsyncMock(return_value=(True, ''))
+        perform_gds_push_domain_credential_renewal(device.pk)
+
+    assert notification.statuses.filter(status=NotificationStatus.StatusChoices.SOLVED).exists()
 
 
 def test_busy_lock_reschedules_without_issuing(admin_client, renewal_device):

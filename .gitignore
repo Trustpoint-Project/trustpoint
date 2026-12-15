@@ -223,3 +223,8 @@ trustpoint/request/gds_push/asyncua-gds-push-test/state/*
 /.internal/
 
 /.config/
+
+# Keycloak demo TLS material
+/docker/keycloak/tls/
+# Rauthy demo TLS and runtime secrets
+/docker/rauthy/tls/

@@ -574,7 +574,7 @@ MIDDLEWARE = [
     'django.middleware.locale.LocaleMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
-    'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'users.middleware.TrustpointAuthenticationMiddleware',
     'users.middleware.ClientCertificateAuthenticationMiddleware',
     'users.middleware.UserPreferencesMiddleware',
     'users.middleware.IdleSessionTimeoutMiddleware',
@@ -659,8 +659,15 @@ AUTHENTICATION_BACKENDS = [
     'users.authentication.ServiceAccountBackend',  # Service account authentication
     # TrustpointModelBackend subclasses ModelBackend and adds failed-login lockout.
     'users.management_backend.TrustpointModelBackend',
+    'users.authentication.OidcBackend',  # External identity provider (issuer/subject)
     'users.authentication.ClientCertificateBackend',  # TLS client certificate sessions
 ]
+
+# Deployment-level override for the single sign-on administrator requirement.
+# The account named here keeps password and client-certificate access locally.
+TRUSTPOINT_SSO_REQUIRED_FOR_ADMINS = _env_bool('TRUSTPOINT_SSO_REQUIRED_FOR_ADMINS', default=False)
+TRUSTPOINT_OIDC_LIFECYCLE_TOKEN_FILE = os.getenv('TRUSTPOINT_OIDC_LIFECYCLE_TOKEN_FILE', '').strip()
+TRUSTPOINT_LOCAL_EMERGENCY_ACCOUNT = os.getenv('TRUSTPOINT_LOCAL_EMERGENCY_ACCOUNT', '').strip()
 
 # Only these direct peers may assert TLS client identity or the MCP client address.
 # They must overwrite SSL-Client-Cert, X-SSL-Client-Verify, X-Forwarded-Proto, and
@@ -846,6 +853,11 @@ SPECTACULAR_SETTINGS = {
     'TITLE': 'Trustpoint APIs',
     'DESCRIPTION': 'API documentation for Trustpoint project',
     'VERSION': APP_VERSION,
+    # Several models call their state field "status"; name them so the schema keeps distinct enums.
+    'ENUM_NAME_OVERRIDES': {
+        'Workflow2StateEnum': 'workflows2.models.Workflow2Instance.STATUS_CHOICES',
+        'Workflow2ApprovalStatusEnum': 'workflows2.models.Workflow2Approval.STATUS_CHOICES',
+    },
 }
 
 SWAGGER_USE_COMPAT_RENDERERS = False

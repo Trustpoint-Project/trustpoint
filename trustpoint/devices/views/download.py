@@ -4,8 +4,10 @@
 """Views for downloading device credentials and certificates."""
 
 import io
+import logging
 from typing import Any, cast
 
+from cryptography import x509
 from django.contrib import messages
 from django.contrib.auth.decorators import login_not_required
 from django.core.exceptions import PermissionDenied
@@ -19,7 +21,7 @@ from django.utils.translation import gettext_lazy
 from django.views.generic.base import RedirectView
 from django.views.generic.detail import DetailView
 from trustpoint_core.archiver import Archiver
-from trustpoint_core.serializer import CredentialFileFormat
+from trustpoint_core.serializer import CertificateCollectionSerializer, CredentialFileFormat
 
 from devices.forms import (
     CredentialDownloadForm,
@@ -27,14 +29,18 @@ from devices.forms import (
 
 # noinspection PyUnresolvedReferences
 from devices.models import RemoteDeviceCredentialDownloadModel
-from pki.models import IssuedCredentialModel
+from pki.models import CaModel, IssuedCredentialModel
+from pki.models.certificate import CertificateModel
 from pki.models.credential import CredentialModel
+from pki.services.certificate_download import certificate_chain, certificate_filename
 from trustpoint.page_context import (
     DEVICES_PAGE_CATEGORY,
     DEVICES_PAGE_DEVICES_SUBCATEGORY,
     PageContextMixin,
 )
 from users.permissions import AppPermissions
+
+logger = logging.getLogger(__name__)
 
 DeviceWithoutDomainErrorMsg = gettext_lazy('Device does not have an associated domain.')
 NamedCurveMissingForEccErrorMsg = gettext_lazy('Failed to retrieve named curve for ECC algorithm.')
@@ -44,6 +50,57 @@ ActiveTrustpointTlsServerCredentialModelMissingErrorMsg = gettext_lazy(
 
 # This only occurs if no domain is configured
 PublicKeyInfoMissingErrorMsg = DeviceWithoutDomainErrorMsg
+
+DEPLOYMENT_DELETE_WARNING = b"""The files in this archive contain private key material and must be handled as secrets.
+
+1. Deploy the credential on the target endpoint.
+2. Verify that the endpoint works with the new credential.
+3. Delete this archive and the extracted files from this system, including copies in download folders or backups.
+
+Do not store the private key and its password together. The download password is not included in this archive.
+"""
+
+README_TEMPLATE = """# Trustpoint credential bundle: {common_name}
+
+## Credential
+
+| Field | Value |
+| --- | --- |
+{metadata}
+
+> **Delete this archive and all extracted files after the credential has been deployed and verified.**
+> Do not leave private key material in download folders, shared drives, or backups.
+
+## Contents
+
+| File | Description |
+| --- | --- |
+| `credential_bundle.pem` | Private key, end-entity certificate and full chain in one PEM file. |
+| `private_key.pem` | Private key in encrypted PKCS#8 PEM format. |
+| `private_key.der` | Private key in encrypted PKCS#8 DER format. |
+| `certificate.pem` | End-entity certificate in PEM format. |
+| `certificate.der` | End-entity certificate in DER format. |
+| `full_chain.pem` | End-entity certificate and issuer chain, root CA last when complete. |
+| `full_chain.p7b` | Same certificates as PKCS#7 DER. The order is not guaranteed. |
+| `certificate_chain.pem` | Issuer chain only, root CA last when complete. |
+| `certificate_chain.p7b` | Issuer chain only as PKCS#7 DER. The order is not guaranteed. |
+| `crls/*.pem` | Active CRLs of the issuing CAs, when available. |
+
+Bundled CRLs are the CAs' current active CRLs. They can be expired; check their `nextUpdate` before deployment.
+
+The private key is encrypted with the password chosen during download. The password is not part of this archive.
+
+## Import examples
+
+Create a PKCS#12 file from the PEM files with OpenSSL:
+
+```sh
+openssl pkcs12 -export -out credential.p12 \\
+  -inkey private_key.pem -in certificate.pem -certfile certificate_chain.pem
+```
+
+For Windows, use the separate `.p12` or `.pfx` download from Trustpoint with the password chosen during download.
+"""
 
 
 class DownloadTokenRequiredAuthenticationMixin:
@@ -159,6 +216,42 @@ class AbstractDeviceBaseCredentialDownloadView(PageContextMixin, DetailView[Issu
 
         return context
 
+    def _readme(self, certificate: x509.Certificate) -> bytes:
+        """Build a README with the credential-specific metadata."""
+        device = self.object.device
+        domain = self.object.domain
+        rows = {
+            'Common name': self.object.common_name,
+            'Credential type': self.object.get_issued_credential_type_display(),
+            'Certificate profile': self.object.issued_using_cert_profile,
+            'Device': device.common_name,
+            'Device serial number': device.serial_number,
+            'Domain': domain.unique_name if domain is not None else '-',
+            'Certificate serial number': f'{certificate.serial_number:X}',
+            'Valid from': certificate.not_valid_before_utc.isoformat(),
+            'Valid until': certificate.not_valid_after_utc.isoformat(),
+        }
+
+        def cell(value: object) -> str:
+            return str(value).replace('|', r'\|').replace('\n', ' ')
+
+        metadata = '\n'.join(f'| {cell(label)} | {cell(value)} |' for label, value in rows.items())
+        return README_TEMPLATE.format(common_name=cell(self.object.common_name), metadata=metadata).encode()
+
+    @staticmethod
+    def _crl_files(issuer_models: list[CertificateModel]) -> dict[str, bytes]:
+        """Return the active CRL of every CA in the issuer chain, if one exists."""
+        crl_files = {}
+        for issuer in issuer_models:
+            ca = (
+                CaModel.objects.filter(credential__certificate=issuer).first()
+                or CaModel.objects.filter(certificate=issuer).first()
+            )
+            crl = ca.get_active_crl() if ca else None
+            if crl is not None:
+                crl_files[f'crls/crl-{certificate_filename(issuer, ".pem")}'] = crl.crl_pem.encode()
+        return crl_files
+
     def post(self, _request: HttpRequest, *_args: Any, **_kwargs: Any) -> HttpResponse:
         """Processing the valid form data.
 
@@ -177,46 +270,82 @@ class AbstractDeviceBaseCredentialDownloadView(PageContextMixin, DetailView[Issu
 
         if form.is_valid():
             password = form.cleaned_data['password'].encode()
+            requested_format = self.request.POST.get('file_format')
 
-            try:
-                file_format = CredentialFileFormat(self.request.POST.get('file_format'))
-            except ValueError as exception:
-                err_msg = gettext_lazy('Unknown file format.')
-                raise Http404(err_msg) from exception
+            # PFX is PKCS#12 with the Windows file extension.
+            if requested_format == 'pfx':
+                file_format = CredentialFileFormat.PKCS12
+                file_extension = '.pfx'
+            else:
+                try:
+                    file_format = CredentialFileFormat(requested_format)
+                except ValueError as exception:
+                    err_msg = gettext_lazy('Unknown file format.')
+                    raise Http404(err_msg) from exception
+                file_extension = file_format.file_extension
 
             credential_model = self.object.credential
             credential_serializer = credential_model.get_credential_serializer()
 
             private_key_serializer = credential_serializer.get_private_key_serializer()
             certificate_serializer = credential_serializer.get_certificate_serializer()
-            cert_collection_serializer = credential_serializer.get_additional_certificates_serializer()
-            if not private_key_serializer or not certificate_serializer or not cert_collection_serializer:
+            certificate_model = credential_model.certificate
+            if not private_key_serializer or not certificate_serializer or certificate_model is None:
                 raise Http404
 
-            cert_profile_name = self.object.issued_using_cert_profile
-            credential_type_name = cert_profile_name.replace(' ', '-').lower().replace('-credential', '')
+            credential_type_name = (
+                self.object.issued_using_cert_profile.replace(' ', '-').lower().replace('-credential', '')
+            )
 
             if file_format == CredentialFileFormat.PKCS12:
-                file_stream_data = io.BytesIO(credential_serializer.as_pkcs12(password=password))
-
-            elif file_format == CredentialFileFormat.PEM_ZIP:
-                file_data = Archiver.archive_zip(
-                    data_to_archive={
-                        'private_key.pem': private_key_serializer.as_pkcs8_pem(password=password),
-                        'certificate.pem': certificate_serializer.as_pem(),
-                        'certificate_chain.pem': cert_collection_serializer.as_pem(),
-                    }
+                file_stream_data = io.BytesIO(
+                    credential_serializer.as_pkcs12(
+                        password=password,
+                        friendly_name=self.object.common_name.encode(),
+                    )
                 )
-                file_stream_data = io.BytesIO(file_data)
 
-            elif file_format == CredentialFileFormat.PEM_TAR_GZ:
-                file_data = Archiver.archive_tar_gz(
-                    data_to_archive={
-                        'private_key.pem': private_key_serializer.as_pkcs8_pem(password=password),
-                        'certificate.pem': certificate_serializer.as_pem(),
-                        'certificate_chain.pem': cert_collection_serializer.as_pem(),
-                    }
-                )
+            elif file_format in (CredentialFileFormat.PEM_ZIP, CredentialFileFormat.PEM_TAR_GZ):
+                # Follow issuer links so the exported chain always ends with the root CA. Stored chains are the
+                # fallback because they are kept root-first.
+                try:
+                    issuer_models = list(certificate_chain(certificate_model))
+                except ValueError:
+                    # A broken or cyclic issuer link must not block the download.
+                    logger.warning(
+                        'Falling back to the stored certificate chain for credential %s.',
+                        self.object.pk,
+                        exc_info=True,
+                    )
+                    issuer_models = []
+                issuer_certificates = [
+                    issuer.get_certificate_serializer().as_crypto() for issuer in issuer_models
+                ] or list(reversed(credential_serializer.additional_certificates))
+                full_chain = [certificate_serializer.as_crypto(), *issuer_certificates]
+                chain_collection = CertificateCollectionSerializer(full_chain[1:])
+                full_chain_collection = CertificateCollectionSerializer(full_chain)
+
+                data_to_archive = {
+                    'Please delete files after deployment.txt': DEPLOYMENT_DELETE_WARNING,
+                    'README.md': self._readme(certificate_serializer.as_crypto()),
+                    'credential_bundle.pem': (
+                        private_key_serializer.as_pkcs8_pem(password=password) + full_chain_collection.as_pem()
+                    ),
+                    'private_key.pem': private_key_serializer.as_pkcs8_pem(password=password),
+                    'private_key.der': private_key_serializer.as_pkcs8_der(password=password),
+                    'certificate.pem': certificate_serializer.as_pem(),
+                    'certificate.der': certificate_serializer.as_der(),
+                    'full_chain.pem': full_chain_collection.as_pem(),
+                    'full_chain.p7b': full_chain_collection.as_pkcs7_der(),
+                    'certificate_chain.pem': chain_collection.as_pem(),
+                    'certificate_chain.p7b': chain_collection.as_pkcs7_der(),
+                }
+                data_to_archive.update(self._crl_files(issuer_models))
+
+                if file_format == CredentialFileFormat.PEM_ZIP:
+                    file_data = Archiver.archive_zip(data_to_archive=data_to_archive)
+                else:
+                    file_data = Archiver.archive_tar_gz(data_to_archive=data_to_archive)
                 file_stream_data = io.BytesIO(file_data)
 
             else:
@@ -227,7 +356,7 @@ class AbstractDeviceBaseCredentialDownloadView(PageContextMixin, DetailView[Issu
                 file_stream_data,
                 content_type=file_format.mime_type,
                 as_attachment=True,
-                filename=f'trustpoint-{credential_type_name}-credential{file_format.file_extension}',
+                filename=f'trustpoint-{credential_type_name}-credential{file_extension}',
             )
             response['Cache-Control'] = 'no-store'
             if self.is_browser_download and hasattr(self, 'credential_download'):

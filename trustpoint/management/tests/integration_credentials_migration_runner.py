@@ -41,6 +41,7 @@ def main() -> None:
     apps = executor.loader.project_state(targets).apps
     for model_name, fields in (
         ('BackupOptions', ('password', 'private_key', 'key_passphrase')),
+        ('OidcAuthenticationConfig', ('client_secret',)),
         ('SmtpEmailConfig', ('password',)),
     ):
         model = apps.get_model('management', model_name)

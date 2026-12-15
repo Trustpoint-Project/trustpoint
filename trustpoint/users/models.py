@@ -11,6 +11,7 @@ is a foreign key to ``django.contrib.auth.models.Group``.
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import secrets
 import sys
@@ -21,7 +22,8 @@ from zoneinfo import available_timezones
 
 from django.apps import apps
 from django.conf import settings
-from django.contrib.auth.models import AbstractUser, Group, Permission, UserManager
+from django.contrib.auth.hashers import make_password
+from django.contrib.auth.models import AbstractUser, AnonymousUser, Group, Permission, UserManager
 from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.db import models, transaction
@@ -38,8 +40,32 @@ if TYPE_CHECKING:
     from management.models.organization import OrganizationModel
 
 
+logger = logging.getLogger(__name__)
+
 SERVICE_ACCOUNT_PERMISSION_CODENAMES = frozenset({'use_rest_api'})
 USAGE_WRITE_INTERVAL = timedelta(minutes=1)
+
+
+def record_service_account_event(
+    account: TrustpointUser,
+    operation_type: str,
+    actor: TrustpointUser | AnonymousUser | None = None,
+    *,
+    details: dict[str, object] | None = None,
+) -> None:
+    """Append one service-account audit entry; a broken audit backend must not block the operation."""
+    from management.models import AuditLog  # noqa: PLC0415
+
+    try:
+        AuditLog.create_entry(
+            operation_type=operation_type,
+            target=account,
+            target_display=f'Service account: {account.username}',
+            actor=actor if isinstance(actor, TrustpointUser) else None,
+            details=details or {},
+        )
+    except Exception:
+        logger.exception('Failed to audit service account event %s for %s', operation_type, account.username)
 
 
 class BuiltinRole(models.TextChoices):
@@ -328,6 +354,24 @@ class TrustpointUser(AbstractUser):
         help_text=_('Require this user to change their password at the next login.'),
     )
 
+    oidc_issuer = models.URLField(
+        max_length=255,
+        blank=True,
+        default='',
+        verbose_name=_('single sign-on issuer'),
+        help_text=_('Issuer of the external identity provider bound to this account.'),
+    )
+    oidc_subject = models.CharField(
+        max_length=255,
+        blank=True,
+        default='',
+        verbose_name=_('single sign-on subject'),
+        help_text=_('Subject identifier the identity provider asserts for this account.'),
+    )
+    oidc_sessions_revoked_at = models.DateTimeField(null=True, editable=False)
+    oidc_lifecycle_observed_at = models.DateTimeField(null=True, editable=False)
+    api_token_version = models.PositiveIntegerField(default=0, editable=False)
+
     password_changed_at = models.DateTimeField(null=True, blank=True, default=None)
     previous_password = models.CharField(max_length=255, blank=True, default='')
     failed_login_attempts = models.PositiveIntegerField(default=0)
@@ -335,6 +379,23 @@ class TrustpointUser(AbstractUser):
     failed_login_locked_until = models.DateTimeField(null=True, blank=True, default=None)
 
     objects = TrustpointUserManager()  # type: ignore[misc]
+    oidc_role: Group | None = None
+    _group_perm_cache: set[str]
+    _user_perm_cache: set[str]
+    _perm_cache: set[str]
+
+    class Meta:
+        """Model metadata."""
+
+        verbose_name = _('user')
+        verbose_name_plural = _('users')
+        constraints = [  # noqa: RUF012
+            models.UniqueConstraint(
+                fields=['oidc_issuer', 'oidc_subject'],
+                condition=models.Q(oidc_subject__gt=''),
+                name='unique_oidc_identity',
+            ),
+        ]
 
     def __str__(self) -> str:
         """Return a human-readable representation of the user."""
@@ -357,6 +418,21 @@ class TrustpointUser(AbstractUser):
             msg = _('Service accounts cannot be staff or superusers.')
             raise ValidationError(msg)
 
+    def apply_oidc_role(self, role: Group) -> None:
+        """Use the mapped role's grants for this request while retaining the account's stored role."""
+        self.oidc_role = role
+        profile = getattr(role, 'profile', None)
+        self.is_staff = bool(profile and profile.grants_staff)
+        self.is_superuser = bool(profile and profile.grants_superuser)
+        if not self.is_superuser:
+            # Django's model backends share these caches across permission checks.
+            self._group_perm_cache = {
+                f'{app}.{codename}'
+                for app, codename in role.permissions.values_list('content_type__app_label', 'codename')
+            }
+            self._user_perm_cache = set()
+            self._perm_cache = self._group_perm_cache
+
     @transaction.atomic
     def save(self, *args: Any, **kwargs: Any) -> None:
         """Synchronise role grants and membership only when saving permission fields.
@@ -371,7 +447,12 @@ class TrustpointUser(AbstractUser):
         if sync_role:
             existing_user = None
             if self.pk:
-                existing_user = type(self).objects.select_for_update().filter(pk=self.pk).only('pk').first()
+                existing_user = (
+                    type(self).objects.select_for_update().filter(pk=self.pk).only('oidc_sessions_revoked_at').first()
+                )
+            if existing_user is not None and update_fields is None:
+                # A stale full save must preserve an administrator's session revocation.
+                self.oidc_sessions_revoked_at = existing_user.oidc_sessions_revoked_at
             if self.account_type == self.AccountType.SERVICE:
                 self.is_staff = False
                 self.is_superuser = False
@@ -405,6 +486,51 @@ class TrustpointUser(AbstractUser):
         policy_model = apps.get_model('management', 'PasswordPolicy')
         policy = policy_model.objects.filter(pk=1).first() or policy_model()
         return policy.password_expired(self.password_changed_at or self.date_joined)
+
+
+class OidcBrowserSession(models.Model):
+    """Authorize one browser session until its next IdP check or revocation."""
+
+    user = models.ForeignKey(TrustpointUser, on_delete=models.CASCADE)
+    provider = models.CharField(max_length=64)
+    subject = models.CharField(max_length=64)
+    sid = models.CharField(max_length=64, blank=True)
+    mapped_role = models.ForeignKey(Group, on_delete=models.SET_NULL, null=True, related_name='+')
+    expires_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        """Index provider logout selectors."""
+
+        indexes: ClassVar[list[models.Index]] = [
+            models.Index(fields=['provider', 'sid']),
+            models.Index(fields=['provider', 'subject']),
+        ]
+
+    def __str__(self) -> str:
+        """Identify the local browser session."""
+        return f'OIDC browser session {self.pk}'
+
+
+class OidcLogoutEvent(models.Model):
+    """Remember recent provider logouts so retries and late callbacks are safe."""
+
+    provider = models.CharField(max_length=64)
+    token_id = models.CharField(max_length=64)
+    subject = models.CharField(max_length=64, blank=True)
+    sid = models.CharField(max_length=64, blank=True)
+    received_at = models.DateTimeField(default=timezone.now)
+    expires_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        """Limit each provider logout token to one recorded event."""
+
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(fields=['provider', 'token_id'], name='unique_oidc_logout_event'),
+        ]
+
+    def __str__(self) -> str:
+        """Identify the recorded logout notification."""
+        return f'OIDC logout event {self.pk}'
 
 
 def is_last_admin_user(user: TrustpointUser, *, lock: bool = False) -> bool:
@@ -699,6 +825,41 @@ class ServiceAccountCredential(models.Model):
     def generate_secret() -> str:
         """Generate a secure random API secret."""
         return secrets.token_urlsafe(48)
+
+    @classmethod
+    def issue(
+        cls,
+        service_account: TrustpointUser,
+        *,
+        description: str = '',
+        actor: TrustpointUser | AnonymousUser | None = None,
+    ) -> tuple[ServiceAccountCredential, str]:
+        """Create one active credential and return it with its plaintext secret, which is never stored."""
+        secret = cls.generate_secret()
+        credential = cls.objects.create(
+            service_account=service_account,
+            client_id=cls.generate_client_id(),
+            hashed_secret=make_password(secret, hasher='unsalted_sha256'),
+            description=description or f'API key for {service_account.username}',
+        )
+        record_service_account_event(
+            service_account,
+            'SERVICE_ACCOUNT_CREDENTIAL_ISSUED',
+            actor,
+            details={'client_id': credential.client_id, 'description': credential.description},
+        )
+        return credential, secret
+
+    def revoke(self, *, actor: TrustpointUser | AnonymousUser | None = None) -> None:
+        """Deactivate this credential and record who revoked it."""
+        self.is_active = False
+        self.save(update_fields=['is_active'])
+        record_service_account_event(
+            self.service_account,
+            'SERVICE_ACCOUNT_CREDENTIAL_REVOKED',
+            actor,
+            details={'client_id': self.client_id},
+        )
 
 
 class UserClientCertificate(models.Model):

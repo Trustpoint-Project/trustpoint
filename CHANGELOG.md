@@ -7,6 +7,32 @@ persistent state. Pending migrations apply at startup.
 
 ### Changes
 
+- Added single sign-on for administrators through one external OpenID Connect provider,
+  configured under **Management > User Authentication**. Accounts are linked by issuer
+  and subject; ID tokens are validated against the provider's rotating signing keys,
+  and local password login remains available as a fallback.
+- Added administrator and provider-initiated revocation for OIDC browser sessions.
+  Active SSO browsers recheck account and group access at the provider after 15 minutes.
+- Federated sign-in outcomes, effective session roles, identity-link changes, and
+  session revocations are now appended to the signed audit log.
+- Administrators can be required to use single sign-on, with one configurable local
+  emergency account retained for local password and client-certificate access.
+  Deployments can enforce the same requirement with `TRUSTPOINT_SSO_REQUIRED_FOR_ADMINS`
+  and `TRUSTPOINT_LOCAL_EMERGENCY_ACCOUNT`. Affected accounts cannot obtain human API
+  bearer tokens, and their existing local sessions end on the next request.
+- Added an optional Rauthy demo overlay (`docker-compose.rauthy-demo.yml`) with embedded
+  SQLite, a preconfigured OIDC client and demo user, and a TLS helper.
+- Added an optional OIDC lifecycle interface for external connectors to deactivate
+  a linked account on disablement or removal and to revoke browser SSO grants when
+  mapped roles change. Deactivation ends browser, password, certificate, REST and
+  MCP access; the local emergency account is exempt. Administrators can re-enable
+  the account from user management; re-enabling revokes surviving browser grants
+  and MCP tokens and invalidates existing REST access and refresh tokens. An
+  optional **Sync mapped role to account** setting persists connector-reported
+  roles for stored REST and MCP permissions, deactivates users without a mapped
+  role, and protects the last active administrator. Accepted observations are
+  timestamped so a delayed update cannot overwrite a newer decision. The Rauthy
+  demo includes a separate connector.
 - Added an optional, native, read-only Model Context Protocol (MCP) server at `/mcp`,
   implemented as a thin Django adapter without new package dependencies.
 - Added MCP configuration to **Management > Settings > MCP Server**. It is disabled by
@@ -33,11 +59,20 @@ persistent state. Pending migrations apply at startup.
   refused while the MCP server is disabled.
 - Public MCP origins configured for an external reverse proxy are now also added
   to Django's host and CSRF allowlists.
+- Added audit event forwarding to an external SIEM under **Management > Audit Log >
+  Forwarding settings**. Pending audit entries are sent as a JSON array in sequence
+  order with their chain hashes, the cursor advances only after an accepted batch, and
+  failures are retried and shown on the settings page. Enabling forwards the existing
+  audit history from its start, capped at 2000 events and 60 seconds per run. One
+  destination, optional encrypted `Authorization` header, configurable interval and
+  timeout; disabled by default. `docker-compose.siem-demo.yml` adds an OpenObserve
+  receiver to the demo stack.
 
 ### Upgrade notes
 
 - Apply the new `mcp_api`, `users`, and `management` migrations. MCP remains disabled
   after upgrading. Released 1.0.3 databases need nothing else.
+- Existing sessions from development builds with OIDC require a fresh single sign-on.
 - Development builds that already applied the earlier unreleased `mcp_api` migrations
   must drop the four `mcp_api_*` tables and their `django_migrations` rows
   (`app = 'mcp_api'`) before upgrading; the squashed initial migration creates them

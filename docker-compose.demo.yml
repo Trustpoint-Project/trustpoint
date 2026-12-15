@@ -6,6 +6,8 @@
 # - SFTPGo: SFTP testing
 # - Webhook Echo: HTTP webhook testing
 # - open62541: OPC UA GDS Push demo (opt-in, builds from source)
+# - Rauthy: OIDC single sign-on demo (separate overlay,
+#   docker-compose.rauthy-demo.yml)
 #
 # START:
 #   docker compose -p trustpoint-demo -f docker-compose.demo.yml up -d
@@ -36,11 +38,16 @@
 # | Prometheus UI| http://localhost:9090   | http://prometheus:9090    |
 # | open62541    | opc.tcp://localhost:4840| opc.tcp://open62541:4840  |
 # +--------------+-------------------------+---------------------------+
+#
+# Optional overlays layer on this file:
+#   docker-compose.rauthy-demo.yml            OIDC single sign-on demo
+#   docker-compose.rauthy-lifecycle-demo.yml  IdP lifecycle connector demo
+#   docker-compose.siem-demo.yml              OpenObserve audit forwarding demo
 
 
 services:
   mailpit:
-    image: axllent/mailpit:v1.34
+    image: axllent/mailpit:v1.35
     restart: unless-stopped
     ports:
       - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"

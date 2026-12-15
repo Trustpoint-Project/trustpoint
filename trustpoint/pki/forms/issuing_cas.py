@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from django import forms
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import models, transaction
 from django.utils.translation import gettext_lazy as _
 from trustpoint_core.serializer import (
     CertificateCollectionSerializer,
@@ -1006,39 +1006,21 @@ class IssuingCaTruststoreAssociationForm(forms.Form):
         self.instance: CaModel = kwargs.pop('instance')
         super().__init__(*args, **kwargs)
 
-        # Cast to ModelChoiceField to access queryset attribute
-        # Use forms.ModelChoiceField string literal for mypy type checking
         trust_store_field = cast('forms.ModelChoiceField[TruststoreModel]', self.fields['trust_store'])
+        trust_store_field.queryset = TruststoreModel.objects.filter(intended_usage__in=self._allowed_usages())
 
-        # For EST RA: check if this is the first or second truststore association
         if self.instance.ca_type == CaModel.CaTypeChoice.REMOTE_EST_RA:
-            if not self.instance.certificate:
-                trust_store_field.queryset = TruststoreModel.objects.filter(
-                    intended_usage=TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN
-                )
-                trust_store_field.help_text = _(
-                    'EST RA (Step 1/2): Import the Issuing CA chain. This establishes the RA certificate and hierarchy.'
-                )
-            else:
-                trust_store_field.queryset = TruststoreModel.objects.filter(
-                    intended_usage=TruststoreModel.IntendedUsage.TLS
-                )
-                trust_store_field.help_text = _(
-                    'EST RA (Step 2/2): Import the TLS server certificate (used for HTTPS connection security).'
-                )
-        elif self.instance.ca_type in [
+            trust_store_field.help_text = _(
+                'Select an "Issuing CA Chain" trust store to establish the RA certificate, '
+                'or a "TLS" trust store to validate the HTTPS connection. Both can be associated in any order.'
+            )
+        elif self.instance.ca_type in (
             CaModel.CaTypeChoice.REMOTE_ISSUING_CMP,
             CaModel.CaTypeChoice.REMOTE_ISSUING_CSR,
             CaModel.CaTypeChoice.REMOTE_CMP_RA,
-        ]:
-            trust_store_field.queryset = TruststoreModel.objects.filter(
-                intended_usage=TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN
-            )
+        ):
             trust_store_field.help_text = _('Only "Issuing CA Chain" truststores can be associated.')
         else:
-            trust_store_field.queryset = TruststoreModel.objects.filter(
-                intended_usage=TruststoreModel.IntendedUsage.TLS
-            )
             trust_store_field.help_text = _(
                 'EST: Import the TLS server certificate of the remote PKI (used for HTTPS connection security)'
             )
@@ -1046,15 +1028,75 @@ class IssuingCaTruststoreAssociationForm(forms.Form):
         if self.instance.no_onboarding_config and self.instance.no_onboarding_config.trust_store:
             trust_store_field.initial = self.instance.no_onboarding_config.trust_store
 
+    def _allowed_usages(self) -> list[TruststoreModel.IntendedUsage]:
+        """Return the truststore usages this CA accepts, independent of association order."""
+        if self.instance.ca_type == CaModel.CaTypeChoice.REMOTE_EST_RA:
+            return [TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN, TruststoreModel.IntendedUsage.TLS]
+        if self.instance.ca_type in (
+            CaModel.CaTypeChoice.REMOTE_ISSUING_CMP,
+            CaModel.CaTypeChoice.REMOTE_ISSUING_CSR,
+            CaModel.CaTypeChoice.REMOTE_CMP_RA,
+        ):
+            return [TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN]
+        return [TruststoreModel.IntendedUsage.TLS]
+
     def save(self) -> None:
         """Save the truststore association to the CA's onboarding config."""
-        if not self.instance.no_onboarding_config:
+        ca = self.instance
+        if not ca.no_onboarding_config:
             err_msg = _('Expected CaModel that has a no_onboarding_config.')
             raise forms.ValidationError(err_msg)
 
-        self.instance.no_onboarding_config.trust_store = self.cleaned_data['trust_store']
-        self.instance.no_onboarding_config.full_clean()
-        self.instance.no_onboarding_config.save()
+        store = self.cleaned_data['trust_store']
+        is_chain = store.intended_usage == TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN
+        if is_chain and ca.ca_type in (CaModel.CaTypeChoice.REMOTE_EST_RA, CaModel.CaTypeChoice.REMOTE_CMP_RA):
+            self._associate_chain(store)
+
+        # An EST RA uses the onboarding trust store for HTTPS, so a CA chain must not overwrite it.
+        if not (is_chain and ca.ca_type == CaModel.CaTypeChoice.REMOTE_EST_RA):
+            ca.no_onboarding_config.trust_store = store
+            ca.no_onboarding_config.full_clean()
+            ca.no_onboarding_config.save()
+
+    def _associate_chain(self, store: TruststoreModel) -> None:
+        """Derive the RA certificate and parent from the chain instead of trusting upload order."""
+        from pki.forms.truststores import _sort_certificate_chain  # noqa: PLC0415
+
+        certificates = [
+            order.certificate.get_certificate_serializer().as_crypto()
+            for order in store.truststoreordermodel_set.order_by('order')
+        ]
+        sorted_certs = _sort_certificate_chain(certificates)
+        if not sorted_certs:
+            raise forms.ValidationError(
+                _('The selected trust store does not contain a single valid certificate chain.')
+            )
+
+        ra_certificate = sorted_certs[0]
+        try:
+            constraints = ra_certificate.extensions.get_extension_for_class(x509.BasicConstraints).value
+        except x509.ExtensionNotFound as exc:
+            raise forms.ValidationError(_('The selected trust store does not contain a CA certificate.')) from exc
+        if not constraints.ca:
+            raise forms.ValidationError(_('The selected trust store does not contain a CA certificate.'))
+
+        ra_fingerprint = ra_certificate.fingerprint(hashes.SHA256()).hex().upper()
+        ra_cert_model = CertificateModel.objects.filter(sha256_fingerprint=ra_fingerprint).first()
+        if ra_cert_model is None:
+            raise forms.ValidationError(_('The selected trust store does not contain a known CA certificate.'))
+
+        parent_ca = None
+        if len(sorted_certs) > 1:
+            parent_fingerprint = sorted_certs[1].fingerprint(hashes.SHA256()).hex().upper()
+            parent_ca = CaModel.objects.filter(
+                models.Q(certificate__sha256_fingerprint=parent_fingerprint)
+                | models.Q(credential__certificate__sha256_fingerprint=parent_fingerprint)
+            ).first()
+
+        self.instance.chain_truststore = store
+        self.instance.certificate = ra_cert_model
+        self.instance.parent_ca = parent_ca
+        self.instance.save(update_fields=['chain_truststore', 'certificate', 'parent_ca'])
 
 
 class IssuingCaCrlCycleForm(forms.ModelForm[CaModel]):

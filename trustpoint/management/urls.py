@@ -181,6 +181,16 @@ urlpatterns = [
         user_management.UserResetOTPView.as_view(),
         name='reset_otp',
     ),
+    path(
+        'user-management/<int:pk>/enable/',
+        user_management.UserEnableView.as_view(),
+        name='enable_user',
+    ),
+    path(
+        'user-management/<int:pk>/revoke-oidc-sessions/',
+        user_management.UserRevokeOidcSessionsView.as_view(),
+        name='revoke_oidc_sessions',
+    ),
     path('user-authentication/', user_authentication.UserAuthenticationView.as_view(), name='user_authentication'),
     path(
         'user-authentication/certificate/',
@@ -191,6 +201,11 @@ urlpatterns = [
         'user-authentication/password/',
         user_authentication.PasswordPolicyConfigureView.as_view(),
         name='password_policy',
+    ),
+    path(
+        'user-authentication/oidc/',
+        user_authentication.OidcAuthenticationConfigureView.as_view(),
+        name='oidc_authentication',
     ),
     path(
         'user-authentication/password/list/download/',
@@ -222,6 +237,11 @@ urlpatterns = [
         name='audit-log-export-download',
     ),
     path('audit-log/signing/', audit_log.AuditSigningConfigView.as_view(), name='audit-log-signing'),
+    path(
+        'audit-log/forwarding/',
+        audit_log.AuditForwardingConfigView.as_view(),
+        name='audit-log-forwarding',
+    ),
     path('audit-log/verify/', audit_log.AuditLogVerifyView.as_view(), name='audit-log-verify'),
     # Organization
     path('organization/', organization.OrganizationTableView.as_view(), name='organization'),

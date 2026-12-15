@@ -194,6 +194,7 @@ class NotificationModel(models.Model):
         CRL_EXPIRING = 'CRL_EXPIRING'
         CRL_EXPIRED = 'CRL_EXPIRED'
         GDS_PUSH_FAILED = 'GDS_PUSH_FAIL'
+        GDS_PUSH_DOMAIN_CREDENTIAL_RENEWAL_FAILED = 'GDS_DOMCRED_FAIL'
         SIGNER_KEY_EXPIRING = 'SIGN_KEY_EXP'
         SIGNER_KEY_EXPIRED = 'SIGN_KEY_EXPRD'
         TLS_CERT_EXPIRING = 'TLS_CERT_EXP'
@@ -418,6 +419,14 @@ class NotificationModel(models.Model):
                 self.GDS_PUSH_FAILED: NotificationMessage(
                     _('OPC UA GDS Push failed for device {device}'),
                     _('The OPC UA GDS Push operation failed for device {device}. Error: {error_message}'),
+                ),
+                self.GDS_PUSH_DOMAIN_CREDENTIAL_RENEWAL_FAILED: NotificationMessage(
+                    _('Domain credential renewal failed for device {device}'),
+                    _(
+                        'The periodic renewal of the OPC UA GDS Push domain credential failed for device {device}. '
+                        'The previous credential remains in use; management of the device stops when it expires. '
+                        'Error: {error_message}'
+                    ),
                 ),
                 self.SIGNER_KEY_EXPIRING: NotificationMessage(
                     _('Signing key {signer_name} is expiring soon'),

@@ -35,7 +35,12 @@ def is_token_revoked(user: Any, token: Any) -> bool:
     return epoch != state.epoch
 
 
-def revoke_user_access(user: TrustpointUser) -> None:
+def revoke_user_access(
+    user: TrustpointUser,
+    *,
+    self_service: bool = True,
+    actor: TrustpointUser | None = None,
+) -> None:
     """Invalidate every token and pending code issued to the user so far."""
     now = timezone.now()
     with transaction.atomic():
@@ -48,6 +53,6 @@ def revoke_user_access(user: TrustpointUser) -> None:
     record_mcp_event_safely(
         event='mcp.oauth.revoked',
         outcome='success',
-        actor=user,
-        details={'self_service': True},
+        actor=actor or user,
+        details={'self_service': self_service, 'user': user.get_username()},
     )

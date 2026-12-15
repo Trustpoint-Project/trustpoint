@@ -18,6 +18,8 @@ from django.utils import timezone
 from devices.domain_credential_renewal import renew_gds_push_domain_credential
 from devices.models import DeviceModel, GdsPushOperationLock, OpcUaGdsPushConfig
 from management.models.audit_log import AuditLog
+from management.models.notifications import NotificationModel
+from management.notifications import notify_operational_issue, resolve_operational_issue
 from onboarding.enums import OnboardingStatus
 from request.gds_push import GdsPushError, GdsPushService
 
@@ -495,8 +497,18 @@ def perform_gds_push_domain_credential_renewal(device_id: int) -> None:
             with transaction.atomic():
                 replacement = renew_gds_push_domain_credential(device, verify=verify_replacement)
             logger.info('Renewed GDS Push domain credential for device %s: %s', device_id, replacement.pk)
-        except Exception:
+        except Exception as exc:
             logger.exception('Domain credential renewal failed for device %s; retaining previous identity', device_id)
+            # An expired domain credential stops all management of the device, so surface every failure.
+            notify_operational_issue(
+                f'GDS_PUSH_DOMAIN_CREDENTIAL_RENEWAL_FAILED_{device_id}',
+                NotificationModel.NotificationMessageType.GDS_PUSH_DOMAIN_CREDENTIAL_RENEWAL_FAILED,
+                NotificationModel.NotificationTypes.WARNING,
+                {'device': device.common_name, 'error_message': str(exc)[:500]},
+                device=device,
+            )
+        else:
+            resolve_operational_issue(f'GDS_PUSH_DOMAIN_CREDENTIAL_RENEWAL_FAILED_{device_id}')
         config.schedule_next_gds_push_domain_credential_renewal()
     finally:
         _release_device_lock(device_id, owner_token)

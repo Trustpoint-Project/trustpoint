@@ -30,7 +30,7 @@ from pki.forms.issuing_cas import (
     IssuingCaTruststoreAssociationForm,
 )
 from pki.models import CaModel
-from pki.models.truststore import TruststoreModel
+from pki.models.truststore import TruststoreModel, TruststoreOrderModel
 from pki.util.x509 import CertificateGenerator
 
 pytestmark = pytest.mark.django_db
@@ -648,33 +648,95 @@ class TestIssuingCaTruststoreAssociationForm:
         ca.remote_path = '/path'
         return ca
 
-    def test_est_ra_first_step_requires_issuing_ca_chain(self) -> None:
-        """An EST RA without a certificate first imports the issuing CA chain."""
+    def test_est_ra_accepts_chain_and_tls_truststores_in_any_order(self) -> None:
+        """An EST RA can associate either truststore kind without a fixed order."""
         chain_store = TruststoreModel.objects.create(
-            unique_name='chain-store', intended_usage=TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN
-        )
-        TruststoreModel.objects.create(unique_name='tls-store', intended_usage=TruststoreModel.IntendedUsage.TLS)
-
-        form = IssuingCaTruststoreAssociationForm(instance=self._ca(CaModel.CaTypeChoice.REMOTE_EST_RA))
-
-        assert list(form.fields['trust_store'].queryset) == [chain_store]
-        assert 'Step 1/2' in str(form.fields['trust_store'].help_text)
-
-    def test_est_ra_second_step_requires_tls_truststore(self) -> None:
-        """An EST RA that already has a certificate imports the TLS anchor."""
-        TruststoreModel.objects.create(
             unique_name='chain-store', intended_usage=TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN
         )
         tls_store = TruststoreModel.objects.create(
             unique_name='tls-store', intended_usage=TruststoreModel.IntendedUsage.TLS
         )
 
-        form = IssuingCaTruststoreAssociationForm(
-            instance=self._ca(CaModel.CaTypeChoice.REMOTE_EST_RA, with_certificate=True)
+        for ca in (
+            self._ca(CaModel.CaTypeChoice.REMOTE_EST_RA),
+            self._ca(CaModel.CaTypeChoice.REMOTE_EST_RA, with_certificate=True),
+        ):
+            form = IssuingCaTruststoreAssociationForm(instance=ca)
+
+            assert set(form.fields['trust_store'].queryset) == {chain_store, tls_store}
+            assert 'any order' in str(form.fields['trust_store'].help_text)
+
+    def test_est_ra_chain_association_derives_leaf_regardless_of_upload_order(self) -> None:
+        """A root-first chain must not make the root the RA certificate."""
+        from onboarding.models import NoOnboardingConfigModel, NoOnboardingPkiProtocol
+        from pki.models.certificate import CertificateModel
+
+        root, root_key = CertificateGenerator.create_root_ca('Root CA')
+        issuing, _ = CertificateGenerator.create_issuing_ca(root_key, 'Root CA', 'Issuing CA')
+        store = TruststoreModel.objects.create(
+            unique_name='root-first-chain', intended_usage=TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN
+        )
+        TruststoreOrderModel.objects.create(
+            trust_store=store, certificate=CertificateModel.save_certificate(root), order=0
+        )
+        TruststoreOrderModel.objects.create(
+            trust_store=store, certificate=CertificateModel.save_certificate(issuing), order=1
         )
 
-        assert list(form.fields['trust_store'].queryset) == [tls_store]
-        assert 'Step 2/2' in str(form.fields['trust_store'].help_text)
+        config = NoOnboardingConfigModel()
+        config.set_pki_protocols([NoOnboardingPkiProtocol.MANUAL])
+        config.save()
+        ca = self._ca(CaModel.CaTypeChoice.REMOTE_EST_RA)
+        ca.no_onboarding_config = config
+        ca.save()
+
+        form = IssuingCaTruststoreAssociationForm(data={'trust_store': store.pk}, instance=ca)
+        assert form.is_valid(), form.errors
+        form.save()
+
+        ca.refresh_from_db()
+        assert ca.chain_truststore == store
+        assert ca.certificate is not None
+        assert ca.certificate.common_name == 'Issuing CA'
+        assert ca.no_onboarding_config.trust_store is None
+
+    def test_est_ra_tls_first_is_kept_when_chain_is_associated_later(self) -> None:
+        """Associating the chain later must not overwrite the TLS onboarding trust store."""
+        from onboarding.models import NoOnboardingConfigModel, NoOnboardingPkiProtocol
+        from pki.models.certificate import CertificateModel
+
+        root, root_key = CertificateGenerator.create_root_ca('Root CA')
+        issuing, _ = CertificateGenerator.create_issuing_ca(root_key, 'Root CA', 'Issuing CA')
+        chain_store = TruststoreModel.objects.create(
+            unique_name='chain-store', intended_usage=TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN
+        )
+        TruststoreOrderModel.objects.create(
+            trust_store=chain_store, certificate=CertificateModel.save_certificate(issuing), order=0
+        )
+        tls_store = TruststoreModel.objects.create(
+            unique_name='tls-store', intended_usage=TruststoreModel.IntendedUsage.TLS
+        )
+
+        config = NoOnboardingConfigModel()
+        config.set_pki_protocols([NoOnboardingPkiProtocol.MANUAL])
+        config.save()
+        ca = self._ca(CaModel.CaTypeChoice.REMOTE_EST_RA)
+        ca.no_onboarding_config = config
+        ca.save()
+
+        tls_form = IssuingCaTruststoreAssociationForm(data={'trust_store': tls_store.pk}, instance=ca)
+        assert tls_form.is_valid(), tls_form.errors
+        tls_form.save()
+
+        chain_form = IssuingCaTruststoreAssociationForm(data={'trust_store': chain_store.pk}, instance=ca)
+        assert chain_form.is_valid(), chain_form.errors
+        chain_form.save()
+
+        ca.refresh_from_db()
+        assert ca.chain_truststore == chain_store
+        assert ca.certificate is not None
+        assert ca.certificate.common_name == 'Issuing CA'
+        assert ca.no_onboarding_config.trust_store == tls_store
 
     @pytest.mark.parametrize(
         'ca_type',

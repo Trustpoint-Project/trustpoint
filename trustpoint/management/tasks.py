@@ -12,6 +12,7 @@ from django.core.management import call_command
 from django.utils import timezone
 
 from management.models import NotificationConfig
+from management.services.audit_forwarding import forward_pending_events
 from management.services.audit_signing import maybe_sign_checkpoint
 
 logger = logging.getLogger(__name__)
@@ -25,6 +26,15 @@ def sign_audit_checkpoint() -> None:
     safety net for low-traffic periods and earlier signing failures.
     """
     maybe_sign_checkpoint()
+
+
+def forward_audit_events() -> None:
+    """Send pending audit events to the configured SIEM destination; safe to run repeatedly.
+
+    This function is executed by Django-Q2 as a background task. Delivery failures
+    are stored on the configuration row and retried on the next run.
+    """
+    forward_pending_events()
 
 
 def execute_all_notifications() -> None:

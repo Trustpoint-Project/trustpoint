@@ -15,7 +15,8 @@ The Management API allows you to:
 - **Certificate Authority Management**: Create and manage CAs, domains, and certificate profiles
 - **Device Management**: Register, onboard, and monitor devices
 - **User Management**: Manage user accounts, roles, and permissions
-- **Workflow Management**: Create and edit workflow definitions; approvals and run monitoring stay in the web UI
+- **Workflow Management**: Create and edit workflow definitions, read runs, and approve or reject pending
+  approvals
 - **System Administration**: View logs, configure TLS and backups, and monitor system health
 
 ## Base URL
@@ -180,10 +181,12 @@ Content-Type: application/json
 {"trust_store": 5}
 ```
 
-The truststore's intended usage is validated. EST uses a TLS truststore; CMP
-uses an Issuing CA Chain truststore. An EST RA first associates an Issuing CA
-Chain, then a TLS truststore. The CA-chain step populates the RA certificate
-and chain relationships.
+The truststore's intended usage is validated. CMP and external-CSR CAs use an
+Issuing CA Chain truststore; EST uses a TLS truststore. An EST RA can associate
+an Issuing CA Chain truststore, a TLS truststore, or both, in any order. The
+CA-chain association populates the RA certificate and chain relationships from
+the chain's issuing CA, independent of the certificate order in the uploaded
+bundle.
 
 `POST /api/issuing-cas/{id}/enroll/` requests the configured upstream EST or
 CMP CA certificate. Certificate content is validated against the selected
@@ -395,6 +398,160 @@ unknown device, and 500 when issuance fails.
 The response contains `detail` and `issued_credential_id`. The action requires
 the `revoke_certificates` permission. Already-revoked or expired certificates
 return 422; an unknown issued credential returns 404.
+
+## Credentials
+
+`GET /api/credentials/` and `GET /api/credentials/{id}/` list the credentials a
+device holds: `common_name`, `device`, `domain`, `credential_type_display`,
+`certificate_profile`, and a nested `certificate` object with the same fields as
+`/api/certificates/` (`id`, `serial_number`, `sha256_fingerprint`, validity
+window, `certificate_status`, `is_ca`) plus `revocation` (`revoked_at`,
+`revocation_reason`, `ca`) or `null`. `certificate` is `null` when the
+credential has no certificate. Filter with `?device=`, `?domain=` and
+`?issued_credential_type=`, search with `?search=`, and order with `?ordering=`.
+
+These endpoints are read-only and require `manage_devices`, matching
+`/api/devices/`. They exist so that `issued_credential_id`, which
+`POST /api/rest-pki/revoke/` requires, can be discovered without opening the
+browser. Revocation stays on that endpoint because it owns the revocation
+guards and the audit entry.
+
+## Device inventory and GDS Push operations
+
+`GET /api/devices/{id}/inventory/` returns the stored OPC UA GDS Push inventory
+readback. `POST /api/devices/{id}/operations/` queues one operation and returns
+`202` with the `task_id` of the queued worker task; it requires `manage_gds_push`
+plus `manage_devices` for the refresh and trust-list operations, or
+`manage_gds_push` plus `issue_certificates` for the two operations that create
+credentials. A live per-device lock returns `409` because the worker would skip
+the queued task.
+
+`GET /api/devices/{id}/operations/status/` is the status resource for that
+`202`. It returns `running` (whether a worker currently holds the lock),
+`lock_expires_at`, and `recent_operations` — the last ten audit entries with
+`result`, `message`, `duration_seconds` and `at`. The lock only exists while a
+worker runs an operation, so `running: false` also covers an operation that is
+still queued. Treat a new `recent_operations` entry as the completion signal:
+compare its `at` with the time of the `202`.
+
+Device lists support `?device_type=` and `?domain=`, `?search=` over common name
+and serial number, and `?ordering=`.
+
+## Notifications
+
+`GET /api/notifications/` and `GET /api/notifications/{id}/` return operational
+alerts with the rendered `title` and `detail`, the linked object names, and the
+`is_read` / `is_solved` state. Filter with `?notification_type=` and
+`?notification_source=` (comma-separated values are accepted) plus
+`?is_read=` and `?is_solved=` to ask for what still needs attention.
+
+`POST /api/notifications/{id}/read/` clears the `NEW` status and is harmless to
+repeat. `POST /api/notifications/{id}/solve/` marks the alert solved, exactly as
+the notification details page does. Both require `manage_notifications`.
+
+## Workflow approvals and runs
+
+`GET /api/workflow2-runs/` lists runs with `trigger_on`, `status`, `finalized`,
+`instance_count` and timestamps; filter with `?status=`, `?trigger_on=` and
+`?finalized=`. `GET /api/workflow2-approvals/` lists approvals with the workflow
+name, `step_id`, `status`, `expires_at` and decision fields.
+
+`POST /api/workflow2-approvals/{id}/resolve/` accepts:
+```
+{
+    "decision": "approved",
+    "comment": "Reviewed by the change board."
+}
+```
+
+`decision` is `approved` or `rejected`. The action requires
+`approve_workflows`, runs the same service as the browser view, and continues the
+workflow. Resolving an approval that is already decided, expired, or whose
+instance is no longer awaiting returns `409`.
+
+`GET /api/workflow2-instances/` and `/{id}/` list the instances of a run with
+`status`, `status_reason`, `status_message`, `current_step` and `run_count`;
+filter with `?status=`, `?definition=` and `?run=`. Three actions require
+`manage_workflows`:
+
+- `POST /api/workflow2-instances/{id}/resume/` queues another run for an
+  errored or paused instance, or runs it inline when that is the configured
+  execution mode; the inline call returns only after the steps finish. Other
+  states return `409`.
+- `POST /api/workflow2-instances/{id}/stop/` stops an errored or paused
+  instance and keeps the error that explains why. Other states return `409`.
+- `POST /api/workflow2-instances/{id}/cancel/` cancels the instance, its queued
+  jobs and its pending approvals.
+
+## Organizations
+
+`GET /api/organizations/` and `/{id}/` expose the subject attributes
+organizations carry (`name`, `organization`, `organization_unit`, `country`,
+`state`, `locality`); `POST`, `PATCH` and `DELETE` change them. As in the
+browser pages, every request needs a superuser that also holds
+`manage_organizations`, and each change writes an `ORGANIZATION_UPDATED` audit
+entry. Deleting an organization leaves its users and domains in place without
+one; nothing cascades.
+
+## GDS Push certificate mappings
+
+`GET /api/gds-push-mappings/` lists the certificate slot mappings of GDS Push
+devices; filter with `?device=`, `?enabled=` and `?deployment_status=` and
+search with `?search=`. `POST`, `PATCH` and `DELETE` manage them and require
+`manage_devices`, like the mapping page.
+
+```
+{
+    "device": 12,
+    "issued_credential": 42,
+    "certificate_group_id": "ns=3;s=Applications",
+    "certificate_group_name": "Applications",
+    "certificate_type_id": "ns=3;s=HttpsServer",
+    "certificate_type_name": "HTTPS Server",
+    "profile_override": null,
+    "enabled": true
+}
+```
+
+The browser page's rules apply: the credential must belong to the device, a
+profile override must be enabled for the device's domain, and each device slot
+holds one mapping. Violations return `400`. `deployment_status`,
+`last_certificate_fingerprint` and the `last_*` timestamps are read-only
+readback.
+
+Group-level profile defaults and the connection settings stay in the browser;
+they include the OPC UA password and are not exposed here.
+
+## Backup files
+
+`GET /api/backup-files/` lists the dump files in the backup directory with
+`size_bytes` and UTC timestamps; `GET /api/backup-files/{filename}/` returns one
+entry. `POST /api/backup-files/` runs the same `trustpointbackup` command as the
+management page and returns the new file with `201`; the request blocks until the
+dump is written. `GET /api/backup-files/{filename}/download/` streams the file,
+or a ZIP bundle with its manifest when the sidecar exists. All require
+`manage_backups`.
+
+## Service accounts
+
+`GET /api/service-accounts/` lists service accounts and their credential
+metadata. `POST /api/service-accounts/` creates an account and its first
+credential:
+
+```
+{
+    "username": "reporting-bot",
+    "role": "Service Account",
+    "organization": "Example Org"
+}
+```
+
+The response carries `client_id` and `client_secret` once. `POST
+/api/service-accounts/{id}/credentials/` issues an additional credential and
+returns its secret once; `POST
+/api/service-accounts/{id}/credentials/{credential_id}/revoke/` deactivates one
+credential without deleting its usage history. All endpoints require
+`manage_service_accounts`. See {doc}`service_accounts` for the token flow.
 
 ## Capabilities and health
 

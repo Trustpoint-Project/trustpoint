@@ -9,8 +9,8 @@ lives in sibling Django apps under `trustpoint/`.
 
 - Use `uv`, not a manually activated virtualenv. `uv run` selects the project
   environment.
-- Minimum Python is 3.13, but Docker and CI use 3.14. Match CI with:
-  `uv sync --locked --python 3.14`.
+- Minimum Python is 3.13, but Docker and CI use 3.15. Match CI with:
+  `uv sync --locked --python 3.15`.
 - Native development defaults to SQLite at `trustpoint/db.sqlite3`; containers
   default to PostgreSQL. Override with `TRUSTPOINT_OPERATIONAL_DATABASE=sqlite`
   or `postgresql`. There is no automatic fallback when PostgreSQL is unreachable.
@@ -63,6 +63,9 @@ uv run trustpoint/manage.py makemigrations --check --dry-run
   docstrings; single quotes, line length 120.
 - Do not hand-edit Django migrations or merge/delete published migration history.
   Create migrations with `makemigrations`, inspect them, then `migrate`.
+- Name migration files `<number>_tp_v<major>_<minor>_<patch>` for the release
+  they ship in, for example `0009_tp_v1_0_4.py`; do not use `makemigrations`'
+  default descriptive name.
 
 ## Architecture notes
 

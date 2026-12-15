@@ -12,8 +12,10 @@ import pytest
 from django.contrib.auth import BACKEND_SESSION_KEY
 from django.contrib.auth.models import Group, Permission
 from django.core.management import call_command
+from django.db.models import F
 from django.urls import reverse
 from django.utils import timezone
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework.test import APIClient
 
 from management.models import AccountSecurityConfig, PasswordPolicy
@@ -22,7 +24,6 @@ from users.form import GroupPermissionForm
 from users.management_backend import INTERACTIVE_BACKEND
 from users.models import BuiltinRole, GroupProfile, ServiceAccountCredential, TrustpointUser
 from users.api_auth import EntitledJWTAuthentication
-from rest_framework.exceptions import PermissionDenied
 from rest_framework_simplejwt.tokens import RefreshToken
 
 pytestmark = pytest.mark.django_db
@@ -43,6 +44,38 @@ def test_rest_entitlement_withdrawal_rejects_refresh_and_existing_access_token()
         EntitledJWTAuthentication().get_user(access)
     response = APIClient().post(reverse('token_refresh'), {'refresh': str(refresh)}, format='json')
     assert response.status_code == 403
+
+
+def test_disable_enable_cycle_rejects_old_rest_tokens():
+    """A token issued before an account disable/re-enable cycle must stay invalid."""
+    role = Group.objects.create(name='Re-enabled REST access')
+    role.permissions.add(Permission.objects.get(codename='use_rest_api'))
+    user = TrustpointUser.objects.create_user(username='reenable-rest', role=role)
+    refresh = RefreshToken.for_user(user)
+    refresh['tp_api_token_version'] = user.api_token_version
+    access = refresh.access_token
+    assert EntitledJWTAuthentication().get_user(access).pk == user.pk
+
+    TrustpointUser.objects.filter(pk=user.pk).update(api_token_version=F('api_token_version') + 1)
+    user.refresh_from_db()
+
+    with pytest.raises(AuthenticationFailed):
+        EntitledJWTAuthentication().get_user(access)
+    response = APIClient().post(reverse('token_refresh'), {'refresh': str(refresh)}, format='json')
+    assert response.status_code == 401
+
+
+def test_human_token_obtain_records_the_api_token_version(client):
+    """New tokens carry the account version so a later disable invalidates them."""
+    role = Group.objects.create(name='Versioned REST access')
+    role.permissions.add(Permission.objects.get(codename='use_rest_api'))
+    user = TrustpointUser.objects.create_user(username='versioned-rest', password=PASSWORD, role=role)
+
+    response = client.post('/api/token/', {'username': user.username, 'password': PASSWORD}, format='json')
+
+    assert response.status_code == 200
+    refresh = RefreshToken(response.data['refresh'])
+    assert refresh['tp_api_token_version'] == user.api_token_version
 
 
 def test_global_api_credential_lifetime_applies_to_existing_credentials():

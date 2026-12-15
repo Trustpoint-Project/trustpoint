@@ -75,7 +75,10 @@ class TestValidityComponents:
     ],
 )
 def test_manual_issuance_validity_reaches_signed_certificate(
-    policy: dict[str, Any], expected_days: int, *, disabled: bool,
+    policy: dict[str, Any],
+    expected_days: int,
+    *,
+    disabled: bool,
 ) -> None:
     """Manual validity survives form building and authorization's second profile validation."""
     profile_json = _profile(**policy)
@@ -105,6 +108,22 @@ def test_manual_mutable_validity_respects_security_policy() -> None:
 
     assert not form.is_valid()
     assert 'exceeds the maximum' in str(form.errors)
+
+
+def test_ca_profile_request_is_not_limited() -> None:
+    """A CA profile request may exceed the application certificate validity limit."""
+    SecurityConfig.objects.all().delete()
+    SecurityConfig.objects.create(security_mode=True, max_cert_validity_days=30)
+    form = CertificateIssuanceForm(
+        _profile(
+            credential_type='ca',
+            ext={'basic_constraints': {'ca': True}},
+            validity={'days': 3650},
+        ),
+        data={},
+    )
+
+    assert form.is_valid(), form.errors
 
 
 class TestValidityPolicyCheck:
@@ -138,15 +157,29 @@ class TestValidityPolicyCheck:
 
         assert check_validity_days_against_security_config(30) is None
 
+    def test_domain_validity_above_limit_is_rejected(self) -> None:
+        """Domain certificates are covered by the policy limit."""
+        SecurityConfig.objects.all().delete()
+        SecurityConfig.objects.create(security_mode=True, max_cert_validity_days=30)
+
+        with pytest.raises(ValidationError, match='exceeds the maximum'):
+            check_validity_days_against_security_config(31, credential_type='domain')
+
+    def test_ca_and_traceability_validity_is_not_limited(self) -> None:
+        """CA and traceability certificates are exempt from the policy limit."""
+        SecurityConfig.objects.all().delete()
+        SecurityConfig.objects.create(security_mode=True, max_cert_validity_days=30)
+
+        assert check_validity_days_against_security_config(3650, credential_type='ca') is None
+        assert check_validity_days_against_security_config(3650, credential_type='traceability_credential') is None
+
 
 class TestCertProfileConfigForm:
     """Certificate profile creation and update form."""
 
     def test_valid_profile_is_accepted_and_metadata_extracted(self) -> None:
         """A valid profile is stored with its display name and credential type."""
-        form = CertProfileConfigForm(
-            data={'unique_name': 'valid_profile', 'profile_json': json.dumps(_profile())}
-        )
+        form = CertProfileConfigForm(data={'unique_name': 'valid_profile', 'profile_json': json.dumps(_profile())})
 
         assert form.is_valid(), form.errors
         profile = form.save()
@@ -177,12 +210,8 @@ class TestCertProfileConfigForm:
 
     def test_duplicate_name_is_rejected(self) -> None:
         """A profile name that is already taken is rejected."""
-        CertificateProfileModel.objects.create(
-            unique_name='taken_profile', profile_json={'type': 'cert_profile'}
-        )
-        form = CertProfileConfigForm(
-            data={'unique_name': 'taken_profile', 'profile_json': json.dumps(_profile())}
-        )
+        CertificateProfileModel.objects.create(unique_name='taken_profile', profile_json={'type': 'cert_profile'})
+        form = CertProfileConfigForm(data={'unique_name': 'taken_profile', 'profile_json': json.dumps(_profile())})
 
         assert not form.is_valid()
         assert 'already taken' in str(form.errors['unique_name'])
@@ -213,6 +242,61 @@ class TestCertProfileConfigForm:
         assert not form.is_valid()
         assert 'exceeds the maximum' in str(form.errors['profile_json'])
 
+    def test_ca_profile_validity_beyond_policy_is_accepted(self) -> None:
+        """CA profiles are exempt from the maximum certificate validity policy."""
+        SecurityConfig.objects.all().delete()
+        SecurityConfig.objects.create(security_mode=True, max_cert_validity_days=30)
+        form = CertProfileConfigForm(
+            data={
+                'unique_name': 'ca_profile',
+                'profile_json': json.dumps(
+                    _profile(
+                        credential_type='ca',
+                        ext={'basic_constraints': {'ca': True}},
+                        validity={'days': 3650},
+                    )
+                ),
+            }
+        )
+
+        assert form.is_valid(), form.errors
+
+    def test_ca_type_requires_ca_basic_constraints(self) -> None:
+        """A CA credential type without a CA BasicConstraints extension is rejected."""
+        form = CertProfileConfigForm(
+            data={
+                'unique_name': 'fake_ca_profile',
+                'profile_json': json.dumps(
+                    _profile(
+                        credential_type='ca',
+                        ext={'basic_constraints': {'ca': False}},
+                        validity={'days': 3650},
+                    )
+                ),
+            }
+        )
+
+        assert not form.is_valid()
+        assert 'basic_constraints.ca=true' in str(form.errors['profile_json'])
+
+    def test_ca_basic_constraints_require_ca_type(self) -> None:
+        """A CA BasicConstraints extension requires the CA credential type."""
+        form = CertProfileConfigForm(
+            data={
+                'unique_name': 'untyped_ca_profile',
+                'profile_json': json.dumps(
+                    _profile(
+                        credential_type='application',
+                        ext={'basic_constraints': {'ca': True}},
+                        validity={'days': 3650},
+                    )
+                ),
+            }
+        )
+
+        assert not form.is_valid()
+        assert 'basic_constraints.ca=true' in str(form.errors['profile_json'])
+
 
 class TestProfileBasedFormFieldBuilder:
     """Form fields generated from a certificate profile."""
@@ -237,9 +321,7 @@ class TestProfileBasedFormFieldBuilder:
 
     def test_required_subject_field_is_marked_required(self) -> None:
         """A required subject entry produces a required field with a badge."""
-        profile = self._builder_profile(
-            subject={'common_name': {'required': True, 'default': 'device.example'}}
-        )
+        profile = self._builder_profile(subject={'common_name': {'required': True, 'default': 'device.example'}})
 
         fields = ProfileBasedFormFieldBuilder(profile).build_all_fields()
 
@@ -248,9 +330,7 @@ class TestProfileBasedFormFieldBuilder:
 
     def test_immutable_field_is_disabled(self) -> None:
         """A non-mutable subject entry is rendered as disabled."""
-        profile = self._builder_profile(
-            subject={'common_name': {'mutable': False, 'default': 'fixed.example'}}
-        )
+        profile = self._builder_profile(subject={'common_name': {'mutable': False, 'default': 'fixed.example'}})
 
         fields = ProfileBasedFormFieldBuilder(profile).build_all_fields()
 

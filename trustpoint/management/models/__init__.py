@@ -5,6 +5,7 @@
 
 from management.models.account_security import AccountSecurityConfig
 from management.models.appversion import AppVersion
+from management.models.audit_forwarding import AuditForwardingConfig
 from management.models.audit_log import AuditLog, AuditLogChainLock
 from management.models.audit_signing import AuditLogCheckpoint, AuditSigningConfig
 from management.models.backup import BackupOptions
@@ -20,6 +21,7 @@ from management.models.notifications import (
     WeakECCCurve,
     WeakSignatureAlgorithm,
 )
+from management.models.oidc_authentication import OidcAuthenticationConfig
 from management.models.organization import OrganizationModel
 from management.models.password_policy import PasswordPolicy
 from management.models.prometheus import PrometheusConfig
@@ -33,6 +35,7 @@ from management.models.traceability import (
 __all__ = [
     'AccountSecurityConfig',
     'AppVersion',
+    'AuditForwardingConfig',
     'AuditLog',
     'AuditLogChainLock',
     'AuditLogCheckpoint',
@@ -45,6 +48,7 @@ __all__ = [
     'NotificationMessageModel',
     'NotificationModel',
     'NotificationStatus',
+    'OidcAuthenticationConfig',
     'OrganizationModel',
     'PasswordPolicy',
     'PrometheusConfig',

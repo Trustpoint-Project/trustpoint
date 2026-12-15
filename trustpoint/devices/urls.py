@@ -175,6 +175,33 @@ urlpatterns = [
             '_certificate_lifecycle_management_issue_domain_credential_rest_username_password'
         ),
     ),
+    path(
+        (
+            'certificate-lifecycle-management/<int:pk>/onboarding/issue-domain-credential'
+            '/manual/profile/<int:profile_id>/choose-method/'
+        ),
+        views.DeviceChooseDomainCredentialIssuanceMethodView.as_view(),
+        name=(
+            f'{DEVICES_PAGE_DEVICES_SUBCATEGORY}'
+            '_certificate_lifecycle_management_choose_domain_credential_issuance_method'
+        ),
+    ),
+    path(
+        (
+            'certificate-lifecycle-management/<int:pk>/onboarding/issue-domain-credential'
+            '/manual/profile/<int:profile_id>/'
+        ),
+        views.DeviceIssueDomainCredentialView.as_view(),
+        name=f'{DEVICES_PAGE_DEVICES_SUBCATEGORY}_certificate_lifecycle_management_issue_domain_credential',
+    ),
+    path(
+        (
+            'certificate-lifecycle-management/<int:pk>/onboarding/issue-domain-credential'
+            '/manual/profile/<int:profile_id>/csr/'
+        ),
+        views.DeviceIssueDomainCredentialCsrView.as_view(),
+        name=f'{DEVICES_PAGE_DEVICES_SUBCATEGORY}_certificate_lifecycle_management_issue_domain_credential_csr',
+    ),
     # Agent setup profile help & download
     path(
         'certificate-lifecycle-management/<int:pk>/agent/setup-profile/',

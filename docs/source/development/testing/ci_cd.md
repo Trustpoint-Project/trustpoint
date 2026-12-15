@@ -52,7 +52,7 @@ looks like the following:
 As said, this action sets up the environment by installing {term}`uv` via Astrals github action
 [setup-uv](https://github.com/marketplace/actions/astral-sh-setup-uv) and uses a pinned version, as well as caching.
 After this, the [setup-python](https://github.com/actions/setup-python) action
-is called with the shared action's `python-version` input (currently Python 3.14),
+is called with the shared action's `python-version` input (currently Python 3.15),
 matching the Docker runtime. `pyproject.toml` defines the supported minimum, not
 that CI input.
 At the time of writing this, that action may be faster than uv's own action because of GitHubs caching mechanism.

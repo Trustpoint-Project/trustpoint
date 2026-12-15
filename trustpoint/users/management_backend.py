@@ -16,6 +16,7 @@ from django.utils.translation import gettext
 from management.models import AccountSecurityConfig, NotificationModel
 from management.notifications import notify_operational_issue
 
+from . import audit, oidc
 from .models import TrustpointUser
 
 INTERACTIVE_BACKEND = 'users.management_backend.TrustpointModelBackend'
@@ -26,7 +27,7 @@ LOCKOUT_MINUTES = 15
 class TrustpointModelBackend(ModelBackend):
     """Authenticate human users and maintain consecutive failure state."""
 
-    def authenticate(  # noqa: C901, PLR0911 - lockout, expiry and failure counting share one path
+    def authenticate(  # noqa: C901, PLR0911, PLR0912 - lockout, expiry and failure counting share one path
         self,
         request: Any,
         username: str | None = None,
@@ -63,6 +64,9 @@ class TrustpointModelBackend(ModelBackend):
         if user.check_password(password) and self.user_can_authenticate(user):
             if user.failed_login_attempts:
                 TrustpointUser.objects.filter(pk=user.pk).update(failed_login_attempts=0)
+            if not oidc.local_login_allowed(user):
+                audit.record_local_sign_in_blocked(user=user)
+                return None
             return user
         config = AccountSecurityConfig.get()
         if config.failed_login_attempts and user.is_active:

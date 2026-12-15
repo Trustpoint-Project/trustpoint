@@ -11,6 +11,11 @@
 {% block content %}
 
     <section class="tp-setup-form-shell">
+        {% if request.GET.oidc_retry == '1' %}
+            <div class="alert alert-info" role="alert">
+                {% trans 'Your single sign-on session expired. Sign in again and retry the action.' %}
+            </div>
+        {% endif %}
         {% if certificate_login_error %}
             <div class="alert alert-danger" role="alert">
                 {{ certificate_login_error }} {% trans "Please sign in with your username and password." %}
@@ -66,6 +71,14 @@
                 </div>
             </form>
         </div>
+
+        {% if oidc_login %}
+            <div class="tp-setup-form-panel mt-3">
+                <a class="btn btn-outline-primary w-100" href="{% url 'users:oidc_login' %}{% if request.GET.next %}?next={{ request.GET.next|urlencode }}{% endif %}">
+                    {% trans "Sign in with single sign-on" %}
+                </a>
+            </div>
+        {% endif %}
     </section>
 
 {% endblock content %}

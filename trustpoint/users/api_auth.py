@@ -23,6 +23,15 @@ if TYPE_CHECKING:
     from rest_framework_simplejwt.tokens import Token
 
 
+def rest_token_version_matches(user: TrustpointUser, token: Token) -> bool:
+    """Return whether the token was issued at the account's current API version."""
+    try:
+        version = int(token.get('tp_api_token_version', 0))
+    except (TypeError, ValueError):
+        return False
+    return version == user.api_token_version
+
+
 def parse_basic_credentials(auth_header: str) -> tuple[str, str] | None:
     """Return client_id and secret from an HTTP Basic header, or None if malformed."""
     if not auth_header.lower().startswith('basic '):
@@ -48,6 +57,8 @@ class EntitledJWTAuthentication(JWTAuthentication):
         if validated_token.get('tp_resource_type') == 'mcp' or validated_token.get('tp_resource'):
             raise exceptions.AuthenticationFailed(_('This token is not valid for the REST API.'))
         user = cast('TrustpointUser', super().get_user(validated_token))
+        if not rest_token_version_matches(user, validated_token):
+            raise exceptions.AuthenticationFailed(_('This token was revoked. Sign in again.'))
         if not api_user_authentication_rule(user):
             raise exceptions.AuthenticationFailed(_('User is not permitted to use the REST API.'))
         client_id = validated_token.get('svc_client_id')

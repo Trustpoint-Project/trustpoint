@@ -2,7 +2,7 @@
 set -euo pipefail
 
 CONTAINER=trustpoint
-URL="https://localhost/"
+URL="https://localhost:${TP_HTTPS_PORT:-443}/"
 DB_HOST=localhost
 DB_PORT=5432
 DB_NAME=trustpoint_db

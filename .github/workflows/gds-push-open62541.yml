@@ -27,7 +27,7 @@ permissions:
 jobs:
   open62541:
     name: Trustpoint client against open62541 GDS receiver
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
 
     env:
       # Pinned open62541 commit that contains the GDS receiver driver and its

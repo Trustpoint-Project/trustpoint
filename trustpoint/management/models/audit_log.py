@@ -116,6 +116,10 @@ class AuditLog(models.Model):
         AGENT_PROFILE_DELETED = 'AGENT_PROFILE_DELETED', _('Agent Profile Deleted')
         SECURITY_CONFIG_CHANGED = 'SECURITY_CONFIG_CHANGED', _('Security Config Changed')
         AUDIT_SIGNING_CONFIG_UPDATED = 'AUDIT_SIGNING_CONFIG_UPDATED', _('Audit Signing Configuration Updated')
+        AUDIT_FORWARDING_CONFIG_UPDATED = (
+            'AUDIT_FORWARDING_CONFIG_UPDATED',
+            _('Audit Forwarding Configuration Updated'),
+        )
         AUDIT_CHECKPOINT_SIGNED = 'AUDIT_CHECKPOINT_SIGNED', _('Audit Checkpoint Signed')
         DEVICE_ADDED = 'DEVICE_ADDED', _('Device Added')
         DEVICE_DELETED = 'DEVICE_DELETED', _('Device Deleted')
@@ -131,6 +135,19 @@ class AuditLog(models.Model):
         TLS_CERTIFICATE_CHANGED = 'TLS_CERTIFICATE_CHANGED', _('TLS Certificate Changed')
         TLS_CERTIFICATE_DELETED = 'TLS_CERTIFICATE_DELETED', _('TLS Certificate Deleted')
         USER_CREATED = 'USER_CREATED', _('User Created')
+        USER_ENABLED = 'USER_ENABLED', _('User Enabled')
+        USER_DISABLED = 'USER_DISABLED', _('User Disabled')
+        USER_ROLE_CHANGED = 'USER_ROLE_CHANGED', _('User Role Changed')
+        SERVICE_ACCOUNT_CREATED = 'SERVICE_ACCOUNT_CREATED', _('Service Account Created')
+        SERVICE_ACCOUNT_DELETED = 'SERVICE_ACCOUNT_DELETED', _('Service Account Deleted')
+        SERVICE_ACCOUNT_CREDENTIAL_ISSUED = (
+            'SERVICE_ACCOUNT_CREDENTIAL_ISSUED',
+            _('Service Account Credential Issued'),
+        )
+        SERVICE_ACCOUNT_CREDENTIAL_REVOKED = (
+            'SERVICE_ACCOUNT_CREDENTIAL_REVOKED',
+            _('Service Account Credential Revoked'),
+        )
         SIGNER_DELETED = 'SIGNER_DELETED', _('Signer Deleted')
         SIGNER_ADDED = 'SIGNER_ADDED', _('Signer Added')
         HASH_SIGNED = 'HASH_SIGNED', _('Hash Signed')
@@ -158,6 +175,11 @@ class AuditLog(models.Model):
         MCP_TOOL_INVOKED = 'MCP_TOOL_INVOKED', _('MCP Tool Invoked')
         MCP_TOOL_DENIED = 'MCP_TOOL_DENIED', _('MCP Tool Denied')
         MCP_TOOL_FAILED = 'MCP_TOOL_FAILED', _('MCP Tool Failed')
+        OIDC_SIGN_IN_SUCCEEDED = 'OIDC_SIGN_IN_SUCCEEDED', _('OIDC Sign-In Succeeded')
+        OIDC_SIGN_IN_FAILED = 'OIDC_SIGN_IN_FAILED', _('OIDC Sign-In Failed')
+        OIDC_IDENTITY_LINK_CHANGED = 'OIDC_IDENTITY_LINK_CHANGED', _('OIDC Identity Link Changed')
+        OIDC_SESSION_REVOKED = 'OIDC_SESSION_REVOKED', _('OIDC Session Revoked')
+        LOCAL_SIGN_IN_BLOCKED = 'LOCAL_SIGN_IN_BLOCKED', _('Local Sign-In Blocked')
         EXTERNAL_EVENT = 'EXTERNAL_EVENT', _('External Event')
 
     timestamp = models.DateTimeField(
@@ -171,7 +193,7 @@ class AuditLog(models.Model):
     entry_hash = models.CharField(max_length=64, unique=True, editable=False)
     operation_type = models.CharField(
         verbose_name=_('Operation Type'),
-        max_length=32,
+        max_length=48,
         choices=OperationType,
         db_index=True,
     )
