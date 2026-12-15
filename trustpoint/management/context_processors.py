@@ -43,7 +43,7 @@ def notification_alerts(request: HttpRequest) -> dict[str, Any]:
                 NotificationModel.NotificationTypes.CRITICAL,
                 NotificationModel.NotificationTypes.WARNING,
             ],
-        ).aggregate(
+        ).exclude(statuses__status=NotificationStatus.StatusChoices.SOLVED).aggregate(
             critical=Count(
                 'pk', filter=Q(notification_type=NotificationModel.NotificationTypes.CRITICAL), distinct=True
             ),

@@ -108,6 +108,16 @@ def _run_combined_update(service: GdsPushService, attempts: int = 2) -> tuple[bo
     return success, message, certificate
 
 
+def _report_periodic_push_failure(device: DeviceModel, message: str) -> None:
+    notify_operational_issue(
+        f'GDS_PUSH_RECONCILIATION_FAILED_{device.pk}',
+        NotificationModel.NotificationMessageType.GDS_PUSH_FAILED,
+        NotificationModel.NotificationTypes.WARNING,
+        {'device': device.common_name, 'error_message': message[:255]},
+        device=device,
+    )
+
+
 def perform_gds_push_update(device_id: int) -> None:  # noqa: C901
     """Perform a periodic GDS Push server certificate and trustlist update for a device.
 
@@ -162,17 +172,21 @@ def perform_gds_push_update(device_id: int) -> None:  # noqa: C901
                 if success:
                     logger.info('GDS Push reconciliation succeeded for device %s: %s', device.common_name, message)
                     _record_gds_push_audit(device, None, 'success', message)
+                    resolve_operational_issue(f'GDS_PUSH_RECONCILIATION_FAILED_{device.pk}')
                     if certificate_bytes and device.onboarding_config is not None:
                         device.onboarding_config.onboarding_status = OnboardingStatus.ONBOARDED
                         device.onboarding_config.save(update_fields=['onboarding_status'])
                 else:
                     logger.warning('GDS Push reconciliation failed for device %s: %s', device.common_name, message)
                     _record_gds_push_audit(device, None, 'failed', message)
+                    _report_periodic_push_failure(device, message)
             except GdsPushError as exc:
                 logger.exception('GDS Push error during reconciliation for device %s', device.common_name)
                 _record_gds_push_audit(device, None, 'failed', str(exc))
+                _report_periodic_push_failure(device, str(exc))
         except Exception:
             logger.exception('Unexpected error during GDS Push update for device %s', device.common_name)
+            _report_periodic_push_failure(device, 'Periodic reconciliation failed unexpectedly.')
             # Preserve queue retries without overwriting renewal settings saved during device I/O.
             OpcUaGdsPushConfig.objects.filter(
                 pk=config.pk,

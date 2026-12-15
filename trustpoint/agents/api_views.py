@@ -14,7 +14,8 @@ from typing import TYPE_CHECKING, Any
 
 from cryptography import x509
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import DurationField, ExpressionWrapper, F, IntegerField, Q, Value
+from django.db.models.functions import Cast, Coalesce
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.extensions import OpenApiAuthenticationExtension
@@ -390,33 +391,36 @@ class AgentJobsView(LoggerMixin, APIView):
 
         now = timezone.now()
 
+        renewal_delay = ExpressionWrapper(
+            Value(timedelta(days=1)) * Cast('renewal_threshold_days', IntegerField()),
+            output_field=DurationField(),
+        )
+        lease_cutoff = now - timedelta(seconds=JOB_LEASE_SECONDS)
         assigned_profiles = (
             AgentAssignedProfile.objects.filter(
                 agent=agent,
                 enabled=True,
                 workflow_definition__is_active=True,
             )
+            .filter(Q(claimed_at__isnull=True) | Q(claimed_at__lt=lease_cutoff))
+            .alias(due_at=Coalesce(
+                'next_certificate_update_scheduled',
+                F('last_certificate_update') + renewal_delay,
+                'created_at',
+            ))
+            .filter(due_at__lte=now)
+            .order_by('due_at', 'pk')
             .select_related('workflow_definition', 'agent__device__domain')
             .defer('workflow_definition__secrets')
         )
 
-        lease_cutoff = now - timedelta(seconds=JOB_LEASE_SECONDS)
         pending_jobs: list[dict[str, Any]] = []
-        due_profiles = sorted(
-            (
-                (
-                    profile.next_certificate_update
-                    if profile.last_certificate_update or profile.next_certificate_update_scheduled
-                    else profile.created_at,
-                    profile,
-                )
-                for profile in assigned_profiles
-            ),
-            key=lambda item: (item[0], item[1].pk),
-        )
-        for due_at, profile in due_profiles:
-            if due_at > now:
-                break
+        for profile in assigned_profiles.iterator(chunk_size=30):
+            due_at = (
+                profile.next_certificate_update
+                if profile.last_certificate_update or profile.next_certificate_update_scheduled
+                else profile.created_at
+            )
             claim_token = uuid.uuid4()
             claimed = (
                 AgentAssignedProfile.objects.filter(
@@ -443,7 +447,12 @@ class AgentJobsView(LoggerMixin, APIView):
             try:
                 resolved_profile = _build_resolved_profile(agent, profile.workflow_definition.profile, profile)
             except Exception:
+                profile.failure_count += 1
                 AgentAssignedProfile.objects.filter(pk=profile.pk, claim_token=claim_token).update(
+                    last_attempt_at=now,
+                    last_error='Could not prepare the workflow profile.',
+                    failure_count=profile.failure_count,
+                    next_certificate_update_scheduled=now + timedelta(seconds=_failure_backoff_seconds(profile)),
                     claimed_at=None,
                     claim_token=None,
                 )

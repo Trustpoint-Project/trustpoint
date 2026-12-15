@@ -2967,8 +2967,10 @@ class AokiEstIDevIDStrategy(HelpPageStrategy):
         )
 
 
-class AokiHelpView(PageContextMixin, TemplateView):
+class AokiHelpView(UserPermissionRequiredMixin, PageContextMixin, TemplateView):
     """Shared page construction for AOKI IDevID enrollment help."""
+
+    permission_required = AppPermissions.VIEW_HELP_PAGES
 
     template_name = 'help/help_page.html'
     http_method_names = ('get',)
@@ -3380,8 +3382,10 @@ class AgentSetupProfileDownloadView(UserPermissionRequiredMixin, PageContextMixi
         )
 
 
-class AgentSetupScriptDownloadView(PageContextMixin, DetailView[DeviceModel]):
+class AgentSetupScriptDownloadView(UserPermissionRequiredMixin, PageContextMixin, DetailView[DeviceModel]):
     """Serve the agent.py script as a file download."""
+
+    permission_required = AppPermissions.DOWNLOAD_CREDENTIALS
 
     http_method_names = ('get',)
     model = DeviceModel
@@ -3392,6 +3396,7 @@ class AgentSetupScriptDownloadView(PageContextMixin, DetailView[DeviceModel]):
     def get(self, request: Any, *args: Any, **kwargs: Any) -> HttpResponse:
         """Return the agent.py script as a file download."""
         del request, args, kwargs
+        self.get_object()
         script_path = Path(__file__).parent.parent / 'agents' / 'examples' / 'agent.py'
 
         with script_path.open(mode='rb') as fh:

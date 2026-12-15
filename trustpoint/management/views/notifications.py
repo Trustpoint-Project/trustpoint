@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Any
 
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
-from django.core.management import CommandError, call_command
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse_lazy
@@ -19,14 +18,15 @@ from django.utils.translation import gettext_lazy as _
 from django.views.generic import DeleteView, TemplateView
 from django.views.generic.detail import DetailView
 from django.views.generic.list import ListView
+from django_q.tasks import async_task
 
 from crypto.models import CryptoProviderProfileModel
 from home.filters import NotificationFilter
-from home.views import ERROR, SUCCESS
 from management.context_processors import reset_notification_badge_cache
 from management.i18n import format_datetime
 from management.i18n_context import get_current_user
 from management.models import NotificationModel, NotificationStatus
+from management.notifications import resolve_notification
 from pki.models import IssuedCredentialModel
 from trustpoint.logger import LoggerMixin
 from trustpoint.page_context import PageContextMixin
@@ -67,7 +67,9 @@ class NotificationsListView(
 
         show_unread = self.request.GET.get('unread_only', '') == '1'
         if show_unread:
-            qs = qs.filter(statuses__status=NotificationStatus.StatusChoices.NEW)
+            qs = qs.filter(statuses__status=NotificationStatus.StatusChoices.NEW).exclude(
+                statuses__status=NotificationStatus.StatusChoices.SOLVED,
+            )
 
         self.queryset = qs.prefetch_related('statuses')
         return super().get_queryset()
@@ -200,8 +202,7 @@ class NotificationMarkSolvedView(UserPermissionRequiredMixin, LoggerMixin, Templ
     def post(self, _request: HttpRequest, *_args: Any, **kwargs: Any) -> HttpResponseRedirect:
         """Save the solved status and return to notification details."""
         notification = get_object_or_404(NotificationModel, pk=kwargs['pk'])
-        solved_status, _ = NotificationStatus.objects.get_or_create(status=NotificationStatus.StatusChoices.SOLVED)
-        notification.statuses.add(solved_status)
+        resolve_notification(notification)
         reset_notification_badge_cache()
         return redirect('management:notification_details', pk=notification.pk)
 
@@ -218,6 +219,9 @@ class NotificationToggleReadView(UserPermissionRequiredMixin, LoggerMixin, Templ
 
         pk = kwargs['pk']
         notification = get_object_or_404(NotificationModel, pk=pk)
+        if notification.statuses.filter(status=NotificationStatus.StatusChoices.SOLVED).exists():
+            resolve_notification(notification)
+            return redirect('management:notification_details', pk=pk)
         new_status, _created = NotificationStatus.objects.get_or_create(status='NEW')
 
         if new_status in notification.statuses.all():
@@ -243,12 +247,12 @@ class RefreshNotificationsView(UserPermissionRequiredMixin, LoggerMixin, Templat
         del kwargs
 
         try:
-            call_command('execute_all_notifications')
-            messages.add_message(request, SUCCESS, _('Successfully refreshed notifications.'))
-        except CommandError as e:
-            messages.add_message(request, ERROR, _('Error refreshing notifications: {}').format(str(e)))
-        finally:
-            reset_notification_badge_cache()
+            async_task('management.tasks.refresh_notifications')
+        except Exception:
+            self.logger.exception('Could not enqueue notification checks.')
+            messages.error(request, _('Could not queue notification checks.'))
+        else:
+            messages.success(request, _('Notification checks queued.'))
 
         return redirect('management:notifications')
 

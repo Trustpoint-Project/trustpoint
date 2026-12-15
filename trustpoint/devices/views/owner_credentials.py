@@ -11,7 +11,7 @@ from uuid import uuid4
 from cryptography.hazmat.primitives import serialization
 from django.contrib import messages
 from django.core.exceptions import FieldError, PermissionDenied, ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse, reverse_lazy
@@ -21,9 +21,10 @@ from django.views.generic.detail import DetailView
 from django.views.generic.edit import FormView
 from django.views.generic.list import ListView
 
+from crypto.domain.errors import CryptoError
 from crypto.domain.policies import KeyPolicy, SigningExecutionMode
 from devices.presentation import credential_expiry_display
-from management.security_change_audit import security_change
+from management.security_change_audit import audit_security_change, security_change
 from pki.forms import (
     CertificateIssuanceForm,
     OwnerCredentialAddManagementCaForm,
@@ -174,7 +175,15 @@ class OwnerCredentialFileImportView(
 
     def form_valid(self, form: OwnerCredentialFileImportForm) -> HttpResponse:
         """Handle the case where the form is valid."""
-        credential = form.cleaned_data['_dev_owner_id_credential']
+        try:
+            with transaction.atomic():
+                credential = RemoteIssuedCredentialModel.create_imported_dev_owner_id(
+                    common_name=form.cleaned_data['common_name'],
+                    credential_serializer=form.cleaned_data['credential_serializer'],
+                )
+        except (CryptoError, IntegrityError, ValidationError, ValueError):
+            form.add_error(None, _('Failed to import the owner credential.'))
+            return self.form_invalid(form)
         record_dev_owner_id_created(
             credential,
             self.request.user if self.request.user.is_authenticated else None,
@@ -226,7 +235,7 @@ class OwnerCredentialAddManagementCaView(
         ca = form.cleaned_data['management_ca']
         try:
             pending = create_pending_dev_owner_id(ca)
-        except (ValidationError, ValueError) as exc:
+        except (CryptoError, ValidationError, ValueError) as exc:
             form.add_error(None, str(exc))
             return self.form_invalid(form)
         messages.success(
@@ -463,23 +472,26 @@ class OwnerCredentialOnboardingSetupView(
     def form_valid(self, form: OwnerCredentialOnboardingSetupForm) -> HttpResponse:
         """Show success messages and redirect to the zero-touch credentials list."""
         owner_credential = self.get_owner_credential()
-        truststore = form.cleaned_data.get('_truststore')
-        dev_id_registration = form.cleaned_data.get('_dev_id_registration')
-
-        if truststore and dev_id_registration:
-            messages.success(
-                self.request,
-                _(
-                    'AOKI onboarding setup complete for "{name}": '
-                    'truststore "{ts}" and registration pattern "{reg}" created '
-                    'in domain "{domain}".'
-                ).format(
-                    name=owner_credential.common_name,
-                    ts=truststore.unique_name,
-                    reg=dev_id_registration.unique_name,
-                    domain=dev_id_registration.domain.unique_name,
-                ),
-            )
+        try:
+            with transaction.atomic():
+                truststore, registration = form.save()
+                for target in (truststore, registration):
+                    audit_security_change(target=target, actor=self.request.user, before=None, action='created')
+        except ValidationError as exc:
+            form.add_error(None, exc)
+            return self.form_invalid(form)
+        messages.success(
+            self.request,
+            _(
+                'AOKI onboarding setup complete for "{name}": '
+                'truststore "{ts}" and registration pattern "{reg}" created in domain "{domain}".'
+            ).format(
+                name=owner_credential.common_name,
+                ts=truststore.unique_name,
+                reg=registration.unique_name,
+                domain=registration.domain.unique_name,
+            ),
+        )
 
         return super().form_valid(form)
 

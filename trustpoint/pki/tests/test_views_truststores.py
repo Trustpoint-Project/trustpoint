@@ -246,7 +246,7 @@ class TestTruststoreCreateViewFormValid:
         mock_truststore.id = 123
         mock_truststore.unique_name = 'test-ts'
         mock_truststore.number_of_certificates = 1
-        mock_form.cleaned_data = {'truststore': mock_truststore}
+        mock_form.save.return_value = mock_truststore
         return mock_form
 
     def test_domain_id_branch(self, mock_messages, view, mock_form):
@@ -268,7 +268,7 @@ class TestTruststoreCreateViewFormValid:
         """Test for normal success + ngettext plural."""
         view.kwargs = {}
         view.for_devid = False
-        mock_form.cleaned_data['truststore'].number_of_certificates = 2  # Triggers plural
+        mock_form.save.return_value.number_of_certificates = 2  # Triggers plural
         response = view.form_valid(mock_form)
         mock_messages.assert_called_once()
         assert 'certificates' in mock_messages.call_args.args[1]  # Plural check
@@ -278,7 +278,7 @@ class TestTruststoreCreateViewFormValid:
         """Test ngettext singular."""
         view.kwargs = {}
         view.for_devid = False
-        mock_form.cleaned_data['truststore'].number_of_certificates = 1
+        mock_form.save.return_value.number_of_certificates = 1
         response = view.form_valid(mock_form)
         mock_messages.assert_called_once()
         assert 'certificate' in mock_messages.call_args.args[1]

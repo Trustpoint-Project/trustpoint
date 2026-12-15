@@ -278,8 +278,8 @@ class JSONCertRequestConverter:
             seconds = validity.get('seconds', 0)
             validity_seconds = days * 86400 + hours * 3600 + minutes * 60 + seconds
             validity_period = dt.timedelta(seconds=validity_seconds)
-        if validity_period == dt.timedelta(seconds=0):
-            exc_msg = 'Validity period must be specified in the profile.'
+        if validity_period <= dt.timedelta(0):
+            exc_msg = 'Validity period must be specified in the profile and be positive.'
             raise ValueError(exc_msg)
         return validity_period
 

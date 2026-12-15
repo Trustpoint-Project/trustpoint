@@ -181,6 +181,17 @@ class IssuingCaImportMixin:
 
         return ca_by_subject.get(cert.issuer.public_bytes())
 
+    def _prepare_ca_import(
+        self, cleaned_data: dict[str, Any], credential: CredentialSerializer, cert: x509.Certificate,
+    ) -> None:
+        unique_name = cleaned_data.get('unique_name') or get_certificate_name(cert)
+        if CaModel.objects.filter(unique_name=unique_name).exists():
+            self._raise_validation_error('Unique name is already taken. Choose another one.')
+        chain = list(credential.additional_certificates or [])
+        self._verify_ca_cert_with_chain(cert, chain)
+        cleaned_data.update(unique_name=unique_name, credential_serializer=credential)
+
+    @transaction.atomic
     def _finalize_issuing_ca_creation(
         self,
         unique_name: str | None,
@@ -494,6 +505,8 @@ class IssuingCaAddFileImportPkcs12Form(IssuingCaImportMixin, LoggerMixin, forms.
             is already taken or the PKCS#12 file cannot be read or parsed.
         """
         cleaned_data = super().clean()
+        if self.errors:
+            return
         if not cleaned_data:  # only for typing, cleaned_data should always be a dict, but not entirely sure
             exc_msg = 'No data was provided.'
             raise ValidationError(exc_msg)
@@ -505,8 +518,17 @@ class IssuingCaAddFileImportPkcs12Form(IssuingCaImportMixin, LoggerMixin, forms.
         self._prepare_credential_serializer(credential_serializer, unique_name, private_key)
         self._validate_ca_certificate_from_serializer(credential_serializer)
 
-        chain = list(credential_serializer.additional_certificates or [])
-        self._finalize_issuing_ca_creation(unique_name, cert_crypto, credential_serializer, chain)
+        self._prepare_ca_import(cleaned_data, credential_serializer, cert_crypto)
+
+    def save(self) -> CaModel:
+        """Persist the validated CA and its protected key."""
+        credential: CredentialSerializer = self.cleaned_data['credential_serializer']
+        cert = credential.certificate
+        if cert is None:
+            self._raise_validation_error('Certificate is missing from credential serializer.')
+        return self._finalize_issuing_ca_creation(
+            self.cleaned_data['unique_name'], cert, credential, list(credential.additional_certificates or []),
+        )
 
 
 class IssuingCaAddFileImportSeparateFilesForm(IssuingCaImportMixin, LoggerMixin, forms.Form):
@@ -598,6 +620,8 @@ class IssuingCaAddFileImportSeparateFilesForm(IssuingCaImportMixin, LoggerMixin,
             ValidationError: If the form data is invalid or there is an error during processing.
         """
         cleaned_data = super().clean()
+        if self.errors:
+            return
         if not cleaned_data:
             return
 
@@ -618,8 +642,17 @@ class IssuingCaAddFileImportSeparateFilesForm(IssuingCaImportMixin, LoggerMixin,
         cert, pk = self._validate_credential_components(credential_serializer)
         self._prepare_credential_serializer(credential_serializer, unique_name, pk)
 
-        chain = list(credential_serializer.additional_certificates or [])
-        self._finalize_issuing_ca_creation(unique_name, cert, credential_serializer, chain)
+        self._prepare_ca_import(cleaned_data, credential_serializer, cert)
+
+    def save(self) -> CaModel:
+        """Persist the validated CA and its protected key."""
+        credential: CredentialSerializer = self.cleaned_data['credential_serializer']
+        cert = credential.certificate
+        if cert is None:
+            self._raise_validation_error('Certificate is missing from credential serializer.')
+        return self._finalize_issuing_ca_creation(
+            self.cleaned_data['unique_name'], cert, credential, list(credential.additional_certificates or []),
+        )
 
 
 class IssuingCaAddRequestMixin(LoggerMixin, forms.ModelForm[CaModel]):

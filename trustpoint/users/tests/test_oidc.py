@@ -45,7 +45,7 @@ from users.form import (
 from users.management_backend import INTERACTIVE_BACKEND
 from users.models import BuiltinRole, GroupProfile, OidcBrowserSession, TrustpointUser
 from users.oidc_sessions import authorize_browser_session
-from users.oidc_views import OIDC_SESSION_KEY
+from users.oidc_views import OIDC_FLOW_COOKIE_PREFIX, OIDC_SESSION_KEY
 from users.permissions import AppPermissions
 from util import encrypted_fields
 
@@ -121,7 +121,8 @@ def _token(signing_key: rsa.RSAPrivateKey, claims: dict[str, object]) -> str:
 
 def _pending_state(client: Client) -> str:
     """Return the state of the newest pending single sign-on request."""
-    return next(reversed(client.session[OIDC_SESSION_KEY].values()))['state']
+    return next(key.removeprefix(OIDC_FLOW_COOKIE_PREFIX) for key in reversed(client.cookies)
+                if key.startswith(OIDC_FLOW_COOKIE_PREFIX))
 
 
 def _force_oidc_login(
@@ -419,6 +420,29 @@ def test_callback_rejects_a_mismatched_state(client: Client, monkeypatch: pytest
     exchange.assert_not_called()
     # A forged callback must not cancel the attempt that is still in flight.
     assert STATE in client.session[OIDC_SESSION_KEY]
+
+
+@pytest.mark.django_db
+def test_oidc_attempts_remain_independent_for_two_tabs(client: Client, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each flow requires its own browser proof and remains consumable after another tab starts."""
+    _config().save()
+    monkeypatch.setattr(oidc, 'discover', lambda _issuer: _metadata())
+    exchange = Mock(return_value='id-token')
+    monkeypatch.setattr(oidc, 'fetch_id_token', exchange)
+    monkeypatch.setattr(oidc, 'validate_id_token', lambda *_args, **_kwargs: _claims(sub='unlinked'))
+    client.get(reverse('users:oidc_login'))
+    first = _pending_state(client)
+    client.get(reverse('users:oidc_login'))
+    second = _pending_state(client)
+    assert first != second
+
+    callback = reverse('users:oidc_callback')
+    Client().get(callback, {'state': first, 'code': 'code'})
+    exchange.assert_not_called()
+    client.get(callback, {'state': first, 'code': 'code'})
+    client.get(callback, {'state': second, 'code': 'code'})
+    client.get(callback, {'state': first, 'code': 'code'})
+    assert exchange.call_count == 2
 
 
 @pytest.mark.django_db

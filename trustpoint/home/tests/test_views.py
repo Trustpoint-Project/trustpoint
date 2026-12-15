@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 from devices.models import DeviceModel
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -44,6 +45,9 @@ class IndexViewTests(TestCase):
         """Test that IndexView redirects to simplified overview in simplified mode."""
         self.user.view_mode = User.ViewModeChoices.SIMPLIFIED
         self.user.save(update_fields=['view_mode'])
+        self.user.user_permissions.set(Permission.objects.filter(
+            content_type__app_label='users', codename__in=('manage_domains', 'manage_devices'),
+        ))
 
         view = IndexView()
         view.request = self.factory.get(reverse('home:index'))

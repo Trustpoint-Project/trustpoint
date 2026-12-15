@@ -18,6 +18,7 @@ from rest_framework.response import Response
 from home.filters import NotificationFilter
 from management.context_processors import reset_notification_badge_cache
 from management.models import NotificationModel, NotificationStatus
+from management.notifications import resolve_notification
 from management.serializer.notification import NotificationSerializer
 from users.permissions import AppPermissions
 
@@ -89,5 +90,5 @@ class NotificationViewSet(
         """Mark one notification solved and return its new state."""
         del pk
         notification: NotificationModel = self.get_object()
-        self._set_status(notification, NotificationStatus.StatusChoices.SOLVED, present=True)
+        resolve_notification(notification)
         return Response(self.get_serializer(notification).data, status=status.HTTP_200_OK)

@@ -70,8 +70,9 @@ class Command(BaseCommand):
                     msg = f'Backup file already exists: {filename}'
                     raise CommandError(msg)  # noqa: TRY301
                 payload_started = True
-                pending_path.unlink(missing_ok=True)
-                pending_metadata.unlink(missing_ok=True)
+                for abandoned in backup_path.parent.glob('.pending-*'):
+                    if abandoned.is_file() or abandoned.is_symlink():
+                        abandoned.unlink(missing_ok=True)
                 call_command('dbbackup', '-o', pending_path.name, '-z')
                 write_backup_manifest(pending_path).replace(manifest_path)
                 if pending_metadata.is_file():

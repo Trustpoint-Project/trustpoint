@@ -19,7 +19,7 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from management.models import NotificationConfig, NotificationModel, NotificationStatus
-from management.notifications import resolve_stale_events
+from management.notifications import resolve_notification
 from pki.models import CrlModel
 
 
@@ -66,20 +66,19 @@ class Command(BaseCommand):
 
         # One query for the whole sweep instead of one exists() per CRL and domain.
         existing: set[tuple[str, int | None, int | None]] = set(
-            NotificationModel.objects.filter(event__startswith='CRL_').values_list(
-                'event', 'issuing_ca_id', 'domain_id'
-            )
+            NotificationModel.objects.filter(event__startswith='CRL_')
+            .exclude(statuses__status=NotificationStatus.StatusChoices.SOLVED)
+            .values_list('event', 'issuing_ca_id', 'domain_id')
         )
 
-        active_events: set[str] = set()
+        active_keys: set[tuple[str, int | None, int | None]] = set()
         for crl in active_crls:
             next_update = crl.next_update
             if next_update is None:
                 continue
 
             if next_update <= current_time:
-                active_events.add(f'CRL_EXPIRED_{crl.pk}')
-                self._create_notification(
+                active_keys.update(self._create_notification(
                     crl=crl,
                     event=f'CRL_EXPIRED_{crl.pk}',
                     notification_type=NotificationModel.NotificationTypes.CRITICAL,
@@ -87,10 +86,9 @@ class Command(BaseCommand):
                     new_status=new_status,
                     existing=existing,
                     domains_by_ca=domains_by_ca,
-                )
+                ))
             elif next_update <= expiring_threshold:
-                active_events.add(f'CRL_EXPIRING_{crl.pk}')
-                self._create_notification(
+                active_keys.update(self._create_notification(
                     crl=crl,
                     event=f'CRL_EXPIRING_{crl.pk}',
                     notification_type=NotificationModel.NotificationTypes.WARNING,
@@ -98,9 +96,14 @@ class Command(BaseCommand):
                     new_status=new_status,
                     existing=existing,
                     domains_by_ca=domains_by_ca,
-                )
+                ))
 
-        resolve_stale_events(prefix='CRL_', active_events=active_events)
+        open_notifications = NotificationModel.objects.filter(event__startswith='CRL_').exclude(
+            statuses__status=NotificationStatus.StatusChoices.SOLVED
+        )
+        for notification in open_notifications.iterator():
+            if (notification.event, notification.issuing_ca_id, notification.domain_id) not in active_keys:
+                resolve_notification(notification)
 
     def _create_notification(  # noqa: PLR0913 - one call site builds the full notification
         self,
@@ -112,7 +115,7 @@ class Command(BaseCommand):
         *,
         existing: set[tuple[str, int | None, int | None]],
         domains_by_ca: dict[int, list[Any]],
-    ) -> None:
+    ) -> set[tuple[str, int | None, int | None]]:
         """Create a notification for a CRL.
 
         Skips notification creation if one already exists for the given event.
@@ -138,28 +141,14 @@ class Command(BaseCommand):
 
         domains_using_ca = domains_by_ca.get(crl.ca_id, []) if crl.ca_id else []
 
-        if domains_using_ca:
-            for domain in domains_using_ca:
-                key = (event, crl.ca_id, domain.pk)
-                if key in existing:
-                    continue
-                notification = NotificationModel.objects.create(
-                    domain=domain,
-                    issuing_ca=crl.ca,
-                    created_at=timezone.now(),
-                    notification_source=NotificationModel.NotificationSource.ISSUING_CA,
-                    notification_type=notification_type,
-                    message_type=message_type,
-                    event=event,
-                    message_data=message_data,
-                )
-                notification.statuses.add(new_status)
-                existing.add(key)
-        else:
-            key = (event, crl.ca_id, None)
+        keys: set[tuple[str, int | None, int | None]] = set()
+        for domain in domains_using_ca or [None]:
+            key = (event, crl.ca_id, domain.pk if domain is not None else None)
+            keys.add(key)
             if key in existing:
-                return
+                continue
             notification = NotificationModel.objects.create(
+                domain=domain,
                 issuing_ca=crl.ca,
                 created_at=timezone.now(),
                 notification_source=NotificationModel.NotificationSource.ISSUING_CA,
@@ -170,3 +159,4 @@ class Command(BaseCommand):
             )
             notification.statuses.add(new_status)
             existing.add(key)
+        return keys

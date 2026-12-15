@@ -31,6 +31,7 @@ from users.permissions import AppPermissions
 from workflows2.events.request_events import Events
 
 from .serializers import (
+    CertificateEnrollPendingSerializer,
     CertificateEnrollRequestSerializer,
     CertificateEnrollResponseSerializer,
     CertificateRevokeRequestSerializer,
@@ -142,6 +143,7 @@ class ApplicationCertificateEnrollView(LoggerMixin, APIView):
         request=CertificateEnrollRequestSerializer,
         responses={
             200: CertificateEnrollResponseSerializer,
+            202: CertificateEnrollPendingSerializer,
             400: OpenApiResponse(description='Bad Request - validation error or malformed CSR'),
             403: OpenApiResponse(description='Forbidden - device has an onboarding config'),
             404: OpenApiResponse(description='Not Found - device or domain does not exist'),

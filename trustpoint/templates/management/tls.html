@@ -421,4 +421,18 @@
     </div>
 
 </div>
+    {% if pending_external_requests %}
+        <section class="card mt-3">
+            <div class="card-body">
+                <h2 class="h5">{% trans "Pending external certificate requests" %}</h2>
+                {% for pending in pending_external_requests %}
+                    <form method="post" action="{% url 'management:tls-external-csr-cancel' pk=pending.pk %}" class="d-flex align-items-center gap-3 mb-2">
+                        {% csrf_token %}
+                        <span>{% blocktrans with request_id=pending.pk %}Request {{ request_id }}{% endblocktrans %}</span>
+                        <button class="btn btn-outline-danger" type="submit">{% trans "Cancel request" %}</button>
+                    </form>
+                {% endfor %}
+            </div>
+        </section>
+    {% endif %}
 {% endblock %}

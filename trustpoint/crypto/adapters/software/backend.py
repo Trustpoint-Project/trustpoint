@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, mldsa, rsa
+from cryptography.hazmat.primitives.asymmetric import padding as asym_padding
 
 from crypto.adapters.software.bindings import SoftwareManagedKeyBinding, SoftwareManagedKeyVerification
 from crypto.adapters.software.capabilities import SOFTWARE_CAPABILITIES, SoftwareCapabilities
@@ -25,11 +26,13 @@ from crypto.domain.public_keys import public_key_fingerprint_sha256
 from crypto.domain.refs import ManagedKeyVerificationStatus
 from crypto.domain.signing import sign_with_rsa_or_ec_key
 from crypto.domain.specs import (
+    DecryptRequest,
     EcKeySpec,
     KeySpec,
     MlDsaKeySpec,
     MlDsaVariant,
     RsaKeySpec,
+    RsaPadding,
     algorithm_for_key_spec,
 )
 
@@ -126,10 +129,7 @@ class SoftwareBackend:
             )
 
         resolved_fingerprint = self._fingerprint_public_key(public_key)
-        if (
-            key.public_key_fingerprint_sha256 is not None
-            and key.public_key_fingerprint_sha256 != resolved_fingerprint
-        ):
+        if key.public_key_fingerprint_sha256 is not None and key.public_key_fingerprint_sha256 != resolved_fingerprint:
             return SoftwareManagedKeyVerification(
                 status=ManagedKeyVerificationStatus.MISMATCH,
                 resolved_public_key_fingerprint_sha256=resolved_fingerprint,
@@ -163,9 +163,8 @@ class SoftwareBackend:
         private_key = self._load_private_key(key)
         hash_algorithm = self._hash_algorithm(request.hash_algorithm)
 
-        if (
-            (key.algorithm is KeyAlgorithm.RSA and isinstance(private_key, rsa.RSAPrivateKey))
-            or (key.algorithm is KeyAlgorithm.EC and isinstance(private_key, ec.EllipticCurvePrivateKey))
+        if (key.algorithm is KeyAlgorithm.RSA and isinstance(private_key, rsa.RSAPrivateKey)) or (
+            key.algorithm is KeyAlgorithm.EC and isinstance(private_key, ec.EllipticCurvePrivateKey)
         ):
             return sign_with_rsa_or_ec_key(private_key, data, request, hash_algorithm)
 
@@ -180,6 +179,20 @@ class SoftwareBackend:
 
         msg = 'Software key algorithm and private-key type are inconsistent.'
         raise ProviderUnavailableError(msg)
+
+    def decrypt(self, *, key: SoftwareManagedKeyBinding, ciphertext: bytes, request: DecryptRequest) -> bytes:
+        """Decrypt bytes using a software-managed RSA key binding."""
+        if key.algorithm is not KeyAlgorithm.RSA:
+            msg = f'RSA decryption is not supported for {key.algorithm.value!r} software keys.'
+            raise MechanismUnsupportedError(msg)
+        if request.padding is not RsaPadding.PKCS1V15:
+            msg = f'Unsupported RSA padding {request.padding.value!r}.'
+            raise MechanismUnsupportedError(msg)
+        private_key = self._load_private_key(key)
+        if not isinstance(private_key, rsa.RSAPrivateKey):
+            msg = 'Software key algorithm and private-key type are inconsistent.'
+            raise ProviderUnavailableError(msg)
+        return private_key.decrypt(ciphertext, asym_padding.PKCS1v15())
 
     def destroy_managed_key(self, key: SoftwareManagedKeyBinding) -> None:
         """Best-effort cleanup for an orphaned software-generated binding."""

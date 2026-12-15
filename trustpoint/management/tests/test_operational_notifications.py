@@ -457,7 +457,7 @@ def test_unchanged_workflow_history_does_not_repeat_per_item_queries(workflow, d
     call_command('check_workflow_failures', stdout=StringIO())
     notification = NotificationModel.objects.first()
     NotificationMarkSolvedView().post(RequestFactory().post('/'), pk=notification.pk)
-    with django_assert_num_queries(5):
+    with django_assert_num_queries(7):
         call_command('check_workflow_failures', stdout=StringIO())
     assert notification.statuses.filter(status='SOLV').exists()
     assert NotificationModel.objects.count() == 10

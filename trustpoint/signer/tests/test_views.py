@@ -238,11 +238,10 @@ class TestSignerAddFileImportPkcs12View:
         signer.unique_name = 'test-signer'
 
         form = Mock()
-        form.cleaned_data = {'unique_name': 'test-signer'}
-        form.create_signer.return_value = signer
-        form.created_signer = signer
+        form.cleaned_data = {'unique_name': 'test-signer', 'credential_serializer': Mock()}
 
-        response = view.form_valid(form)
+        with patch('signer.views.SignerModel.create_new_signer', return_value=signer):
+            response = view.form_valid(form)
 
         assert response.status_code == 302
         mock_create_entry.assert_called_once()
@@ -283,11 +282,10 @@ class TestSignerAddFileImportSeparateFilesView:
         signer.unique_name = 'test-signer'
 
         form = Mock()
-        form.cleaned_data = {'unique_name': 'test-signer'}
-        form.create_signer.return_value = signer
-        form.created_signer = signer
+        form.cleaned_data = {'unique_name': 'test-signer', 'credential_serializer': Mock()}
 
-        response = view.form_valid(form)
+        with patch('signer.views.SignerModel.create_new_signer', return_value=signer):
+            response = view.form_valid(form)
 
         assert response.status_code == 302
         mock_create_entry.assert_called_once()

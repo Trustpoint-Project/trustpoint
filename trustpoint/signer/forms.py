@@ -188,7 +188,7 @@ class SignerAddFileImportPkcs12Form(LoggerMixin, forms.Form):
     def clean(self) -> None:
         """Cleans and validates the entire form."""
         cleaned_data = super().clean()
-        if not cleaned_data:
+        if self.errors or not cleaned_data:
             self._raise_validation_error('No data was provided.')
 
         pkcs12_raw, pkcs12_password = self._validate_pkcs12_file(cleaned_data)
@@ -196,7 +196,7 @@ class SignerAddFileImportPkcs12Form(LoggerMixin, forms.Form):
         if credential_serializer.certificate is None:
             self._raise_validation_error('No certificate found in PKCS#12 file.')
         self._validate_certificate(credential_serializer.certificate)
-        self._save_signer(cleaned_data, credential_serializer)
+        self._prepare_signer(cleaned_data, credential_serializer)
 
     def _validate_pkcs12_file(self, cleaned_data: dict[str, Any]) -> tuple[bytes, bytes | None]:
         """Read bounded PKCS#12 data while preserving signer validation messages."""
@@ -233,8 +233,8 @@ class SignerAddFileImportPkcs12Form(LoggerMixin, forms.Form):
         """Validates the certificate for required extensions."""
         validate_signing_certificate(cert_crypto)
 
-    def _save_signer(self, cleaned_data: dict[str, Any], credential_serializer: CredentialSerializer) -> None:
-        """Saves the signer to the database."""
+    def _prepare_signer(self, cleaned_data: dict[str, Any], credential_serializer: CredentialSerializer) -> None:
+        """Resolve the signer name and retain the validated credential."""
         if credential_serializer.certificate is None:
             self._raise_validation_error('Certificate is missing from credential serializer.')
         unique_name = cleaned_data.get('unique_name') or get_certificate_name(credential_serializer.certificate)
@@ -244,13 +244,8 @@ class SignerAddFileImportPkcs12Form(LoggerMixin, forms.Form):
         if SignerModel.objects.filter(unique_name=unique_name).exists():
             self._raise_validation_error('Unique name is already taken. Choose another one.')
 
-        try:
-            self.created_signer = SignerModel.create_new_signer(
-                unique_name=unique_name,
-                credential_serializer=credential_serializer,
-            )
-        except Exception:  # noqa: BLE001
-            self._raise_validation_error('Failed to process the Signer. Please see logs for further details.')
+        cleaned_data['unique_name'] = unique_name
+        cleaned_data['credential_serializer'] = credential_serializer
 
 
 class SignerAddFileImportSeparateFilesForm(LoggerMixin, forms.Form):
@@ -322,13 +317,13 @@ class SignerAddFileImportSeparateFilesForm(LoggerMixin, forms.Form):
         """Cleans and validates the form data."""
         try:
             cleaned_data = super().clean()
-            if not cleaned_data:
+            if self.errors or not cleaned_data:
                 return
 
             self._validate_required_fields(cleaned_data)
             credential_serializer = self._create_credential_serializer(cleaned_data)
             self._validate_credential_serializer(credential_serializer)
-            self._save_signer(cleaned_data, credential_serializer)
+            self._prepare_signer(cleaned_data, credential_serializer)
         except ValidationError:
             raise
         except Exception as exception:
@@ -371,8 +366,8 @@ class SignerAddFileImportSeparateFilesForm(LoggerMixin, forms.Form):
             location=private_key_location,
         )
 
-    def _save_signer(self, cleaned_data: dict[str, Any], credential_serializer: CredentialSerializer) -> None:
-        """Saves the signer to the database."""
+    def _prepare_signer(self, cleaned_data: dict[str, Any], credential_serializer: CredentialSerializer) -> None:
+        """Resolve the signer name and retain the validated credential."""
         if credential_serializer.certificate is None:
             self._raise_validation_error('Certificate is missing from credential serializer.')
         unique_name = cleaned_data.get('unique_name') or get_certificate_name(credential_serializer.certificate)  # type: ignore[arg-type]
@@ -382,10 +377,8 @@ class SignerAddFileImportSeparateFilesForm(LoggerMixin, forms.Form):
         if SignerModel.objects.filter(unique_name=unique_name).exists():
             self._raise_validation_error('Unique name is already taken. Choose another one.')
 
-        self.created_signer = SignerModel.create_new_signer(
-            unique_name=unique_name,
-            credential_serializer=credential_serializer,
-        )
+        cleaned_data['unique_name'] = unique_name
+        cleaned_data['credential_serializer'] = credential_serializer
 
 
 class SignHashForm(LoggerMixin, forms.Form):
@@ -414,6 +407,10 @@ class SignHashForm(LoggerMixin, forms.Form):
 
         if not signer or not hash_value:
             return cleaned_data
+
+        certificate = signer.credential.certificate
+        if certificate is None or certificate.certificate_status != CertificateModel.CertificateStatus.OK:
+            raise ValidationError({'signer': _("The signer's certificate is not valid for signing.")})
 
         hash_value = hash_value.replace(' ', '').replace('\n', '').replace('\r', '')
         hash_value = hash_value.replace(':', '').replace('-', '')

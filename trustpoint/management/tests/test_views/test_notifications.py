@@ -154,6 +154,7 @@ class NotificationMarkSolvedViewTests(TestCase):
         mock_get_or_create.return_value = (solved_status, False)
         notification = Mock(spec=NotificationModel)
         notification.pk = 123
+        notification.statuses.filter.return_value = []
         mock_get_object.return_value = notification
 
         response = NotificationMarkSolvedView().post(self.factory.post('/'), pk=notification.pk)

@@ -323,34 +323,14 @@ class RemoteIssuedCredentialModel(CustomDeleteActionModel):
         credential_serializer: CredentialSerializer,
     ) -> RemoteIssuedCredentialModel:
         """Store an imported DevOwnerID and its IDevID SAN references."""
-        from cryptography import x509  # noqa: PLC0415
-
         from pki.models.credential import CredentialModel, IDevIDReferenceModel  # noqa: PLC0415
         from util.field import get_certificate_name  # noqa: PLC0415
 
-        # Extract the IDevID references from the SAN of the DevOwnerID certificate
-        # Reference URI format: 'dev-owner:<IDevID_Subj_SN>.<IDevID_x509_SN>.<IDevID_SHA256_Fingerpr>'
-        idevid_refs: set[str] = set()
         owner_cert = credential_serializer.certificate
-        if not owner_cert:
+        if owner_cert is None:
             err_msg = _('The provided credential is not a valid DevOwnerID; it does not contain a certificate.')
             raise ValidationError(err_msg)
-        try:
-            san_extension = owner_cert.extensions.get_extension_for_class(x509.SubjectAlternativeName)
-        except x509.ExtensionNotFound as e:
-            err_msg = _('The provided certificate is not a valid DevOwnerID; it does not contain a SAN extension.')
-            raise ValidationError(err_msg) from e
-
-        for san in san_extension.value:
-            if isinstance(san, x509.UniformResourceIdentifier) and san.value.startswith('dev-owner:'):
-                idevid_refs.add(san.value)
-        if not idevid_refs:
-            raise ValidationError(
-                _(
-                    'The provided certificate is not a valid DevOwnerID; '
-                    'it does not contain a valid IDevID reference in the SAN.'
-                )
-            )
+        idevid_refs = cls.owner_id_references(owner_cert)
 
         if not common_name:
             common_name = get_certificate_name(owner_cert) or ''
@@ -376,6 +356,34 @@ class RemoteIssuedCredentialModel(CustomDeleteActionModel):
             )
 
         return dev_owner_id
+
+
+    @staticmethod
+    def owner_id_references(owner_cert: x509.Certificate) -> set[str]:
+        """Validate a DevOwnerID certificate and return its IDevID SAN references."""
+        from cryptography import x509  # noqa: PLC0415
+
+        # Extract the IDevID references from the SAN of the DevOwnerID certificate
+        # Reference URI format: 'dev-owner:<IDevID_Subj_SN>.<IDevID_x509_SN>.<IDevID_SHA256_Fingerpr>'
+        idevid_refs: set[str] = set()
+        try:
+            san_extension = owner_cert.extensions.get_extension_for_class(x509.SubjectAlternativeName)
+        except x509.ExtensionNotFound as e:
+            err_msg = _('The provided certificate is not a valid DevOwnerID; it does not contain a SAN extension.')
+            raise ValidationError(err_msg) from e
+
+        for san in san_extension.value:
+            if isinstance(san, x509.UniformResourceIdentifier) and san.value.startswith('dev-owner:'):
+                idevid_refs.add(san.value)
+        if not idevid_refs:
+            raise ValidationError(
+                _(
+                    'The provided certificate is not a valid DevOwnerID; '
+                    'it does not contain a valid IDevID reference in the SAN.'
+                )
+            )
+
+        return idevid_refs
 
 
 IssuedCredentialLike = IssuedCredentialModel | RemoteIssuedCredentialModel

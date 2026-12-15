@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from crypto.adapters.rest.config import RestProviderProfile
     from crypto.domain.algorithms import SupportedPublicKey
     from crypto.domain.policies import KeyPolicy
-    from crypto.domain.specs import KeySpec, SignRequest
+    from crypto.domain.specs import DecryptRequest, KeySpec, SignRequest
 
 
 class RestBackend:
@@ -81,6 +81,15 @@ class RestBackend:
         del request
 
         msg = 'REST backend scaffold does not implement sign yet.'
+        raise ProviderOperationNotImplementedError(msg)
+
+    def decrypt(self, *, key: RestManagedKeyBinding, ciphertext: bytes, request: DecryptRequest) -> bytes:
+        """Decrypt bytes using a remote managed key."""
+        del key
+        del ciphertext
+        del request
+
+        msg = 'REST backend scaffold does not implement decrypt yet.'
         raise ProviderOperationNotImplementedError(msg)
 
     def destroy_managed_key(self, key: RestManagedKeyBinding) -> None:

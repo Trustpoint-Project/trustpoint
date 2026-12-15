@@ -378,15 +378,9 @@ class GenerateTlsCertificateViewTest(TestCase):
         mock_generator.generate_tls_server_credential.return_value = mock_credential_serializer
         mock_generator_class.return_value = mock_generator
 
-        # Mock the saved credential with _state attribute
-        mock_credential = Mock(spec=CredentialModel)
-        mock_credential._state = Mock()
-        mock_credential._state.db = 'default'
-        mock_save_cred.return_value = mock_credential
-
-        # Mock get_or_create
-        mock_active_tls = Mock()
-        mock_get_or_create.return_value.get_or_create.return_value = (mock_active_tls, True)
+        mock_save_cred.return_value = CredentialModel.objects.create(
+            credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER,
+        )
 
         form = Mock(spec=StartupWizardTlsCertificateForm)
         form.cleaned_data = {
@@ -408,9 +402,9 @@ class GenerateTlsCertificateViewTest(TestCase):
         # Check credential was saved
         mock_save_cred.assert_called_once()
 
-        # Check success message
+        mock_get_or_create.assert_not_called()
         messages_list = list(get_messages(self.view.request))
-        self.assertTrue(any('success' in str(msg).lower() for msg in messages_list))
+        self.assertTrue(any('Activate it to install it' in str(msg) for msg in messages_list))
 
     @patch('management.views.tls.TlsServerCredentialGenerator')
     def test_form_valid_handles_exception(self, mock_generator_class):

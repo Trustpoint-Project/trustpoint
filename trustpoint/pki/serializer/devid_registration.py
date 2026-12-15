@@ -11,7 +11,7 @@ from typing import ClassVar
 
 from rest_framework import serializers
 
-from pki.models.devid_registration import DevIdRegistration
+from pki.models.devid_registration import DevIdRegistration, validate_serial_number_pattern
 from util.field import UniqueNameValidator
 
 
@@ -28,6 +28,8 @@ class DevIdRegistrationSerializer(serializers.ModelSerializer[DevIdRegistration]
         help_text='Optional unique name. If omitted, the truststore name is used.',
         validators=[UniqueNameValidator()],
     )
+
+    serial_number_pattern = serializers.CharField(max_length=255, validators=[validate_serial_number_pattern])
 
     class Meta:
         """Metadata for DevIdRegistrationSerializer, defining model and serialized fields."""

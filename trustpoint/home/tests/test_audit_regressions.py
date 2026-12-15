@@ -31,6 +31,10 @@ pytestmark = pytest.mark.django_db
 @pytest.fixture
 def simplified_user(client, django_user_model):
     user = django_user_model.objects.create_user(username='simplified-audit', view_mode='simplified')
+    user.user_permissions.set(Permission.objects.filter(
+        content_type__app_label='users',
+        codename__in=('manage_domains', 'manage_devices', 'manage_notifications'),
+    ))
     client.force_login(user)
     return user
 

@@ -67,9 +67,11 @@ class TestBackupFileApi:
         assert response.status_code == status.HTTP_202_ACCEPTED
         assert response.data['job_id'] == task_id
         enqueue.assert_called_once_with(
-            'management.views.backup.run_backup', upload=False, timeout=900, ack_failure=True
+            'management.views.backup.run_backup', upload=False, timeout=900, ack_failure=True,
+            hook='management.views.backup.record_backup_result',
         )
         assert backup_client.get(response['Location']).data['status'] == 'pending'
+        assert backup_client.get(reverse('backup-file-job-status', args=['b' * 32])).status_code == status.HTTP_404_NOT_FOUND
 
     def test_create_reports_a_failed_enqueue(self, backup_client: APIClient) -> None:
         """Return a service error if the job could not be queued."""

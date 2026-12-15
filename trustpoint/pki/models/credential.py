@@ -81,6 +81,7 @@ class CredentialModel(LoggerMixin, CustomDeleteActionModel):
         {
             CredentialTypeChoice.ROOT_CA,
             CredentialTypeChoice.ISSUING_CA,
+            CredentialTypeChoice.SCEP_SERVER,
             CredentialTypeChoice.EVIDENCE_SIGNING_CREDENTIAL,
         }
     )

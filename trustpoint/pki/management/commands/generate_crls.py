@@ -79,6 +79,7 @@ class Command(BaseCommand):
 
         self.stdout.write(f'Found {cas.count()} CA(s) with enabled CRL cycles')
 
+        failures = 0
         for ca in cas:
             try:
                 self.stdout.write(f'Generating CRL for CA: {ca.unique_name}')
@@ -87,6 +88,8 @@ class Command(BaseCommand):
                     self.style.SUCCESS(f'✓ {ca.unique_name}')
                 )
             except Exception as exc:  # noqa: BLE001  # one CA failing must not stop the rest of the run
-                self.stdout.write(
-                    self.style.ERROR(f'✗ {ca.unique_name}: {exc}')
-                )
+                failures += 1
+                self.stderr.write(self.style.ERROR(f'✗ {ca.unique_name}: {exc}'))
+        if failures:
+            msg = f'CRL generation failed for {failures} CA(s).'
+            raise CommandError(msg)

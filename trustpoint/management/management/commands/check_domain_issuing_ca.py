@@ -38,7 +38,11 @@ class Command(BaseCommand):
         missing_domain_ids: set[int] = set()
         for domain in domains_without_issuing_ca:
             missing_domain_ids.add(domain.pk)
-            if not NotificationModel.objects.filter(event='DOMAIN_NO_ISSUING_CA', domain=domain).exists():
+            if not (
+                NotificationModel.objects.filter(event='DOMAIN_NO_ISSUING_CA', domain=domain)
+                .exclude(statuses__status=NotificationStatus.StatusChoices.SOLVED)
+                .exists()
+            ):
                 notification = NotificationModel.objects.create(
                     domain=domain,
                     created_at=timezone.now(),

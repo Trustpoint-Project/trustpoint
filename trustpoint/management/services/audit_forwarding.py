@@ -28,13 +28,15 @@ from util.scheduling import upsert_schedule
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    from django.db.models import QuerySet
+
 logger = logging.getLogger('trustpoint.audit.forwarding')
 
 SCHEDULE_NAME = 'trustpoint-audit-forwarding'
 BATCH_SIZE = 100
 MAX_BATCHES_PER_RUN = 20
 # Stay well below the 120 s Django-Q task timeout even when a batch uses its full timeout.
-MAX_RUN_SECONDS = 60
+MAX_RUN_SECONDS = AuditForwardingConfig.MAX_TIMEOUT_SECONDS
 MAX_ERROR_LENGTH = 1000
 
 
@@ -53,10 +55,21 @@ def _headers(config: AuditForwardingConfig) -> dict[str, str]:
     return {'Authorization': config.authorization_header}
 
 
-def _record_failure(config_pk: int, message: str) -> None:
+def _current_delivery(config: AuditForwardingConfig) -> QuerySet[AuditForwardingConfig]:
+    """Match the destination and cursor observed when the batch started."""
+    return AuditForwardingConfig.objects.filter(
+        pk=config.pk,
+        last_forwarded_sequence=config.last_forwarded_sequence,
+        enabled=True,
+        target_url=config.target_url,
+        updated_at=config.updated_at,
+    )
+
+
+def _record_failure(config: AuditForwardingConfig, message: str) -> None:
     """Persist a bounded diagnostic and leave the cursor so the batch is retried."""
     try:
-        AuditForwardingConfig.objects.filter(pk=config_pk).update(
+        _current_delivery(config).update(
             last_attempt_at=timezone.now(),
             last_error=message[:MAX_ERROR_LENGTH],
         )
@@ -89,7 +102,8 @@ def forward_pending_events(
         entries = list(
             AuditLog.objects.filter(sequence__gt=config.last_forwarded_sequence).order_by('sequence')[:BATCH_SIZE]
         )
-        if not entries:
+        remaining_seconds = int((deadline - timezone.now()).total_seconds())
+        if not entries or remaining_seconds < 1:
             break
         try:
             response = client.request(
@@ -97,24 +111,17 @@ def forward_pending_events(
                 url=config.target_url,
                 headers=_headers(config),
                 body=_build_batch(entries),
-                timeout_seconds=config.timeout_seconds,
+                timeout_seconds=min(config.timeout_seconds, remaining_seconds),
             )
         except Exception as error:  # noqa: BLE001 - forwarding must never break the caller
-            _record_failure(config.pk, f'{type(error).__name__}: {error}')
+            _record_failure(config, f'{type(error).__name__}: {error}')
             return forwarded
         if not HTTPStatus.OK <= response.status_code < HTTPStatus.MULTIPLE_CHOICES:
-            _record_failure(config.pk, f'Destination returned HTTP {response.status_code}: {response.body!r}')
+            _record_failure(config, f'Destination returned HTTP {response.status_code}: {response.body!r}')
             return forwarded
         now = timezone.now()
-        previous_cursor = config.last_forwarded_sequence
         # Compare-and-swap so a slower concurrent run cannot move the cursor backwards.
-        updated = AuditForwardingConfig.objects.filter(
-            pk=config.pk,
-            last_forwarded_sequence=previous_cursor,
-            enabled=True,
-            target_url=config.target_url,
-            updated_at=config.updated_at,
-        ).update(
+        updated = _current_delivery(config).update(
             last_forwarded_sequence=entries[-1].sequence,
             last_attempt_at=now,
             last_success_at=now,

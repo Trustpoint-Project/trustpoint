@@ -6,6 +6,7 @@
 import json
 from typing import Any, cast
 
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 from django_stubs_ext.db.models import TypedModelMeta
@@ -23,7 +24,8 @@ class CertificateProfileModel(models.Model):
         CA = 'ca', _('CA Certificate')
 
     unique_name = models.CharField(max_length=255, unique=True)
-    display_name = models.CharField(max_length=255, blank=True, default='')
+    MAX_DISPLAY_NAME_LENGTH = 255
+    display_name = models.CharField(max_length=MAX_DISPLAY_NAME_LENGTH, blank=True, default='')
     credential_type = models.CharField(
         max_length=32,
         choices=ProfileCredentialType.choices,
@@ -41,6 +43,17 @@ class CertificateProfileModel(models.Model):
     def __str__(self) -> str:
         """String representation of the CertificateProfileModel."""
         return self.unique_name
+
+    def validate_credential_type_change(self, credential_type: str) -> None:
+        """Protect domains that use this profile for their domain credentials."""
+        if self.pk is None or credential_type == self.ProfileCredentialType.DOMAIN:
+            return
+        domains = list(self.domains_as_credential_profile.order_by('unique_name').values_list('unique_name', flat=True))
+        if domains:
+            raise ValidationError(
+                _('This profile is used for domain credentials by %(domains)s.'),
+                params={'domains': ', '.join(domains)},
+            )
 
     @property
     def profile(self) -> dict[str, Any]:

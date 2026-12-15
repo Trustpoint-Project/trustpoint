@@ -132,6 +132,8 @@ class DeviceListView(UserPermissionRequiredMixin, DiscoveryContextMixin, View):
             stats=stats,
             start_ip=state['start_ip'],
             end_ip=state['end_ip'],
+            scan_outcome=state['outcome'],
+            failed_hosts=state['failed_hosts'],
             filters_active=filters_active,
         )
 
@@ -194,7 +196,9 @@ class AddPortView(View):
         port_str = request.POST.get('port_number')
         desc = request.POST.get('description')
 
-        if port_str and desc:
+        if desc and len(desc) > DiscoveryPort.MAX_DESCRIPTION_LENGTH:
+            messages.error(request, 'Port descriptions must be at most 255 characters.')
+        elif port_str and desc:
             try:
                 port_int = int(port_str)
             except ValueError:

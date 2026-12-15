@@ -158,7 +158,11 @@ class CertProfileConfigForm(LoggerMixin, forms.ModelForm[CertificateProfileModel
             raise forms.ValidationError(error_message) from e
         except ValueError as e:
             raise forms.ValidationError(str(e)) from e
-        self.instance.display_name = json_dict.get('display_name', '')
+        max_name_length = CertificateProfileModel.MAX_DISPLAY_NAME_LENGTH
+        if validated.display_name is not None and len(validated.display_name) > max_name_length:
+            raise ValidationError(_('The profile display name is too long.'))
+        self.instance.validate_credential_type_change(validated.credential_type)
+        self.instance.display_name = validated.display_name or ''
         self.instance.credential_type = validated.credential_type
 
         self._check_validity_against_security_config(validated)
@@ -503,6 +507,7 @@ class ProfileBasedFormFieldBuilder(LoggerMixin):
 
             self.fields[field_name] = forms.IntegerField(
                 required=is_required,
+                min_value=0,
                 label=mark_safe(display_label),  # noqa: S308
                 initial=initial_value,
                 disabled=not is_mutable,
@@ -693,6 +698,12 @@ class CertificateIssuanceForm(LoggerMixin, forms.Form):
             minutes=cleaned_data.get('minutes'),
             seconds=cleaned_data.get('seconds'),
         )
+        if total_days <= 0 and any(
+            cleaned_data.get(field) is not None
+            for field in ('days', 'hours', 'minutes', 'seconds')
+            if field in self.fields and not self.fields[field].disabled
+        ):
+            raise ValidationError(_('The requested certificate validity must be positive.'))
         check_validity_days_against_security_config(
             total_days,
             credential_type=self.profile.get('credential_type', 'application'),

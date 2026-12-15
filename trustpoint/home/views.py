@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections import Counter
 from datetime import datetime, time, timedelta
 from typing import Any
 
@@ -45,6 +46,7 @@ from pki.models import CaModel, CertificateModel, CertificateProfileModel, Issue
 from pki.models.truststore import ActiveTrustpointTlsServerCredentialModel
 from pki.services.certificate_health import certificate_health_conditions, classify_certificate
 from trustpoint.logger import LoggerMixin
+from users.permissions import AppPermissions
 
 from .metrics import SUPPORTED_EXPIRY_DAYS, certificate_health_counts
 from .notifications import get_notification_payload
@@ -61,7 +63,9 @@ class IndexView(RedirectView):
     def get_redirect_url(self, *args: Any, **kwargs: Any) -> str | None:
         """Get the redirect URL based on UI configuration."""
         del args, kwargs
-        if getattr(self.request.user, 'view_mode', 'standard') == 'simplified':
+        if getattr(self.request.user, 'view_mode', 'standard') == 'simplified' and self.request.user.has_perms(
+            (AppPermissions.MANAGE_DOMAINS, AppPermissions.MANAGE_DEVICES)
+        ):
             return reverse('home:simplified_overview')
         return reverse('home:dashboard')
 
@@ -895,20 +899,30 @@ class DashboardChartsAndCountsView(LoggerMixin, TemplateView):
         Returns:
             Dict of certificate count for each certificate profile, plus CA certificates.
         """
-        profiles = CertificateProfileModel.objects.all()
-        profile_mapping = {profile.id: profile.display_name or profile.unique_name for profile in profiles}
+        ca_label = 'CA Certificates'
+        profile_mapping: dict[int, str] = {}
+        profiles = list(CertificateProfileModel.objects.order_by('pk'))
+        label_counts = Counter(profile.display_name or profile.unique_name for profile in profiles)
+        used_labels = {ca_label}
+        for profile in profiles:
+            label = profile.display_name or profile.unique_name
+            if label == ca_label or label_counts[label] > 1:
+                label = f'{label} ({profile.unique_name})'
+            while label in used_labels:
+                label = f'{label} (#{profile.pk})'
+            used_labels.add(label)
+            profile_mapping[profile.pk] = label
         cert_counts_by_profile = dict.fromkeys(profile_mapping.values(), 0)
         try:
             # Count device certificates by profile
             cert_profile_qr = (
                 self._apply_created_at_date_range(
-                    IssuedCredentialModel.objects.all(),
+                    CertificateModel.objects.filter(credential__issued_credential__isnull=False),
                     start_date,
                     end_date,
                 )
-                .filter(credential__certificates__isnull=False)
-                .values(cert_type=F('certificate_profile_id'))
-                .annotate(count=Count('credential__certificates', distinct=True))
+                .values(cert_type=F('credential__issued_credential__certificate_profile_id'))
+                .annotate(count=Count('pk', distinct=True))
             )
 
             for item in cert_profile_qr:
@@ -928,7 +942,7 @@ class DashboardChartsAndCountsView(LoggerMixin, TemplateView):
                 .count()
             )
             if ca_cert_count > 0:
-                cert_counts_by_profile['CA Certificates'] = ca_cert_count
+                cert_counts_by_profile[ca_label] = ca_cert_count
         except Exception as exception:
             err_msg = f'Error occurred in certificate count by profile query: {exception}'
             self.logger.exception(err_msg)

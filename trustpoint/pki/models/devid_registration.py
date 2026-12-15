@@ -3,8 +3,10 @@
 
 """Model for the DevID Registration."""
 
+import re
 from typing import Any
 
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 
@@ -14,6 +16,14 @@ from .domain import DomainModel
 from .truststore import TruststoreModel
 
 __all__ = ['DevIdRegistration']
+
+
+def validate_serial_number_pattern(value: str) -> None:
+    """Check that the configured pattern is a valid regular expression."""
+    try:
+        re.compile(value)
+    except re.error as exc:
+        raise ValidationError(_('Enter a valid regular expression.')) from exc
 
 
 class DevIdRegistration(models.Model):
@@ -48,3 +58,10 @@ class DevIdRegistration(models.Model):
         """Ensures the model is valid and enforces validations before saving."""
         self.full_clean()
         super().save(**kwargs)
+
+    def clean(self) -> None:
+        """Validate patterns for model and browser form writes."""
+        try:
+            validate_serial_number_pattern(self.serial_number_pattern)
+        except ValidationError as exc:
+            raise ValidationError({'serial_number_pattern': exc}) from exc

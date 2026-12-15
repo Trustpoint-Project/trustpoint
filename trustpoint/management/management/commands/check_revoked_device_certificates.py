@@ -51,7 +51,11 @@ class Command(BaseCommand):
         for device in devices_with_revoked_certs:
             event = f'DEVICE_CERT_REVOKED_{device.pk}'
             active_events.add(event)
-            if not NotificationModel.objects.filter(event=event, device=device).exists():
+            if not (
+                NotificationModel.objects.filter(event=event, device=device)
+                .exclude(statuses__status=NotificationStatus.StatusChoices.SOLVED)
+                .exists()
+            ):
                 device_name = device.common_name
 
                 message_data = {'device': device_name}

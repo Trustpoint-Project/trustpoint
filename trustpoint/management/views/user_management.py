@@ -384,6 +384,12 @@ class UserChangePasswordView(UserConfigurationMixin, PasswordChangeView):
             user = form.save()
             if form.cleaned_data['reset_otp']:
                 _reset_user_otp(user)
+            audit.record_account_security_action(
+                user=user,
+                actor=self.request.user,
+                action='password_reset',
+                details={'otp_reset': bool(form.cleaned_data['reset_otp'])},
+            )
         if user.pk == self.request.user.pk:
             update_session_auth_hash(self.request, user)
         if form.cleaned_data['reset_otp']:
@@ -405,6 +411,7 @@ class UserResetOTPView(UserConfigurationMixin, View):
         with transaction.atomic():
             self.object = get_object_or_404(self.get_user_queryset().select_for_update(), pk=self.kwargs['pk'])
             _reset_user_otp(self.object)
+            audit.record_account_security_action(user=self.object, actor=request.user, action='otp_reset')
         messages.success(request, _('Authenticator reset. The user will need to set it up again when signing in.'))
         return HttpResponseRedirect(self.get_success_url())
 

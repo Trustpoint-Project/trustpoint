@@ -96,7 +96,10 @@ class TlsExternalCsrKeyForm(forms.Form):
 class TlsExternalCsrTruststoreForm(forms.Form):
     """Select the external PKI chain without adding a credential foreign key."""
 
-    truststore = forms.ModelChoiceField(queryset=TruststoreModel.objects.all(), label=_('Trust Store'))
+    truststore = forms.ModelChoiceField(
+        queryset=TruststoreModel.objects.filter(intended_usage=TruststoreModel.IntendedUsage.TLS),
+        label=_('Trust Store'),
+    )
 
 
 class TlsExternalCsrCertificateForm(forms.Form):

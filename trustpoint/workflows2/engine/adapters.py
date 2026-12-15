@@ -13,6 +13,7 @@ from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
 
 from management.models import NotificationMessageModel, NotificationModel, NotificationStatus
+from management.models.email import SmtpEmailConfig
 from util.http import RequestsWebhookAdapter, WebhookResponse
 
 __all__ = [
@@ -80,11 +81,7 @@ class DjangoEmailAdapter:
 
     def __init__(self, *, default_from_email: str | None = None) -> None:
         """Initialize the adapter with an optional default sender address."""
-        with suppress(Exception):
-            from management.models.email import apply_saved_smtp_email_config  # noqa: PLC0415
-
-            apply_saved_smtp_email_config()
-        self.default_from_email = default_from_email or getattr(settings, 'DEFAULT_FROM_EMAIL', None)
+        self.default_from_email = default_from_email
 
     def send(
         self,
@@ -100,15 +97,22 @@ class DjangoEmailAdapter:
             error_msg = 'email.to must not be empty'
             raise ValueError(error_msg)
 
+        smtp_config = None
+        with suppress(Exception):
+            smtp_config = SmtpEmailConfig.get_existing()
+        sender = smtp_config.default_from_email if smtp_config else getattr(settings, 'DEFAULT_FROM_EMAIL', None)
         email_message = EmailMultiAlternatives(
             subject=subject,
             body=body,
-            from_email=self.default_from_email,
+            from_email=self.default_from_email or sender,
             to=to,
             cc=cc,
             bcc=bcc,
         )
-        email_message.send(using='default')
+        if smtp_config is None:
+            email_message.send(using='default')
+        else:
+            smtp_config.send_messages([email_message])
 
 
 class DjangoNotificationAdapter:

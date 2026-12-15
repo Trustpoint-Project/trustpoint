@@ -848,7 +848,7 @@ class OpcUaGdsPushTruststoreAssociationView(
         import_form = TruststoreAddForm(request.POST, request.FILES)
 
         if import_form.is_valid():
-            truststore = import_form.cleaned_data['truststore']
+            truststore = import_form.save(actor=request.user)
             n_certificates = truststore.number_of_certificates
             msg_str = ngettext(
                 'Successfully created the Truststore %(name)s with %(count)i certificate.',

@@ -64,7 +64,7 @@ class DashboardAnalyticsSemanticsTests(SimpleTestCase):
                 signature_suite_display='RSA SHA-256',
             )
 
-        objects.exclude.return_value.select_related.return_value = [ca(15), ca(40)]
+        objects.filter.return_value.exclude.return_value.select_related.return_value = [ca(15), ca(40)]
         status, suites = issuing_ca_status_and_suites(now, 30)
         self.assertEqual(status['expiring'], 1)
         self.assertEqual(status['active'], 1)

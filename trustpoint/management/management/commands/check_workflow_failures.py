@@ -6,10 +6,12 @@
 from typing import Any
 
 from django.core.management.base import BaseCommand
+from django.db.models import CharField, Exists, OuterRef, Value
+from django.db.models.functions import Cast, Concat, Replace, Substr
 from django.utils import timezone
 
-from management.models import NotificationConfig, NotificationModel
-from management.notifications import notify_operational_issue, resolve_operational_issue
+from management.models import NotificationConfig, NotificationModel, NotificationStatus
+from management.notifications import notify_operational_issue, resolve_stale_events
 from workflows2.models import Workflow2Approval, Workflow2Instance
 
 
@@ -22,29 +24,45 @@ class Command(BaseCommand):
         """Deduplicate alerts by workflow instance or approval."""
         if not NotificationConfig.get().enabled:
             return
-        reported_failures = [
-            event.removeprefix('WORKFLOW_FAILED_')
-            for event in NotificationModel.objects.filter(
-                message_type=NotificationModel.NotificationMessageType.WORKFLOW_FAILED,
-                event__startswith='WORKFLOW_FAILED_',
-            ).values_list('event', flat=True)
-        ]
-        for instance in (
-            Workflow2Instance.objects.filter(
-                status__in=(Workflow2Instance.STATUS_ERROR, Workflow2Instance.STATUS_TIMED_OUT),
-            )
-            .exclude(pk__in=reported_failures)
+        failure_prefix = 'WORKFLOW_FAILED_'
+        failed_instances = Workflow2Instance.objects.filter(
+            status__in=(Workflow2Instance.STATUS_ERROR, Workflow2Instance.STATUS_TIMED_OUT),
+        )
+        # UUID casts include hyphens on PostgreSQL and omit them on SQLite.
+        hex_id = Replace(Cast('pk', CharField()), Value('-'), Value(''))
+        failure_event = Concat(
+            Value(failure_prefix), Substr(hex_id, 1, 8), Value('-'), Substr(hex_id, 9, 4), Value('-'),
+            Substr(hex_id, 13, 4), Value('-'), Substr(hex_id, 17, 4), Value('-'), Substr(hex_id, 21, 12),
+        )
+        open_alert = NotificationModel.objects.filter(event=OuterRef('failure_event')).exclude(
+            statuses__status=NotificationStatus.StatusChoices.SOLVED,
+        )
+        unreported_failures = list(
+            failed_instances.alias(failure_event=failure_event).filter(~Exists(open_alert))
             .select_related('definition')
-        ):
+        )
+        events = {f'{failure_prefix}{instance.pk}': instance for instance in unreported_failures}
+        reported = {
+            event: data.get('failure_at')
+            for event, data in NotificationModel.objects.filter(event__in=events).values_list('event', 'message_data')
+        }
+        for event, instance in events.items():
+            failure_at = instance.updated_at.isoformat()
+            if reported.get(event) == failure_at:
+                continue
             notify_operational_issue(
-                f'WORKFLOW_FAILED_{instance.pk}',
+                event,
                 NotificationModel.NotificationMessageType.WORKFLOW_FAILED,
                 NotificationModel.NotificationTypes.WARNING,
-                {'workflow': instance.definition.name, 'instance_id': str(instance.pk)},
+                {'workflow': instance.definition.name, 'instance_id': str(instance.pk), 'failure_at': failure_at},
                 strict=True,
             )
+        resolve_stale_events(
+            prefix=failure_prefix,
+            active_events={f'{failure_prefix}{pk}' for pk in failed_instances.values_list('pk', flat=True).iterator()},
+        )
         now = timezone.now()
-        active_events = []
+        active_events: set[str] = set()
         for approval in Workflow2Approval.objects.filter(
             expires_at__lte=now,
             status__in=(Workflow2Approval.STATUS_PENDING, Workflow2Approval.STATUS_EXPIRED),
@@ -53,7 +71,7 @@ class Command(BaseCommand):
             if approval.expires_at is None:
                 continue
             event = f'WORKFLOW_APPROVAL_OVERDUE_{approval.pk}'
-            active_events.append(event)
+            active_events.add(event)
             notify_operational_issue(
                 event,
                 NotificationModel.NotificationMessageType.WORKFLOW_APPROVAL_OVERDUE,
@@ -65,15 +83,5 @@ class Command(BaseCommand):
                 },
                 strict=True,
             )
-        for event in (
-            NotificationModel.objects.filter(
-                message_type=NotificationModel.NotificationMessageType.WORKFLOW_APPROVAL_OVERDUE,
-            )
-            .exclude(event__in=active_events)
-            .exclude(
-                statuses__status='SOLV',
-            )
-            .values_list('event', flat=True)
-        ):
-            resolve_operational_issue(event, strict=True)
+        resolve_stale_events(prefix='WORKFLOW_APPROVAL_OVERDUE_', active_events=active_events)
         self.stdout.write(self.style.SUCCESS('Workflow notification check completed.'))

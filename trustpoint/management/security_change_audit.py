@@ -375,7 +375,7 @@ def audit_security_change(
 def record_operational_settings_change(
     *,
     target: models.Model,
-    actor: models.Model | None,
+    actor: models.Model | AnonymousUser | None,
     action: str,
     details: dict[str, object] | None = None,
 ) -> AuditLog:
@@ -384,7 +384,7 @@ def record_operational_settings_change(
         operation_type=AuditLog.OperationType.MODEL_UPDATED,
         target=target,
         target_display=f'{target._meta.verbose_name}: {target.pk}',  # noqa: SLF001 - Django model metadata.
-        actor=actor,
+        actor=actor if isinstance(actor, models.Model) else None,
         details={'action': action, **(details or {})},
     )
 

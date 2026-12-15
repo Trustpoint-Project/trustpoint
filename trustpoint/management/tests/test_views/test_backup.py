@@ -238,6 +238,9 @@ class BackupManageViewTest(TestCase):
     @patch('management.views.backup.queue_backup', return_value='a' * 32)
     def test_create_local_backup_success(self, enqueue: MagicMock) -> None:
         """Queue the job and show the pending backup on the management page."""
+        from management.models.backup import BackupJob
+
+        BackupJob.objects.create(pk='a' * 32)
         response = self.client.post(self.url, {'create_local_backup': ''}, follow=True)
         self.assertContains(response, 'Backup queued or in progress')
         enqueue.assert_called_once_with(upload=False)

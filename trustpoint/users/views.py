@@ -98,9 +98,11 @@ class PasswordChangeRequiredView(LoginRequiredMixin, FormView[TrustpointPassword
     def form_valid(self, form: TrustpointPasswordChangeForm) -> HttpResponse:
         """Change the password, clear the requirement, and keep the session active."""
         user = cast('TrustpointUser', self.request.user)
-        form.save()
-        user.must_change_password = False
-        user.save(update_fields=['must_change_password'])
+        with transaction.atomic():
+            form.save()
+            user.must_change_password = False
+            user.save(update_fields=['must_change_password'])
+            audit.record_account_security_action(user=user, actor=user, action='password_changed')
         update_session_auth_hash(self.request, user)
         messages.success(self.request, gettext('Password changed successfully.'))
         return super().form_valid(form)
@@ -166,8 +168,12 @@ class TrustpointProfileView(LoginRequiredMixin, UpdateView[TrustpointUser, Trust
             self.object = self.get_object()
             if not request.user.has_perm(AppPermissions.MANAGE_USERS):
                 raise PermissionDenied
-            self.object.must_change_password = True
-            self.object.save(update_fields=['must_change_password'])
+            with transaction.atomic():
+                self.object.must_change_password = True
+                self.object.save(update_fields=['must_change_password'])
+                audit.record_account_security_action(
+                    user=self.object, actor=request.user, action='password_change_required',
+                )
             messages.success(
                 request,
                 gettext('The user will be required to change their password at their next login.'),
@@ -409,6 +415,13 @@ class UserProfileCertificateAuthenticationView(UserProfileMixin, LoggerMixin, Fo
                     identifier=identifier,
                     is_active=True,
                 )
+                audit.record_account_security_action(
+                    user=user, actor=user, action='client_certificate_created',
+                    details={
+                        'identifier': association.identifier,
+                        'fingerprint': certificate_model.sha256_fingerprint,
+                    },
+                )
         except ValidationError as exc:
             form.add_error(None, exc)
         except IntegrityError:
@@ -454,8 +467,12 @@ class UserProfileClientCertificateActionView(UserProfileMixin, View):
                 pk=pk,
                 user=request.user,
             )
+            certificate = association.certificate
+            audit.record_account_security_action(
+                user=association.user, actor=request.user, action=f'client_certificate_{action}',
+                details={'identifier': association.identifier, 'fingerprint': certificate.sha256_fingerprint},
+            )
             if action == 'delete':
-                certificate = association.certificate
                 association.delete()
                 try:
                     with transaction.atomic():
@@ -519,7 +536,10 @@ class UserProfilePasswordChangeView(UserProfileMixin, PasswordChangeView):
 
     def form_valid(self, form: PasswordChangeForm) -> HttpResponse:
         """Save the password and keep the current session authenticated."""
-        response = super().form_valid(form)
+        user = cast('TrustpointUser', self.request.user)
+        with transaction.atomic():
+            response = super().form_valid(form)
+            audit.record_account_security_action(user=user, actor=user, action='password_changed')
         messages.success(self.request, _('Your password has been changed.'))
         return response
 
@@ -567,7 +587,11 @@ class ManagedUserPasswordChangeView(UserProfileMixin, FormView[TrustpointPasswor
     def form_valid(self, form: TrustpointPasswordSetForm) -> HttpResponse:
         """Save the new password and return to the target user's profile."""
         target_user = self.get_target_user()
-        form.save()
+        with transaction.atomic():
+            form.save()
+            audit.record_account_security_action(
+                user=target_user, actor=self.request.user, action='password_reset',
+            )
         messages.success(
             self.request,
             _('Password for %(username)s changed.') % {'username': target_user.username},
@@ -587,6 +611,7 @@ class UserProfileResetOTPView(UserProfileMixin, View):
             device = UserOTPDevice.objects.select_for_update().filter(user=user).first()
             if device is not None:
                 device.delete()
+                audit.record_account_security_action(user=user, actor=user, action='otp_reset')
         messages.success(request, _('Your authenticator has been reset. Set it up again when signing in.'))
         return redirect('users:profile')
 

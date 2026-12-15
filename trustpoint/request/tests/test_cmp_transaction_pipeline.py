@@ -429,8 +429,8 @@ def test_cmp_transaction_state_syncs_cancelled_workflow_runs() -> None:
 
 
 @pytest.mark.django_db
-def test_cmp_transaction_state_syncs_rejected_approval_even_when_run_status_is_finished() -> None:
-    """A rejected approval must reject the CMP transaction even if the run itself ended finished."""
+def test_cmp_finished_run_can_continue_after_historical_rejection() -> None:
+    """The terminal workflow result takes precedence over an earlier rejected approval."""
     run = Workflow2Run.objects.create(
         trigger_on='cmp.certification',
         event_json={'x': 1},
@@ -474,7 +474,7 @@ def test_cmp_transaction_state_syncs_rejected_approval_even_when_run_status_is_f
     CmpTransactionState.sync_from_workflow2_run(run=run)
 
     transaction_record.refresh_from_db()
-    assert transaction_record.status == CmpTransactionModel.Status.REJECTED
+    assert transaction_record.status == CmpTransactionModel.Status.PROCESSING
 
 
 @pytest.mark.django_db

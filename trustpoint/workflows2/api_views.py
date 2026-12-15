@@ -8,11 +8,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from django.db.models import Count
+from django.db.models.deletion import ProtectedError
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiExample, extend_schema
 from rest_framework import filters, mixins, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
@@ -163,8 +165,12 @@ class Workflow2DefinitionViewSet(viewsets.ModelViewSet[Workflow2Definition]):
 
     def perform_destroy(self, instance: Workflow2Definition) -> None:
         """Delete the definition and audit it in one transaction."""
-        with security_change(target=instance, actor=self.request.user, action='deleted'):
-            instance.delete()
+        try:
+            with security_change(target=instance, actor=self.request.user, action='deleted'):
+                instance.delete()
+        except ProtectedError as exc:
+            msg = 'A workflow with run history cannot be deleted.'
+            raise ValidationError({'detail': msg}) from exc
 
     @extend_schema(
         request={'application/yaml': OpenApiTypes.STR},

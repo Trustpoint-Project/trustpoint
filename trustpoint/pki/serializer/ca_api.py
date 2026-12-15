@@ -221,10 +221,10 @@ class CaRolloverSerializer(serializers.ModelSerializer[CaRolloverModel]):
 
 
 class CaRolloverPlanSerializer(serializers.Serializer[Any]):
-    """Acquire replacement credentials using the same methods as the UI."""
+    """Import replacement CA credentials for a rollover."""
 
     old_issuing_ca = serializers.PrimaryKeyRelatedField(queryset=CaModel.objects.all())
-    method = serializers.ChoiceField(choices=['pkcs12', 'separate_files', 'est', 'cmp'])
+    method = serializers.ChoiceField(choices=['pkcs12', 'separate_files'])
     unique_name = serializers.CharField(required=False, allow_blank=True)
     pkcs12_file = serializers.FileField(required=False, write_only=True)
     pkcs12_password = serializers.CharField(required=False, allow_blank=True, write_only=True)
@@ -232,13 +232,6 @@ class CaRolloverPlanSerializer(serializers.Serializer[Any]):
     private_key_file_password = serializers.CharField(required=False, allow_blank=True, write_only=True)
     ca_certificate = serializers.FileField(required=False, write_only=True)
     ca_certificate_chain = serializers.FileField(required=False, write_only=True)
-    key_type = serializers.CharField(required=False)
-    remote_host = serializers.CharField(required=False)
-    remote_port = serializers.IntegerField(required=False, min_value=1, max_value=65535)
-    remote_path = serializers.CharField(required=False)
-    est_username = serializers.CharField(required=False, allow_blank=True)
-    est_password = serializers.CharField(required=False, allow_blank=True, write_only=True)
-    cmp_shared_secret = serializers.CharField(required=False, allow_blank=True, write_only=True)
     transition_scheduled_at = serializers.DateTimeField(required=False)
     notes = serializers.CharField(required=False, allow_blank=True)
 

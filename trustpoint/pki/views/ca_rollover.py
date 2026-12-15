@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.translation import gettext as _
@@ -164,6 +164,7 @@ class RolloverCredentialView(UserPermissionRequiredMixin, LoginRequiredMixin, Vi
         _ensure_rollover_can_start(issuing_ca)
         return render(request, self.template_name, {'issuing_ca': issuing_ca, 'form': self.form_class()})
 
+    @transaction.atomic
     def post(self, request: HttpRequest, pk: int) -> HttpResponse:
         """Validate and persist a pending rollover credential."""
         if not request.user.has_perm(AppPermissions.MANAGE_CAS):
@@ -180,9 +181,15 @@ class RolloverCredentialView(UserPermissionRequiredMixin, LoginRequiredMixin, Vi
                 form=form,
                 initiated_by=request.user if request.user.is_authenticated else None,
             )
-        except CaRolloverError as exc:
+        except (CaRolloverError, ValidationError) as exc:
             form.add_error(None, str(exc))
             return render(request, self.template_name, {'issuing_ca': issuing_ca, 'form': form})
+        AuditLog.create_entry(
+            operation_type=AuditLog.OperationType.CA_ROLLOVER_PLANNED,
+            target=rollover,
+            target_display=f'CA Rollover: {issuing_ca.unique_name} → {rollover.new_issuing_ca}',
+            actor=request.user if request.user.is_authenticated else None,
+        )
         messages.success(request, _('Pending CA rollover credential created.'))
         if self.request_protocol and getattr(form, 'credential', None) is not None:
             _store_rollover_request_state(request, form, rollover, self.request_protocol)
@@ -278,7 +285,7 @@ class PlanRolloverView(UserPermissionRequiredMixin, LoginRequiredMixin, View):
                 target_display=f'CA Rollover: {issuing_ca.unique_name} → {rollover.new_issuing_ca}',
                 actor=actor,
             )
-        except CaRolloverError as exc:
+        except (CaRolloverError, ValidationError) as exc:
             messages.error(request, str(exc))
 
         return redirect('pki:issuing_cas-config', pk=pk)

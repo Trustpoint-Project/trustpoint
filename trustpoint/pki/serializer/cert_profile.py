@@ -10,6 +10,7 @@ of Certificate profile model instances to and from JSON.
 import json
 from typing import Any, ClassVar
 
+from django.core.exceptions import ValidationError
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
@@ -33,8 +34,6 @@ class CertProfileSerializer(serializers.ModelSerializer[CertificateProfileModel]
     Used for list, create, update, and partial_update actions.
     """
 
-    _validated_credential_type: str | None = None
-
     class Meta:
         """Metadata for CertProfileSerializer, defining model and serialized fields."""
 
@@ -42,32 +41,42 @@ class CertProfileSerializer(serializers.ModelSerializer[CertificateProfileModel]
         fields: ClassVar[list[str]] = ['id', 'unique_name', 'display_name', 'profile_json', 'is_default']
         read_only_fields: ClassVar[list[str]] = ['id']
 
-    def validate_profile_json(self, value: Any) -> Any:
-        """Validate the profile and remember its normalized credential type."""
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        """Normalize the profile and synchronize its searchable fields."""
+        if 'profile_json' not in attrs and 'display_name' not in attrs:
+            return attrs
+        raw_profile = attrs.get('profile_json')
+        if raw_profile is None and self.instance is not None:
+            raw_profile = self.instance.profile
         try:
-            profile = _validated_profile(value)
+            profile_json = json.loads(raw_profile) if isinstance(raw_profile, str) else raw_profile
+            if isinstance(profile_json, dict):
+                profile_json = dict(profile_json)
+                if 'display_name' in attrs and ('profile_json' not in attrs or not profile_json.get('display_name')):
+                    profile_json['display_name'] = attrs['display_name']
+            profile = _validated_profile(profile_json)
             validate_ca_credential_type(profile)
             enforce_profile_validity(profile.validity.model_dump(), profile.credential_type)
         except json.JSONDecodeError:
-            msg = 'Invalid JSON format.'
-            raise serializers.ValidationError(msg) from None
+            raise serializers.ValidationError({'profile_json': 'Invalid JSON format.'}) from None
         except ValueError:
             msg = 'This JSON is not a valid certificate profile.'
-            raise serializers.ValidationError(msg) from None
-        self._validated_credential_type = profile.credential_type
-        return value
+            raise serializers.ValidationError({'profile_json': msg}) from None
+        if self.instance is not None:
+            try:
+                self.instance.validate_credential_type_change(profile.credential_type)
+            except ValidationError as exc:
+                raise serializers.ValidationError({'profile_json': exc.messages}) from exc
+        attrs['display_name'] = self.fields['display_name'].run_validation(profile.display_name or '')
+        attrs['credential_type'] = profile.credential_type
+        attrs['profile_json'] = profile_json
+        return attrs
 
-    def create(self, validated_data: dict[str, Any]) -> CertificateProfileModel:
-        """Create the profile with its credential type kept in sync."""
-        if self._validated_credential_type is not None:
-            validated_data['credential_type'] = self._validated_credential_type
-        return super().create(validated_data)
-
-    def update(self, instance: CertificateProfileModel, validated_data: dict[str, Any]) -> CertificateProfileModel:
-        """Update the profile and keep its credential type in sync."""
-        if 'profile_json' in validated_data and self._validated_credential_type is not None:
-            validated_data['credential_type'] = self._validated_credential_type
-        return super().update(instance, validated_data)
+    def to_representation(self, instance: CertificateProfileModel) -> dict[str, Any]:
+        """Return the same object shape for legacy strings and JSON objects."""
+        data = super().to_representation(instance)
+        data['profile_json'] = instance.profile
+        return data
 
 
 class CertProfileDetailSerializer(serializers.ModelSerializer[CertificateProfileModel]):

@@ -804,9 +804,8 @@ class TestIssuedCertificatesView:
 
         assert retrieved_domain.id == domain.id
 
-    def test_issued_certificates_view_no_issuing_ca_raises_404(self, rf: RequestFactory, admin_user):
-        """Test that view raises Http404 when domain has no issuing CA."""
-        from django.http import Http404
+    def test_issued_certificates_view_without_a_current_issuing_ca(self, rf: RequestFactory, admin_user):
+        """Issuance history remains reachable without a current issuing CA."""
 
         domain = DomainModel.objects.create(unique_name='test-domain')
 
@@ -817,8 +816,7 @@ class TestIssuedCertificatesView:
         view.request = request
         view.kwargs = {'pk': domain.pk}
 
-        with pytest.raises(Http404, match='Domain has no issuing CA configured'):
-            view.get_queryset()
+        assert not view.get_queryset().exists()
 
     def test_issued_certificates_view_get_context_data(self, rf: RequestFactory, admin_user, issuing_ca_instance):
         """Test get_context_data includes domain."""

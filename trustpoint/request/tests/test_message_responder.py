@@ -52,7 +52,7 @@ def _create_rejected_request_run(*, trigger_on: str) -> Workflow2Run:
         trigger_on=trigger_on,
         event_json={'x': 1},
         source_json={'trustpoint': True},
-        status=Workflow2Run.STATUS_FINISHED,
+        status=Workflow2Run.STATUS_REJECTED,
         finalized=True,
     )
     definition = Workflow2Definition.objects.create(
@@ -68,7 +68,7 @@ def _create_rejected_request_run(*, trigger_on: str) -> Workflow2Run:
         definition=definition,
         event_json={'x': 1},
         vars_json={},
-        status=Workflow2Instance.STATUS_FINISHED,
+        status=Workflow2Instance.STATUS_REJECTED,
     )
     Workflow2Approval.objects.create(
         instance=instance,
@@ -114,8 +114,8 @@ class TestEstMessageResponder:
         assert context.http_response_content_type == 'text/plain'
         assert context.http_response_content == 'Enrollment request rejected by workflow.'
 
-    def test_build_response_rejected_workflow2_outcome_when_run_finished_after_rejection(self) -> None:
-        """A rejected approval must still reject the requester even if the workflow later finished."""
+    def test_build_response_rejected_workflow2_outcome(self) -> None:
+        """A terminal rejection returns a forbidden enrollment response."""
         context = EstCertificateRequestContext(protocol='est', operation='simpleenroll')
         run = _create_rejected_request_run(trigger_on='est.simpleenroll')
         context.workflow2_outcome = DispatchOutcome(status='completed', run=run, instances=[])

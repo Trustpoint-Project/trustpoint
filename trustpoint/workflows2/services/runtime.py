@@ -77,7 +77,8 @@ class WorkflowRuntimeService:
 
     @transaction.atomic
     def recompute_run_status(self, run: Any) -> None:
-        """Recompute the aggregate status for a workflow run."""
+        """Lock the aggregate before reading its current instance states."""
+        run.refresh_from_db(from_queryset=Workflow2Run.objects.select_for_update())
         self._recompute_run(run)
 
     @transaction.atomic

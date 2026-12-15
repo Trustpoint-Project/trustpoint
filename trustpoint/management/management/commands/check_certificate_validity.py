@@ -74,7 +74,9 @@ class Command(BaseCommand):
             NotificationModel.objects.filter(
                 event__in=('CERTIFICATE_EXPIRING', 'CERTIFICATE_EXPIRED'),
                 certificate__isnull=False,
-            ).values_list('event', 'certificate_id', 'domain_id')
+            )
+            .exclude(statuses__status=NotificationStatus.StatusChoices.SOLVED)
+            .values_list('event', 'certificate_id', 'domain_id')
         )
         self._open_expiring_warnings = set(
             NotificationModel.objects.filter(event='CERTIFICATE_EXPIRING', certificate__isnull=False)

@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, Any, cast
 from django.contrib import messages
 from django.core.exceptions import FieldError, PermissionDenied
 from django.db import transaction
+from django.db.models import Q
+from django.db.models.deletion import ProtectedError
 from django.forms import BaseModelForm
 from django.http import Http404, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
@@ -23,6 +25,7 @@ from django.views.generic.list import ListView
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import filters, status
+from rest_framework.exceptions import ValidationError as ApiValidationError
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from trustpoint_core.oid import AlgorithmIdentifier
@@ -38,6 +41,7 @@ from pki.models import (
     DevIdRegistration,
     DomainModel,
 )
+from pki.models.domain import DomainAllowedCertificateProfileModel
 from pki.models.truststore import TruststoreModel
 from pki.serializer.devid_registration import DevIdRegistrationDetailSerializer, DevIdRegistrationSerializer
 from pki.serializer.domain import DomainDetailSerializer, DomainSerializer
@@ -279,6 +283,23 @@ class DomainConfigView(
 
         domain: DomainModel = cast('DomainModel', self.get_object())
 
+        allowed_profile_data = {
+            profile_id: request.POST.get(f'cert_p_alias_{profile_id}', '').strip()
+            for key in request.POST
+            if key.startswith('cert_p_allowed_') and (profile_id := key.removeprefix('cert_p_allowed_'))
+        }
+        invalid_aliases = [
+            profile_id for profile_id, alias in allowed_profile_data.items()
+            if len(alias) > DomainAllowedCertificateProfileModel.MAX_ALIAS_LENGTH
+        ]
+        if invalid_aliases:
+            messages.error(
+                request,
+                _('Aliases for profiles %(ids)s must be at most %(length)s characters.')
+                % {'ids': ', '.join(invalid_aliases), 'length': DomainAllowedCertificateProfileModel.MAX_ALIAS_LENGTH},
+            )
+            return HttpResponseRedirect(reverse('pki:domains-config', kwargs={'pk': domain.pk}))
+
         with security_change(target=domain, actor=request.user):
             organization_id = request.POST.get('organization', '')
             if organization_id:
@@ -303,15 +324,6 @@ class DomainConfigView(
                     return HttpResponseRedirect(reverse('pki:domains-config', kwargs={'pk': domain.pk}))
             else:
                 domain.domain_credential_profile = None
-
-            # Handle assignments of  allowed certificate profiles in domain
-            # get fields from request POST
-            allowed_profile_data = {}
-            for key in request.POST:
-                if key.startswith('cert_p_allowed_'):
-                    profile_id = key.removeprefix('cert_p_allowed_')
-                    alias = request.POST.get(f'cert_p_alias_{profile_id}', '').strip()
-                    allowed_profile_data[profile_id] = alias
 
             rejected_aliases = domain.set_allowed_cert_profiles(allowed_profile_data)
             for alias_value, profile_name in rejected_aliases:
@@ -425,7 +437,7 @@ class DevIdRegistrationCreateView(DomainContextMixin, FormView[DevIdRegistration
             domain_id = self.request.POST.get('domain')
             if domain_id:
                 try:
-                    return DomainModel.objects.get(pk=domain_id)
+                    return get_object_or_404(DomainModel, pk=domain_id)
                 except (DomainModel.DoesNotExist, ValueError) as err:
                     msg = 'Domain does not exist.'
                     raise Http404(msg) from err
@@ -528,15 +540,12 @@ class IssuedCertificatesView(CertificateViewPermissionMixin, ContextDataMixin, L
     def get_queryset(self) -> QuerySet[CertificateModel]:
         """Return only the primary certificates of this domain's issued credentials."""
         domain: DomainModel = self.get_domain()
-        if domain.issuing_ca is None:
-            msg = 'Domain has no issuing CA configured.'
-            raise Http404(msg)
-        if domain.issuing_ca.credential is None:
-            msg = 'Issuing CA has no credential configured.'
-            raise Http404(msg)
         return (
             CertificateModel.objects.select_related('revoked_certificate')
-            .filter(credential_set__issued_credential__device__domain=domain)
+            .filter(
+                Q(credential_set__issued_credential__domain=domain)
+                | Q(credential_set__remote_issued_credential__domain=domain)
+            )
             .distinct()
             .order_by('common_name')
         )
@@ -604,6 +613,14 @@ class DomainViewSet(AuditedModelViewSet[DomainModel]):
         if self.action == 'retrieve':
             return DomainDetailSerializer
         return DomainSerializer
+
+    def perform_destroy(self, instance: DomainModel) -> None:
+        """Return a client error if records still reference the domain."""
+        try:
+            super().perform_destroy(instance)
+        except ProtectedError as exc:
+            msg = 'This domain cannot be deleted while devices or issued credentials reference it.'
+            raise ApiValidationError({'detail': msg}) from exc
 
 
 @extend_schema(tags=['DevID Registration'])

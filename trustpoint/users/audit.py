@@ -12,7 +12,7 @@ from management.models import AuditLog
 from . import oidc
 
 if TYPE_CHECKING:
-    from django.contrib.auth.models import Group
+    from django.contrib.auth.models import AnonymousUser, Group
 
     from management.models import OidcAuthenticationConfig
     from users.models import TrustpointUser
@@ -166,6 +166,23 @@ def record_user_created(*, user: TrustpointUser, actor: TrustpointUser | None = 
         target_display=_user_label(user),
         actor=actor,
         details={'event': 'user.created', 'role': _bounded(user.role.name if user.role_id else '')},
+    )
+
+
+def record_account_security_action(
+    *,
+    user: TrustpointUser,
+    actor: TrustpointUser | AnonymousUser,
+    action: str,
+    details: dict[str, object] | None = None,
+) -> None:
+    """Record an account security change using only caller-supplied safe metadata."""
+    AuditLog.create_entry(
+        operation_type=AuditLog.OperationType.MODEL_UPDATED,
+        target=user,
+        target_display=_user_label(user),
+        actor=actor if actor.is_authenticated else None,
+        details={'event': f'user.{action}', **(details or {})},
     )
 
 

@@ -101,7 +101,11 @@ class Command(BaseCommand):
             message_type: The notification message type enum value.
             not_valid_after: The certificate expiry datetime.
         """
-        if NotificationModel.objects.filter(event=event).exists():
+        if (
+            NotificationModel.objects.filter(event=event)
+            .exclude(statuses__status=NotificationStatus.StatusChoices.SOLVED)
+            .exists()
+        ):
             return
 
         message_data = {

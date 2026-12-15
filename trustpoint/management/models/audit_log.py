@@ -166,6 +166,7 @@ class AuditLog(models.Model):
         CRYPTO_VERIFY_MANAGED_KEY = 'CRYPTO_VERIFY_MANAGED_KEY', _('Crypto: Verify Managed Key')
         CRYPTO_GET_PUBLIC_KEY = 'CRYPTO_GET_PUBLIC_KEY', _('Crypto: Get Public Key')
         CRYPTO_SIGN = 'CRYPTO_SIGN', _('Crypto: Sign')
+        CRYPTO_DECRYPT = 'CRYPTO_DECRYPT', _('Crypto: Decrypt')
         CRYPTO_DESTROY_MANAGED_KEY = 'CRYPTO_DESTROY_MANAGED_KEY', _('Crypto: Destroy Managed Key')
         SCEP_ENROLLMENT = 'SCEP_ENROLLMENT', _('SCEP: Enrollment')
         SCEP_RENEWAL = 'SCEP_RENEWAL', _('SCEP: Renewal')

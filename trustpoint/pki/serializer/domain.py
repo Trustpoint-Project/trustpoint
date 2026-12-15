@@ -7,8 +7,10 @@ Defines classes that handle validation and transformation
 of Domain model instances to and from JSON.
 """
 
-from typing import ClassVar
+from copy import copy
+from typing import Any, ClassVar
 
+from django.core.exceptions import ValidationError
 from rest_framework import serializers
 
 from pki.models.domain import DomainModel
@@ -19,6 +21,17 @@ class DomainSerializer(serializers.ModelSerializer[DomainModel]):
 
     Handles conversion between Domain model objects and JSON representations.
     """
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        """Validate the resulting domain, including fields omitted from a partial update."""
+        candidate = copy(self.instance) if self.instance is not None else DomainModel()
+        for field, value in attrs.items():
+            setattr(candidate, field, value)
+        try:
+            candidate.clean()
+        except ValidationError as exc:
+            raise serializers.ValidationError(exc.messages) from exc
+        return attrs
 
     class Meta:
         """Metadata for DomainSerializer, defining model and serialized fields."""

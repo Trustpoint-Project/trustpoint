@@ -157,8 +157,7 @@ class TruststoreCreateView(TruststoresContextMixin, FormView[TruststoreAddForm])
         """If the form is valid, redirect to Truststore overview."""
         if not self.request.user.has_perm(AppPermissions.MANAGE_TRUSTSTORES):
             raise PermissionDenied
-        truststore = form.cleaned_data['truststore']
-        audit_security_change(target=truststore, actor=self.request.user, before=None, action='created')
+        truststore = form.save(actor=self.request.user)
         domain_id = self.kwargs.get('pk')
 
         if domain_id:

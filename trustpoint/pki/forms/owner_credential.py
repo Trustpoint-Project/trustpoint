@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, NoReturn, cast
 from cryptography.hazmat.primitives import hashes
 from django import forms
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from trustpoint_core.serializer import (
     CertificateCollectionSerializer,
@@ -25,10 +26,13 @@ from pki.forms.credentials import (
     parse_private_key_upload,
     read_pkcs12_upload,
 )
+from pki.forms.truststores import TruststoreAddForm
 from pki.key_types import KEY_TYPE_CHOICES
 from pki.models import CaModel, RemoteIssuedCredentialModel
 from pki.models.certificate import CertificateModel
+from pki.models.devid_registration import DevIdRegistration, validate_serial_number_pattern
 from pki.models.domain import DomainModel
+from pki.models.truststore import TruststoreModel
 from pki.services.credential_upload import (
     CredentialFileKind,
     CredentialUploadError,
@@ -133,10 +137,10 @@ class OwnerCredentialFileImportForm(LoggerMixin, forms.Form):
         raise ValidationError(message)
 
     def clean(self) -> None:
-        """Parse the uploaded files and store the DevOwnerID."""
+        """Parse the uploaded files and validate the DevOwnerID."""
         try:
             cleaned_data = super().clean()
-            if not cleaned_data:
+            if self.errors or not cleaned_data:
                 return
             private_key_serializer = cleaned_data.get('private_key_file')
             certificate_serializer = cleaned_data.get('certificate')
@@ -162,10 +166,8 @@ class OwnerCredentialFileImportForm(LoggerMixin, forms.Form):
             if certificate is None or private_key is None or private_key.public_key() != certificate.public_key():
                 self._raise_validation_error('The provided private key does not match the DevOwnerID certificate.')
 
-            cleaned_data['_dev_owner_id_credential'] = RemoteIssuedCredentialModel.create_imported_dev_owner_id(
-                common_name=common_name,
-                credential_serializer=credential_serializer,
-            )
+            RemoteIssuedCredentialModel.owner_id_references(certificate)
+            cleaned_data['credential_serializer'] = credential_serializer
             self.cleaned_data = cleaned_data
         except ValidationError:
             raise
@@ -185,9 +187,9 @@ class OwnerCredentialPkcs12ImportForm(forms.Form):
     )
 
     def clean(self) -> dict[str, Any]:
-        """Parse the PKCS#12 container and store the DevOwnerID."""
+        """Parse the PKCS#12 container and validate the DevOwnerID."""
         cleaned_data = cast('dict[str, Any]', super().clean())
-        if not cleaned_data:
+        if self.errors or not cleaned_data:
             return cleaned_data
         try:
             credential_serializer = parse_pkcs12(
@@ -204,10 +206,8 @@ class OwnerCredentialPkcs12ImportForm(forms.Form):
             if not common_name:
                 raise ValidationError(_('Could not derive a common name from the certificate.'))  # noqa: TRY301
             cleaned_data['common_name'] = common_name
-            cleaned_data['_dev_owner_id_credential'] = RemoteIssuedCredentialModel.create_imported_dev_owner_id(
-                common_name=common_name,
-                credential_serializer=credential_serializer,
-            )
+            RemoteIssuedCredentialModel.owner_id_references(certificate)
+            cleaned_data['credential_serializer'] = credential_serializer
         except ValidationError:
             raise
         except Exception as exception:
@@ -343,19 +343,16 @@ class OwnerCredentialOnboardingSetupForm(forms.Form):
         self.owner_credential: RemoteIssuedCredentialModel = kwargs.pop('owner_credential')
         super().__init__(*args, **kwargs)
 
-    def clean(self) -> dict[str, Any] | None:  # noqa: C901, PLR0915 - multi-branch upload validation
-        """Validate and create the truststore + DevIdRegistration."""
-        from pki.models.devid_registration import DevIdRegistration  # noqa: PLC0415
-        from pki.models.truststore import TruststoreModel  # noqa: PLC0415
-
+    def clean(self) -> dict[str, Any]:
+        """Validate the registration pattern and parse the uploaded trust anchors."""
         cleaned_data = cast('dict[str, Any]', super().clean())
 
-        unique_name = cleaned_data.get('unique_name')
         trust_store_file = cleaned_data.get('trust_store_file')
-        domain = cleaned_data.get('domain')
         serial_number_pattern = cleaned_data.get('serial_number_pattern')
+        if serial_number_pattern:
+            validate_serial_number_pattern(serial_number_pattern)
 
-        if not trust_store_file or not domain or not serial_number_pattern:
+        if self.errors or not trust_store_file or not serial_number_pattern:
             return cleaned_data
 
         # Read and parse truststore file
@@ -381,7 +378,16 @@ class OwnerCredentialOnboardingSetupForm(forms.Form):
                     _('Unable to process the truststore file. It may be malformed or corrupted.')
                 ) from exception
 
-        certs = certificate_collection_serializer.as_crypto()
+        cleaned_data['certificates'] = certificate_collection_serializer.as_crypto()
+        if not cleaned_data['certificates']:
+            raise ValidationError(_('The truststore must contain at least one certificate.'))
+        return cleaned_data
+
+    @transaction.atomic
+    def save(self) -> tuple[TruststoreModel, DevIdRegistration]:
+        """Persist the validated truststore and its registration."""
+        certs = self.cleaned_data['certificates']
+        unique_name = self.cleaned_data.get('unique_name')
 
         # Derive truststore name
         if not unique_name:
@@ -393,17 +399,12 @@ class OwnerCredentialOnboardingSetupForm(forms.Form):
             ts_name = f'idevid-ts-{unique_name}-{counter}'
             counter += 1
 
-        # Create the truststore with IDevID intended usage
-        try:
-            from pki.forms.truststores import TruststoreAddForm  # noqa: PLC0415
 
-            trust_store_model = TruststoreAddForm.save_trust_store(
-                unique_name=ts_name,
-                intended_usage=TruststoreModel.IntendedUsage.IDEVID,
-                certificates=certs,
-            )
-        except Exception as e:
-            raise ValidationError(_('Failed to save the truststore.')) from e
+        trust_store_model = TruststoreAddForm.save_trust_store(
+            unique_name=ts_name,
+            intended_usage=TruststoreModel.IntendedUsage.IDEVID,
+            certificates=certs,
+        )
 
         # Create a DevIdRegistration name
         reg_name = f'reg-{unique_name}'
@@ -412,18 +413,10 @@ class OwnerCredentialOnboardingSetupForm(forms.Form):
             reg_name = f'reg-{unique_name}-{counter}'
             counter += 1
 
-        try:
-            dev_id_registration = DevIdRegistration(
-                unique_name=reg_name,
-                truststore=trust_store_model,
-                domain=domain,
-                serial_number_pattern=serial_number_pattern,
-            )
-            dev_id_registration.save()
-        except Exception as e:
-            trust_store_model.delete()
-            raise ValidationError(_('Failed to create the DevID registration pattern.')) from e
-
-        cleaned_data['_truststore'] = trust_store_model
-        cleaned_data['_dev_id_registration'] = dev_id_registration
-        return cleaned_data
+        registration = DevIdRegistration.objects.create(
+            unique_name=reg_name,
+            truststore=trust_store_model,
+            domain=self.cleaned_data['domain'],
+            serial_number_pattern=self.cleaned_data['serial_number_pattern'],
+        )
+        return trust_store_model, registration

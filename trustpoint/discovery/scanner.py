@@ -5,9 +5,10 @@
 
 import concurrent.futures
 import ipaddress
+import logging
 import socket
 import ssl
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from threading import Event
 from typing import Any
 
@@ -15,16 +16,24 @@ from cryptography import x509
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.backends import default_backend
 
+logger = logging.getLogger(__name__)
+
 
 class OTScanner:
     """Detects open ports and SSL certificates on network hosts."""
 
-    def __init__(self, target_ports: list[int], timeout: float = 0.8, max_workers: int = 40) -> None:
+    DEFAULT_TIMEOUT = 0.8
+    DEFAULT_WORKERS = 40
+
+    def __init__(
+        self, target_ports: list[int], timeout: float = DEFAULT_TIMEOUT, max_workers: int = DEFAULT_WORKERS
+    ) -> None:
         """Initialize scanning parameters and shutdown event."""
         self.timeout = timeout
         self.max_workers = max_workers
         self.stop_requested = Event()
         self.target_ports = target_ports
+        self.failed_hosts = 0
 
     def _get_ips_from_range(self, start_ip: str, end_ip: str) -> list[str]:
         """Generate a list of IPv4 addresses from a start and end point."""
@@ -52,16 +61,13 @@ class OTScanner:
         else:
             return hostname
 
-    def _get_ssl_info(self, ip: str, port: int) -> dict[str, Any]:
-        """Establish a connection and extract X509 certificate metadata."""
+    def _get_ssl_info(self, sock: socket.socket, ip: str) -> dict[str, Any]:
+        """Attempt a TLS handshake over the connected socket and extract certificate metadata."""
         context = ssl.create_default_context()
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
         try:
-            with (
-                socket.create_connection((ip, port), timeout=self.timeout) as sock,
-                context.wrap_socket(sock, server_hostname=ip) as ssock,
-            ):
+            with context.wrap_socket(sock, server_hostname=ip) as ssock:
                 cert_bin = ssock.getpeercert(binary_form=True)
                 if not cert_bin:
                     return {'ssl_open': False}
@@ -89,28 +95,30 @@ class OTScanner:
         found_ports: list[int] = []
         result: dict[str, Any] = {'ip': ip, 'hostname': '', 'ports': found_ports, 'ssl_info': {}}
         tls_endpoints: dict[str, dict[str, Any]] = {}
-        found = False
+        closed_ports: list[int] = []
 
         for port in self.target_ports:
             if self.stop_requested.is_set():
                 return None
             try:
-                with socket.create_connection((ip, port), timeout=self.timeout):
+                with socket.create_connection((ip, port), timeout=self.timeout) as sock:
                     found_ports.append(port)
-                    found = True
-
-                    ssl_data = self._get_ssl_info(ip, port)
+                    ssl_data = self._get_ssl_info(sock, ip)
                     if ssl_data.get('ssl_open'):
                         tls_endpoints[str(port)] = ssl_data
-            except (OSError, TimeoutError):
+            except ConnectionRefusedError:
+                closed_ports.append(port)
+            except OSError:
                 continue
 
-        if not found or self.stop_requested.is_set():
+        if self.stop_requested.is_set() or not (found_ports or closed_ports):
             return None
 
+        if closed_ports:
+            result['closed_ports'] = closed_ports
         if tls_endpoints:
             result['ssl_info'] = {'endpoints': tls_endpoints}
-        result['hostname'] = self._resolve_hostname(ip)
+        result['hostname'] = self._resolve_hostname(ip) if found_ports else ''
         return result
 
     def scan_network(
@@ -120,10 +128,20 @@ class OTScanner:
         *,
         should_stop: Callable[[], bool] | None = None,
     ) -> list[dict[str, Any]]:
-        """Scan hosts concurrently, polling cancellation even while probes are blocked."""
+        """Collect results for callers that need a full in-memory inventory."""
+        return list(self.iter_scan_results(start_ip, end_ip, should_stop=should_stop))
+
+    def iter_scan_results(
+        self,
+        start_ip: str,
+        end_ip: str,
+        *,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> Iterator[dict[str, Any]]:
+        """Yield observations as hosts finish, while polling for cancellation."""
         self.stop_requested.clear()
+        self.failed_hosts = 0
         ips = self._get_ips_from_range(start_ip, end_ip)
-        results: list[dict[str, Any]] = []
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=self.max_workers) as executor:
             pending = {executor.submit(self._scan_host, ip) for ip in ips}
@@ -142,9 +160,9 @@ class OTScanner:
                     try:
                         data = future.result()
                         if data:
-                            results.append(data)
+                            yield data
                     except concurrent.futures.CancelledError:
                         continue
-                    except Exception:  # noqa: BLE001, S112
-                        continue
-        return results
+                    except Exception:
+                        self.failed_hosts += 1
+                        logger.exception('Discovery host probe failed.')

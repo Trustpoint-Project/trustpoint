@@ -43,6 +43,13 @@ class CertificateEnrollResponseSerializer(serializers.Serializer[Any]):
     )
 
 
+class CertificateEnrollPendingSerializer(serializers.Serializer[Any]):
+    """Describe an enrollment waiting for workflow processing or approval."""
+
+    status = serializers.ChoiceField(choices=['pending'])
+    detail = serializers.CharField()
+
+
 class CertificateRevokeRequestSerializer(serializers.Serializer[Any]):
     r"""Serializer for certificate revocation requests."""
 

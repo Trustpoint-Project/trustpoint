@@ -256,7 +256,8 @@ class TestImportCaRolloverForm:
         )
 
         assert form.is_valid()
-        assert hasattr(form, '_new_issuing_ca')
+        assert not hasattr(form, '_new_issuing_ca')
+        form.save()
         assert form.new_issuing_ca is not None
         assert isinstance(form.new_issuing_ca, CaModel)
 
@@ -274,7 +275,8 @@ class TestImportCaRolloverForm:
         )
 
         assert form.is_valid()
-        assert hasattr(form, '_new_issuing_ca')
+        assert not hasattr(form, '_new_issuing_ca')
+        form.save()
 
     def test_clean_without_unique_name(self, sample_ca_pkcs12: dict[str, object]) -> None:
         """Test form generates unique name when not provided."""
@@ -290,6 +292,7 @@ class TestImportCaRolloverForm:
         )
 
         assert form.is_valid()
+        form.save()
         assert form.new_issuing_ca.unique_name is not None
         assert 'Test Rollover CA' in form.new_issuing_ca.unique_name
 
@@ -365,6 +368,7 @@ class TestImportCaRolloverForm:
             files={'pkcs12_file': pkcs12_file1}
         )
         assert form1.is_valid()
+        form1.save()
 
         # Try to import the same certificate again
         pkcs12_file2 = SimpleUploadedFile(
@@ -399,8 +403,9 @@ class TestImportCaRolloverForm:
                 files={'pkcs12_file': pkcs12_file}
             )
 
-            assert not form.is_valid()
-            assert any('disabled' in str(error).lower() for errors in form.errors.values() for error in errors)
+            assert form.is_valid()
+            with pytest.raises(forms.ValidationError, match='disabled'):
+                form.save()
 
     def test_clean_with_transition_scheduled_at(self, sample_ca_pkcs12: dict[str, object]) -> None:
         """Test form accepts transition_scheduled_at field."""
@@ -454,7 +459,7 @@ class TestImportCaRolloverForm:
         )
 
         assert form.is_valid()
-        ca = form.new_issuing_ca
+        ca = form.save()
         assert isinstance(ca, CaModel)
         assert ca.unique_name == 'test-ca'
 
@@ -496,7 +501,7 @@ class TestImportCaRolloverStrategy:
         """Test create_new_ca returns the CA from the form."""
         strategy = ImportCaRolloverStrategy()
         form = Mock(spec=ImportCaRolloverForm)
-        form.new_issuing_ca = second_issuing_ca_model
+        form.save.return_value = second_issuing_ca_model
 
         result = strategy.create_new_ca(form, issuing_ca_model)
         assert result == second_issuing_ca_model

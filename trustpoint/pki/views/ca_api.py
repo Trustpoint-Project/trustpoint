@@ -43,7 +43,6 @@ from pki.models import CaModel, CertificateModel, CrlModel
 from pki.models.ca_rollover import CaRolloverModel, CaRolloverStrategyType
 from pki.models.cert_profile import CertificateProfileModel
 from pki.models.credential import PrimaryCredentialCertificate
-from pki.rollover.generate_keypair import GenerateKeypairCmpRolloverForm, GenerateKeypairEstRolloverForm
 from pki.rollover.import_ca import ImportCaRolloverForm, SeparateFilesCaRolloverForm
 from pki.serializer.ca_api import (
     CaCertificateSerializer,
@@ -196,14 +195,6 @@ class CaViewSet(
     filterset_fields: ClassVar = ['ca_type', 'is_active', 'parent_ca']
     search_fields: ClassVar = ['unique_name']
     ordering_fields: ClassVar = ['unique_name', 'created_at']
-
-
-class ApiPkcs12Form(IssuingCaAddFileImportPkcs12Form):
-    """Capture the CA created by the shared import form, including generated names."""
-
-    def _finalize_issuing_ca_creation(self, *args: Any, **kwargs: Any) -> CaModel:
-        self.created_ca = super()._finalize_issuing_ca_creation(*args, **kwargs)
-        return self.created_ca
 
 
 @extend_schema(tags=['Issuing-CA'])
@@ -365,8 +356,14 @@ class IssuingCaManagementViewSet(PkiApiErrorsMixin, CaInventoryMixin, IssuingCaV
         values = dict(serializer.validated_data)
         file = values.pop('pkcs12_file')
         ca_role = values.pop('ca_role', CaModel.CaRole.ISSUING)
-        form = validated_form(ApiPkcs12Form(values, MultiValueDict({'pkcs12_file': [file]}), ca_role=ca_role))
-        return self._created(form.created_ca)
+        form = validated_form(
+            IssuingCaAddFileImportPkcs12Form(values, MultiValueDict({'pkcs12_file': [file]}), ca_role=ca_role),
+        )
+        try:
+            ca = form.save()
+        except (DjangoValidationError, ValueError) as exc:
+            raise ValidationError(str(exc)) from exc
+        return self._created(ca)
 
     def _configure_remote(self, request: Request, protocol: str) -> Response:
         """Reuse UI validation and managed-key creation for upstream configurations."""
@@ -585,26 +582,18 @@ class CaRolloverViewSet(
         form_class = {
             'pkcs12': ImportCaRolloverForm,
             'separate_files': SeparateFilesCaRolloverForm,
-            'est': GenerateKeypairEstRolloverForm,
-            'cmp': GenerateKeypairCmpRolloverForm,
         }[method]
-        if method in ('est', 'cmp'):
-            data['ca_type'] = (
-                CaModel.CaTypeChoice.REMOTE_ISSUING_EST if method == 'est' else CaModel.CaTypeChoice.REMOTE_ISSUING_CMP
-            )
         files = {
             key: data.pop(key)
             for key in list(data)
             if key.endswith('_file') or key in ('ca_certificate', 'ca_certificate_chain')
         }
         form = validated_form(form_class(data, MultiValueDict({key: [value] for key, value in files.items()})))
-        strategy = (
-            CaRolloverStrategyType.IMPORT_CA
-            if method in ('pkcs12', 'separate_files')
-            else CaRolloverStrategyType.GENERATE_KEYPAIR
-        )
         rollover = CaRolloverService.plan_rollover(
-            ca, strategy, form, initiated_by=request.user if request.user.is_authenticated else None
+            ca,
+            CaRolloverStrategyType.IMPORT_CA,
+            form,
+            initiated_by=request.user if request.user.is_authenticated else None,
         )
         self._audit(rollover, AuditLog.OperationType.CA_ROLLOVER_PLANNED)
         return Response(CaRolloverSerializer(rollover).data, status=status.HTTP_201_CREATED)

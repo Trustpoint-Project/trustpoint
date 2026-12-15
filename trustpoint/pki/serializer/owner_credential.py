@@ -218,6 +218,9 @@ class CertificateIssuanceContentSerializer(serializers.Serializer[Any]):
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         """Normalize editable SAN content and return field-level errors for malformed identities."""
         errors = {}
+        components = [attrs.get(field) for field in ('days', 'hours', 'minutes', 'seconds')]
+        if any(value is not None for value in components) and not any(components):
+            errors['days'] = 'The requested certificate validity must be positive.'
         for field in SAN_FIELDS:
             if field not in attrs:
                 continue

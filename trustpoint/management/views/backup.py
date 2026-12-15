@@ -22,6 +22,7 @@ from django.db import DatabaseError, transaction
 from django.http import FileResponse, Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect
 from django.urls import reverse, reverse_lazy
+from django.utils import timezone
 from django.views.generic import ListView, View
 from django_filters.rest_framework import DjangoFilterBackend
 from django_q.models import Task
@@ -35,9 +36,11 @@ from rest_framework.permissions import BasePermission
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from management.backup_artifacts import backup_manifest_path
+from management.backup_artifacts import BackupManifestError, backup_manifest_path, load_backup_manifest
 from management.forms import BackupOptionsForm
 from management.models import BackupOptions, NotificationModel
+from management.models.audit_log import AuditLog
+from management.models.backup import BackupJob
 from management.notifications import notify_operational_issue, resolve_operational_issue
 from management.security_change_audit import record_operational_settings_change
 from management.serializer.backup import BackupFileSerializer, BackupJobSerializer, BackupSerializer
@@ -77,9 +80,16 @@ def get_backup_file_data(filename: str) -> dict[str, Any]:
     file_path = _safe_backup_file_path(backup_dir, filename)
     if file_path is None:
         return {}
-    stat = file_path.stat()
-    created_dt = dt.datetime.fromtimestamp(stat.st_ctime, dt.UTC)
+    try:
+        stat = file_path.stat()
+    except FileNotFoundError:
+        return {}
     modified_dt = dt.datetime.fromtimestamp(stat.st_mtime, dt.UTC)
+    try:
+        created_at = load_backup_manifest(file_path).created_at
+        created_dt = dt.datetime.fromisoformat(created_at).astimezone(dt.UTC) if created_at else modified_dt
+    except (BackupManifestError, OSError, TypeError, ValueError):
+        created_dt = modified_dt
     size_kb = stat.st_size / 1024
     return {
         'filename': filename,
@@ -109,19 +119,47 @@ def create_db_backup() -> str:
 
 
 BACKUP_JOB_FUNCTION = 'management.views.backup.run_backup'
+BACKUP_JOB_RETENTION = dt.timedelta(days=7)
 
 
+@transaction.atomic
 def queue_backup(*, upload: bool = False) -> str:
-    """Enqueue backup creation on the existing background worker."""
-    return str(async_task(BACKUP_JOB_FUNCTION, upload=upload, timeout=900, ack_failure=True))
+    """Record accepted work in the same transaction as the ORM queue message."""
+    BackupJob.objects.filter(created_at__lt=timezone.now() - BACKUP_JOB_RETENTION).delete()
+    task_id = str(async_task(
+        BACKUP_JOB_FUNCTION,
+        upload=upload,
+        timeout=900,
+        ack_failure=True,
+        hook='management.views.backup.record_backup_result',
+    ))
+    BackupJob.objects.get_or_create(pk=task_id)
+    return task_id
+
+
+def record_backup_result(task: Task) -> None:
+    """Retain the result when Django-Q later prunes its history."""
+    BackupJob.objects.update_or_create(
+        pk=task.pk, defaults={'succeeded': task.success, 'filename': str(task.result) if task.success else ''},
+    )
 
 
 def _backup_job(task_id: str) -> dict[str, Any]:
-    task = Task.objects.filter(pk=task_id, func=BACKUP_JOB_FUNCTION).first()
-    if task is None:
+    job = BackupJob.objects.filter(pk=task_id, created_at__gte=timezone.now() - BACKUP_JOB_RETENTION).first()
+    if job is None:
+        legacy_task = Task.objects.filter(
+            pk=task_id, func=BACKUP_JOB_FUNCTION, stopped__gte=timezone.now() - BACKUP_JOB_RETENTION,
+        ).first()
+        if legacy_task is None:
+            msg = 'Backup job not found.'
+            raise Http404(msg)
+        if legacy_task.success:
+            return {'job_id': task_id, 'status': 'complete', 'filename': legacy_task.result}
+        return {'job_id': task_id, 'status': 'failed'}
+    if job.succeeded is None:
         return {'job_id': task_id, 'status': 'pending'}
-    if task.success:
-        return {'job_id': task_id, 'status': 'complete', 'filename': task.result}
+    if job.succeeded:
+        return {'job_id': task_id, 'status': 'complete', 'filename': job.filename}
     return {'job_id': task_id, 'status': 'failed'}
 
 
@@ -195,7 +233,7 @@ class BackupManageView(UserPermissionRequiredMixin, SortableTableFromListMixin, 
         except (FileNotFoundError, NotADirectoryError):
             return []
         backups = [f for f in files if f.startswith('backup_') and f.endswith('.dump.gz')]
-        data: list[dict[str, Any]] = [get_backup_file_data(f) for f in backups]
+        data = [entry for filename in backups if (entry := get_backup_file_data(filename))]
         data = self._sort_list_of_dicts(data, self.request.GET.get('sort', self.default_sort_param))
         self.object_list = data
         return data
@@ -208,7 +246,10 @@ class BackupManageView(UserPermissionRequiredMixin, SortableTableFromListMixin, 
         # Check if settings have been saved (not default values)
         context['has_saved_settings'] = instance.enable_sftp_storage and bool(instance.host) and bool(instance.user)
         if task_id := self.request.session.get('backup_job'):
-            context['backup_job'] = _backup_job(task_id)
+            try:
+                context['backup_job'] = _backup_job(task_id)
+            except Http404:
+                self.request.session.pop('backup_job', None)
         return context
 
     def post(self, request: Any, *_args: Any, **_kwargs: Any) -> HttpResponse:
@@ -535,9 +576,14 @@ class BackupFilesDeleteMultipleView(UserPermissionRequiredMixin, View, LoggerMix
                 continue
             try:
                 path.unlink()
-                manifest_path = backup_manifest_path(path)
-                if manifest_path.is_file():
-                    manifest_path.unlink()
+                AuditLog.create_entry(
+                    operation_type=AuditLog.OperationType.MODEL_DELETED,
+                    target=BackupOptions(pk=1),
+                    target_display=f'Backup file: {fname}',
+                    actor=request.user,
+                    details={'action': 'backup_file_deleted', 'filename': fname},
+                )
+                backup_manifest_path(path).unlink(missing_ok=True)
                 info = f'Deleted backup file: {fname}'
                 self.logger.info(info)
                 deleted.append(fname)
@@ -649,7 +695,9 @@ class BackupFileViewSet(LoggerMixin, viewsets.GenericViewSet[Any]):
             headers={'Location': location},
         )
 
-    @extend_schema(responses={200: BackupJobSerializer}, description='Read the status of an accepted backup job.')
+    @extend_schema(
+        responses={200: BackupJobSerializer, 404: None}, description='Read the status of an accepted backup job.',
+    )
     @action(detail=False, methods=['get'], url_path=r'jobs/(?P<job_id>[a-f0-9]{32})', url_name='job-status')
     def job_status(self, _request: Request, job_id: str) -> Response:
         """Show the current state of a queued backup."""

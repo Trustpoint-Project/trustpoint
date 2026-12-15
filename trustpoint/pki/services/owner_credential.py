@@ -7,13 +7,14 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
-from trustpoint_core.oid import KeyPairGenerator
-from trustpoint_core.serializer import PrivateKeySerializer
+from django.db import transaction
 
 from management.models.audit_log import AuditLog
+from pki.authorization import PkiSecurityAuthorization
 from pki.models import CaModel, RemoteIssuedCredentialModel
 from pki.models.certificate import CertificateModel
 from pki.models.credential import (
@@ -25,13 +26,14 @@ from pki.models.credential import (
 from pki.services.cmp_enrollment import enroll_cmp
 from pki.services.est_enrollment import enroll_est
 from pki.services.external_csr import build_external_csr, certificate_matches_credential
+from pki.services.key_generation import generate_pending_credential
 from pki.services.management_issuance import (
     external_ca_cmp_context_kwargs,
     external_ca_est_context_kwargs,
     key_type_for_management_ca,
     sign_certificate_request,
 )
-from pki.util.certificate_request import build_request_data, public_key_info_from_key_type
+from pki.util.certificate_request import build_request_data
 
 if TYPE_CHECKING:
     import logging
@@ -54,15 +56,14 @@ def record_dev_owner_id_created(
     )
 
 
+@transaction.atomic
 def create_pending_dev_owner_id(management_ca: CaModel) -> RemoteIssuedCredentialModel:
-    """Generate a fresh key pair and a key-only DevOwnerID credential for a management CA."""
-    key_type = key_type_for_management_ca(management_ca)
-    private_key = KeyPairGenerator.generate_key_pair_for_public_key_info(public_key_info_from_key_type(key_type))
-    private_key_pem = PrivateKeySerializer(private_key).as_pkcs8_pem().decode()
-    credential_model = CredentialModel.objects.create(
+    """Generate a managed key and a pending DevOwnerID for a management CA."""
+    PkiSecurityAuthorization().check(management_ca)
+    credential_model = generate_pending_credential(
+        alias=f'dev-owner/{uuid4().hex}',
+        key_type=key_type_for_management_ca(management_ca),
         credential_type=CredentialModel.CredentialTypeChoice.DEV_OWNER_ID,
-        private_key=private_key_pem,
-        certificate=None,
     )
     return RemoteIssuedCredentialModel.objects.create(
         common_name='',

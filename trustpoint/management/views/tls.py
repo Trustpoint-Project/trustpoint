@@ -29,6 +29,7 @@ from management.management.commands.update_tls import Command as UpdateTlsComman
 from management.models import TlsSettings
 from management.models.audit_log import AuditLog
 from management.serializer.credential import CredentialSerializer
+from management.views.tls_external_csr import TLS_CSR_SCOPE
 from pki.models import CertificateModel, CredentialModel, GeneralNameIpAddress
 from pki.models.truststore import ActiveTrustpointTlsServerCredentialModel
 from setup_wizard.forms import StartupWizardTlsCertificateForm
@@ -133,6 +134,11 @@ class TlsView(LoggerMixin, TlsSettingsContextMixin, FormView[IPv4AddressForm]):
                 'san_dns_names': san_dns_names,
                 'issuer_details': issuer_details,
                 'tls_certificates': tls_certificates,
+                'pending_external_requests': CredentialModel.objects.filter(
+                    credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER,
+                    certificate__isnull=True,
+                    managed_private_key__alias__startswith=f'{TLS_CSR_SCOPE}/',
+                ).order_by('pk'),
                 'tls_form': StartupWizardTlsCertificateForm(),
             }
         )
@@ -249,11 +255,7 @@ class GenerateTlsCertificateView(TlsSettingsContextMixin, LoggerMixin, FormView[
                 credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER,
             )
 
-            active_tls, _ = ActiveTrustpointTlsServerCredentialModel.objects.select_for_update().get_or_create(id=1)
-            active_tls.credential = trustpoint_tls_server_credential
-            active_tls.save()
-
-            messages.add_message(self.request, messages.SUCCESS, 'TLS-Server Credential generated successfully.')
+            messages.success(self.request, _('TLS server credential generated. Activate it to install it.'))
 
             actor = self.request.user if self.request.user.is_authenticated else None
             AuditLog.create_entry(

@@ -367,6 +367,17 @@ class SettingsFormViewMixin[
         return context
 
 
+def save_account_security_policy(form: AccountSecurityConfigForm, request: HttpRequest) -> None:
+    """Save and audit account security settings in a single transaction."""
+    with transaction.atomic():
+        config = form.save()
+        if form.changed_data:
+            record_operational_settings_change(
+                target=config, actor=request.user, action='account_security_policy_updated',
+                details={'fields': form.changed_data},
+            )
+
+
 class SettingsTabView(UserPermissionRequiredMixin, TemplateView):
     """Main settings view with tab interface."""
 
@@ -527,7 +538,7 @@ class SettingsTabView(UserPermissionRequiredMixin, TemplateView):
         """Handle Account Security settings updates."""
         form = AccountSecurityConfigForm(request.POST, instance=AccountSecurityConfig.get())
         if form.is_valid():
-            form.save()
+            save_account_security_policy(form, request)
             messages.success(request, _('Account security settings saved.'))
             return redirect(f'{reverse_lazy("management:settings")}?tab=account-security')
 
@@ -903,7 +914,7 @@ class AccountSecuritySettingsView(UserPermissionRequiredMixin, FormView[AccountS
 
     def form_valid(self, form: AccountSecurityConfigForm) -> HttpResponse:
         """Persist a validated policy."""
-        form.save()
+        save_account_security_policy(form, self.request)
         messages.success(self.request, _('Account security settings saved.'))
         return super().form_valid(form)
 

@@ -46,7 +46,11 @@ class Command(BaseCommand):
         pending_device_ids: set[int] = set()
         for device in non_onboarded_devices:
             pending_device_ids.add(device.pk)
-            if not NotificationModel.objects.filter(event='DEVICE_NOT_ONBOARDED', device=device).exists():
+            if not (
+                NotificationModel.objects.filter(event='DEVICE_NOT_ONBOARDED', device=device)
+                .exclude(statuses__status=NotificationStatus.StatusChoices.SOLVED)
+                .exists()
+            ):
                 device_name = device.common_name
                 unique_name = device.domain.unique_name if device.domain is not None else ''
 

@@ -321,6 +321,7 @@ class TestSignerViewSet:
 
         with patch('signer.api_views.SignerModel.objects.get') as mock_get:
             mock_signer = Mock()
+            mock_signer.credential.certificate = sample_signer.credential.certificate
             mock_signer.id = sample_signer.pk
             mock_signer.unique_name = sample_signer.unique_name
             mock_signer.hash_algorithm = 'SHA256'
@@ -340,6 +341,7 @@ class TestSignerViewSet:
         # Mock at the model level to raise an exception during get_private_key
         with patch('signer.api_views.SignerModel.objects.get') as mock_get:
             mock_signer = Mock()
+            mock_signer.credential.certificate = sample_signer.credential.certificate
             mock_signer.id = sample_signer.pk
             mock_signer.hash_algorithm = 'SHA256'
             mock_signer.credential.get_private_key.side_effect = Exception('Signing failed')

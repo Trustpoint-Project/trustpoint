@@ -83,7 +83,7 @@ class TestOTScanner:
             patch('discovery.scanner.ssl.create_default_context', return_value=ssl_context),
             patch('discovery.scanner.x509.load_der_x509_certificate', return_value=cert),
         ):
-            result = scanner._get_ssl_info('192.168.10.2', 443)
+            result = scanner._get_ssl_info(socket_mock, '192.168.10.2')
 
         assert result == {
             'ssl_open': True,
@@ -99,8 +99,10 @@ class TestOTScanner:
         """TLS probe failures should be reported as a closed SSL endpoint."""
         scanner = OTScanner(target_ports=[])
 
-        with patch('discovery.scanner.socket.create_connection', side_effect=OSError):
-            assert scanner._get_ssl_info('192.168.10.2', 443) == {'ssl_open': False}
+        context = Mock()
+        context.wrap_socket.side_effect = OSError
+        with patch('discovery.scanner.ssl.create_default_context', return_value=context):
+            assert scanner._get_ssl_info(Mock(), '192.168.10.2') == {'ssl_open': False}
 
     def test_scan_host_collects_open_ports_hostname_and_ssl_info(self) -> None:
         """Host scans should aggregate open ports and attach TLS metadata."""

@@ -45,12 +45,13 @@ class Command(BaseCommand):
         expiring_threshold = timezone.now() + timedelta(days=config.issuing_ca_expiry_warning_days)
         current_time = timezone.now()
 
-        expiring_cas = CaModel.objects.filter(
+        active_cas = CaModel.objects.filter(is_active=True, ca_role=CaModel.CaRole.ISSUING)
+        expiring_cas = active_cas.filter(
             credential__certificate__not_valid_after__lte=expiring_threshold,
             credential__certificate__not_valid_after__gt=current_time,
         )
 
-        expired_cas = CaModel.objects.filter(credential__certificate__not_valid_after__lte=current_time)
+        expired_cas = active_cas.filter(credential__certificate__not_valid_after__lte=current_time)
 
         new_status, _ = NotificationStatus.objects.get_or_create(status='NEW')
         active: set[tuple[str, int, int | None]] = set()
@@ -118,7 +119,11 @@ class Command(BaseCommand):
         if domains_using_ca.exists():
             for domain in domains_using_ca:
                 keys.add((event, issuing_ca.pk, domain.pk))
-                if not NotificationModel.objects.filter(event=event, issuing_ca=issuing_ca, domain=domain).exists():
+                if not (
+                    NotificationModel.objects.filter(event=event, issuing_ca=issuing_ca, domain=domain)
+                    .exclude(statuses__status=NotificationStatus.StatusChoices.SOLVED)
+                    .exists()
+                ):
                     notification = NotificationModel.objects.create(
                         domain=domain,
                         issuing_ca=issuing_ca,
@@ -132,7 +137,11 @@ class Command(BaseCommand):
                     notification.statuses.add(new_status)
         else:
             keys.add((event, issuing_ca.pk, None))
-            if not NotificationModel.objects.filter(event=event, issuing_ca=issuing_ca, domain__isnull=True).exists():
+            if not (
+                NotificationModel.objects.filter(event=event, issuing_ca=issuing_ca, domain__isnull=True)
+                .exclude(statuses__status=NotificationStatus.StatusChoices.SOLVED)
+                .exists()
+            ):
                 notification = NotificationModel.objects.create(
                     issuing_ca=issuing_ca,
                     created_at=timezone.now(),

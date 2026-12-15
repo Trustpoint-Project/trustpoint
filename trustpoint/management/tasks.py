@@ -46,6 +46,12 @@ def build_docs_task(lock_path: str) -> None:
         Path(lock_path).unlink(missing_ok=True)
 
 
+def refresh_notifications() -> None:
+    """Run a manual sweep independently of the recurring schedule."""
+    if NotificationConfig.get().enabled:
+        call_command('run_all_notifications')
+
+
 def execute_all_notifications() -> None:
     """Execute all notification checks sequentially using Django-Q2.
 

@@ -53,13 +53,12 @@ def page_result(items: list[dict[str, Any]], total: int, limit: int, offset: int
 def apply_ordering(queryset: QuerySet[Any], arguments: dict[str, Any], default: str) -> QuerySet[Any]:
     """Apply only allowlisted sort fields so clients cannot probe arbitrary ORM paths."""
     requested = arguments.get('sort')
-    if not isinstance(requested, str):
-        return queryset.order_by(default)
-    descending = requested.startswith('-')
-    field = requested.lstrip('-')
-    if field not in SORTABLE_FIELDS:
-        return queryset.order_by(default)
-    return queryset.order_by(f'{"-" if descending else ""}{field}')
+    ordering = default
+    if isinstance(requested, str) and requested.removeprefix('-') in SORTABLE_FIELDS:
+        ordering = requested
+    if ordering.removeprefix('-') == 'pk':
+        return queryset.order_by(ordering)
+    return queryset.order_by(ordering, 'pk')
 
 
 def issuer_common_name(certificate: CertificateModel) -> str | None:

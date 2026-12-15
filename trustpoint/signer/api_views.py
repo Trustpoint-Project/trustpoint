@@ -24,6 +24,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from management.models.audit_log import AuditLog
+from pki.models.certificate import CertificateModel
 from signer.models import SignedMessageModel, SignerModel
 from signer.serializers import (
     SignedMessageSerializer,
@@ -83,6 +84,12 @@ class SignerViewSet(LoggerMixin, viewsets.ReadOnlyModelViewSet[SignerModel]):
         try:
             signer = SignerModel.objects.get(id=signer_id, is_active=True)
 
+            certificate = signer.credential.certificate
+            if certificate is None or certificate.certificate_status != CertificateModel.CertificateStatus.OK:
+                return Response(
+                    {'error': "The signer's certificate is not valid for signing."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             hash_algorithm_name = signer.hash_algorithm
 
             hash_bytes = bytes.fromhex(hash_value)

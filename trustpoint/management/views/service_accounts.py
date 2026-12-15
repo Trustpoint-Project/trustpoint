@@ -11,10 +11,14 @@ from django import forms
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.contrib.sessions.backends.db import SessionStore
+from django.contrib.sessions.models import Session
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
+from django.utils import timezone
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 from django.views.generic import CreateView, DeleteView, DetailView, ListView
 
@@ -28,6 +32,23 @@ if TYPE_CHECKING:
 
     from django.db.models import QuerySet
     from django.http import HttpRequest, HttpResponse
+
+
+def _credential_disclosure(
+    request: HttpRequest, account: TrustpointUser, client_id: str, secret: str,
+) -> str:
+    """Issue a short-lived, browser-bound disclosure independent of other tabs."""
+    disclosure = SessionStore()
+    disclosure.set_expiry(300)
+    disclosure['service_account_disclosure'] = {
+        'owner_pk': request.user.pk,
+        'browser_session': request.session.session_key,
+        'account_pk': account.pk,
+        'client_id': client_id,
+        'secret': secret,
+    }
+    disclosure.save()
+    return f'{reverse("management:service_account_created")}?disclosure={disclosure.session_key}'
 
 
 class ServiceAccountListView(UserPermissionRequiredMixin, LoginRequiredMixin, ListView[TrustpointUser]):
@@ -114,35 +135,46 @@ class ServiceAccountCreateView(UserPermissionRequiredMixin, CreateView[Trustpoin
             details={'role': service_account.role.name},
         )
 
-        # Store the plaintext secret in session for display (one-time only)
-        self.request.session['new_service_account'] = {
-            'pk': service_account.pk,
-            'username': service_account.username,
-            'client_id': client_id,
-            'secret': secret,
-        }
-
         messages.success(self.request, f'Service account "{service_account.username}" created successfully!')
-
-        return redirect(reverse('management:service_account_created'))
+        return redirect(_credential_disclosure(self.request, service_account, client_id, secret))
 
     def get_success_url(self) -> str:
         """Redirect to credential display page."""
         return reverse('management:service_account_created')
 
 
+@never_cache
 @login_required
 @permission_required(AppPermissions.MANAGE_SERVICE_ACCOUNTS, raise_exception=True)
 def service_account_created_view(request: HttpRequest) -> HttpResponse:
     """Display newly created service account credentials (one-time view)."""
-    credentials = request.session.pop('new_service_account', None)
+    credentials = None
+    disclosure_key = request.GET.get('disclosure', '')
+    if disclosure_key:
+        with transaction.atomic():
+            disclosure = Session.objects.select_for_update().filter(
+                session_key=disclosure_key, expire_date__gt=timezone.now(),
+            ).first()
+            if disclosure is not None:
+                payload = disclosure.get_decoded().get('service_account_disclosure')
+                if (
+                    isinstance(payload, dict)
+                    and payload.get('owner_pk') == request.user.pk
+                    and payload.get('browser_session') == request.session.session_key
+                ):
+                    disclosure.delete()
+                    credentials = payload
+    else:
+        credentials = request.session.pop('new_service_account', None)
+        if credentials:
+            credentials['account_pk'] = credentials['pk']
 
     if not credentials:
         messages.warning(request, 'No new service account credentials to display.')
         return redirect(reverse('management:service_account_list'))
 
     # Get the service account object
-    service_account = get_object_or_404(TrustpointUser, pk=credentials['pk'])
+    service_account = get_object_or_404(TrustpointUser, pk=credentials['account_pk'])
 
     return render(
         request,
@@ -198,17 +230,8 @@ def generate_credential_view(request: HttpRequest, pk: int) -> HttpResponse:
     )
     client_id = credential.client_id
 
-    # Store the plaintext secret in session for display (one-time only)
-    request.session['new_service_account'] = {
-        'pk': service_account.pk,
-        'username': service_account.username,
-        'client_id': client_id,
-        'secret': secret,
-    }
-
     messages.success(request, f'New credential generated for service account "{service_account.username}"!')
-
-    return redirect(reverse('management:service_account_created'))
+    return redirect(_credential_disclosure(request, service_account, client_id, secret))
 
 
 class ServiceAccountDeleteView(UserPermissionRequiredMixin, LoginRequiredMixin, DeleteView[TrustpointUser, forms.Form]):

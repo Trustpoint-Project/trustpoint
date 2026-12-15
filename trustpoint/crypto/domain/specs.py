@@ -43,6 +43,19 @@ class MlDsaKeySpec:
 type KeySpec = RsaKeySpec | EcKeySpec | MlDsaKeySpec
 
 
+class RsaPadding(StrEnum):
+    """Supported RSA encryption paddings."""
+
+    PKCS1V15 = 'pkcs1v15'
+
+
+@dataclass(frozen=True, slots=True)
+class DecryptRequest:
+    """A normalized RSA decryption request."""
+
+    padding: RsaPadding = RsaPadding.PKCS1V15
+
+
 @dataclass(frozen=True, slots=True)
 class SignRequest:
     """A normalized signing request."""

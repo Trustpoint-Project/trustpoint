@@ -108,11 +108,15 @@ class IDevIDAuthenticator(LoggerMixin):
             error_message = f'No registration patterns for requested domain {domain_name}.'
             raise IDevIDAuthenticationError(error_message)
 
-        matching_registrations = [
-            r
-            for r in domain_registrations
-            if any(re.fullmatch(r.serial_number_pattern, candidate) for candidate in candidate_reg_strings)
-        ]
+        matching_registrations = []
+        for registration in domain_registrations:
+            try:
+                pattern = re.compile(registration.serial_number_pattern)
+            except re.error:
+                IDevIDAuthenticator.logger.warning('Skipping invalid DevID registration pattern %s.', registration.pk)
+                continue
+            if any(pattern.fullmatch(candidate) for candidate in candidate_reg_strings):
+                matching_registrations.append(registration)
         if not matching_registrations:
             error_message = (
                 f'No DevID registration pattern matching refs {candidate_reg_strings} '

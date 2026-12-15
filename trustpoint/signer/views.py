@@ -133,9 +133,10 @@ class SignerAddFileImportFileTypeSelectView(SignerContextMixin, FormView[SignerA
 class SignerFileImportView(
     UserPermissionRequiredMixin,
     SignerContextMixin,
+    LoggerMixin,
     FormView[SignerAddFileImportPkcs12Form | SignerAddFileImportSeparateFilesForm],
 ):
-    """Audit an imported signer and return to the signer list."""
+    """Import and audit a signer before returning to the signer list."""
 
     template_name = 'signer/add/file_import.html'
     success_url = reverse_lazy('signer:signer_list')
@@ -143,7 +144,16 @@ class SignerFileImportView(
 
     def form_valid(self, form: SignerAddFileImportPkcs12Form | SignerAddFileImportSeparateFilesForm) -> HttpResponse:
         """Handle the case where the form is valid."""
-        signer = form.created_signer
+        try:
+            with transaction.atomic():
+                signer = SignerModel.create_new_signer(
+                    unique_name=form.cleaned_data['unique_name'],
+                    credential_serializer=form.cleaned_data['credential_serializer'],
+                )
+        except Exception:
+            self.logger.exception('Could not import signer.')
+            form.add_error(None, _('Failed to process the signer.'))
+            return self.form_invalid(form)
         user = getattr(self.request, 'user', None)
         actor = user if user is not None and user.is_authenticated else None
 

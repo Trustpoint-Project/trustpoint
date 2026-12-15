@@ -218,13 +218,20 @@ class CertificateDetailSerializer(CertificateSummarySerializer):
         ]
         read_only_fields = fields
 
+    _parsed_certificate: tuple[CertificateModel, x509.Certificate] | None = None
+
+    def _certificate(self, obj: CertificateModel) -> x509.Certificate:
+        if self._parsed_certificate is None or self._parsed_certificate[0] is not obj:
+            self._parsed_certificate = (obj, obj.get_certificate_serializer().as_crypto())
+        return self._parsed_certificate[1]
+
     def get_subject(self, obj: CertificateModel) -> list[dict[str, Any]]:
         """Return subject attributes in their original order and RDN groups."""
-        return name_attributes(obj.get_certificate_serializer().as_crypto().subject)
+        return name_attributes(self._certificate(obj).subject)
 
     def get_issuer(self, obj: CertificateModel) -> list[dict[str, Any]]:
         """Return issuer distinguished-name attributes."""
-        return name_attributes(obj.get_certificate_serializer().as_crypto().issuer)
+        return name_attributes(self._certificate(obj).issuer)
 
     def get_extensions(self, obj: CertificateModel) -> list[dict[str, Any]]:
         """Include every extension, with its exact DER bytes for lossless interpretation."""
@@ -235,7 +242,7 @@ class CertificateDetailSerializer(CertificateSummarySerializer):
                 'value': extension_value(extension.value),
                 'der_hex': extension.value.public_bytes().hex().upper(),
             }
-            for extension in obj.get_certificate_serializer().as_crypto().extensions
+            for extension in self._certificate(obj).extensions
         ]
 
     def get_certificate_chain(self, obj: CertificateModel) -> list[int]:

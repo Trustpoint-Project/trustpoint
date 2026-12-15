@@ -15,7 +15,6 @@ from cryptography.hazmat.primitives import serialization
 from django.contrib import messages
 from django.core.exceptions import FieldError, PermissionDenied, ValidationError
 from django.db import transaction
-from django.forms import Form
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse, reverse_lazy
@@ -272,7 +271,11 @@ class IssuingCaAddAutoGenView(SelfSignedManagementCaAddView):
     ca_role = CaModel.CaRole.ISSUING
 
 
-class IssuingCaFileImportView(UserPermissionRequiredMixin, IssuingCaContextMixin, FormView[Form]):
+class IssuingCaFileImportView(
+    UserPermissionRequiredMixin,
+    IssuingCaContextMixin,
+    FormView[IssuingCaAddFileImportPkcs12Form | IssuingCaAddFileImportSeparateFilesForm],
+):
     """Audit imported CAs and return to the issuing-CA list."""
 
     permission_required = AppPermissions.MANAGE_CAS
@@ -288,18 +291,19 @@ class IssuingCaFileImportView(UserPermissionRequiredMixin, IssuingCaContextMixin
         """Keep form persistence and the creation audit in one transaction."""
         return cast('HttpResponse', super().dispatch(request, *args, **kwargs))
 
-    def form_valid(self, form: Form) -> HttpResponse:
+    def form_valid(
+        self, form: IssuingCaAddFileImportPkcs12Form | IssuingCaAddFileImportSeparateFilesForm
+    ) -> HttpResponse:
         """Handle the case where the form is valid."""
         if not self.request.user.has_perm(AppPermissions.MANAGE_CAS):
             raise PermissionDenied
-        messages.success(
-            self.request,
-            _('Successfully added Issuing CA {name}.').format(name=form.cleaned_data['unique_name']),
-        )
-        ca = CaModel.objects.filter(unique_name=form.cleaned_data['unique_name']).first()
-        if ca is not None:
-            actor = self.request.user if self.request.user.is_authenticated else None
-            audit_security_change(target=ca, actor=actor, before=None, action='created')
+        try:
+            ca = form.save()
+        except (ValidationError, ValueError) as exc:
+            form.add_error(None, str(exc))
+            return self.form_invalid(form)
+        audit_security_change(target=ca, actor=self.request.user, before=None, action='created')
+        messages.success(self.request, _('Successfully added Issuing CA {name}.').format(name=ca.unique_name))
         return super().form_valid(form)
 
 
@@ -410,14 +414,14 @@ class IssuingCaTruststoreAssociationView(IssuingCaContextMixin, FormView[Issuing
 
     def _handle_import(self, request: HttpRequest) -> HttpResponse:
         """Handle truststore import from modal."""
+        if not request.user.has_perm(AppPermissions.MANAGE_TRUSTSTORES):
+            raise PermissionDenied
         import_form = TruststoreAddForm(request.POST, request.FILES)
         ca = self.get_ca()
 
         if import_form.is_valid():
-            truststore = import_form.cleaned_data['truststore']
-
             allowed_usages = self._get_allowed_truststore_usages(ca)
-            if truststore.intended_usage not in allowed_usages:
+            if import_form.cleaned_data['intended_usage'] not in allowed_usages:
                 usage_names = ', '.join(str(TruststoreModel.IntendedUsage(usage).label) for usage in allowed_usages)
                 import_form.add_error(
                     'intended_usage',
@@ -429,6 +433,7 @@ class IssuingCaTruststoreAssociationView(IssuingCaContextMixin, FormView[Issuing
                 context['import_form'] = import_form
                 return self.render_to_response(context)
 
+            truststore = import_form.save(actor=request.user)
             messages.success(
                 request,
                 _('Successfully imported truststore {name}.').format(name=truststore.unique_name),

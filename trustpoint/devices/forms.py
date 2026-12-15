@@ -1048,6 +1048,13 @@ class ClmDeviceNameValidationMixin(forms.Form):
         return common_name
 
 
+def _validate_clm_protocols(device: DeviceModel) -> None:
+    try:
+        PermittedProtocolsAuthorization().check(device)
+    except ValueError as exc:
+        raise forms.ValidationError(str(exc)) from exc
+
+
 class ClmDeviceModelOnboardingForm(ClmDeviceNameValidationMixin):
     """CLM Device Model form for devices that use onboarding."""
 
@@ -1147,6 +1154,7 @@ class ClmDeviceModelOnboardingForm(ClmDeviceNameValidationMixin):
             if self.cleaned_data['pki_protocol_rest'] is True:
                 self.instance.onboarding_config.add_pki_protocol(OnboardingPkiProtocol.REST)
 
+            _validate_clm_protocols(self.instance)
             self.instance.onboarding_config.full_clean()
             self.instance.onboarding_config.save()
             self.instance.full_clean()
@@ -1300,6 +1308,7 @@ class ClmDeviceModelOpcUaGdsPushOnboardingForm(forms.Form):
             if self.cleaned_data['pki_protocol_opc_gds_push'] is True:
                 self.instance.onboarding_config.add_pki_protocol(OnboardingPkiProtocol.OPC_GDS_PUSH)
 
+            _validate_clm_protocols(self.instance)
             self.instance.onboarding_config.full_clean()
             self.instance.onboarding_config.save()
             self.instance.opc_ua_gds_push_config.full_clean()
@@ -1356,7 +1365,7 @@ class ClmDeviceModelNoOnboardingForm(ClmDeviceNameValidationMixin):
         super().__init__(*args, **kwargs)
 
     @transaction.atomic
-    def save(self) -> None:  # noqa: C901
+    def save(self) -> None:
         """Saves the changes to DB."""
         if not self.instance.no_onboarding_config:
             err_msg = _('Expected DeviceModel that is configured to use onboarding.')
@@ -1390,18 +1399,27 @@ class ClmDeviceModelNoOnboardingForm(ClmDeviceNameValidationMixin):
 
         est_enabled = self.cleaned_data['pki_protocol_est'] is True
         rest_enabled = self.cleaned_data['pki_protocol_rest'] is True
-        if self.cleaned_data['pki_protocol_scep'] is True:
-            self.instance.no_onboarding_config.add_pki_protocol(NoOnboardingPkiProtocol.SCEP)
-            if not self.instance.no_onboarding_config.scep_challenge:
-                prepare_secret(self.instance.no_onboarding_config, 'scep_challenge')
+        self._configure_scep(self.instance.no_onboarding_config)
         if not est_enabled and not rest_enabled:
             self.instance.no_onboarding_config.est_password = ''
 
+        _validate_clm_protocols(self.instance)
         self.instance.no_onboarding_config.full_clean()
         self.instance.no_onboarding_config.save()
         self.instance.full_clean()
         self.instance.save()
         audit_assignments(self.instance.no_onboarding_config, device=self.instance, actor=self.actor)
+
+    def _configure_scep(self, config: NoOnboardingConfigModel) -> None:
+        if self.cleaned_data['pki_protocol_scep'] is True:
+            config.add_pki_protocol(NoOnboardingPkiProtocol.SCEP)
+            if config.scep_challenge_state() in {'none', 'expired'}:
+                prepare_secret(config, 'scep_challenge')
+        else:
+            config.scep_challenge = ''
+            config.scep_challenge_digest = ''
+            config.scep_challenge_expires_at = None
+            config.scep_challenge_consumed_at = None
 
 
 class OpcUaGdsPushTruststoreAssociationForm(forms.Form):
@@ -1520,6 +1538,7 @@ class ClmAgentDeviceForm(ClmDeviceNameValidationMixin):
             ):
                 self.instance.onboarding_config.est_password = _get_secret()
 
+            _validate_clm_protocols(self.instance)
             self.instance.onboarding_config.full_clean()
             self.instance.onboarding_config.save()
             self.instance.full_clean()

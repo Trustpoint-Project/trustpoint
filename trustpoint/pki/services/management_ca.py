@@ -17,6 +17,7 @@ from django.utils.translation import gettext_lazy as _
 from crypto.application.private_keys import ManagedMLDSAPrivateKey, generate_managed_signing_private_key
 from crypto.models import CryptoManagedKeyModel
 from management.models import SecurityConfig
+from pki.authorization import PkiSecurityAuthorization
 from pki.management.commands.create_management_ca import ISSUING_CA_NAME
 from pki.models import CaModel, CertificateProfileModel
 from pki.services.key_generation import key_spec_for_key_type, supported_key_type_choices
@@ -167,7 +168,7 @@ def create_self_signed_ca(*, unique_name: str, key_type: str, ca_role: int = CaM
     else:
         certificate = builder.sign(private_key=actual_key, algorithm=hashes.SHA256())
 
-    return CertificateGenerator.save_issuing_ca(
+    ca = CertificateGenerator.save_issuing_ca(
         issuing_ca_cert=certificate,
         private_key=private_key,  # type: ignore[arg-type]
         chain=[],
@@ -175,6 +176,8 @@ def create_self_signed_ca(*, unique_name: str, key_type: str, ca_role: int = CaM
         ca_type=CaModel.CaTypeChoice.SELF_SIGNED,
         ca_role=CaModel.CaRole(ca_role),
     )
+    PkiSecurityAuthorization().check(ca)
+    return ca
 
 
 def create_self_signed_management_ca(*, unique_name: str, key_type: str) -> CaModel:
