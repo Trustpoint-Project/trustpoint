@@ -109,7 +109,9 @@ def test_revoke_already_revoked_returns_422() -> None:
 
     with (
         patch('rest_pki.api_views._resolve_issued_credential', return_value=issued_credential),
-        patch('rest_pki.api_views.revoke_primary_certificate', return_value=(False, 'The certificate is already revoked.')) as mock_revocation,
+        patch(
+            'rest_pki.api_views.revoke_primary_certificate', return_value=(False, 'The certificate is already revoked.')
+        ) as mock_revocation,
     ):
         response = _post(user, {'issued_credential_id': 42})
 
@@ -124,7 +126,10 @@ def test_revoke_expired_returns_422() -> None:
 
     with (
         patch('rest_pki.api_views._resolve_issued_credential', return_value=issued_credential),
-        patch('rest_pki.api_views.revoke_primary_certificate', return_value=(False, 'Credential is already expired. Cannot revoke expired certificates.')) as mock_revocation,
+        patch(
+            'rest_pki.api_views.revoke_primary_certificate',
+            return_value=(False, 'Credential is already expired. Cannot revoke expired certificates.'),
+        ) as mock_revocation,
     ):
         response = _post(user, {'issued_credential_id': 42})
 

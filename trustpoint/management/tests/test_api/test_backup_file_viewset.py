@@ -66,7 +66,9 @@ class TestBackupFileApi:
             response = backup_client.post(reverse('backup-file-list'))
         assert response.status_code == status.HTTP_202_ACCEPTED
         assert response.data['job_id'] == task_id
-        enqueue.assert_called_once_with('management.views.backup.run_backup', upload=False, timeout=900, ack_failure=True)
+        enqueue.assert_called_once_with(
+            'management.views.backup.run_backup', upload=False, timeout=900, ack_failure=True
+        )
         assert backup_client.get(response['Location']).data['status'] == 'pending'
 
     def test_create_reports_a_failed_enqueue(self, backup_client: APIClient) -> None:

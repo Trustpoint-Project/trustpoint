@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 """Compile Workflow 2 YAML documents into normalized IR."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -55,12 +56,14 @@ NOTIFICATION_INITIAL_STATUSES: tuple[str, ...] = (
     'expired',
     'pending',
 )
-NOTIFICATION_RELATED_KEYS: frozenset[str] = frozenset({
-    'device_id',
-    'domain_id',
-    'certificate_id',
-    'issuing_ca_id',
-})
+NOTIFICATION_RELATED_KEYS: frozenset[str] = frozenset(
+    {
+        'device_id',
+        'domain_id',
+        'certificate_id',
+        'issuing_ca_id',
+    }
+)
 SET_STATUS_ALLOWED_STATUSES: tuple[str, ...] = (
     'finished',
     'approved',
@@ -69,12 +72,14 @@ SET_STATUS_ALLOWED_STATUSES: tuple[str, ...] = (
     'stopped',
     'paused',
 )
-APPROVAL_TIMEOUT_SAFE_STATUSES: frozenset[str] = frozenset({
-    'rejected',
-    'timed_out',
-    'stopped',
-    'paused',
-})
+APPROVAL_TIMEOUT_SAFE_STATUSES: frozenset[str] = frozenset(
+    {
+        'rejected',
+        'timed_out',
+        'stopped',
+        'paused',
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -730,11 +735,7 @@ class WorkflowCompiler:
                 raise CompileError(msg, path=f'{base}.set')
 
             parts = target.split('.')
-            if (
-                parts[0] != 'vars'
-                or len(parts) != VARS_PATH_MIN_PARTS
-                or any(not part.strip() for part in parts[1:])
-            ):
+            if parts[0] != 'vars' or len(parts) != VARS_PATH_MIN_PARTS or any(not part.strip() for part in parts[1:]):
                 msg = 'compute.set keys must be "vars.<name>"'
                 raise CompileError(msg, path=f'{base}.set')
 
@@ -781,8 +782,7 @@ class WorkflowCompiler:
             raise CompileError(msg, path=f'{path}.{op}')
 
         compiled_args = [
-            WorkflowCompiler._compile_compute_value(a, path=f'{path}.{op}[{i}]')
-            for i, a in enumerate(args)
+            WorkflowCompiler._compile_compute_value(a, path=f'{path}.{op}[{i}]') for i, a in enumerate(args)
         ]
         return {'kind': 'call', 'name': op, 'args': compiled_args}
 
@@ -1040,18 +1040,12 @@ class WorkflowCompiler:
             return
 
         allowed = ', '.join(sorted(APPROVAL_TIMEOUT_SAFE_STATUSES))
-        msg = (
-            f'Approval timeout route step "{step_id}" must end with set_status '
-            f'{allowed}; got "{status}"'
-        )
+        msg = f'Approval timeout route step "{step_id}" must end with set_status {allowed}; got "{status}"'
         raise CompileError(msg, path=path)
 
     @staticmethod
     def _raise_unsafe_timeout_route(*, step_id: str, path: str) -> NoReturn:
-        msg = (
-            f'Approval timeout route reaches "{step_id}" without an explicit '
-            'non-continuing set_status result'
-        )
+        msg = f'Approval timeout route reaches "{step_id}" without an explicit non-continuing set_status result'
         raise CompileError(msg, path=path)
 
     def _extend_timeout_outcome_targets(
@@ -1105,9 +1099,7 @@ class WorkflowCompiler:
                     continue
 
                 pending.extend(
-                    target
-                    for target in target_map.values()
-                    if isinstance(target, str) and target in steps_ir
+                    target for target in target_map.values() if isinstance(target, str) and target in steps_ir
                 )
 
         return reachable
@@ -1269,10 +1261,7 @@ class WorkflowCompiler:
     ) -> tuple[dict[str, set[str]], set[str]]:
         reachable = self._collect_reachable_steps(start_id, steps_ir, transitions)
         predecessors = self._build_step_predecessors(steps_ir, transitions, reachable)
-        produced_by_step = {
-            step_id: self._extract_step_produced_vars(step_ir)
-            for step_id, step_ir in steps_ir.items()
-        }
+        produced_by_step = {step_id: self._extract_step_produced_vars(step_ir) for step_id, step_ir in steps_ir.items()}
 
         produced_universe: set[str] = set()
         for step_id in reachable:

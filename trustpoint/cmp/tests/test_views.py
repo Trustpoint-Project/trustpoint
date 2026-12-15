@@ -732,9 +732,11 @@ class TestCmpRevocationRequestView:
         primary = issue_test_credential(device, 'tls_client', common_name='Primary')
         history = issue_test_credential(device, 'tls_client', common_name='History')
         primary.revoke()
-        PrimaryCredentialCertificate.objects.bulk_create([
-            PrimaryCredentialCertificate(credential=primary.credential, certificate=history.credential.certificate),
-        ])
+        PrimaryCredentialCertificate.objects.bulk_create(
+            [
+                PrimaryCredentialCertificate(credential=primary.credential, certificate=history.credential.certificate),
+            ]
+        )
         context = _build_revocation_context(
             device=device,
             signer_cert=domain_credential.credential.get_certificate(),

@@ -127,8 +127,7 @@ def build_operational_environment(config_model: SetupWizardConfigModel) -> dict[
     else:
         deployed_password = os.getenv('DATABASE_PASSWORD')
     if not (config_model.operational_config_applied and not config_model.operational_db_password) and (
-        deployed_password is None
-        or not constant_time_compare(deployed_password, config_model.operational_db_password)
+        deployed_password is None or not constant_time_compare(deployed_password, config_model.operational_db_password)
     ):
         msg = (
             'Supply the operational database password through DATABASE_PASSWORD_FILE '

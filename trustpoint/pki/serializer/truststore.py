@@ -65,7 +65,6 @@ class TruststoreSerializer(serializers.ModelSerializer[TruststoreModel]):
                 msg = 'Truststore file is too large.'
             else:
                 msg = (
-                    'Unexpected error occurred while trying to get file contents. '
-                    'Please see logs for further details.'
+                    'Unexpected error occurred while trying to get file contents. Please see logs for further details.'
                 )
             raise ValidationError(msg) from exc

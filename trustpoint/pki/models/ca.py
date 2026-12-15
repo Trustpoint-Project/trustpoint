@@ -392,9 +392,7 @@ class CaModel(LoggerMixin, CustomDeleteActionModel):
         active = CrlModel.objects.filter(ca=models.OuterRef('pk'), is_active=True)
         return cls.objects.annotate(
             has_active_crl=models.Exists(active),
-            active_crl_this_update=models.Subquery(
-                active.order_by('-this_update').values('this_update')[:1]
-            ),
+            active_crl_this_update=models.Subquery(active.order_by('-this_update').values('this_update')[:1]),
         )
 
     @property

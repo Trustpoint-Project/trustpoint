@@ -40,7 +40,6 @@ def decrypt_existing_passwords(apps: Any, schema_editor: Any) -> None:
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
         ('setup_wizard', '0002_tp_v1_0_4'),
     ]

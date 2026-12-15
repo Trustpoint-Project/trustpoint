@@ -90,7 +90,8 @@ class TestEstClient:
             .sign(serialization.Encoding.DER, [])
         )
         result, chain = EstClient(client_context())._parse_response(
-            base64.b64encode(data), 'application/pkcs7-mime',
+            base64.b64encode(data),
+            'application/pkcs7-mime',
             public_key_bytes=certificate.public_key().public_bytes(
                 serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
             ),
@@ -116,7 +117,8 @@ class TestEstClient:
         _, leaf, _ = certificate_and_csr()
         data = pkcs7.serialize_certificates([ca_cert, leaf], serialization.Encoding.DER)
         result, chain = EstClient(client_context())._parse_response(
-            base64.b64encode(data), 'application/pkcs7-mime',
+            base64.b64encode(data),
+            'application/pkcs7-mime',
             public_key_bytes=leaf.public_key().public_bytes(
                 serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
             ),

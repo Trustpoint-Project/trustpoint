@@ -262,7 +262,9 @@ class LoggingFilesDownloadMultipleViewTest(TestCase):
             (root / 'trustpoint.log').write_bytes(b'current')
             (root / 'trustpoint.log.1').write_bytes(b'rotated')
             with patch('management.views.logging.LOG_DIR_PATH', root):
-                response = self.view.get(self.view.request, archive_format='tar.gz', filenames='trustpoint.log/trustpoint.log.1')
+                response = self.view.get(
+                    self.view.request, archive_format='tar.gz', filenames='trustpoint.log/trustpoint.log.1'
+                )
             try:
                 self.assertEqual(response['Content-Type'], 'application/gzip')
                 with tarfile.open(fileobj=io.BytesIO(b''.join(response.streaming_content)), mode='r:gz') as archive:
