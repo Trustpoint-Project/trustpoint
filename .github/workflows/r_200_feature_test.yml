@@ -45,7 +45,7 @@ jobs:
 
       # Build and start Docker containers with docker-compose
       - name: Build and start Docker containers
-        uses: hoverkraft-tech/compose-action@v3.2.3
+        uses: hoverkraft-tech/compose-action@v3.2.4
         with:
           compose-file: "./docker-compose.yml"
           up-flags: "--build --wait"
