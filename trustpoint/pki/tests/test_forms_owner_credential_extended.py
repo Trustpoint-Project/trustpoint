@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.serialization import pkcs12
 from django.core.files.uploadedfile import SimpleUploadedFile
 
+from management.models import SecurityConfig
 from pki.forms.owner_credential import (
     OwnerCredentialFileImportForm,
     OwnerCredentialOnboardingSetupForm,
@@ -29,6 +30,12 @@ pytestmark = pytest.mark.django_db
 
 TEST_KEY_PASSWORD = 'unit-test-secret-password'  # noqa: S105
 MAX_UPLOAD_BYTES = 1024 * 64
+
+
+@pytest.fixture(autouse=True)
+def allow_imported_owner_private_keys() -> None:
+    """Permit imported DevOwnerID keys in form tests."""
+    SecurityConfig.objects.get_or_create(pk=1, defaults={'allow_imported_private_keys': True})
 
 
 def _dev_owner_id_material() -> tuple[x509.Certificate, Any, x509.Certificate]:
@@ -172,7 +179,8 @@ class TestOwnerCredentialFileImportForm:
         )
         assert first.is_valid(), first.errors
         RemoteIssuedCredentialModel.create_imported_dev_owner_id(
-            first.cleaned_data['common_name'], first.cleaned_data['credential_serializer'],
+            first.cleaned_data['common_name'],
+            first.cleaned_data['credential_serializer'],
         )
 
         second = OwnerCredentialFileImportForm(

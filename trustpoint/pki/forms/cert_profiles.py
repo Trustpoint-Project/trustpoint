@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from django import forms
 from django.core.exceptions import ValidationError
-from django.utils.safestring import mark_safe
+from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
 from pydantic import ValidationError as PydanticValidationError
 
@@ -41,6 +41,13 @@ if TYPE_CHECKING:
     from devices.models import DeviceModel
     from pki.models.domain import DomainModel
     from request.request_context import BaseRequestContext
+
+
+def _format_field_label(label: str, *, required: bool) -> str:
+    """Escape a dynamic profile label and optionally append the required badge."""
+    if required:
+        return format_html('{} <span class="badge bg-danger text-white">Required</span>', label)
+    return label
 
 
 def _validity_days_from_components(
@@ -310,17 +317,17 @@ class ProfileBasedFormFieldBuilder(LoggerMixin):
                 is_mutable = True
                 field_value = ''
 
-            display_label = self.SUBJECT_LABELS.get(field_name, field_name.replace('_', ' ').title())
-
-            if is_required:
-                display_label += ' <span class="badge bg-danger text-white">Required</span>'
+            display_label = _format_field_label(
+                self.SUBJECT_LABELS.get(field_name, field_name.replace('_', ' ').title()),
+                required=is_required,
+            )
 
             initial_value = field_value or ''
 
             if field_name in ('c', 'country_name'):
                 self.fields[field_name] = forms.CharField(
                     required=is_required,
-                    label=mark_safe(display_label),  # noqa: S308
+                    label=display_label,
                     initial=initial_value,
                     disabled=not is_mutable,
                     widget=forms.TextInput(attrs={'class': 'form-control'}),
@@ -330,7 +337,7 @@ class ProfileBasedFormFieldBuilder(LoggerMixin):
             else:
                 self.fields[field_name] = forms.CharField(
                     required=is_required,
-                    label=mark_safe(display_label),  # noqa: S308
+                    label=display_label,
                     initial=initial_value,
                     disabled=not is_mutable,
                     widget=forms.TextInput(attrs={'class': 'form-control'}),
@@ -351,16 +358,16 @@ class ProfileBasedFormFieldBuilder(LoggerMixin):
                 is_mutable = True
                 field_value = ''
 
-            display_label = self.SAN_LABELS.get(field_name, field_name.replace('_', ' ').title())
-
-            if is_required:
-                display_label += ' <span class="badge bg-danger text-white">Required</span>'
+            display_label = _format_field_label(
+                self.SAN_LABELS.get(field_name, field_name.replace('_', ' ').title()),
+                required=is_required,
+            )
 
             initial_value = field_value or ''
 
             self.fields[field_name] = forms.CharField(
                 required=is_required,
-                label=mark_safe(display_label),  # noqa: S308
+                label=display_label,
                 initial=initial_value,
                 disabled=not is_mutable,
                 widget=forms.TextInput(attrs={'class': 'form-control'}),
@@ -387,17 +394,17 @@ class ProfileBasedFormFieldBuilder(LoggerMixin):
                 is_changeme = isinstance(sample_value, str) and sample_value.startswith('CHANGEME_')
                 field_value = '' if is_changeme else sample_value
 
-            display_label = self.SUBJECT_LABELS.get(field_name, field_name.replace('_', ' ').title())
-
-            if is_required:
-                display_label += ' <span class="badge bg-danger text-white">Required</span>'
+            display_label = _format_field_label(
+                self.SUBJECT_LABELS.get(field_name, field_name.replace('_', ' ').title()),
+                required=is_required,
+            )
 
             initial_value = field_value or ''
 
             if field_name in ('c', 'country_name'):
                 self.fields[field_name] = forms.CharField(
                     required=is_required,
-                    label=mark_safe(display_label),  # noqa: S308
+                    label=display_label,
                     initial=initial_value,
                     disabled=not is_mutable,
                     widget=forms.TextInput(attrs={'class': 'form-control'}),
@@ -407,7 +414,7 @@ class ProfileBasedFormFieldBuilder(LoggerMixin):
             else:
                 self.fields[field_name] = forms.CharField(
                     required=is_required,
-                    label=mark_safe(display_label),  # noqa: S308
+                    label=display_label,
                     initial=initial_value,
                     disabled=not is_mutable,
                     widget=forms.TextInput(attrs={'class': 'form-control'}),
@@ -444,16 +451,16 @@ class ProfileBasedFormFieldBuilder(LoggerMixin):
                 else:
                     field_value = sample_value or ''
 
-            display_label = self.SAN_LABELS.get(field_name, field_name.replace('_', ' ').title())
-
-            if is_required:
-                display_label += ' <span class="badge bg-danger text-white">Required</span>'
+            display_label = _format_field_label(
+                self.SAN_LABELS.get(field_name, field_name.replace('_', ' ').title()),
+                required=is_required,
+            )
 
             initial_value = field_value or ''
 
             self.fields[field_name] = forms.CharField(
                 required=is_required,
-                label=mark_safe(display_label),  # noqa: S308
+                label=display_label,
                 initial=initial_value,
                 disabled=not is_mutable,
                 widget=forms.TextInput(attrs={'class': 'form-control'}),
@@ -471,7 +478,7 @@ class ProfileBasedFormFieldBuilder(LoggerMixin):
                 formatted = str(ts_value)
                 self.fields[ts_field] = forms.CharField(
                     required=False,
-                    label=mark_safe(display_label),  # noqa: S308
+                    label=_format_field_label(display_label, required=False),
                     initial=formatted,
                     disabled=True,
                     widget=forms.TextInput(attrs={'class': 'form-control'}),
@@ -498,17 +505,17 @@ class ProfileBasedFormFieldBuilder(LoggerMixin):
                 is_changeme = isinstance(sample_value, str) and sample_value.startswith('CHANGEME_')
                 field_value = 0 if is_changeme else (sample_value if sample_value is not None else 0)
 
-            display_label = self.VALIDITY_LABELS.get(field_name, field_name.replace('_', ' ').title())
-
-            if is_required:
-                display_label += ' <span class="badge bg-danger text-white">Required</span>'
+            display_label = _format_field_label(
+                self.VALIDITY_LABELS.get(field_name, field_name.replace('_', ' ').title()),
+                required=is_required,
+            )
 
             initial_value = field_value if field_value is not None else 0
 
             self.fields[field_name] = forms.IntegerField(
                 required=is_required,
                 min_value=0,
-                label=mark_safe(display_label),  # noqa: S308
+                label=display_label,
                 initial=initial_value,
                 disabled=not is_mutable,
                 widget=forms.NumberInput(attrs={'class': 'form-control'}),

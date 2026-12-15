@@ -376,6 +376,9 @@ class WorkflowExecutor:
             raise StepExecutionError(step_id, 'Invalid notification.long')
         if not isinstance(event, str) or not event.strip():
             raise StepExecutionError(step_id, 'Invalid notification.event')
+        event = event.strip()
+        if event.startswith(('ACCOUNT_LOCKED_', 'GDS_PUSH_', 'API_CREDENTIAL_', 'CRL_')):
+            raise StepExecutionError(step_id, 'Invalid notification.event: reserved operational event prefix')
         if not isinstance(severity, str) or not severity:
             raise StepExecutionError(step_id, 'Invalid notification.severity')
         if not isinstance(source, str) or not source:
@@ -383,17 +386,20 @@ class WorkflowExecutor:
         if not isinstance(initial_status, str) or not initial_status:
             raise StepExecutionError(step_id, 'Invalid notification.initial_status')
 
-        return self.notification.create(
-            NotificationCreateRequest(
-                severity=severity,
-                source=source,
-                short=short.strip(),
-                long=long,
-                initial_status=initial_status,
-                event=event.strip(),
-                related=related,
+        try:
+            return self.notification.create(
+                NotificationCreateRequest(
+                    severity=severity,
+                    source=source,
+                    short=short.strip(),
+                    long=long,
+                    initial_status=initial_status,
+                    event=event,
+                    related=related,
+                )
             )
-        )
+        except (TypeError, ValueError) as exc:
+            raise StepExecutionError(step_id, str(exc)) from exc
 
     def _validate_webhook_inputs(
         self,

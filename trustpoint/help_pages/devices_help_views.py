@@ -880,6 +880,8 @@ class NoOnboardingEstWebUiStrategy(HelpPageStrategy):
 class NoOnboardingCmpWebUiStrategy(HelpPageStrategy):
     """Manual device WebUI configuration for existing CMP enrollment."""
 
+    shows_enrollment_secret = True
+
     @override
     def build_sections(self, help_context: HelpContext) -> tuple[list[HelpSection], str]:
         device = help_context.get_device_or_http_404()
@@ -1124,6 +1126,10 @@ class DownloadScepConfigView(
     model = DeviceModel
     http_method_names = ('get',)
     permission_required = AppPermissions.MANAGE_DEVICES
+
+    def has_permission(self) -> bool:
+        """Require both device management and credential-download permission."""
+        return super().has_permission() and self.request.user.has_perm(AppPermissions.DOWNLOAD_CREDENTIALS)
 
     @staticmethod
     def _validate_config_value(value: str) -> str:

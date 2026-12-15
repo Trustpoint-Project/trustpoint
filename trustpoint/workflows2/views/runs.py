@@ -348,6 +348,10 @@ class Workflow2RunCancelView(WF2DefPermReqMixin, LoginRequiredMixin, View):
             insts = list(Workflow2Instance.objects.select_for_update().filter(run_id=run.id))
             run = Workflow2Run.objects.select_for_update().get(id=run.id)
 
+            if run.status in WorkflowRunTransitionService.TERMINAL_STATUSES:
+                messages.info(request, _('Only a run that has not ended can be cancelled.'))
+                return redirect('workflows2:runs-detail', run_id=run.id)
+
             Workflow2Job.objects.filter(
                 instance__in=insts,
                 status__in=[Workflow2Job.STATUS_QUEUED, Workflow2Job.STATUS_RUNNING],

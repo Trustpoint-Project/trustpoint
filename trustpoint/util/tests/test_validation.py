@@ -162,6 +162,12 @@ class TestIsIpBlocked:
             '192.0.0.1',  # IETF protocol
             '198.18.0.1',  # Benchmarking
             '198.51.100.1',  # Documentation
+            '::1',  # IPv6 loopback
+            'fe80::1',  # IPv6 link-local
+            'ff02::1',  # IPv6 multicast
+            '2001:db8::1',  # IPv6 documentation
+            '::ffff:127.0.0.1',  # IPv4-mapped loopback
+            '::ffff:169.254.169.254',  # IPv4-mapped link-local metadata endpoint
         ]
         for ip_str in blocked_ips:
             ip = ipaddress.ip_address(ip_str)
@@ -176,6 +182,7 @@ class TestIsIpBlocked:
             '192.168.1.1',  # Private IP (RFC 1918)
             '10.0.0.1',  # Private IP (RFC 1918)
             '172.16.0.1',  # Private IP (RFC 1918)
+            'fc00::1',  # IPv6 ULA (allowed by design)
         ]
         for ip_str in allowed_ips:
             ip = ipaddress.ip_address(ip_str)

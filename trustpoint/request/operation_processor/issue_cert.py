@@ -4,6 +4,7 @@
 """Certificate issuance operation processor classes."""
 
 import contextlib
+import datetime as dt
 import re
 from typing import TYPE_CHECKING, cast, get_args
 from urllib.parse import urlsplit
@@ -27,7 +28,7 @@ from trustpoint_core.serializer import CredentialSerializer
 from devices.issuer import CredentialSaver
 from management.models import TlsSettings
 from management.models.audit_log import AuditLog
-from pki.models import CaModel, IssuedCredentialModel, RemoteIssuedCredentialModel
+from pki.models import CaModel, CertificateModel, IssuedCredentialModel, RemoteIssuedCredentialModel
 from pki.models.ca_rollover import CaRolloverState
 from pki.models.credential import CredentialModel
 from pki.services.ca_rollover import CaRolloverService
@@ -305,11 +306,33 @@ class LocalCaCertificateIssueProcessor(CertificateIssueProcessor, LoggerMixin):
             err_msg = f'The public key in the certificate is missing or of unsupported type: {type(public_key)}.'
             raise TypeError(err_msg)
 
+        if not ca.is_active:
+            err_msg = f'Issuing CA "{ca}" is not active.'
+            raise ValueError(err_msg)
         issuing_credential = ca.get_credential()
         if not issuing_credential:
             err_msg = 'Issuing CA does not have a credential'
             raise ValueError(err_msg)
+        if (
+            issuing_credential.certificate is None
+            or issuing_credential.certificate.certificate_status != CertificateModel.CertificateStatus.OK
+        ):
+            err_msg = 'Issuing CA certificate is expired, not yet valid, or revoked.'
+            raise ValueError(err_msg)
         issuer_certificate = issuing_credential.get_certificate()
+        now = dt.datetime.now(dt.UTC)
+        if not issuer_certificate.not_valid_before_utc <= now < issuer_certificate.not_valid_after_utc:
+            err_msg = 'Issuing CA certificate is not currently valid.'
+            raise ValueError(err_msg)
+        try:
+            ca_constraints = issuer_certificate.extensions.get_extension_for_class(x509.BasicConstraints).value
+            ca_key_usage = issuer_certificate.extensions.get_extension_for_class(x509.KeyUsage).value
+        except x509.ExtensionNotFound as exc:
+            err_msg = 'Issuing CA certificate is missing required CA extensions.'
+            raise ValueError(err_msg) from exc
+        if not ca_constraints.ca or not ca_key_usage.key_cert_sign:
+            err_msg = 'Issuing CA certificate does not permit certificate signing.'
+            raise ValueError(err_msg)
         context.issuer_credential = issuing_credential
 
         signature_suite = SignatureSuite.from_certificate(issuer_certificate)
@@ -484,6 +507,15 @@ class RemoteCaCertificateIssueProcessor(CertificateIssueProcessor, LoggerMixin):
             if isinstance(context, CmpCertificateRequestContext):
                 context.issuer_credential = self._get_keyless_issuer_credential(issuer_path)
             retire_bootstrap_credential_after_domain_identity(context)
+            domain_name = context.domain.unique_name if context.domain else 'unknown'
+            device_name = context.device.common_name if context.device else 'unknown'
+            protocol = getattr(context, 'protocol', None) or self.ca_type
+            AuditLog.create_entry(
+                operation_type=AuditLog.OperationType.CREDENTIAL_ISSUED,
+                target=context.device,
+                target_display=f'Device: {device_name} | Domain: {domain_name} | Protocol: {protocol}',
+                actor=context.actor,
+            )
 
     def _validate_est_enrollment_config(self, issuing_ca: CaModel) -> None:
         """Validate EST enrollment configuration.
@@ -604,16 +636,6 @@ class RemoteCaCertificateIssueProcessor(CertificateIssueProcessor, LoggerMixin):
         context.issued_certificate_chain = issuer_path
         self._save_validated_remote_credential(context, issuer_path)
         self.logger.info('Successfully issued certificate via remote EST CA: %s', issuing_ca.unique_name)
-
-        domain_name = context.domain.unique_name if context.domain else 'unknown'
-        device_name = context.device.common_name if context.device else 'unknown'
-        protocol = context.protocol if hasattr(context, 'protocol') else 'est'
-        AuditLog.create_entry(
-            operation_type=AuditLog.OperationType.CREDENTIAL_ISSUED,
-            target=context.device,
-            target_display=f'Device: {device_name} | Domain: {domain_name} | Protocol: {protocol}',
-            actor=context.actor,
-        )
 
     @staticmethod
     def _get_cmp_truststore(issuing_ca: CaModel) -> 'TruststoreModel | None':
@@ -820,12 +842,3 @@ class RemoteCaCertificateIssueProcessor(CertificateIssueProcessor, LoggerMixin):
         context.issued_certificate_chain = issuer_path
         self._save_validated_remote_credential(context, issuer_path)
         self.logger.info('Successfully issued certificate via remote CMP RA CA: %s', issuing_ca.unique_name)
-
-        AuditLog.create_entry(
-            operation_type=AuditLog.OperationType.CREDENTIAL_ISSUED,
-            target=context.device,
-            target_display=(
-                f'Device: {context.device.common_name} | Domain: {context.domain.unique_name} | Protocol: cmp'
-            ),
-            actor=context.actor,
-        )

@@ -16,6 +16,7 @@ from appsecrets.service import (
     SOFTWARE_DEK_PREFIX,
     AppSecretConfigurationError,
     SoftwareAppSecretService,
+    _encrypted_data_exists,
     clear_app_secret_cache,
     decrypt_app_secret,
     encrypt_app_secret,
@@ -56,6 +57,15 @@ def test_field_roundtrip_and_persisted_ciphertext():
     encoded = field.get_prep_value('protected field')
     assert encoded.startswith('tpsec:v1:')
     assert field.from_db_value(encoded, None, connection) == 'protected field'
+
+
+def test_encrypted_data_detection_covers_non_credential_fields() -> None:
+    """Every encrypted model field blocks accidental DEK reinitialization."""
+    from management.models.audit_forwarding import AuditForwardingConfig  # noqa: PLC0415
+
+    assert not _encrypted_data_exists()
+    AuditForwardingConfig.objects.create(authorization_header='Bearer existing-secret')
+    assert _encrypted_data_exists()
 
 
 def test_warm_field_decryption_uses_joined_configuration_reads(settings, django_assert_num_queries):

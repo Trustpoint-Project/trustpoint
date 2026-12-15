@@ -268,9 +268,12 @@ class WorkflowCompiler:
         if not isinstance(domain_ids, list) or any(not isinstance(x, int) for x in domain_ids):
             msg = '"trigger.sources.domain_ids" must be a list[int]'
             raise CompileError(msg, path=f'{path}.sources.domain_ids')
-        if not isinstance(device_ids, list) or any(not isinstance(x, str) for x in device_ids):
-            msg = '"trigger.sources.device_ids" must be a list[str]'
+        if not isinstance(device_ids, list) or any(
+            isinstance(x, bool) or not isinstance(x, (int, str)) or not str(x).strip() for x in device_ids
+        ):
+            msg = '"trigger.sources.device_ids" must be a list of device IDs'
             raise CompileError(msg, path=f'{path}.sources.device_ids')
+        device_ids = [str(x).strip() for x in device_ids]
 
         if not trustpoint and not (ca_ids or domain_ids or device_ids):
             msg = 'If trigger.sources.trustpoint is false, at least one of ca_ids/domain_ids/device_ids must be set'

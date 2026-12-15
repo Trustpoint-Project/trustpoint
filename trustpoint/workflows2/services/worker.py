@@ -96,8 +96,14 @@ class Workflow2DbWorker:
         t.start()
         return t
 
-    def tick(self, *, run_id: str | None = None, deadline: float | None = None) -> WorkerStats:
-        """Process up to one batch of queued jobs, optionally scoped to one run."""
+    def tick(
+        self,
+        *,
+        run_id: str | None = None,
+        instance_id: UUID | str | None = None,
+        deadline: float | None = None,
+    ) -> WorkerStats:
+        """Process up to one batch of queued jobs, optionally scoped to one run or instance."""
         recovered = self._recover_stale_running_jobs()
         self._purge_old_jobs()
         self._expire_due_approvals()
@@ -110,7 +116,7 @@ class Workflow2DbWorker:
         for _ in range(self.batch_limit):
             if deadline is not None and time.monotonic() >= deadline:
                 break
-            job = self._claim_one(run_id=run_id)
+            job = self._claim_one(run_id=run_id, instance_id=instance_id)
             if job is None:
                 break
             claimed += 1
@@ -219,6 +225,7 @@ class Workflow2DbWorker:
             msg = 'Can only resume instances in ERROR/PAUSED state'
             raise ValueError(msg)
 
+        Workflow2Job.fail_running_for_resume(instance)
         WorkflowInstanceTransitionService.mark_queued(instance)
         save_instance_status(instance)
 
@@ -234,7 +241,7 @@ class Workflow2DbWorker:
         return self.retry_instance(instance=instance)
 
     @transaction.atomic
-    def _claim_one(self, *, run_id: str | None = None) -> Workflow2Job | None:
+    def _claim_one(self, *, run_id: str | None = None, instance_id: UUID | str | None = None) -> Workflow2Job | None:
         now = timezone.now()
         lease_until = now + timedelta(seconds=self.lease_seconds)
 
@@ -249,6 +256,8 @@ class Workflow2DbWorker:
         )
         if run_id:
             qs = qs.filter(instance__run_id=UUID(str(run_id)))
+        if instance_id:
+            qs = qs.filter(instance_id=UUID(str(instance_id)))
 
         job = qs.first()
         if job is None:
@@ -296,17 +305,19 @@ class Workflow2DbWorker:
             step_res = self.runtime.run_one_step(inst)
 
             with transaction.atomic():
+                # lock instance before job to match cancel/failure/recovery lock order
+                locked_inst = Workflow2Instance.objects.select_for_update().get(id=job.instance_id)
                 if not self._mark_done(job):
                     return False, False, True
 
                 if not step_res.terminal:
                     _next_job, created_next = Workflow2Job.get_or_create_active(
-                        instance=inst,
+                        instance=locked_inst,
                         kind=Workflow2Job.KIND_RUN,
                         run_after=timezone.now(),
                     )
-                elif inst.run_id:
-                    run = Workflow2Run.objects.select_for_update().get(id=inst.run_id)
+                elif locked_inst.run_id:
+                    run = Workflow2Run.objects.select_for_update().get(id=locked_inst.run_id)
                     self.runtime.recompute_run_status(run)
         except Exception as e:  # noqa: BLE001
             self._handle_failure(job, e)

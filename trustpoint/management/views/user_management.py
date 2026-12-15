@@ -200,6 +200,10 @@ class UserConfigurationMixin(UserContextMixin, LoginRequiredMixin, SuperuserRequ
         """Return human users available to configuration views."""
         return TrustpointUser.objects.filter(account_type=TrustpointUser.AccountType.HUMAN)
 
+    def get_queryset(self) -> QuerySet[TrustpointUser]:
+        """Restrict object lookups to human user accounts."""
+        return self.get_user_queryset()
+
     def get_success_url(self) -> str:
         """Return to the selected user's configuration page after saving."""
         return reverse('management:configure_user', kwargs={'pk': self.object.pk})

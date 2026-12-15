@@ -452,6 +452,11 @@ class TestSecurityConfigAuthorization:
         csr = _csr(rsa.generate_private_key(public_exponent=65537, key_size=2048), ca=True)
         with pytest.raises(ValueError, match='CA certificate issuance'):
             SecurityConfigAuthorization()._check_ca_issuance(csr, Mock(allow_ca_issuance=False))
+        with pytest.raises(ValueError, match='not permitted for this request'):
+            SecurityConfigAuthorization()._check_ca_issuance(csr, Mock(allow_ca_issuance=True))
+        SecurityConfigAuthorization()._check_ca_issuance(
+            csr, Mock(allow_ca_issuance=True), allow_ca_certificate_request=True
+        )
         context = MagicMock(spec=BaseCertificateRequestContext)
         context.cert_requested = csr
         context.cert_requested_profile_validated = None

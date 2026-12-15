@@ -39,6 +39,7 @@ def resume_instance(instance_id: UUID) -> str:
         instance = Workflow2Instance.objects.select_for_update().get(id=instance_id)
         if not WorkflowInstanceTransitionService.is_resumable(instance.status):
             return NOT_RESUMABLE
+        Workflow2Job.fail_running_for_resume(instance)
         WorkflowInstanceTransitionService.mark_queued(instance)
         save_instance_status(instance)
         inline = dispatch.runs_inline()

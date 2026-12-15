@@ -24,6 +24,7 @@ from devices.models import (
     OnboardingConfigModel,
     OnboardingProtocol,
 )
+from onboarding.models import OnboardingPkiProtocol
 from pki.models import IssuedCredentialModel
 from pki.tests.credential_helpers import issue_test_credential
 from pki.util.keys import KeyGenerator
@@ -418,7 +419,10 @@ class TestCmpSharedSecretAuthentication:
         expiry = None if expiry_offset is None else now + timedelta(seconds=expiry_offset)
         config = config_class(cmp_shared_secret='test-secret')
         if isinstance(config, OnboardingConfigModel):
+            config.set_pki_protocols([OnboardingPkiProtocol.CMP])
             config.credential_expires_at = expiry
+        else:
+            config.set_pki_protocols([NoOnboardingPkiProtocol.CMP_SHARED_SECRET])
         device = Mock(
             common_name='device',
             onboarding_config=config if config_class is OnboardingConfigModel else None,
@@ -432,6 +436,13 @@ class TestCmpSharedSecretAuthentication:
                     auth._validate_device_configuration(device, sender_kid=7)
             else:
                 assert auth._validate_device_configuration(device, sender_kid=7) is config
+
+    def test_shared_secret_rejected_when_cmp_protocol_is_disabled(self) -> None:
+        """A populated shared secret must not authenticate once CMP is disabled."""
+        config = NoOnboardingConfigModel(cmp_shared_secret='test-secret')
+        device = Mock(common_name='device', onboarding_config=None, no_onboarding_config=config)
+        with pytest.raises(ValueError, match='CMP is not enabled'):
+            CmpSharedSecretAuthentication()._validate_device_configuration(device, sender_kid=7)
 
     def test_authenticate_non_cmp_protocol(self) -> None:
         """Test authentication raises error when protocol is not CMP."""

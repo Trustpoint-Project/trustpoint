@@ -269,8 +269,27 @@ class CredentialModel(LoggerMixin, CustomDeleteActionModel):
                     'crypto backend before being linked to a CredentialModel.'
                 )
                 raise ValueError(msg)
+            if credential_type in (
+                CredentialModel.CredentialTypeChoice.SIGNER,
+                CredentialModel.CredentialTypeChoice.DEV_OWNER_ID,
+            ):
+                CredentialModel._require_imported_private_keys_allowed()
             return private_key_serializer.as_pkcs8_pem().decode()
         return ''
+
+    @staticmethod
+    def _require_imported_private_keys_allowed() -> None:
+        """Fail closed when the active security policy forbids imported private keys."""
+        from management.models import SecurityConfig  # noqa: PLC0415
+
+        try:
+            security_config = SecurityConfig.get_single()
+        except (SecurityConfig.DoesNotExist, SecurityConfig.MultipleObjectsReturned) as exc:
+            msg = 'Imported private keys are disabled because the security policy is missing or ambiguous.'
+            raise ValidationError(msg) from exc
+        if not security_config.allow_imported_private_keys:
+            msg = 'Imported private keys are disabled by the active security policy.'
+            raise ValidationError(msg)
 
     @classmethod
     def _create_credential_model(

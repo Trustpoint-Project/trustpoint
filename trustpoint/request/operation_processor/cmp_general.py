@@ -42,7 +42,11 @@ class CmpGeneralProcessor(AbstractOperationProcessor):
             *context.issuer_credential.get_certificate_chain(),
         ]
         rollover = CaRolloverService.get_active_rollover(ca)
-        if rollover and rollover.state == CaRolloverState.PREPARATION and rollover.new_issuing_ca:
+        if (
+            rollover
+            and rollover.state in (CaRolloverState.PREPARATION, CaRolloverState.TRANSITION)
+            and rollover.new_issuing_ca
+        ):
             credential = rollover.new_issuing_ca.get_credential()
             if credential is not None:
                 certificates.extend([credential.get_certificate(), *credential.get_certificate_chain()])

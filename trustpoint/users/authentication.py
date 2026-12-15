@@ -196,6 +196,7 @@ class ClientCertificateBackend(ModelBackend):
             .filter(
                 enabled=True,
                 issuing_ca__ca_role=CaModel.CaRole.MANAGEMENT,
+                issuing_ca__is_active=True,
             )
             .first()
         )

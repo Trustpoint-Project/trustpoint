@@ -10,9 +10,12 @@ from typing import Any
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework import serializers
+from trustpoint_core.serializer import CredentialSerializer
 
+from management.models import SecurityConfig
 from pki.models import RemoteIssuedCredentialModel
 from pki.models.cert_profile import CertificateProfileModel
 from pki.serializer.owner_credential import (
@@ -25,6 +28,12 @@ from pki.util.x509 import CertificateGenerator
 pytestmark = pytest.mark.django_db
 
 TEST_KEY_PASSWORD = 'unit-test-secret-password'  # noqa: S105
+
+
+@pytest.fixture(autouse=True)
+def allow_imported_owner_private_keys() -> None:
+    """Permit imported DevOwnerID keys in tests that exercise import success."""
+    SecurityConfig.objects.get_or_create(pk=1, defaults={'allow_imported_private_keys': True})
 
 
 def _dev_owner_id_material() -> tuple[x509.Certificate, Any, x509.Certificate]:
@@ -90,7 +99,6 @@ class TestOwnerCredentialSerializer:
     def test_private_key_material_is_never_serialized(self) -> None:
         """Serialized DevOwnerIDs never expose private keys or passwords."""
         certificate, private_key, _root = _dev_owner_id_material()
-        from trustpoint_core.serializer import CredentialSerializer
 
         owner = RemoteIssuedCredentialModel.create_imported_dev_owner_id(
             common_name='oc-secret',
@@ -102,6 +110,18 @@ class TestOwnerCredentialSerializer:
         payload = str(OwnerCredentialSerializer(owner).data)
         assert 'PRIVATE KEY' not in payload
         assert TEST_KEY_PASSWORD not in payload
+
+    def test_import_rejected_when_private_key_imports_are_disabled(self) -> None:
+        """The active security policy blocks raw DevOwnerID private-key imports."""
+        SecurityConfig.objects.filter(pk=1).update(allow_imported_private_keys=False)
+        certificate, private_key, _root = _dev_owner_id_material()
+        with pytest.raises(DjangoValidationError, match='disabled by the active security policy'):
+            RemoteIssuedCredentialModel.create_imported_dev_owner_id(
+                common_name='oc-disabled',
+                credential_serializer=CredentialSerializer(
+                    private_key=private_key, certificate=certificate, additional_certificates=[]
+                ),
+            )
 
 
 class TestOwnerCredentialFileImportSerializer:

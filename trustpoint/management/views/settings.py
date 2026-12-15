@@ -373,7 +373,9 @@ def save_account_security_policy(form: AccountSecurityConfigForm, request: HttpR
         config = form.save()
         if form.changed_data:
             record_operational_settings_change(
-                target=config, actor=request.user, action='account_security_policy_updated',
+                target=config,
+                actor=request.user,
+                action='account_security_policy_updated',
                 details={'fields': form.changed_data},
             )
 
@@ -657,9 +659,10 @@ class SettingsTabView(UserPermissionRequiredMixin, TemplateView):
         return self.render_to_response(context)
 
 
-class SecuritySettingsView(SettingsFormViewMixin[SecurityConfigForm]):
+class SecuritySettingsView(UserPermissionRequiredMixin, SettingsFormViewMixin[SecurityConfigForm]):
     """View for managing security settings."""
 
+    permission_required = AppPermissions.MANAGE_SECURITY_CONFIGURATION
     template_name = 'management/includes/security_configuration.html'
     form_class = SecurityConfigForm
     setting_type = 'security'

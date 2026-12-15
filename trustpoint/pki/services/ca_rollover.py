@@ -9,6 +9,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from cryptography import x509
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from django.db import IntegrityError, transaction
 from django.db.models import Q
@@ -304,6 +305,41 @@ class CaRolloverService:
                 CaRolloverState.TRANSITION,
             ],
         ).first()
+
+    @staticmethod
+    def get_acceptable_issuer_cas(domain: object) -> list[CaModel]:
+        """Return the domain CA plus old/new CAs from active or completed rollovers."""
+        issuing_ca = getattr(domain, 'issuing_ca', None)
+        if issuing_ca is None:
+            return []
+        cas: list[CaModel] = [issuing_ca]
+        rollover = CaRolloverService.get_active_rollover(issuing_ca)
+        if rollover is not None and rollover.new_issuing_ca is not None:
+            cas.append(rollover.new_issuing_ca)
+        completed_rollovers = (
+            CaRolloverModel.objects.filter(state=CaRolloverState.COMPLETED)
+            .filter(Q(old_issuing_ca=issuing_ca) | Q(new_issuing_ca=issuing_ca))
+            .select_related('old_issuing_ca', 'new_issuing_ca')
+        )
+        for completed in completed_rollovers:
+            cas.append(completed.old_issuing_ca)
+            if completed.new_issuing_ca is not None:
+                cas.append(completed.new_issuing_ca)
+        return list(dict.fromkeys(cas))
+
+    @staticmethod
+    def is_certificate_issued_by_domain_or_rollover_ca(domain: object, certificate: x509.Certificate) -> bool:
+        """Return whether a certificate was issued by the domain CA or a rollover CA."""
+        for ca in CaRolloverService.get_acceptable_issuer_cas(domain):
+            credential = ca.get_credential()
+            if credential is None:
+                continue
+            try:
+                certificate.verify_directly_issued_by(credential.get_certificate())
+            except (InvalidSignature, TypeError, ValueError):
+                continue
+            return True
+        return False
 
     @staticmethod
     def get_rollovers_distributing_trust(issuing_ca_ids: set[int]) -> dict[int, CaRolloverModel]:

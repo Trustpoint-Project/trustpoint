@@ -506,13 +506,13 @@ class WorkflowDispatchService:
 
         ca_ids = ir_sources.get('ca_ids') or []
         domain_ids = ir_sources.get('domain_ids') or []
-        device_ids = ir_sources.get('device_ids') or []
+        device_ids = {str(x).strip() for x in (ir_sources.get('device_ids') or []) if not isinstance(x, bool)}
 
         if source.ca_id is not None and source.ca_id in ca_ids:
             return True
         if source.domain_id is not None and source.domain_id in domain_ids:
             return True
-        return source.device_id is not None and source.device_id in device_ids
+        return source.device_id is not None and str(source.device_id) in device_ids
 
     @transaction.atomic
     def _create_instance(

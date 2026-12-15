@@ -488,23 +488,26 @@ def _setup_completed() -> bool:
 def _encrypted_data_exists() -> bool:
     """Return whether the database already stores application-secret ciphertext.
 
-    Compare the stored column to the empty string, so no field is decrypted with a
-    missing DEK. A partial restore that lost the app-secret tables must never look
-    like a fresh installation.
+    Compare the stored column to NULL/empty without decrypting, so every encrypted
+    model field is covered even if a partial restore lost the app-secret tables.
     """
-    from onboarding.models import NoOnboardingConfigModel, OnboardingConfigModel  # noqa: PLC0415
-    from pki.models import CredentialModel  # noqa: PLC0415
+    from django.apps import apps  # noqa: PLC0415
 
-    encrypted_fields = (
-        (CredentialModel, 'private_key'),
-        (OnboardingConfigModel, 'est_password'),
-        (OnboardingConfigModel, 'cmp_shared_secret'),
-        (OnboardingConfigModel, 'scep_challenge'),
-        (NoOnboardingConfigModel, 'est_password'),
-        (NoOnboardingConfigModel, 'cmp_shared_secret'),
-        (NoOnboardingConfigModel, 'scep_challenge'),
-    )
-    return any(model.objects.exclude(**{field: ''}).exists() for model, field in encrypted_fields)
+    from util.encrypted_fields import _EncryptedFieldMixin  # noqa: PLC0415
+
+    for model in apps.get_models():
+        meta = model._meta  # noqa: SLF001
+        if meta.abstract or meta.proxy:
+            continue
+        for field in meta.concrete_fields:
+            if not isinstance(field, _EncryptedFieldMixin):
+                continue
+            queryset = model._base_manager.using(connection.alias).exclude(  # noqa: SLF001
+                **{f'{field.name}__isnull': True}
+            )
+            if queryset.exclude(**{field.name: ''}).exists():
+                return True
+    return False
 
 
 class Pkcs11AppSecretService(BaseAppSecretService):
@@ -543,7 +546,7 @@ class Pkcs11AppSecretService(BaseAppSecretService):
                     msg = 'Wrapped DEK exists without its initialization marker. Restore consistent database state.'
                     raise AppSecretConfigurationError(msg)
                 return
-            if backend.dek_initialized or _setup_completed():
+            if backend.dek_initialized or _setup_completed() or _encrypted_data_exists():
                 msg = 'PKCS#11 DEK is missing in an initialized installation. Restore the database backup.'
                 raise AppSecretConfigurationError(msg)
             with self._open_session() as session:

@@ -57,9 +57,10 @@ class SignerTableView(
     default_sort_param = 'unique_name'
 
 
-class SignerAddMethodSelectView(SignerContextMixin, FormView[SignerAddMethodSelectForm]):
+class SignerAddMethodSelectView(UserPermissionRequiredMixin, SignerContextMixin, FormView[SignerAddMethodSelectForm]):
     """View to select the method to add a Signer."""
 
+    permission_required = AppPermissions.MANAGE_SIGNER
     template_name = 'signer/add/method_select.html'
     form_class = SignerAddMethodSelectForm
 
@@ -79,9 +80,10 @@ class SignerAddMethodSelectView(SignerContextMixin, FormView[SignerAddMethodSele
         return HttpResponseRedirect(reverse_lazy('signer:signer-add-method_select'))
 
 
-class SignerGenerateView(SignerContextMixin, FormView[SignerGenerateForm]):
+class SignerGenerateView(UserPermissionRequiredMixin, SignerContextMixin, FormView[SignerGenerateForm]):
     """View to generate a Signer with the configured crypto backend."""
 
+    permission_required = AppPermissions.MANAGE_SIGNER
     template_name = 'signer/add/generate.html'
     form_class = SignerGenerateForm
     success_url = reverse_lazy('signer:signer_list')
@@ -107,9 +109,12 @@ class SignerGenerateView(SignerContextMixin, FormView[SignerGenerateForm]):
         return super().form_valid(form)
 
 
-class SignerAddFileImportFileTypeSelectView(SignerContextMixin, FormView[SignerAddFileTypeSelectForm]):
+class SignerAddFileImportFileTypeSelectView(
+    UserPermissionRequiredMixin, SignerContextMixin, FormView[SignerAddFileTypeSelectForm]
+):
     """View to select the file type when importing a Signer."""
 
+    permission_required = AppPermissions.MANAGE_SIGNER
     template_name = 'signer/add/file_type_select.html'
     form_class = SignerAddFileTypeSelectForm
 
@@ -239,9 +244,10 @@ class SignedMessagesListView(UserPermissionRequiredMixin, SignerContextMixin, Li
         return context
 
 
-class SignerBulkDeleteConfirmView(SignerContextMixin, BulkDeleteView):
+class SignerBulkDeleteConfirmView(UserPermissionRequiredMixin, SignerContextMixin, BulkDeleteView):
     """View to confirm the deletion of multiple Signers."""
 
+    permission_required = AppPermissions.MANAGE_SIGNER
     model = SignerModel
     success_url = reverse_lazy('signer:signer_list')
     ignore_url = reverse_lazy('signer:signer_list')
@@ -357,9 +363,10 @@ class SignHashView(UserPermissionRequiredMixin, LoggerMixin, SignerContextMixin,
             return self.form_invalid(form)
 
 
-class SignHashSuccessView(SignerContextMixin, View):
+class SignHashSuccessView(UserPermissionRequiredMixin, SignerContextMixin, View):
     """View to display the signature result."""
 
+    permission_required = AppPermissions.MANAGE_SIGNER
     template_name = 'signer/sign_hash_success.html'
 
     def get(self, request: HttpRequest) -> HttpResponse:

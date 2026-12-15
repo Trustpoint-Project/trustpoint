@@ -296,7 +296,11 @@ class SecurityConfigAuthorization(AuthorizationComponent, LoggerMixin):
             if isinstance(profile_validated, (x509.CertificateSigningRequest, CertificateBuilder))
             else csr
         )
-        self._check_ca_issuance(ca_check_target, cfg)
+        self._check_ca_issuance(
+            ca_check_target,
+            cfg,
+            allow_ca_certificate_request=context.allow_ca_certificate_request,
+        )
 
     @staticmethod
     def _get_public_key(req: _CertRequest) -> object | None:
@@ -335,16 +339,24 @@ class SecurityConfigAuthorization(AuthorizationComponent, LoggerMixin):
         self,
         csr: _CertRequest | None,
         cfg: SecurityConfig,
+        *,
+        allow_ca_certificate_request: bool = False,
     ) -> None:
-        """Reject CA certificate requests when :attr:`SecurityConfig.allow_ca_issuance` is ``False``."""
-        if cfg.allow_ca_issuance or csr is None:
+        """Reject CA requests unless both the security policy and request context allow them."""
+        if csr is None:
             return
 
         for ext in self._get_extensions(csr):
-            if isinstance(ext.value, x509.BasicConstraints) and ext.value.ca:
+            if not (isinstance(ext.value, x509.BasicConstraints) and ext.value.ca):
+                continue
+            if not cfg.allow_ca_issuance:
                 msg = (
                     'CA certificate issuance (BasicConstraints ca=True) is not permitted by the active security policy.'
                 )
+                self.logger.warning('SecurityConfigAuthorization: %s', msg)
+                raise ValueError(msg)
+            if not allow_ca_certificate_request:
+                msg = 'CA certificate requests are not permitted for this request.'
                 self.logger.warning('SecurityConfigAuthorization: %s', msg)
                 raise ValueError(msg)
 

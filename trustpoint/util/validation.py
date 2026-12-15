@@ -73,6 +73,9 @@ def _is_ip_blocked(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     Private (RFC 1918) and IPv6 ULA ranges are intentionally absent: workflow
     webhooks are expected to deliver to internal services.
     """
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return _is_ip_blocked(ip.ipv4_mapped)
+
     blocked_ranges = [
         ipaddress.ip_network('0.0.0.0/8'),  # This host
         ipaddress.ip_network('100.64.0.0/10'),  # RFC 6598 (carrier-grade NAT)
@@ -85,9 +88,17 @@ def _is_ip_blocked(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
         ipaddress.ip_network('203.0.113.0/24'),  # RFC 5737 (documentation)
         ipaddress.ip_network('224.0.0.0/4'),  # Multicast
         ipaddress.ip_network('240.0.0.0/4'),  # Reserved
+        ipaddress.ip_network('::/128'),  # Unspecified
+        ipaddress.ip_network('::1/128'),  # Loopback
+        ipaddress.ip_network('100::/64'),  # Discard-only
+        ipaddress.ip_network('2001:2::/48'),  # Benchmarking
+        ipaddress.ip_network('2001:db8::/32'),  # Documentation
+        ipaddress.ip_network('fec0::/10'),  # Deprecated site-local
+        ipaddress.ip_network('fe80::/10'),  # Link-local
+        ipaddress.ip_network('ff00::/8'),  # Multicast
     ]
 
-    return any(ip in network for network in blocked_ranges)
+    return any(ip.version == network.version and ip in network for network in blocked_ranges)
 
 
 def _validate_webhook_scheme_and_host(parsed: ParseResult) -> None:
@@ -143,9 +154,19 @@ def _validate_hostname_and_ip(
 
 def _check_localhost_forbidden(hostname: str, *, allow_localhost: bool) -> None:
     """Check if localhost is forbidden."""
-    # ruff: noqa: S104
-    localhost_names = ('localhost', '127.0.0.1', '::1', '0.0.0.0', '0:0:0:0:0:0:0:0')
-    if not allow_localhost and hostname.lower() in localhost_names:
+    if allow_localhost:
+        return
+    normalized = hostname.strip().strip('[]').lower()
+    if normalized.rstrip('.') == 'localhost' or normalized.endswith('.localhost'):
+        msg = 'Hostname cannot target localhost or loopback addresses.'
+        raise ValidationError(msg)
+    try:
+        ip = ipaddress.ip_address(normalized)
+    except ValueError:
+        return
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    if ip.is_loopback or ip.is_unspecified:
         msg = 'Hostname cannot target localhost or loopback addresses.'
         raise ValidationError(msg)
 

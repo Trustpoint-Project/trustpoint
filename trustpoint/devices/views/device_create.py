@@ -30,6 +30,7 @@ from trustpoint.page_context import (
     DEVICES_PAGE_DEVICES_SUBCATEGORY,
     PageContextMixin,
 )
+from trustpoint.views.base import UserPermissionRequiredMixin
 from users.permissions import AppPermissions
 
 DeviceWithoutDomainErrorMsg = gettext_lazy('Device does not have an associated domain.')
@@ -42,9 +43,10 @@ ActiveTrustpointTlsServerCredentialModelMissingErrorMsg = gettext_lazy(
 PublicKeyInfoMissingErrorMsg = DeviceWithoutDomainErrorMsg
 
 
-class AbstractCreateChooseOnboaringView(PageContextMixin, TemplateView):
+class AbstractCreateChooseOnboaringView(UserPermissionRequiredMixin, PageContextMixin, TemplateView):
     """Abstract view for choosing if the new device shall be onboarded or not."""
 
+    permission_required = AppPermissions.MANAGE_DEVICES
     http_method_names = ('get',)
     template_name = 'devices/create_choose_onboarding.html'
 
@@ -96,9 +98,10 @@ class OpcUaGdsPushCreateChooseOnboardingView(RedirectView):
     pattern_name = 'devices:devices_create'
 
 
-class AbstractCreateAddOnboardingTypeView(PageContextMixin, TemplateView):
+class AbstractCreateAddOnboardingTypeView(UserPermissionRequiredMixin, PageContextMixin, TemplateView):
     """Abstract view for choosing how new device shall be added."""
 
+    permission_required = AppPermissions.MANAGE_DEVICES
     http_method_names = ('get',)
     template_name = 'devices/add_onboarding_type.html'
 
@@ -127,9 +130,10 @@ class DeviceCreateAddOnboardingTypeView(AbstractCreateAddOnboardingTypeView):
     page_name = DEVICES_PAGE_DEVICES_SUBCATEGORY
 
 
-class DeviceCreateView(PageContextMixin, FormView[forms.Form]):
+class DeviceCreateView(UserPermissionRequiredMixin, PageContextMixin, FormView[forms.Form]):
     """Create and audit a device using the selected onboarding form."""
 
+    permission_required = AppPermissions.MANAGE_DEVICES
     http_method_names = ('get', 'post')
 
     template_name = 'devices/create.html'
