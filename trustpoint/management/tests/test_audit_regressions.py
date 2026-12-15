@@ -26,6 +26,7 @@ from management.views import notifications, tls
 from management.views.backend_configuration import BackendConfigurationView
 from management.views.logging import LoggingViewSet
 from management.views.service_accounts import (
+    ServiceAccountCreateView,
     generate_credential_view,
     revoke_credential_view,
     service_account_created_view,
@@ -197,6 +198,21 @@ def test_notification_status_changes_require_post(manager):
     assert not notification.statuses.filter(status='NEW').exists()
     notifications.NotificationMarkSolvedView.as_view()(request(manager), pk=notification.pk)
     assert notification.statuses.filter(status='SOLV').exists()
+
+
+def test_browser_service_account_creation_rolls_back_if_credential_issue_fails(manager, monkeypatch):
+    grant(manager, 'manage_service_accounts')
+    view = ServiceAccountCreateView()
+    view.request = request(manager)
+    account = TrustpointUser(username='failed-service', role=BuiltinRole.get_service_group())
+    form = Mock()
+    form.save.return_value = account
+    monkeypatch.setattr(ServiceAccountCredential, 'issue', Mock(side_effect=RuntimeError('credential write failed')))
+
+    with pytest.raises(RuntimeError, match='credential write failed'):
+        view.form_valid(form)
+
+    assert not TrustpointUser.objects.filter(username=account.username).exists()
 
 
 def test_service_manager_rotates_and_revokes_with_app_permission(manager):

@@ -306,22 +306,19 @@ class CaRolloverService:
         ).first()
 
     @staticmethod
-    def get_prepared_rollovers(issuing_ca_ids: set[int]) -> dict[int, CaRolloverModel]:
-        """Return prepared rollovers for many CAs in one query, keyed by old CA id."""
+    def get_rollovers_distributing_trust(issuing_ca_ids: set[int]) -> dict[int, CaRolloverModel]:
+        """Return rollovers publishing both CA chains, keyed by old CA id."""
         if not issuing_ca_ids:
             return {}
-        prepared = (
+        rollovers = (
             CaRolloverModel.objects.filter(
                 old_issuing_ca_id__in=issuing_ca_ids,
-                state=CaRolloverState.PREPARATION,
+                state__in=(CaRolloverState.PREPARATION, CaRolloverState.TRANSITION),
             )
             .select_related('new_issuing_ca__credential')
             .order_by('pk')
         )
-        rollovers: dict[int, CaRolloverModel] = {}
-        for rollover in prepared:
-            rollovers.setdefault(rollover.old_issuing_ca_id, rollover)
-        return rollovers
+        return {rollover.old_issuing_ca_id: rollover for rollover in rollovers}
 
     @staticmethod
     def get_rollover_history(issuing_ca: CaModel) -> QuerySet[CaRolloverModel]:

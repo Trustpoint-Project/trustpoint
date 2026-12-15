@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
 from typing import ClassVar
 
 from django.conf import settings
@@ -237,40 +236,26 @@ class CaRolloverModel(LoggerMixin, models.Model):
         return [device.common_name for device in devices if not deployed.get(device.pk, False)]
 
     def schedule_transition_check(self) -> None:
-        """Schedule a task to check if this rollover should transition from PREPARATION to TRANSITION.
-
-        Creates a scheduled task in Django-Q2 that will execute at the transition_scheduled_at time.
-        If no transition time is set, schedules a periodic check instead.
-        """
+        """Schedule the automatic transition when a transition time is configured."""
         if self.state != CaRolloverState.PREPARATION:
             self.logger.debug('Rollover %s is not in PREPARATION state, skipping scheduling', self.id)
             return
 
-        base_name = f'rollover_transition_check_{self.id}'
-        Schedule.objects.filter(name__startswith=base_name).delete()
+        name = f'rollover_transition_check_{self.id}'
+        Schedule.objects.filter(name__startswith=f'{name}_').delete()
+        if self.transition_scheduled_at is None:
+            Schedule.objects.filter(name=name).delete()
+            return
 
-        if self.transition_scheduled_at:
-            upsert_schedule(
-                name=f'{base_name}_{self.transition_scheduled_at.timestamp()}',
-                func='pki.tasks.check_rollover_transition',
-                defaults={
-                    'args': (self.id,),
-                    'schedule_type': 'O',
-                    'next_run': self.transition_scheduled_at,
-                },
-            )
-            self.logger.info(
-                'Scheduled automatic transition check for rollover %s at %s', self.id, self.transition_scheduled_at
-            )
-        else:
-            check_time = timezone.now() + timedelta(minutes=5)
-            upsert_schedule(
-                name=f'{base_name}_{check_time.timestamp()}',
-                func='pki.tasks.check_rollover_transition',
-                defaults={
-                    'args': (self.id,),
-                    'schedule_type': 'O',
-                    'next_run': check_time,
-                },
-            )
-            self.logger.info('Scheduled periodic transition check for rollover %s', self.id)
+        upsert_schedule(
+            name=name,
+            func='pki.tasks.check_rollover_transition',
+            defaults={
+                'args': (self.id,),
+                'schedule_type': Schedule.ONCE,
+                'next_run': self.transition_scheduled_at,
+            },
+        )
+        self.logger.info(
+            'Scheduled automatic transition check for rollover %s at %s', self.id, self.transition_scheduled_at
+        )

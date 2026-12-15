@@ -9,6 +9,7 @@ import json
 from typing import TYPE_CHECKING
 
 from django.conf import settings
+from django.db import transaction
 from django.http import HttpRequest
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import status
@@ -259,15 +260,16 @@ class CertificateRevokeView(LoggerMixin, APIView):
         issued_credential = credential_or_response
 
         try:
-            revoked_successfully, message = revoke_primary_certificate(issued_credential_id, revocation_reason)
+            with transaction.atomic():
+                revoked_successfully, message = revoke_primary_certificate(issued_credential_id, revocation_reason)
+                if revoked_successfully:
+                    self._write_audit_log(request, issued_credential)
         except Exception:
             self.logger.exception('Failed to revoke issued credential %s', issued_credential_id)
             revoked_successfully = False
             message = 'Failed to revoke certificate. See logs for more information.'
         if not revoked_successfully:
             return self._map_revocation_failure(message)
-
-        self._write_audit_log(request, issued_credential)
 
         response_serializer = CertificateRevokeResponseSerializer(
             {'detail': message, 'issued_credential_id': issued_credential_id}

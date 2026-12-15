@@ -697,7 +697,10 @@ class NotificationConfig(models.Model):
 
         try:
             next_task = (
-                Schedule.objects.filter(func='management.tasks.execute_all_notifications', schedule_type='O')
+                Schedule.objects.filter(
+                    func='management.tasks.execute_all_notifications',
+                    schedule_type=Schedule.MINUTES,
+                )
                 .order_by('next_run')
                 .first()
             )

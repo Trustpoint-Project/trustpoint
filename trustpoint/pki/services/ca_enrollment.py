@@ -40,6 +40,7 @@ def validate_ca_enrollment_certificate(ca: CaModel, certificate: x509.Certificat
     return ca.credential
 
 
+@transaction.atomic
 def finalize_est_issuing_ca(  # noqa: PLR0913 - Mirrors the remote PKI configuration fields.
     *,
     credential: CredentialModel,

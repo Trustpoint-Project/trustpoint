@@ -20,6 +20,8 @@ from pki.models.certificate import CertificateModel, RevokedCertificateModel
 from rest_pki.api_views import CertificateRevokeView
 from users.permissions import AppPermissions
 
+pytestmark = pytest.mark.django_db
+
 if TYPE_CHECKING:
     from django.contrib.auth.models import AbstractUser
 
@@ -248,6 +250,17 @@ def test_revoke_creates_revoked_certificate_row(tls_client_credential_instance: 
 
     certificate.refresh_from_db()
     assert certificate.certificate_status == CertificateModel.CertificateStatus.REVOKED
+
+
+def test_revoke_rolls_back_when_audit_write_fails(tls_client_credential_instance: dict[str, Any]) -> None:
+    issued_credential = tls_client_credential_instance['issued_credential']
+    user = _make_user_with_revoke_permission()
+
+    with patch('rest_pki.api_views.AuditLog.create_entry', side_effect=RuntimeError('audit unavailable')):
+        response = _post(user, {'issued_credential_id': issued_credential.pk})
+
+    assert response.status_code == HTTP_INTERNAL_SERVER_ERROR
+    assert not RevokedCertificateModel.objects.filter(certificate=issued_credential.credential.certificate).exists()
 
 
 URL = '/api/rest-pki/revoke/'

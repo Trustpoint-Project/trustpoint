@@ -500,7 +500,12 @@ class SecurityConfigForm(forms.ModelForm[SecurityConfig]):
                 f'Minimum key size for this level is {default_rsa}.',
             )
 
-        for field in ['allow_ca_issuance', 'allow_self_signed_ca_creation', 'allow_self_signed_ca']:
+        for field in (
+            'allow_ca_issuance',
+            'allow_self_signed_ca_creation',
+            'allow_self_signed_ca',
+            'allow_imported_private_keys',
+        ):
             if not defaults.get(field) and cleaned.get(field):
                 self.add_error(field, 'This feature cannot be enabled at this security level.')
 

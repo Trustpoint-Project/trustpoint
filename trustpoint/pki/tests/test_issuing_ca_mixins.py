@@ -10,9 +10,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
+from django.core.exceptions import ValidationError
 from django.test import RequestFactory
 
-from pki.models import CertificateProfileModel
+from pki.models import CertificateProfileModel, CredentialModel
+from pki.services.ca_enrollment import finalize_est_issuing_ca
 from pki.util.certificate_request import build_cert_content_summary
 from pki.views.issuing_cas import (
     IssuingCaDefineCertContentEstView,
@@ -102,3 +104,63 @@ def test_request_cert_views_redirect_when_content_is_missing() -> None:
 
     assert response.status_code == HTTPStatus.FOUND
     redirect.assert_called_once_with('pki:issuing_cas-define-cert-content-cmp', pk=7)
+
+
+def test_est_request_redirects_on_django_validation_error() -> None:
+    credential = SimpleNamespace(pk=7)
+    view = IssuingCaRequestCertEstView()
+    view.state = {'content': {'common_name': 'remote-ca'}, 'profile_pk': 1, 'truststore_pk': 1}
+    view.session_key = 'enrollment-state'
+    request = RequestFactory().post('/')
+    request.session = {view.session_key: view.state}
+    view.get_object = Mock(return_value=credential)
+    view.build_enrollment_context = Mock()
+    view.enroll = Mock(return_value=(object(), []))
+    view.finalize = Mock(side_effect=ValidationError('The certificate is missing CA extensions.'))
+
+    with (
+        patch('pki.views.est_request.get_object_or_404'),
+        patch('pki.views.est_request.messages.error') as error_message,
+    ):
+        response = view.post(request)
+
+    assert response.status_code == HTTPStatus.FOUND
+    assert view.session_key in request.session
+    assert 'missing CA extensions' in error_message.call_args.args[1]
+
+
+@pytest.mark.django_db
+def test_est_ca_attachment_rolls_back_if_later_configuration_fails(issuing_ca_instance) -> None:
+    existing = issuing_ca_instance['issuing_ca'].credential
+    pending = CredentialModel.objects.create(
+        credential_type=CredentialModel.CredentialTypeChoice.ISSUING_CA,
+        managed_private_key=existing.managed_private_key,
+    )
+
+    def attach(credential, *_args):
+        CredentialModel.objects.filter(pk=credential.pk).update(certificate=existing.certificate)
+
+    with (
+        patch('pki.services.ca_enrollment._attach_est_ca_certificate', side_effect=attach),
+        patch(
+            'pki.services.ca_enrollment.NoOnboardingConfigModel.objects.create',
+            side_effect=ValidationError('Configuration rejected.'),
+        ),
+        pytest.raises(ValidationError, match='Configuration rejected'),
+    ):
+        finalize_est_issuing_ca(
+            credential=pending,
+            issued_cert=issuing_ca_instance['cert'],
+            extra_certs=[],
+            truststore=Mock(),
+            cert_profile=Mock(),
+            unique_name='est-rollback',
+            remote_host='ca.example',
+            remote_port=443,
+            remote_path='',
+            est_username='test',
+            est_password='test',
+        )
+
+    pending.refresh_from_db()
+    assert pending.certificate_id is None

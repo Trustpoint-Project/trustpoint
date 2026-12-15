@@ -425,7 +425,7 @@ class CertificateRequestCertView(CertificateRequestStateMixin, LoggerMixin, Deta
             self.logger.exception('Client error during certificate enrollment')
             messages.error(request, _('Enrollment failed: {error}').format(error=exc))
             return redirect(self.request_cert_url_name, pk=credential.pk)
-        except (ValueError, KeyError, ProfileValidationError, CryptoError) as exc:
+        except (ValueError, KeyError, ProfileValidationError, CryptoError, ValidationError) as exc:
             self.logger.exception('Failed to enroll certificate')
             messages.error(request, _('The certificate request could not be completed: {error}').format(error=exc))
             return redirect(self.edit_url_name, pk=credential.pk)

@@ -16,7 +16,6 @@ from django.views.decorators.csrf import csrf_exempt
 from trustpoint_core.serializer import CertificateCollectionSerializer
 
 from est.csrattrs import build_csrattrs
-from pki.models.ca_rollover import CaRolloverState
 from pki.models.cert_profile import CertificateProfileModel
 from pki.models.domain import DomainModel
 from pki.services.ca_rollover import CaRolloverService
@@ -156,16 +155,15 @@ class EstCACertsView(EstRequestedDomainExtractorMixin, View, LoggerMixin):
         *,
         active_rollovers: dict[int, 'CaRolloverModel'] | None = None,
     ) -> CertificateCollectionSerializer:
-        """Include the current CA chain and any prepared rollover chain."""
+        """Include both CA chains throughout preparation and transition."""
         if domain.issuing_ca is None:
             msg = 'The requested domain has no issuing CA configured'
             raise ValueError(msg)
         chain = EstCACertsView._get_ca_chain(domain.issuing_ca)
         if active_rollovers is None:
-            rollover = CaRolloverService.get_active_rollover(domain.issuing_ca)
-        else:
-            rollover = active_rollovers.get(domain.issuing_ca_id or 0)
-        if rollover and rollover.state == CaRolloverState.PREPARATION and rollover.new_issuing_ca:
+            active_rollovers = CaRolloverService.get_rollovers_distributing_trust({domain.issuing_ca.pk})
+        rollover = active_rollovers.get(domain.issuing_ca.pk)
+        if rollover and rollover.new_issuing_ca:
             chain = CertificateCollectionSerializer(
                 chain.as_crypto() + EstCACertsView._get_ca_chain(rollover.new_issuing_ca).as_crypto()
             )
@@ -178,9 +176,9 @@ class EstCACertsView(EstRequestedDomainExtractorMixin, View, LoggerMixin):
             .select_related('issuing_ca__credential')
             .order_by('pk')
         )
-        # Load every prepared rollover once instead of querying per domain.
+        # Load eligible rollovers once instead of querying per domain.
         issuing_ca_ids = {domain.issuing_ca_id for domain in domains if domain.issuing_ca_id is not None}
-        active_rollovers = CaRolloverService.get_prepared_rollovers(issuing_ca_ids)
+        active_rollovers = CaRolloverService.get_rollovers_distributing_trust(issuing_ca_ids)
 
         certificates = []
         for domain in {domain.issuing_ca_id: domain for domain in domains}.values():
