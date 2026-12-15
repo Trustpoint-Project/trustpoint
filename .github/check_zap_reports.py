@@ -12,7 +12,14 @@ from typing import Any
 from urllib.parse import urlsplit
 
 BLOCKING_RISK = 2
-TARGET_ORIGINS = {('http', None), ('http', 80), ('https', None), ('https', 443)}
+TARGET_ORIGINS = {
+    ('http', None),
+    ('http', 80),
+    ('http', 8080),
+    ('https', None),
+    ('https', 443),
+    ('https', 8443),
+}
 
 
 def _report_risks(data: dict[str, Any]) -> list[int]:

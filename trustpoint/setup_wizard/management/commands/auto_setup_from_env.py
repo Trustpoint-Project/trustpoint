@@ -64,6 +64,21 @@ class Command(BaseCommand):
             return default
         return raw_value.strip().lower() in {'1', 'true', 'yes', 'on'}
 
+    def _admin_password(self) -> str | None:
+        """Read a mounted initial password when configured."""
+        secret_file = os.getenv('TP_ADMIN_PASSWORD_FILE')
+        if not secret_file:
+            return self._env_value('TP_ADMIN_PASSWORD')
+        try:
+            value = Path(secret_file).read_text(encoding='utf-8').strip()
+        except (OSError, UnicodeError) as exc:
+            msg = 'Could not read TP_ADMIN_PASSWORD_FILE'
+            raise CommandError(msg) from exc
+        if not value:
+            msg = 'TP_ADMIN_PASSWORD_FILE is empty'
+            raise CommandError(msg)
+        return value
+
     def _ensure_admin_role(self) -> None:
         """Ensure the Admin role (Group) exists with proper superuser permissions."""
         self.stdout.write('Ensuring Admin role exists...')
@@ -224,7 +239,7 @@ class Command(BaseCommand):
 
         try:
             username = self._env_value('TP_ADMIN_USERNAME', required=True)
-            password = self._env_value('TP_ADMIN_PASSWORD', required=True)
+            password = self._admin_password()
             email = self._env_value('TP_ADMIN_EMAIL', required=False, default='') or ''
 
             inject_demo_data = self._env_bool('TP_INJECT_DEMO_DATA', default=False)

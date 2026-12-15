@@ -78,6 +78,7 @@ backups
 notifications
 environment_configuration
 docker_deployment
+margo_deployment
 performance
 upgrading
 

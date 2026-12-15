@@ -38,6 +38,12 @@ jobs:
     outputs:
       image: ${{ steps.get_version.outputs.ghcr_namespace }}/trustpoint@${{ steps.push-trustpoint.outputs.digest }}
       sbom_version: ${{ steps.get_version.outputs.sbom_version }}
+      publish_margo: ${{ steps.get_version.outputs.publish_margo }}
+      package_version: ${{ steps.get_version.outputs.package_version }}
+      revision: ${{ steps.get_version.outputs.revision }}
+      ghcr_namespace: ${{ steps.get_version.outputs.ghcr_namespace }}
+      trustpoint_digest: ${{ steps.push-trustpoint.outputs.digest }}
+      postgres_digest: ${{ steps.push-postgres.outputs.digest }}
     
     steps:
       - name: Checkout Code
@@ -69,10 +75,12 @@ jobs:
           revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
           is_release = ref.startswith('refs/tags/')
           publish_latest = is_release or ref == 'refs/heads/main'
+          publish_margo = is_release and Path('docker/margo/publish.sh').is_file()
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write(f'package_version={version}\nversion={tag}\n')
               output.write(f'revision={revision}\n')
               output.write(f'is_release={str(is_release).lower()}\n')
+              output.write(f'publish_margo={str(publish_margo).lower()}\n')
               output.write(f'publish_latest={str(publish_latest).lower()}\n')
               output.write(f'sbom_version={tag if is_release else revision}\n')
               output.write(f'ghcr_namespace=ghcr.io/{os.environ["GITHUB_REPOSITORY_OWNER"].lower()}\n')
@@ -196,3 +204,93 @@ jobs:
     with:
       image: ${{ needs.publish.outputs.image }}
       version: ${{ needs.publish.outputs.sbom_version }}
+
+  margo:
+    name: Validate and publish Margo artifacts
+    needs: publish
+    if: needs.publish.outputs.publish_margo == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    services:
+      validation-registry:
+        image: registry:3
+        ports:
+          - '127.0.0.1:5000:5000'
+    env:
+      MARGO_NAMESPACE: ${{ needs.publish.outputs.ghcr_namespace }}
+      PACKAGE_VERSION: ${{ needs.publish.outputs.package_version }}
+      TRUSTPOINT_DIGEST: ${{ needs.publish.outputs.trustpoint_digest }}
+      POSTGRES_DIGEST: ${{ needs.publish.outputs.postgres_digest }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.publish.outputs.revision }}
+      - uses: ./.github/actions/setup-uv-action
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: oras-project/setup-oras@v1
+        with:
+          version: 1.3.0
+      - name: Build and verify Margo artifacts
+        run: |
+          export MARGO_OUTPUT="$RUNNER_TEMP/trustpoint-margo"
+          echo "MARGO_OUTPUT=$MARGO_OUTPUT" >> "$GITHUB_ENV"
+          uv run python docker/margo/package.py --namespace "$MARGO_NAMESPACE" \
+            --trustpoint-digest "$TRUSTPOINT_DIGEST" --postgres-digest "$POSTGRES_DIGEST" --output "$MARGO_OUTPUT"
+          uv run pytest tests/test_margo_package.py -q -o md_report=false
+      - uses: actions/checkout@v7
+        with:
+          repository: margo/conformance_test_toolkit
+          ref: fff313e59b364b37d62764a65636369522c73481
+          path: .margo-ctt
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26'
+          cache-dependency-path: .margo-ctt/ctt-runner/app-supplier/go.sum
+      - name: Stage Margo artifacts for conformance validation
+        run: |
+          validation_namespace=localhost:5000/trustpoint-project
+          staging="$RUNNER_TEMP/trustpoint-margo-staging"
+          uv run python docker/margo/package.py --namespace "$validation_namespace" \
+            --trustpoint-digest "$TRUSTPOINT_DIGEST" --postgres-digest "$POSTGRES_DIGEST" --output "$staging"
+          oras cp --from-oci-layout --to-plain-http "$MARGO_OUTPUT/component:$PACKAGE_VERSION" \
+            "$validation_namespace/trustpoint-margo-compose:$PACKAGE_VERSION"
+          oras cp --from-oci-layout --to-plain-http "$staging/application:$PACKAGE_VERSION" \
+            "$validation_namespace/trustpoint-margo:$PACKAGE_VERSION"
+      - name: Run official Margo Application Supplier validation
+        working-directory: .margo-ctt/ctt-runner/app-supplier/scripts
+        run: |
+          set -o pipefail
+          go run . "oci://localhost:5000/trustpoint-project/trustpoint-margo:$PACKAGE_VERSION" \
+            | tee "$RUNNER_TEMP/margo-validation.txt"
+          grep -Fx 'Validation Result : PASSED' "$RUNNER_TEMP/margo-validation.txt"
+      - name: Test unattended deployment, persistence and removal
+        run: |
+          bash docker/margo/check-lifecycle.sh "$MARGO_OUTPUT/trustpoint-$PACKAGE_VERSION-compose.tar.gz" "$PACKAGE_VERSION"
+      - name: Test upgrade from Trustpoint v1.0.3
+        env:
+          PREVIOUS_IMAGE: ghcr.io/trustpoint-project/trustpoint@sha256:c9f6d87f6e308989b2eaf9822c9b1fa48c7ecd0b0e1a0e78104b7ff66c4ebe28
+        run: |
+          bash docker/margo/check-lifecycle.sh "$MARGO_OUTPUT/trustpoint-$PACKAGE_VERSION-compose.tar.gz" \
+            "$PACKAGE_VERSION" "$PREVIOUS_IMAGE"
+      - name: Publish Compose Component and Application Package
+        run: |
+          bash docker/margo/publish.sh "$MARGO_OUTPUT" "$MARGO_NAMESPACE" "$PACKAGE_VERSION"
+      - name: Verify anonymous pulls for Margo devices
+        run: |
+          set -Eeuo pipefail
+          trap 'echo "::error::Anonymous pull failed. Check the visibility of the Margo packages and release images, then rerun the failed job."' ERR
+          config=$(mktemp -d "$RUNNER_TEMP/margo-anonymous.XXXXXX")
+          printf '{"auths":{}}\n' > "$config/config.json"
+          for name in trustpoint-margo-compose trustpoint-margo; do
+            oras pull --registry-config "$config/config.json" --output "$config/$name" \
+              "$MARGO_NAMESPACE/$name:$PACKAGE_VERSION"
+          done
+          docker --config "$config" pull "$MARGO_NAMESPACE/trustpoint@$TRUSTPOINT_DIGEST"
+          docker --config "$config" pull "$MARGO_NAMESPACE/trustpoint-postgres@$POSTGRES_DIGEST"

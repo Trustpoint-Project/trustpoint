@@ -26,6 +26,10 @@ jobs:
   backup-and-restore:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # Non-privileged host ports so a busy 80/443 on the runner cannot fail the job.
+      TP_HTTP_PORT: '8080'
+      TP_HTTPS_PORT: '8443'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -115,6 +119,9 @@ jobs:
       TRUSTPOINT_PHASE: operational
       TRUSTPOINT_OPERATIONAL_DATABASE: postgresql
       TRUSTPOINT_IMAGE: trustpoint-reference-upgrade:ci
+      # Non-privileged host ports so a busy 80/443 on the runner cannot fail the job.
+      TP_HTTP_PORT: '8080'
+      TP_HTTPS_PORT: '8443'
 
     steps:
       - name: Checkout repository

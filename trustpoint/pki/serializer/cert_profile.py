@@ -48,8 +48,12 @@ class CertProfileSerializer(serializers.ModelSerializer[CertificateProfileModel]
             profile = _validated_profile(value)
             validate_ca_credential_type(profile)
             enforce_profile_validity(profile.validity.model_dump(), profile.credential_type)
-        except ValueError as exc:
-            raise serializers.ValidationError(str(exc)) from exc
+        except json.JSONDecodeError:
+            msg = 'Invalid JSON format.'
+            raise serializers.ValidationError(msg) from None
+        except ValueError:
+            msg = 'This JSON is not a valid certificate profile.'
+            raise serializers.ValidationError(msg) from None
         self._validated_credential_type = profile.credential_type
         return value
 

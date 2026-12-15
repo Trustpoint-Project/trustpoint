@@ -76,6 +76,8 @@ class TestBackupFileApi:
         with patch('management.views.backup.async_task', side_effect=OSError('disk full')):
             response = backup_client.post(reverse('backup-file-list'))
         assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert response.data['detail'] == 'Could not queue the backup.'
+        assert 'disk full' not in response.data['detail']
 
     def test_download_streams_the_file(self, backup_client: APIClient, backup_dir: Path) -> None:
         """The download is an attachment; without a manifest the raw dump is streamed."""

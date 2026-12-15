@@ -590,7 +590,7 @@ class BackupViewSet(viewsets.ReadOnlyModelViewSet[Any]):
 
 
 @extend_schema(tags=['Backup'])
-class BackupFileViewSet(viewsets.GenericViewSet[Any]):
+class BackupFileViewSet(LoggerMixin, viewsets.GenericViewSet[Any]):
     """Queue backups and list or download completed artifacts."""
 
     permission_classes: ClassVar = [CanManageBackup]  # type: ignore[misc]
@@ -640,6 +640,7 @@ class BackupFileViewSet(viewsets.GenericViewSet[Any]):
         try:
             task_id = queue_backup()
         except (DatabaseError, OSError):
+            self.logger.exception('Could not queue the backup.')
             return Response({'detail': 'Could not queue the backup.'}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         location = reverse('backup-file-job-status', kwargs={'job_id': task_id})
         return Response(
