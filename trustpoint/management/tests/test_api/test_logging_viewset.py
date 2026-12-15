@@ -118,7 +118,9 @@ class TestLoggingViewSetListFiles:
             assert 'size' in item
             assert 'modified' in item
 
-    def test_list_files_returns_404_when_directory_missing(self, authenticated_client: APIClient, tmp_path: Path) -> None:
+    def test_list_files_returns_404_when_directory_missing(
+        self, authenticated_client: APIClient, tmp_path: Path
+    ) -> None:
         """list_files returns 404 when LOG_DIR_PATH does not exist."""
         missing_dir = tmp_path / 'nonexistent'
         with patch('management.views.logging.LOG_DIR_PATH', missing_dir):
@@ -164,6 +166,24 @@ class TestLoggingViewSetDownload:
         with patch('management.views.logging.LOG_DIR_PATH', log_dir):
             response = authenticated_client.get(_download_url('trustpoint.log.1'))
         assert response.status_code == status.HTTP_200_OK
+
+    def test_download_rejects_non_log_filename(self, authenticated_client: APIClient, log_dir: Path) -> None:
+        """Filenames outside the allowlist are rejected even when present."""
+        (log_dir / 'other.txt').write_text('noise', encoding='utf-8')
+        with patch('management.views.logging.LOG_DIR_PATH', log_dir):
+            response = authenticated_client.get(_download_url('other.txt'))
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_download_rejects_symlink_outside_log_directory(
+        self, authenticated_client: APIClient, log_dir: Path
+    ) -> None:
+        """A log-named symlink pointing outside the log directory is rejected."""
+        outside = log_dir.parent / f'outside-{log_dir.name}.txt'
+        outside.write_text('secret', encoding='utf-8')
+        (log_dir / 'trustpoint.log.2').symlink_to(outside)
+        with patch('management.views.logging.LOG_DIR_PATH', log_dir):
+            response = authenticated_client.get(_download_url('trustpoint.log.2'))
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
 
 
 class TestLoggingViewSetDelete:

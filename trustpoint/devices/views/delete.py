@@ -6,9 +6,9 @@
 from typing import Any
 
 from django.contrib import messages
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import QuerySet
+from django.db.models import ProtectedError, QuerySet
 from django.http import HttpResponse
 from django.http.request import HttpRequest
 from django.shortcuts import redirect
@@ -32,6 +32,7 @@ from trustpoint.page_context import (
     DEVICES_PAGE_DEVICES_SUBCATEGORY,
     PageContextMixin,
 )
+from trustpoint.views.base import UserPermissionRequiredMixin
 from users.permissions import AppPermissions
 
 DeviceWithoutDomainErrorMsg = gettext_lazy('Device does not have an associated domain.')
@@ -44,9 +45,12 @@ ActiveTrustpointTlsServerCredentialModelMissingErrorMsg = gettext_lazy(
 PublicKeyInfoMissingErrorMsg = DeviceWithoutDomainErrorMsg
 
 
-class AbstractBulkDeleteView(DeviceBulkSelectionMixin, PageContextMixin, ListView[DeviceModel]):
+class AbstractBulkDeleteView(
+    UserPermissionRequiredMixin, DeviceBulkSelectionMixin, PageContextMixin, ListView[DeviceModel]
+):
     """View to confirm the deletion of multiple Devices."""
 
+    permission_required = AppPermissions.MANAGE_DEVICES
     selection_required_message = gettext_lazy('Please select the devices you would like to delete.')
 
     model = DeviceModel
@@ -96,7 +100,10 @@ class AbstractBulkDeleteView(DeviceBulkSelectionMixin, PageContextMixin, ListVie
         if redirect_name:
             return redirect(redirect_name)
         messages.warning(
-            request, gettext_lazy('This operation will revoke ALL certificates associated with the selected devices.')
+            request,
+            gettext_lazy(
+                'This operation will revoke all locally issued certificates associated with the selected devices.'
+            ),
         )
         return super().get(request, *args, **kwargs)
 
@@ -111,8 +118,6 @@ class AbstractBulkDeleteView(DeviceBulkSelectionMixin, PageContextMixin, ListVie
         Returns:
             Redirect to the devices summary.
         """
-        if not self.request.user.has_perm(AppPermissions.MANAGE_DEVICES):
-            raise PermissionDenied
         delete_form = self.form_class(self.request.POST)
         if delete_form.is_valid():
             self.pks = delete_form.cleaned_data['pks']
@@ -120,11 +125,22 @@ class AbstractBulkDeleteView(DeviceBulkSelectionMixin, PageContextMixin, ListVie
             if redirect_name:
                 return redirect(redirect_name)
 
+        remote_devices = self.remote_credential_device_names()
+        if remote_devices:
+            messages.error(
+                request,
+                gettext_lazy('Cannot delete devices with remote RA credentials: %(devices)s.')
+                % {'devices': ', '.join(remote_devices)},
+            )
+            return redirect(self.success_redirect_url)
+
+        deleted_count = 0
         try:
             with transaction.atomic():
                 devices_to_delete = list(self.queryset.select_for_update())
+                deleted_count = len(devices_to_delete)
                 TrustpointAgent.objects.filter(device__in=self.queryset).delete()
-                count, _ = self.queryset.delete()
+                self.queryset.delete()
                 actor = request.user if request.user.is_authenticated else None
                 for device in devices_to_delete:
                     AuditLog.create_entry(
@@ -134,10 +150,24 @@ class AbstractBulkDeleteView(DeviceBulkSelectionMixin, PageContextMixin, ListVie
                         actor=actor,
                     )
             success_msg_template = gettext_lazy(
-                'Successfully deleted {count} devices. All corresponding certificates have been revoked.'
+                'Successfully deleted {count} devices. All corresponding locally issued certificates have been revoked.'
             )
-            success_msg = success_msg_template.format(count=count)
+            success_msg = success_msg_template.format(count=deleted_count)
             messages.success(request, success_msg)
+        except ProtectedError:
+            self.logger.exception('Failed to delete DeviceModel records because they are still referenced.')
+            messages.error(
+                request,
+                gettext_lazy(
+                    'Failed to delete the selected devices because they are still referenced by other objects.'
+                ),
+            )
+        except ValidationError as exc:
+            self.logger.exception('Failed to delete DeviceModel records.')
+            messages.error(
+                request,
+                gettext_lazy('Failed to delete the selected devices: %(error)s') % {'error': str(exc)},
+            )
         except Exception:
             err_msg = 'Failed to delete DeviceModel records.'
             self.logger.exception(err_msg)

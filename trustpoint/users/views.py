@@ -117,11 +117,14 @@ class TrustpointProfileView(LoginRequiredMixin, UpdateView[TrustpointUser, Trust
         """Return the requested user when self-editing or managing users."""
         current_user = cast('TrustpointUser', self.request.user)
         target_pk = self.kwargs.get('pk')
-        if target_pk is None or target_pk == current_user.pk:
+        if target_pk is None or str(target_pk) == str(current_user.pk):
             return current_user
         if not current_user.has_perm(AppPermissions.MANAGE_USERS):
             raise PermissionDenied
-        return TrustpointUser.objects.get(pk=target_pk)
+        target = get_object_or_404(TrustpointUser, pk=target_pk)
+        if target.is_superuser and not current_user.is_superuser:
+            raise PermissionDenied
+        return target
 
     def get_form_kwargs(self) -> dict[str, Any]:
         """Pass the current user so role/organization fields can be permission-aware."""
@@ -260,12 +263,15 @@ class UserProfileDeleteView(LoginRequiredMixin, DeleteView[TrustpointUser, forms
         """Allow self-deletion and require manage-users permission for another account."""
         current_user = cast('TrustpointUser', self.request.user)
         target_pk = self.kwargs.get('pk')
-        if target_pk is None or target_pk == current_user.pk:
+        if target_pk is None or str(target_pk) == str(current_user.pk):
             return current_user
         if not current_user.has_perm(AppPermissions.MANAGE_USERS):
             raise PermissionDenied
         user_queryset = queryset or TrustpointUser.objects.filter(account_type=TrustpointUser.AccountType.HUMAN)
-        return get_object_or_404(user_queryset, pk=target_pk)
+        target = get_object_or_404(user_queryset, pk=target_pk)
+        if target.is_superuser and not current_user.is_superuser:
+            raise PermissionDenied
+        return target
 
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         """Identify whether confirmation deletes the signed-in account."""

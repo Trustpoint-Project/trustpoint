@@ -108,6 +108,28 @@ def test_non_manager_cannot_delete_another_user(client: Client) -> None:
 
 
 @pytest.mark.django_db
+def test_user_manager_cannot_delete_or_modify_superuser(client: Client) -> None:
+    """A non-superuser manager cannot act on a superuser profile."""
+    manager = TrustpointUser.objects.create_user(username='manager')
+    manager.user_permissions.add(Permission.objects.get(codename='manage_users'))
+    target = TrustpointUser.objects.create_superuser(username='target-admin')
+    TrustpointUser.objects.create_superuser(username='other-admin')
+    client.force_login(manager)
+
+    delete_url = reverse('users:user-profile-delete', kwargs={'pk': target.pk})
+    assert client.get(delete_url).status_code == HTTP_FORBIDDEN
+    assert client.post(delete_url).status_code == HTTP_FORBIDDEN
+    profile_url = reverse('users:user-profile', kwargs={'pk': target.pk})
+    assert client.get(profile_url).status_code == HTTP_FORBIDDEN
+    response = client.post(profile_url, {'form_name': 'require_password_change'})
+    assert response.status_code == HTTP_FORBIDDEN
+
+    target.refresh_from_db()
+    assert not target.must_change_password
+    assert TrustpointUser.objects.filter(pk=target.pk).exists()
+
+
+@pytest.mark.django_db
 def test_final_admin_cannot_delete_their_own_account(client: Client) -> None:
     """Keep the last administrator safeguard active for self-deletion."""
     admin_role, _ = Group.objects.get_or_create(name=BuiltinRole.ADMIN.value)

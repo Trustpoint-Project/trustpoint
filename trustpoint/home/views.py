@@ -313,9 +313,10 @@ class DashboardChartsAndCountsView(LoggerMixin, TemplateView):
         if isinstance(parsed_dates, JsonResponse):
             return parsed_dates
         start_date_object, end_date_object, reference_date_object = parsed_dates
+        cache_signature = f'{timezone.get_current_timezone_name()}:{request.GET.urlencode()}'
         cache_key = (
             'home.dashboard.analytics.'
-            f'{hashlib.sha256(request.GET.urlencode().encode()).hexdigest()}'
+            f'{hashlib.sha256(cache_signature.encode()).hexdigest()}'
             f'.{int(timezone.now().timestamp() // 30)}'
         )
         cached = cache.get(cache_key)
@@ -327,9 +328,10 @@ class DashboardChartsAndCountsView(LoggerMixin, TemplateView):
         if device_dashboard_counts:
             dashboard_data['device_dashboard_counts'] = device_dashboard_counts
 
-        device_counts = self.get_device_count_by_onboarding_status(start_date_object)
-
         expiring_device_counts = self.get_expiring_domain_credential_counts(reference_date_object)
+        device_counts = self.get_device_count_by_onboarding_status(
+            start_date_object, expiring_device_counts=expiring_device_counts
+        )
         if expiring_device_counts:
             device_counts.update(expiring_device_counts)
 
@@ -340,11 +342,13 @@ class DashboardChartsAndCountsView(LoggerMixin, TemplateView):
         if cert_counts:
             dashboard_data['cert_counts'] = cert_counts
 
-        issuing_ca_counts = self.get_issuing_ca_counts(reference_date_object)
+        expiring_issuing_ca_counts = self.get_expiring_issuing_ca_counts(reference_date_object)
+        issuing_ca_counts = self.get_issuing_ca_counts(
+            reference_date_object, expiring_issuing_ca_counts=expiring_issuing_ca_counts
+        )
         if issuing_ca_counts:
             dashboard_data['issuing_ca_counts'] = issuing_ca_counts
 
-        expiring_issuing_ca_counts = self.get_expiring_issuing_ca_counts(reference_date_object)
         if expiring_issuing_ca_counts:
             dashboard_data['expiring_issuing_ca_counts'] = expiring_issuing_ca_counts
 
@@ -555,7 +559,12 @@ class DashboardChartsAndCountsView(LoggerMixin, TemplateView):
             self.logger.exception(err_msg)
             return {}
 
-    def get_device_count_by_onboarding_status(self, start_date: datetime | None) -> dict[str, Any]:
+    def get_device_count_by_onboarding_status(
+        self,
+        start_date: datetime | None,
+        *,
+        expiring_device_counts: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """Fetch device count by onboarding status from database.
 
         Active devices: Devices with NoOnboardingConfigModel OR OnboardingConfigModel with ONBOARDED status
@@ -563,13 +572,17 @@ class DashboardChartsAndCountsView(LoggerMixin, TemplateView):
 
         Args:
             start_date: The start date for fetching data.
-            end_date: The optional inclusive end date for the created-at range.
+            expiring_device_counts: Precomputed domain-credential expiry buckets, if already loaded.
 
         Returns:
             It returns device counts grouped by device onboarding status.
         """
         try:
-            device_counts_expiring = self.get_expiring_device_counts(start_date or timezone.now())
+            device_counts_expiring = (
+                expiring_device_counts
+                if expiring_device_counts is not None
+                else self.get_expiring_device_counts(start_date or timezone.now())
+            )
             devices_after_start = self._apply_created_at_date_range(DeviceModel.objects.all(), start_date)
             device_counts_expired = self.get_expired_or_revoked_device_counts(devices_after_start)
 
@@ -712,12 +725,18 @@ class DashboardChartsAndCountsView(LoggerMixin, TemplateView):
             self.logger.exception(err_msg)
         return cert_status_counts
 
-    def get_issuing_ca_counts(self, reference_date: datetime | None = None) -> dict[str, Any]:
+    def get_issuing_ca_counts(
+        self,
+        reference_date: datetime | None = None,
+        *,
+        expiring_issuing_ca_counts: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """Fetch issuing CA count from database.
 
         Args:
             reference_date: The reference date to calculate expiration windows from.
                 If None, uses current time.
+            expiring_issuing_ca_counts: Precomputed CA expiry buckets, if already loaded.
 
         Returns:
             It returns total, active and expired issuing CA counts.
@@ -725,7 +744,8 @@ class DashboardChartsAndCountsView(LoggerMixin, TemplateView):
         reference_time = reference_date or timezone.now()
         issuing_ca_counts = {}
         try:
-            expiring_issuing_ca_counts = self.get_expiring_issuing_ca_counts(reference_time)
+            if expiring_issuing_ca_counts is None:
+                expiring_issuing_ca_counts = self.get_expiring_issuing_ca_counts(reference_time)
             conditions = certificate_health_conditions(
                 as_of=reference_time,
                 expiry_days=30,

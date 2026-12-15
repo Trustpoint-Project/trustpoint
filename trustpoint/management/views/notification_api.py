@@ -16,6 +16,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
 from home.filters import NotificationFilter
+from management.context_processors import reset_notification_badge_cache
 from management.models import NotificationModel, NotificationStatus
 from management.serializer.notification import NotificationSerializer
 from users.permissions import AppPermissions
@@ -63,6 +64,7 @@ class NotificationViewSet(
             notification.statuses.add(notification_status)
         else:
             notification.statuses.remove(notification_status)
+        reset_notification_badge_cache()
 
     @extend_schema(
         request=None,

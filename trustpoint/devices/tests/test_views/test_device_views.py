@@ -482,6 +482,24 @@ def test_manual_issuance_requires_issue_permission(
 
 
 @pytest.mark.django_db
+def test_issuance_setup_view_requires_issue_permission(
+    client: Client,
+    device_instance: dict[str, Any],
+) -> None:
+    """Informational issuance setup screens enforce the issuance permission."""
+    role = Group.objects.create(name='Issuance setup permission test')
+    role.permissions.add(Permission.objects.get(codename='manage_devices'))
+    user = get_user_model().objects.create_user(username='issuance-setup-user', role=role)
+    device = device_instance['device']
+    client.force_login(user)
+    url = reverse('devices:devices_no_onboarding_clm_issue_application_credential', kwargs={'pk': device.pk})
+
+    assert user.has_perm(AppPermissions.MANAGE_DEVICES)
+    assert not user.has_perm(AppPermissions.ISSUE_CERTIFICATES)
+    assert client.get(url).status_code == HTTPStatus.FORBIDDEN
+
+
+@pytest.mark.django_db
 class TestDeviceTableView:
     """Test DeviceTableView."""
 

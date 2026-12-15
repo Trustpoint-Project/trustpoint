@@ -385,13 +385,18 @@ class LoggingViewSet(viewsets.GenericViewSet[Any]):
         if not file_name:
             return Response({'error': "Missing 'file_name' path parameter"}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Prevent path traversal
-        safe_file_name = Path(file_name)
-        file_path = LOG_DIR_PATH / safe_file_name
+        if not _LOG_FILENAME_RE.match(file_name):
+            return Response({'error': 'Invalid file name'}, status=status.HTTP_400_BAD_REQUEST)
+
+        log_root = LOG_DIR_PATH.resolve()
+        file_path = (log_root / Path(file_name).name).resolve()
+        if log_root not in file_path.parents:
+            return Response({'error': 'Invalid file name'}, status=status.HTTP_400_BAD_REQUEST)
+
         if not file_path.exists() or not file_path.is_file():
             return Response({'error': 'File not found'}, status=status.HTTP_404_NOT_FOUND)
 
-        return FileResponse(file_path.open('rb'), as_attachment=True, filename=file_name)
+        return FileResponse(file_path.open('rb'), as_attachment=True, filename=file_path.name)
 
     @action(detail=False, methods=['delete'], url_path=r'delete/(?P<file_name>[^/]+)')
     def delete(self, _request: Request, file_name: str) -> Response:

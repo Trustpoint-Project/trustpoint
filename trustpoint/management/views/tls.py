@@ -126,10 +126,6 @@ class TlsView(LoggerMixin, TlsSettingsContextMixin, FormView[IPv4AddressForm]):
             credential__credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER
         )
 
-        self.logger.info('TLS certificates count: %s', tls_certificates.count())
-        for cert in tls_certificates:
-            self.logger.info('TLS cert: %s, pk: %s', cert.common_name, cert.pk)
-
         context.update(
             {
                 'certificate': certificate,
@@ -513,9 +509,16 @@ class TlsViewSet(viewsets.ModelViewSet[Any]):
             message = 'Cannot delete the active TLS credential.'
             raise ApiValidationError(message)
         target = copy(instance)
+        certificate = instance.certificate
         display = f'TLS Credential: {instance.pk} (API delete)'
         actor = self.request.user if self.request.user.is_authenticated else None
         instance.delete()
+        if certificate is not None and not certificate.credential_set.exists():
+            try:
+                certificate.delete()
+            except ProtectedError as exc:
+                message = 'Cannot delete the TLS certificate because it is referenced by other objects.'
+                raise ApiValidationError(message) from exc
         AuditLog.create_entry(
             operation_type=AuditLog.OperationType.TLS_CERTIFICATE_DELETED,
             target=target,

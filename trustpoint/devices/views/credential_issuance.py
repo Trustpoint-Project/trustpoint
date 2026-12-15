@@ -111,9 +111,12 @@ def _issue_manual_domain_credential(
         return credential
 
 
-class AbstractNoOnboardingIssueNewApplicationCredentialView(PageContextMixin, DetailView[DeviceModel]):
+class AbstractNoOnboardingIssueNewApplicationCredentialView(
+    UserPermissionRequiredMixin, PageContextMixin, DetailView[DeviceModel]
+):
     """Abstract view for selecting how to issue a new application credential for a no-onboarding device."""
 
+    permission_required = AppPermissions.ISSUE_CERTIFICATES
     http_method_names = ('get',)
 
     model = DeviceModel
@@ -292,9 +295,12 @@ class DeviceNoOnboardingIssueNewApplicationCredentialView(AbstractNoOnboardingIs
     page_name = DEVICES_PAGE_DEVICES_SUBCATEGORY
 
 
-class AbstractSelectCertificateProfileNewApplicationCredentialView(PageContextMixin, DetailView[DeviceModel]):
+class AbstractSelectCertificateProfileNewApplicationCredentialView(
+    UserPermissionRequiredMixin, PageContextMixin, DetailView[DeviceModel]
+):
     """abc."""
 
+    permission_required = AppPermissions.ISSUE_CERTIFICATES
     http_method_names = ('get',)
 
     model = DeviceModel
@@ -336,9 +342,10 @@ class AbstractSelectCertificateProfileNewApplicationCredentialView(PageContextMi
         return context
 
 
-class AbstractChooseIssuanceMethodView(PageContextMixin, DetailView[DeviceModel]):
+class AbstractChooseIssuanceMethodView(UserPermissionRequiredMixin, PageContextMixin, DetailView[DeviceModel]):
     """Choose between Trustpoint-generated and external-CSR issuance."""
 
+    permission_required = AppPermissions.ISSUE_CERTIFICATES
     http_method_names = ('get',)
     model = DeviceModel
     context_object_name = 'device'
@@ -382,9 +389,12 @@ class DeviceSelectCertificateProfileNewApplicationCredentialView(
     page_name = DEVICES_PAGE_DEVICES_SUBCATEGORY
 
 
-class AbstractOnboardingIssueNewApplicationCredentialView(PageContextMixin, DetailView[DeviceModel]):
+class AbstractOnboardingIssueNewApplicationCredentialView(
+    UserPermissionRequiredMixin, PageContextMixin, DetailView[DeviceModel]
+):
     """abc."""
 
+    permission_required = AppPermissions.ISSUE_CERTIFICATES
     http_method_names = ('get',)
 
     model = DeviceModel

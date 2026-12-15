@@ -128,7 +128,6 @@ RUN rm -f /bin/uv /bin/uvx
 RUN chown root:root /var/www/html/trustpoint /var/www/html/trustpoint/docker && \
     chown -R root:root /var/www/html/trustpoint/docker/trustpoint && \
     mkdir -p /var/www/html/trustpoint/trustpoint/media/log \
-             /var/www/html/trustpoint/trustpoint/var/cache \
              /var/www/html/trustpoint/trustpoint/collected_static \
              /var/www/html/trustpoint/docker/trustpoint/nginx/tls \
              /var/lib/trustpoint/bootstrap \
@@ -138,7 +137,6 @@ RUN chown root:root /var/www/html/trustpoint /var/www/html/trustpoint/docker && 
     chown root:root /var/lib/trustpoint/hsm && \
     chown -R root:www-data /var/lib/trustpoint/hsm/config /var/lib/trustpoint/hsm/lib && \
     chown -R www-data:www-data /var/www/html/trustpoint/docker/trustpoint/nginx/tls && \
-    chown -R www-data:www-data /var/www/html/trustpoint/trustpoint/var && \
     chmod -R 755 /var/www/html/trustpoint/trustpoint/ && \
     chmod 750 /var/lib/trustpoint/bootstrap && \
     chmod 755 /var/lib/trustpoint/hsm && \

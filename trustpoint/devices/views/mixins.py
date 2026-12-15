@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from django.contrib import messages
+from django.db.models import Count
 from django.utils.translation import gettext_lazy
 
 from devices.models import DeviceModel
@@ -34,10 +35,22 @@ class DeviceBulkSelectionMixin(LoggerMixin):
         if not self.pks:
             self.pks = self.kwargs.get('pks', '')
         requested_pks = get_primary_keys_from_str_as_list_of_ints(pks=self.pks)
-        queryset = DeviceModel.objects.filter(pk__in=requested_pks)
-        missing = set(requested_pks) - set(queryset.values_list('pk', flat=True))
+        base_queryset = DeviceModel.objects.filter(pk__in=requested_pks)
+        missing = set(requested_pks) - set(base_queryset.values_list('pk', flat=True))
         self.missing = ', '.join(str(pk) for pk in missing)
+        queryset = base_queryset.select_related('domain')
+        request = getattr(self, 'request', None)
+        if request is not None and request.method == 'GET':
+            # The confirmation template displays both the domain and credential count.
+            queryset = queryset.annotate(issued_credential_count=Count('issued_credentials'))
         return queryset
+
+    def remote_credential_device_names(self) -> list[str]:
+        """Return selected devices that still have remote RA credentials."""
+        if self.queryset is None:
+            return []
+        names = self.queryset.filter(remote_issued_credentials__isnull=False).values_list('common_name', flat=True)
+        return sorted(set(names))
 
     def _set_queryset(self, request: HttpRequest) -> str | None:
         """Return the redirect route when selection cannot be used for the action."""

@@ -104,7 +104,9 @@ class AbstractCertificateLifecycleManagementSummaryView(
         Returns:
             Sorted queryset of all IssuedCredentialModels.
         """
-        issued_creds_qs = IssuedCredentialModel.objects.select_related('certificate_profile')
+        issued_creds_qs = IssuedCredentialModel.objects.select_related(
+            'certificate_profile', 'credential__certificate__revoked_certificate'
+        )
 
         sort_param = self.request.GET.get('sort', self.default_sort_param)
         if sort_param.lstrip('-') == 'issued_using_cert_profile':
@@ -130,7 +132,7 @@ class AbstractCertificateLifecycleManagementSummaryView(
                 RemoteIssuedCredentialModel.RemoteIssuedCredentialType.DOMAIN_CREDENTIAL,
                 RemoteIssuedCredentialModel.RemoteIssuedCredentialType.RA_DEVICE,
             ],
-        ).select_related('credential__certificate', 'domain', 'certificate_profile')
+        ).select_related('credential__certificate__revoked_certificate', 'domain', 'certificate_profile')
         if sort_param.lstrip('-') == 'issued_using_cert_profile':
             issued_creds_qs = issued_creds_qs.alias(
                 profile_label=Coalesce(

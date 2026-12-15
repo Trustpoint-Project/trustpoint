@@ -934,6 +934,23 @@ def test_crl_bulk_delete_confirm_view_post_protected_error(
 # ========================================
 
 
+@pytest.mark.django_db
+def test_crl_read_views_deny_users_without_ca_permission(
+    client: Client,
+    issuing_ca_instance: dict[str, Any],
+) -> None:
+    """Read-only CRL views require the CA-management permission."""
+    ca = issuing_ca_instance['issuing_ca']
+    assert ca.issue_crl()
+    crl = ca.get_active_crl()
+    user = User.objects.create_user(username='ordinary-crl-reader', password='testpass123')
+    client.force_login(user)
+
+    assert client.get(reverse('pki:crls')).status_code == 403
+    assert client.get(reverse('pki:crl-detail', kwargs={'pk': crl.pk})).status_code == 403
+    assert client.get(reverse('pki:crl-download', kwargs={'pk': crl.pk})).status_code == 403
+
+
 @pytest.mark.parametrize('method', ['get', 'post'])
 @pytest.mark.parametrize('action', ['import', 'delete'])
 def test_crl_mutation_views_deny_users_without_ca_permission(

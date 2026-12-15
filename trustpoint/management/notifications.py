@@ -9,10 +9,13 @@ import logging
 from datetime import timedelta
 from typing import Any
 
+from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
 from management.models import NotificationConfig, NotificationModel, NotificationStatus
+
+NOTIFICATION_BADGE_CACHE_KEY = 'management.notification_alert_counts'
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +62,7 @@ def notify_operational_issue(  # noqa: PLR0913
                 )
                 new, _ = NotificationStatus.objects.get_or_create(status=NotificationStatus.StatusChoices.NEW)
                 notification.statuses.add(new)
+            cache.delete(NOTIFICATION_BADGE_CACHE_KEY)
     except Exception:
         if strict:
             raise
@@ -75,6 +79,7 @@ def resolve_operational_issue(event: str, *, strict: bool = False) -> None:
                 solved, _ = NotificationStatus.objects.get_or_create(status=NotificationStatus.StatusChoices.SOLVED)
                 notification.statuses.add(solved)
                 notification.statuses.remove(*notification.statuses.filter(status=NotificationStatus.StatusChoices.NEW))
+            cache.delete(NOTIFICATION_BADGE_CACHE_KEY)
     except Exception:
         if strict:
             raise
@@ -108,6 +113,7 @@ def resolve_notification(notification: NotificationModel) -> None:
         solved, _ = NotificationStatus.objects.get_or_create(status=NotificationStatus.StatusChoices.SOLVED)
         notification.statuses.add(solved)
         notification.statuses.remove(*notification.statuses.filter(status=NotificationStatus.StatusChoices.NEW))
+    cache.delete(NOTIFICATION_BADGE_CACHE_KEY)
 
 
 def resolve_stale_events(*, prefix: str, active_events: set[str]) -> None:

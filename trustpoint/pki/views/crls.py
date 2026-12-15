@@ -45,9 +45,10 @@ class CrlContextMixin(ContextDataMixin):
     context_page_name = 'crls'
 
 
-class CrlTableView(ExportMixin, CrlContextMixin, ListView[CrlModel]):
+class CrlTableView(UserPermissionRequiredMixin, ExportMixin, CrlContextMixin, ListView[CrlModel]):
     """Table view for all CRLs."""
 
+    permission_required = AppPermissions.MANAGE_CAS
     model = CrlModel
     template_name = 'pki/crls/crls.html'
     context_object_name = 'crls'
@@ -159,9 +160,10 @@ class CrlObjectMixin(DetailView[CrlModel]):
         raise Http404
 
 
-class CrlDownloadView(CrlContextMixin, CrlObjectMixin):
+class CrlDownloadView(UserPermissionRequiredMixin, CrlContextMixin, CrlObjectMixin):
     """View for downloading a single CRL."""
 
+    permission_required = AppPermissions.MANAGE_CAS
     model = CrlModel
     success_url = reverse_lazy('pki:crls')
     ignore_url = reverse_lazy('pki:crls')
@@ -247,9 +249,10 @@ class CrlDownloadView(CrlContextMixin, CrlObjectMixin):
         return response
 
 
-class CrlDetailView(CrlContextMixin, CrlObjectMixin):
+class CrlDetailView(UserPermissionRequiredMixin, CrlContextMixin, CrlObjectMixin):
     """Detail view for a single CRL."""
 
+    permission_required = AppPermissions.MANAGE_CAS
     model = CrlModel
     success_url = reverse_lazy('pki:crls')
     ignore_url = reverse_lazy('pki:crls')
@@ -271,13 +274,15 @@ class CrlDetailView(CrlContextMixin, CrlObjectMixin):
             issuer_parts.append(f'{oid_name}={rdn.value}')
         context['crl_issuer'] = ', '.join(issuer_parts)
 
-        revoked_certs = []
-        serial_numbers = [f'{revoked_cert.serial_number:x}'.upper() for revoked_cert in crypto_crl]
+        revoked_entries = list(crypto_crl)
+        paginator = Paginator(revoked_entries, UIConfig.paginate_by)
+        page_obj = paginator.get_page(self.request.GET.get('page'))
+        page_entries = list(page_obj.object_list)
+        serial_numbers = [f'{revoked_cert.serial_number:x}'.upper() for revoked_cert in page_entries]
 
         certificates_by_serial = {}
         if serial_numbers:
-            # Only match serials issued by this CRL's CA, in bounded batches so a
-            # long revocation history does not exceed database parameter limits.
+            # Only look up certificates for the entries on the current page.
             issuer_kwargs: dict[str, Any] = {}
             ca_certificate = crl.ca.ca_certificate_model if crl.ca is not None else None
             if ca_certificate is not None:
@@ -287,21 +292,19 @@ class CrlDetailView(CrlContextMixin, CrlObjectMixin):
                 certificates = CertificateModel.objects.filter(serial_number__in=batch, **issuer_kwargs)
                 certificates_by_serial.update({cert.serial_number: cert.id for cert in certificates})
 
-        for revoked_cert in crypto_crl:
+        revoked_certs = []
+        for revoked_cert in page_entries:
             serial_hex = f'{revoked_cert.serial_number:x}'.upper()
-            cert_id = certificates_by_serial.get(serial_hex)
             revoked_certs.append(
                 {
                     'serial_number': revoked_cert.serial_number,
                     'serial_number_hex': serial_hex,
                     'revocation_date': revoked_cert.revocation_date_utc,
                     'reason': getattr(revoked_cert, 'reason', None),
-                    'certificate_id': cert_id,
+                    'certificate_id': certificates_by_serial.get(serial_hex),
                 }
             )
-        paginator = Paginator(revoked_certs, UIConfig.paginate_by)
-        page_obj = paginator.get_page(self.request.GET.get('page'))
-        context['revoked_certificates'] = page_obj.object_list
+        context['revoked_certificates'] = revoked_certs
         context['revoked_certificates_total'] = paginator.count
         context['page_obj'] = page_obj
         context['is_paginated'] = page_obj.has_other_pages()

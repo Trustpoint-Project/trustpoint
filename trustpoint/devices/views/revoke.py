@@ -153,9 +153,12 @@ class OpcUaGdsPushIssuedCredentialRevocationView(AbstractIssuedCredentialRevocat
     page_name = DEVICES_PAGE_DEVICES_SUBCATEGORY
 
 
-class AbstractBulkRevokeView(DeviceBulkSelectionMixin, PageContextMixin, ListView[DeviceModel]):
+class AbstractBulkRevokeView(
+    UserPermissionRequiredMixin, DeviceBulkSelectionMixin, PageContextMixin, ListView[DeviceModel]
+):
     """View to confirm the deletion of multiple Devices."""
 
+    permission_required = AppPermissions.REVOKE_CERTIFICATES
     selection_required_message = gettext_lazy('Please select the devices you would like to revoke.')
 
     model = DeviceModel
@@ -200,7 +203,10 @@ class AbstractBulkRevokeView(DeviceBulkSelectionMixin, PageContextMixin, ListVie
         if redirect_name:
             return redirect(redirect_name)
         messages.warning(
-            request, gettext_lazy('This operation will revoke ALL certificates associated with the selected devices.')
+            request,
+            gettext_lazy(
+                'This operation will revoke all locally issued certificates associated with the selected devices.'
+            ),
         )
         return super().get(request, *args, **kwargs)
 
@@ -215,8 +221,6 @@ class AbstractBulkRevokeView(DeviceBulkSelectionMixin, PageContextMixin, ListVie
         Returns:
             Redirect to the devices summary.
         """
-        if not self.request.user.has_perm(AppPermissions.REVOKE_CERTIFICATES):
-            raise PermissionDenied
         revoke_form = self.form_class(self.request.POST)
         if revoke_form.is_valid():
             self.pks = revoke_form.cleaned_data['pks']
@@ -224,6 +228,16 @@ class AbstractBulkRevokeView(DeviceBulkSelectionMixin, PageContextMixin, ListVie
             redirect_name = self._set_queryset(request)
             if redirect_name:
                 return redirect(redirect_name)
+
+            remote_devices = self.remote_credential_device_names()
+            if remote_devices:
+                messages.warning(
+                    request,
+                    gettext_lazy(
+                        'Remote RA credentials for %(devices)s are managed by the remote CA and were not revoked.'
+                    )
+                    % {'devices': ', '.join(remote_devices)},
+                )
 
             now = dt.datetime.now(dt.UTC)
 

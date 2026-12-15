@@ -202,6 +202,7 @@ class NotificationMarkSolvedView(UserPermissionRequiredMixin, LoggerMixin, Templ
         notification = get_object_or_404(NotificationModel, pk=kwargs['pk'])
         solved_status, _ = NotificationStatus.objects.get_or_create(status=NotificationStatus.StatusChoices.SOLVED)
         notification.statuses.add(solved_status)
+        reset_notification_badge_cache()
         return redirect('management:notification_details', pk=notification.pk)
 
 
@@ -225,6 +226,7 @@ class NotificationToggleReadView(UserPermissionRequiredMixin, LoggerMixin, Templ
         else:
             notification.statuses.add(new_status)
             messages.success(request, _('Notification marked as unread.'))
+        reset_notification_badge_cache()
 
         return redirect('management:notification_details', pk=pk)
 
@@ -245,6 +247,8 @@ class RefreshNotificationsView(UserPermissionRequiredMixin, LoggerMixin, Templat
             messages.add_message(request, SUCCESS, _('Successfully refreshed notifications.'))
         except CommandError as e:
             messages.add_message(request, ERROR, _('Error refreshing notifications: {}').format(str(e)))
+        finally:
+            reset_notification_badge_cache()
 
         return redirect('management:notifications')
 
@@ -287,5 +291,6 @@ class NotificationDeleteView(UserPermissionRequiredMixin, LoggerMixin, DeleteVie
             The HTTP response redirecting to success_url.
         """
         response = super().delete(request, *args, **kwargs)
+        reset_notification_badge_cache()
         messages.success(request, _('Notification deleted successfully.'))
         return response
