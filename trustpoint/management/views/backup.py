@@ -589,7 +589,7 @@ class BackupViewSet(viewsets.ReadOnlyModelViewSet[Any]):
 
 
 @extend_schema(tags=['Backup'])
-class BackupFileViewSet(viewsets.GenericViewSet[Any]):
+class BackupFileViewSet(LoggerMixin, viewsets.GenericViewSet[Any]):
     """Create, list and download database backup artifacts.
 
     Backup creation runs the same command as the management page and blocks until the dump is written; a large
@@ -645,8 +645,12 @@ class BackupFileViewSet(viewsets.GenericViewSet[Any]):
         """Create a backup and return its metadata."""
         try:
             filename = create_db_backup()
-        except (OSError, CommandError) as exc:
-            return Response({'detail': f'Backup failed: {exc}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        except (OSError, CommandError):
+            self.logger.exception('Database backup creation failed.')
+            return Response(
+                {'detail': 'Backup failed. Check the server log for details.'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
         entry = get_backup_file_data(filename)
         if not entry:
             return Response(

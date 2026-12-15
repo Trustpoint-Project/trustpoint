@@ -241,8 +241,11 @@ class Workflow2ApprovalViewSet(
                 decided_by=request.user.get_username() or None,
                 comment=payload.validated_data.get('comment', ''),
             )
-        except ValueError as exc:
-            return Response({'detail': str(exc)}, status=status.HTTP_409_CONFLICT)
+        except ValueError:
+            return Response(
+                {'detail': 'The approval is no longer pending or its instance is no longer awaiting.'},
+                status=status.HTTP_409_CONFLICT,
+            )
         approval.refresh_from_db()
         return Response(self.get_serializer(approval).data)
 

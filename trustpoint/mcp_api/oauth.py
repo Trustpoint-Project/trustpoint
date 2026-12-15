@@ -33,6 +33,7 @@ from django.shortcuts import render, resolve_url
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 from django.utils.decorators import method_decorator
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext as _
 from django.views import View
 from django.views.decorators.csrf import csrf_exempt
@@ -394,11 +395,18 @@ def _validate_authorization_request(params: dict[str, str], user: Any) -> tuple[
 
 def _redirect_with(redirect_uri: str, values: dict[str, str]) -> HttpResponseRedirect:
     """Append response values to a validated redirect URI."""
+    parts = urlsplit(redirect_uri)
     query = urlencode({key: value for key, value in values.items() if value})
-    separator = '&' if urlsplit(redirect_uri).query else '?'
-    # Keep user values in the suffix of the concatenation: only the URL prefix
-    # decides where the browser goes.
+    separator = '&' if parts.query else '?'
     target = redirect_uri + separator + query if query else redirect_uri
+    if not redirect_uri_supported(redirect_uri):
+        raise OAuthError('invalid_request', _('The redirect_uri is not registered for this client.'))
+    if not url_has_allowed_host_and_scheme(
+        target,
+        allowed_hosts={parts.netloc},
+        require_https=parts.scheme == 'https',
+    ):
+        raise OAuthError('invalid_request', _('The redirect_uri is not registered for this client.'))
     response = HttpResponseRedirect(target)
     response['Cache-Control'] = 'no-store'
     return response
