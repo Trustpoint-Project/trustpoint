@@ -23,7 +23,9 @@ check_reports = runpy.run_path(str(Path(__file__).resolve().parents[1] / '.githu
 def write_report(directory: Path, protocol: str, risks: Sequence[int] = (), status: int = 0) -> None:
     """Write synthetic ZAP reports with explicit completed-scan status."""
     (directory / f'{protocol}.exit').write_text(str(status))
-    data = {'site': [{'@name': f'{protocol}://localhost', 'alerts': [{'riskcode': str(risk)} for risk in risks]}]}
+    port = 8080 if protocol == 'http' else 8443
+    alerts = [{'riskcode': str(risk)} for risk in risks]
+    data = {'site': [{'@name': f'{protocol}://localhost:{port}', 'alerts': alerts}]}
     (directory / f'{protocol}.json').write_text(json.dumps(data))
     (directory / f'{protocol}.md').write_text('Synthetic Markdown report')
     (directory / f'{protocol}.html').write_text('<html>Synthetic HTML report</html>')
@@ -84,7 +86,7 @@ def test_missing_or_empty_required_evidence_fails(reports: Path, protocol: str, 
         {},
         {'site': []},
         {'site': [{'@name': 'https://unexpected.invalid', 'alerts': []}]},
-        {'site': [{'@name': 'http://localhost:8080', 'alerts': []}]},
+        {'site': [{'@name': 'http://localhost:9999', 'alerts': []}]},
         {'site': [{'@name': 'https://localhost'}]},
         {'site': [{'@name': 'https://localhost', 'alerts': 'not a list'}]},
         {'site': [{'@name': 'https://localhost', 'alerts': [{}]}]},

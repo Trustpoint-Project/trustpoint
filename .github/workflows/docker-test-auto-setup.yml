@@ -23,6 +23,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    env:
+      # Non-privileged host ports so a busy 80/443 on the runner cannot fail the job.
+      TP_HTTP_PORT: '8080'
+      TP_HTTPS_PORT: '8443'
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -80,7 +84,7 @@ jobs:
           echo "Waiting for Trustpoint container to start responding..."
           setup_complete=false
           for i in {1..90}; do
-            if curl -fsk --max-time 5 https://127.0.0.1/ > /dev/null 2>&1; then
+            if curl -fsk --max-time 5 https://127.0.0.1:${TP_HTTPS_PORT:-443}/ > /dev/null 2>&1; then
               echo "✅ Trustpoint HTTPS endpoint is responding (attempt $i)"
               
               if docker compose logs trustpoint 2>&1 | grep -q "Auto-setup completed successfully\|Startup Sequence Completed Successfully"; then
@@ -91,7 +95,7 @@ jobs:
                 sleep 5
                 
                 # Verify we can actually get content
-                if curl -fsk --max-time 5 https://127.0.0.1/ > /dev/null 2>&1; then
+                if curl -fsk --max-time 5 https://127.0.0.1:${TP_HTTPS_PORT:-443}/ > /dev/null 2>&1; then
                   echo "✅ Nginx is serving content"
                   setup_complete=true
                   break
@@ -134,7 +138,7 @@ jobs:
         run: |
           echo "## Test 1: HTTPS Endpoint" >> "$GITHUB_STEP_SUMMARY"
           
-          URL="https://127.0.0.1/"
+          URL="https://127.0.0.1:${TP_HTTPS_PORT:-443}/"
           
           for i in {1..20}; do
             http_response=$(curl -k -L -s --connect-timeout 10 --max-time 30 -o response.txt -w "%{http_code}" "$URL") || true
@@ -157,7 +161,7 @@ jobs:
         run: |
           echo "## Test 2: Auto-Setup Verification" >> "$GITHUB_STEP_SUMMARY"
           
-          response=$(curl -k -L -s --connect-timeout 10 --max-time 30 "https://127.0.0.1/")
+          response=$(curl -k -L -s --connect-timeout 10 --max-time 30 "https://127.0.0.1:${TP_HTTPS_PORT:-443}/")
           
           if echo "$response" | grep -q "setup wizard" || echo "$response" | grep -q "initial setup"; then
             echo "❌ Setup wizard still present - auto-setup may have failed" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -224,7 +228,7 @@ jobs:
           sleep 5
           
           for attempt in {1..10}; do
-            if curl -fsk --max-time 5 -o /dev/null "https://127.0.0.1/"; then
+            if curl -fsk --max-time 5 -o /dev/null "https://127.0.0.1:${TP_HTTPS_PORT:-443}/"; then
               echo "✅ HTTPS endpoint is accessible (attempt $attempt)"
               break
             fi
@@ -232,7 +236,7 @@ jobs:
             sleep 2
           done
           
-          if ! curl -k -s -c cookies.txt -o login_page.html "https://127.0.0.1/users/login/"; then
+          if ! curl -k -s -c cookies.txt -o login_page.html "https://127.0.0.1:${TP_HTTPS_PORT:-443}/users/login/"; then
             echo "❌ Curl command failed" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
@@ -274,13 +278,13 @@ jobs:
             -w "%{http_code}" -o login_response.txt \
             -X POST \
             -H "Content-Type: application/x-www-form-urlencoded" \
-            -H "Referer: https://127.0.0.1/users/login/" \
-            -H "Origin: https://127.0.0.1" \
+            -H "Referer: https://127.0.0.1:${TP_HTTPS_PORT:-443}/users/login/" \
+            -H "Origin: https://127.0.0.1:${TP_HTTPS_PORT:-443}" \
             -H "X-CSRFToken: $csrf_token" \
             -d "username=admin" \
             -d "password=testing321" \
             -d "csrfmiddlewaretoken=$csrf_token" \
-            "https://127.0.0.1/users/login/")
+            "https://127.0.0.1:${TP_HTTPS_PORT:-443}/users/login/")
           
           echo "Login response code: $login_response" | tee -a "$GITHUB_STEP_SUMMARY"
           
@@ -304,7 +308,7 @@ jobs:
           
           dashboard_response=$(curl -fkSs --connect-timeout 10 --max-time 30 \
             -b cookies.txt -w "%{http_code}" -o dashboard.txt \
-            "https://127.0.0.1/home/dashboard/")
+            "https://127.0.0.1:${TP_HTTPS_PORT:-443}/home/dashboard/")
           if [ "$dashboard_response" != "200" ] || ! grep -q 'id="dashboard"' dashboard.txt; then
             echo "❌ Authenticated dashboard was not served" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 1
