@@ -3,9 +3,12 @@
 
 """Model for the DevID Registration."""
 
+from __future__ import annotations
+
 import re
 from typing import Any
 
+import regex
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils.translation import gettext_lazy as _
@@ -18,12 +21,19 @@ from .truststore import TruststoreModel
 __all__ = ['DevIdRegistration']
 
 
+def compile_serial_number_pattern(value: str) -> regex.Pattern[str]:
+    """Compile a Python regular expression for matching with a timeout."""
+    try:
+        # Preserve Python's supported pattern syntax when using the timeout-capable matcher.
+        re.compile(value)
+        return regex.compile(value, regex.VERSION0)
+    except (re.error, regex.error, OverflowError) as exc:
+        raise ValidationError(_('Enter a valid regular expression.')) from exc
+
+
 def validate_serial_number_pattern(value: str) -> None:
     """Check that the configured pattern is a valid regular expression."""
-    try:
-        re.compile(value)
-    except re.error as exc:
-        raise ValidationError(_('Enter a valid regular expression.')) from exc
+    compile_serial_number_pattern(value)
 
 
 class DevIdRegistration(models.Model):
