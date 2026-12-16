@@ -138,6 +138,7 @@ class CmpCertificateRequestProcessor(AbstractOperationProcessor, LoggerMixin):
         context.implicit_confirm = transaction_record.implicit_confirm
         context.cert_profile_str = transaction_record.cert_profile or None
         context.issuer_credential = transaction_record.issuer_credential
+        context.owner_credential = transaction_record.owner_credential or context.owner_credential
         context.issued_certificate = transaction_record.final_certificate.get_certificate_serializer().as_crypto()
         context.issued_certificate_chain = [
             transaction_record.issuer_credential.get_certificate(),
@@ -172,6 +173,7 @@ class CmpCertificateRequestProcessor(AbstractOperationProcessor, LoggerMixin):
         replay_context.client_certificate = poll_context.client_certificate
         replay_context.client_intermediate_certificate = poll_context.client_intermediate_certificate
         replay_context.owner_credential = poll_context.owner_credential
+        replay_context.is_aoki = bool(getattr(poll_context, 'is_aoki', False))
         replay_context.actor = poll_context.actor
         replay_context.cmp_shared_secret = poll_context.cmp_shared_secret
         replay_context.implicit_confirm = transaction_record.implicit_confirm
@@ -261,9 +263,10 @@ class CmpCertificateRequestProcessor(AbstractOperationProcessor, LoggerMixin):
         context.implicit_confirm = transaction_record.implicit_confirm
         context.device = context.device or transaction_record.device
         context.domain = context.domain or transaction_record.domain
-
         if transaction_record.status == CmpTransactionModel.Status.ISSUED:
             self.populate_success_context(context, transaction_record)
+        else:
+            context.owner_credential = transaction_record.owner_credential or context.owner_credential
 
     def _create_processing_transaction(
         self,
@@ -282,6 +285,7 @@ class CmpCertificateRequestProcessor(AbstractOperationProcessor, LoggerMixin):
             'implicit_confirm': bool(context.implicit_confirm),
             'device': context.device,
             'domain': context.domain,
+            'owner_credential': context.owner_credential if context.operation == 'initialization' else None,
             'status': CmpTransactionModel.Status.PROCESSING,
             'detail': 'CMP certificate request is being processed.',
             'check_after_seconds': self.DEFAULT_CHECK_AFTER_SECONDS,

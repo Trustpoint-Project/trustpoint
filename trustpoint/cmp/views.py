@@ -95,6 +95,9 @@ class CmpRequestView(LoggerMixin, View):
         """Handle a CMP POST request through the hardened request workflow."""
         del args
         domain_name, cert_profile, operation = self._extract_path_params(kwargs)
+        is_domain_scoped_aoki = (
+            domain_name not in (None, '.aoki') and cert_profile == '.aoki' and operation == 'initialization'
+        )
 
         ctx: CmpBaseRequestContext
         try:
@@ -104,6 +107,7 @@ class CmpRequestView(LoggerMixin, View):
                 protocol='cmp',
                 operation=operation,
                 cert_profile_str=cert_profile,
+                is_aoki=is_domain_scoped_aoki,
             )
         except Exception:
             err_msg = 'Failed to set up CMP request context.'

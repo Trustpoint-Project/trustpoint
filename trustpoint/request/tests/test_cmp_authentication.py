@@ -12,11 +12,13 @@ from cryptography.hazmat.primitives import hashes
 from trustpoint_core.oid import HashAlgorithm
 
 from aoki.views import AokiServiceMixin
+from onboarding.enums import OnboardingProtocol
 from pki.models import IssuedCredentialModel
 from request.authentication.cmp import CmpCertConfAuthentication
 from request.message_responder.cmp import CmpMessageResponder, CmpPkiConfResponder
 from request.operation_processor.sign import GenericSigner
 from request.request_context import CmpCertConfRequestContext
+from request.security_hardening import _configure_aoki_pkiconf_signer
 
 
 class TestCmpCertConfAuthentication:
@@ -78,10 +80,14 @@ def test_certconf_uses_resolved_domain_owner_when_available(*, has_owner: bool) 
     """Use the issued credential's domain for DevOwner signing; preserve the CA fallback."""
     domain = Mock(unique_name='tenant-domain')
     device = Mock()
-    issued = Mock(domain=domain, device=device)
+    issued = Mock(
+        domain=domain,
+        device=device,
+        issued_credential_type=IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL,
+    )
     owner = Mock() if has_owner else None
     context = CmpCertConfRequestContext(
-        operation='certconf',
+        operation='initialization',
         cert_hash=b'confirmed-certificate-hash',
         domain_str='.aoki',
     )
@@ -121,9 +127,13 @@ def test_resolved_owner_protects_pkiconf_header_and_signature(*, has_owner: bool
     signer = owner or issuer
     signer.get_certificate.return_value = certificate
     device = Mock(onboarding_config=None)
-    issued = Mock(domain=Mock(unique_name='tenant-domain'), device=device)
+    issued = Mock(
+        domain=Mock(unique_name='tenant-domain'),
+        device=device,
+        issued_credential_type=IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL,
+    )
     context = CmpCertConfRequestContext(
-        operation='certconf',
+        operation='initialization',
         cert_hash=b'confirmed-certificate-hash',
         issuer_credential=issuer,
     )
@@ -145,3 +155,122 @@ def test_resolved_owner_protects_pkiconf_header_and_signature(*, has_owner: bool
     assert build.call_args.kwargs['issuer_cert'] is signer.get_certificate.return_value
     sign.assert_called_once_with(b'protected-part', signer)
     assert context.http_response_content == b'pkiconf'
+
+
+@pytest.mark.parametrize('operation', ['certification', 'certconf'])
+def test_certconf_skips_devowner_for_non_initialization(operation: str) -> None:
+    """Renewals and application-certificate confirmations keep the issuing-CA signer."""
+    issued = Mock(
+        domain=Mock(unique_name='tenant-domain'),
+        device=Mock(),
+        issued_credential_type=IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL,
+    )
+    context = CmpCertConfRequestContext(
+        operation=operation,
+        cert_hash=b'confirmed-certificate-hash',
+        domain_str='.aoki',
+    )
+    with (
+        patch.object(CmpCertConfAuthentication, '_resolve_issued_credential_by_cert_hash', return_value=issued),
+        patch.object(AokiServiceMixin, 'get_domain_based_owner_credential') as resolve_owner,
+    ):
+        CmpCertConfAuthentication().authenticate(context)
+    resolve_owner.assert_not_called()
+    assert context.owner_credential is None
+    assert context.is_aoki is False
+
+
+def test_certconf_skips_devowner_for_challenge_password_initialization() -> None:
+    """A MAC-protected challenge initialization never names the DevOwnerID."""
+    issued = Mock(
+        domain=Mock(unique_name='tenant-domain'),
+        device=Mock(),
+        issued_credential_type=IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL,
+    )
+    context = CmpCertConfRequestContext(
+        operation='initialization',
+        cert_hash=b'confirmed-certificate-hash',
+        cmp_shared_secret='one-time-challenge',
+    )
+    with (
+        patch.object(CmpCertConfAuthentication, '_resolve_issued_credential_by_cert_hash', return_value=issued),
+        patch.object(AokiServiceMixin, 'get_domain_based_owner_credential') as resolve_owner,
+    ):
+        CmpCertConfAuthentication().authenticate(context)
+    resolve_owner.assert_not_called()
+    assert context.owner_credential is None
+
+
+@pytest.mark.parametrize(
+    ('operation', 'protocol', 'credential_type', 'shared_secret', 'expects_owner'),
+    [
+        (
+            'initialization',
+            OnboardingProtocol.AOKI,
+            IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL,
+            None,
+            True,
+        ),
+        (
+            'certification',
+            OnboardingProtocol.AOKI,
+            IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL,
+            None,
+            False,
+        ),
+        (
+            'initialization',
+            OnboardingProtocol.AOKI,
+            IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL,
+            'secret',
+            False,
+        ),
+        (
+            'initialization',
+            OnboardingProtocol.CMP_IDEVID,
+            IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL,
+            None,
+            False,
+        ),
+        (
+            'initialization',
+            OnboardingProtocol.AOKI,
+            IssuedCredentialModel.IssuedCredentialType.APPLICATION_CREDENTIAL,
+            None,
+            False,
+        ),
+    ],
+)
+def test_hardened_certconf_devowner_gate(
+    operation: str,
+    protocol: OnboardingProtocol,
+    credential_type: IssuedCredentialModel.IssuedCredentialType,
+    shared_secret: str | None,
+    *,
+    expects_owner: bool,
+) -> None:
+    """The hardened certConf signer gate is tied to AOKI initialization only."""
+    owner = Mock()
+    issued = Mock(issued_credential_type=credential_type)
+    transaction = Mock(
+        operation=operation,
+        device=Mock(onboarding_config=Mock(onboarding_protocol=protocol)),
+        final_certificate=Mock(),
+        domain=Mock(),
+        owner_credential=None,
+        request_der=b'',
+    )
+    context = CmpCertConfRequestContext(cmp_shared_secret=shared_secret)
+    with (
+        patch('request.security_hardening.get_credential_for_certificate_model', return_value=issued),
+        patch.object(AokiServiceMixin, 'get_domain_based_owner_credential', return_value=owner) as resolve_owner,
+    ):
+        _configure_aoki_pkiconf_signer(context, transaction)
+    if expects_owner:
+        resolve_owner.assert_called_once_with(transaction.domain)
+        assert context.owner_credential is owner
+        assert context.is_aoki is True
+    else:
+        resolve_owner.assert_not_called()
+        assert context.owner_credential is None
+        assert context.is_aoki is False

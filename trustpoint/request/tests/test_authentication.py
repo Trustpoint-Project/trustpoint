@@ -21,10 +21,12 @@ from request.authentication.est import UsernamePasswordAuthentication
 from request.authentication.rest import RestUsernamePasswordAuthentication
 from request.request_context import (
     BaseRequestContext,
+    CmpBaseRequestContext,
     EstBaseRequestContext,
     HttpBaseRequestContext,
     RestBaseRequestContext,
 )
+from request.security_hardening import authenticate_cmp_request
 
 
 class TestUsernamePasswordAuthentication:
@@ -258,3 +260,24 @@ def test_composite_authentication_updates_device_ip_from_remote_addr(device_inst
 
     device.refresh_from_db()
     assert device.ip_address == '198.51.100.7'
+
+
+@pytest.mark.django_db
+def test_cmp_authentication_records_client_ip_on_device(device_instance):
+    """CMP authentication records the client IP after authentication succeeds."""
+    device = device_instance['device']
+    device.ip_address = None
+    device.save(update_fields=['ip_address'])
+
+    request = RequestFactory().post('/')
+    request.META['REMOTE_ADDR'] = '198.51.100.9'
+    context = CmpBaseRequestContext(raw_message=request)
+
+    def authenticate_cmp(ctx: CmpBaseRequestContext) -> None:
+        ctx.device = device
+
+    with patch('request.security_hardening._authenticate_cmp_request', side_effect=authenticate_cmp):
+        authenticate_cmp_request(context)
+
+    device.refresh_from_db()
+    assert device.ip_address == '198.51.100.9'

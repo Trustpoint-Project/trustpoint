@@ -33,6 +33,7 @@ from request.request_context import (
     BaseRequestContext,
     BaseCertificateRequestContext,
     CmpBaseRequestContext,
+    CmpCertificateRequestContext,
     EstBaseRequestContext,
     EstCertificateRequestContext,
     HttpBaseRequestContext,
@@ -293,6 +294,23 @@ class TestCertificateProfileAuthorization:
             auth.authorize(context)
         assert context.cert_profile_str == 'domain_credential'
 
+    def test_domain_scoped_aoki_profile_marker_defaults_to_domain_credential(self) -> None:
+        auth = CertificateProfileAuthorization()
+        context = CmpCertificateRequestContext(
+            protocol='cmp',
+            domain_str='tenant-domain',
+            domain=Mock(),
+            device=Mock(onboarding_config=Mock(), common_name='device'),
+            cert_profile_str='.aoki',
+            is_aoki=True,
+        )
+        context.domain.get_domain_credential_profile_name.return_value = 'domain_credential'
+        context.domain.get_allowed_cert_profile.return_value = Mock(credential_type='certificate')
+        with patch('request.authorization.base.ProfileValidator.validate'):
+            auth.authorize(context)
+        assert context.cert_profile_str == 'domain_credential'
+        assert context.cert_profile_str != '.aoki'
+
 
 class TestDomainScopeValidation:
     """Test cases for DomainScopeValidation."""
@@ -409,6 +427,23 @@ class TestOnboardingAndOwnerAuthorization:
         context = CmpBaseRequestContext(protocol='cmp', domain_str='.aoki', client_certificate=Mock())
         owner = Mock()
         with patch('request.authorization.base.AokiServiceMixin.get_owner_credential', return_value=owner):
+            component.authorize(context)
+        assert context.owner_credential is owner
+
+    def test_dev_owner_id_runs_for_domain_scoped_aoki(self) -> None:
+        component = DevOwnerIDAuthorization()
+        context = CmpBaseRequestContext(
+            protocol='cmp',
+            domain_str='tenant-domain',
+            domain=Mock(),
+            client_certificate=Mock(),
+            is_aoki=True,
+        )
+        owner = Mock()
+        with (
+            patch('request.authorization.base.AokiServiceMixin.get_owner_credential', return_value=None),
+            patch('request.authorization.base.AokiServiceMixin.get_domain_based_owner_credential', return_value=owner),
+        ):
             component.authorize(context)
         assert context.owner_credential is owner
 

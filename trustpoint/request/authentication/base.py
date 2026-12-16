@@ -4,6 +4,7 @@
 """Provides base authentication class using the Composite pattern for modular authentication."""
 
 import ipaddress
+import logging
 from abc import ABC, abstractmethod
 from typing import Never
 
@@ -22,6 +23,8 @@ from pki.models import (
 from pki.util.idevid import IDevIDAuthenticationError, IDevIDAuthenticator
 from request.request_context import BaseCertificateRequestContext, BaseRequestContext, HttpBaseRequestContext
 from trustpoint.logger import LoggerMixin
+
+logger = logging.getLogger(__name__)
 
 
 class AuthenticationComponent(ABC):
@@ -295,6 +298,105 @@ class IDevIDAuthentication(AuthenticationComponent, LoggerMixin):
         raise ValueError(message)
 
 
+def resolve_request_ip(context: BaseRequestContext) -> str | None:
+    """Resolve the client IP address from an HTTP-based request context."""
+    if not isinstance(context, HttpBaseRequestContext) or not context.raw_message:
+        logger.debug('IP resolution skipped: context is not HttpBaseRequestContext or missing raw_message')
+        return None
+
+    meta = getattr(context.raw_message, 'META', None)
+    if not isinstance(meta, dict):
+        logger.debug('IP resolution skipped: META is not a dict')
+        return None
+
+    # Prefer the address the TLS proxy asserts for the direct peer. The
+    # left-most X-Forwarded-For entry is client-supplied and spoofable.
+    real_ip = meta.get('HTTP_X_REAL_IP')
+    forwarded_for = meta.get('HTTP_X_FORWARDED_FOR')
+    remote_addr = meta.get('REMOTE_ADDR')
+    logger.debug(
+        'IP resolution: checking headers for client IP address',
+        extra={
+            'has_x_real_ip': real_ip is not None,
+            'x_real_ip': real_ip,
+            'has_x_forwarded_for': forwarded_for is not None,
+            'x_forwarded_for': forwarded_for,
+            'remote_addr': remote_addr,
+        },
+    )
+
+    candidates: list[str] = []
+    if isinstance(real_ip, str) and real_ip.strip():
+        candidates.append(real_ip.strip())
+    if isinstance(forwarded_for, str) and forwarded_for.strip():
+        # nginx appends the real peer, so only the last hop is trustworthy.
+        candidates.append(forwarded_for.rsplit(',', 1)[-1].strip())
+    if isinstance(remote_addr, str) and remote_addr.strip():
+        candidates.append(remote_addr.strip())
+
+    for candidate in candidates:
+        try:
+            resolved_ip = str(ipaddress.ip_address(candidate))
+        except ValueError:
+            logger.warning('Invalid client IP address in request headers', extra={'candidate': candidate})
+            continue
+        logger.info(
+            'Resolved client IP address from request headers: %s',
+            resolved_ip,
+            extra={'ip_address': resolved_ip},
+        )
+        return resolved_ip
+
+    logger.warning('No valid IP address found in request headers')
+    return None
+
+
+def update_device_ip_from_request(context: BaseRequestContext) -> None:
+    """Update the authenticated device IP address from the incoming request."""
+    if context.device is None:
+        logger.debug('Device IP update skipped: no device in context')
+        return
+
+    resolved_ip = resolve_request_ip(context)
+    if not resolved_ip:
+        logger.debug(
+            'Device IP update skipped: could not resolve IP from request',
+            extra={'device_common_name': context.device.common_name},
+        )
+        return
+
+    if context.device.ip_address == resolved_ip:
+        logger.debug(
+            'Device IP update skipped: IP unchanged (device=%s, ip=%s)',
+            context.device.common_name,
+            resolved_ip,
+            extra={
+                'device_common_name': context.device.common_name,
+                'ip_address': resolved_ip,
+            },
+        )
+        return
+
+    old_ip = context.device.ip_address
+    try:
+        context.device.ip_address = resolved_ip
+        context.device.save(update_fields=['ip_address'])
+        logger.info(
+            'Updated authenticated device IP address from request (device=%s, old_ip=%s, new_ip=%s)',
+            context.device.common_name,
+            old_ip,
+            resolved_ip,
+            extra={
+                'device_common_name': context.device.common_name,
+                'old_ip_address': old_ip,
+                'new_ip_address': resolved_ip,
+            },
+        )
+    except Exception:
+        # Authentication already succeeded, ignore failed IP update
+        logger.exception('Failed to update authenticated device IP address from request')
+
+
 class CompositeAuthentication(AuthenticationComponent, LoggerMixin):
     """Composite authenticator for grouping and executing multiple authentication methods.
 
@@ -305,103 +407,6 @@ class CompositeAuthentication(AuthenticationComponent, LoggerMixin):
     def __init__(self) -> None:
         """Initialize the composite authenticator with a set of authentication components."""
         self.components: list[AuthenticationComponent] = []
-
-    def _resolve_request_ip(self, context: BaseRequestContext) -> str | None:
-        """Resolve the client IP address from an HTTP-based request context."""
-        if not isinstance(context, HttpBaseRequestContext) or not context.raw_message:
-            self.logger.debug('IP resolution skipped: context is not HttpBaseRequestContext or missing raw_message')
-            return None
-
-        meta = getattr(context.raw_message, 'META', None)
-        if not isinstance(meta, dict):
-            self.logger.debug('IP resolution skipped: META is not a dict')
-            return None
-
-        # Prefer the address the TLS proxy asserts for the direct peer. The
-        # left-most X-Forwarded-For entry is client-supplied and spoofable.
-        real_ip = meta.get('HTTP_X_REAL_IP')
-        forwarded_for = meta.get('HTTP_X_FORWARDED_FOR')
-        remote_addr = meta.get('REMOTE_ADDR')
-        self.logger.debug(
-            'IP resolution: checking headers for client IP address',
-            extra={
-                'has_x_real_ip': real_ip is not None,
-                'x_real_ip': real_ip,
-                'has_x_forwarded_for': forwarded_for is not None,
-                'x_forwarded_for': forwarded_for,
-                'remote_addr': remote_addr,
-            },
-        )
-
-        candidates: list[str] = []
-        if isinstance(real_ip, str) and real_ip.strip():
-            candidates.append(real_ip.strip())
-        if isinstance(forwarded_for, str) and forwarded_for.strip():
-            # nginx appends the real peer, so only the last hop is trustworthy.
-            candidates.append(forwarded_for.rsplit(',', 1)[-1].strip())
-        if isinstance(remote_addr, str) and remote_addr.strip():
-            candidates.append(remote_addr.strip())
-
-        for candidate in candidates:
-            try:
-                resolved_ip = str(ipaddress.ip_address(candidate))
-            except ValueError:
-                self.logger.warning('Invalid client IP address in request headers', extra={'candidate': candidate})
-                continue
-            self.logger.info(
-                'Resolved client IP address from request headers: %s',
-                resolved_ip,
-                extra={'ip_address': resolved_ip},
-            )
-            return resolved_ip
-
-        self.logger.warning('No valid IP address found in request headers')
-        return None
-
-    def _update_device_ip_from_request(self, context: BaseRequestContext) -> None:
-        """Update the authenticated device IP address from the incoming request."""
-        if context.device is None:
-            self.logger.debug('Device IP update skipped: no device in context')
-            return
-
-        resolved_ip = self._resolve_request_ip(context)
-        if not resolved_ip:
-            self.logger.debug(
-                'Device IP update skipped: could not resolve IP from request',
-                extra={'device_common_name': context.device.common_name},
-            )
-            return
-
-        if context.device.ip_address == resolved_ip:
-            self.logger.debug(
-                'Device IP update skipped: IP unchanged (device=%s, ip=%s)',
-                context.device.common_name,
-                resolved_ip,
-                extra={
-                    'device_common_name': context.device.common_name,
-                    'ip_address': resolved_ip,
-                },
-            )
-            return
-
-        old_ip = context.device.ip_address
-        try:
-            context.device.ip_address = resolved_ip
-            context.device.save(update_fields=['ip_address'])
-            self.logger.info(
-                'Updated authenticated device IP address from request (device=%s, old_ip=%s, new_ip=%s)',
-                context.device.common_name,
-                old_ip,
-                resolved_ip,
-                extra={
-                    'device_common_name': context.device.common_name,
-                    'old_ip_address': old_ip,
-                    'new_ip_address': resolved_ip,
-                },
-            )
-        except Exception:
-            # Authentication already succeeded, ignore failed IP update
-            self.logger.exception('Failed to update authenticated device IP address from request')
 
     def add(self, component: AuthenticationComponent) -> None:
         """Add an authentication component to the composite."""
@@ -422,7 +427,7 @@ class CompositeAuthentication(AuthenticationComponent, LoggerMixin):
             try:
                 component.authenticate(context)
                 if context.device is not None:
-                    self._update_device_ip_from_request(context)
+                    update_device_ip_from_request(context)
                     self.logger.info('Authentication successful using %s', component.__class__.__name__)
                     return
             except ValueError as e:
