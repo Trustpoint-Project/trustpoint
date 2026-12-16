@@ -163,8 +163,8 @@ def test_remote_est_management_ca_persists_intermediate_chain() -> None:
     pending.refresh_from_db()
     assert pending.credential is not None
     assert [cert.subject for cert in pending.credential.get_certificate_chain()] == [
-        root_cert.subject,
         intermediate_cert.subject,
+        root_cert.subject,
     ]
 
 

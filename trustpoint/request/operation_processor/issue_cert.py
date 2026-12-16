@@ -463,6 +463,9 @@ class RemoteCaCertificateIssueProcessor(CertificateIssueProcessor, LoggerMixin):
         if not context.domain.issuing_ca:
             exc_msg = 'Domain must have an associated issuing CA.'
             raise ValueError(exc_msg)
+        if not context.domain.issuing_ca.is_active:
+            exc_msg = f'Issuing CA "{context.domain.issuing_ca}" is not active.'
+            raise ValueError(exc_msg)
 
         if not context.cert_requested:
             exc_msg = 'Certificate request must be set in the context to issue a certificate.'
@@ -601,6 +604,9 @@ class RemoteCaCertificateIssueProcessor(CertificateIssueProcessor, LoggerMixin):
         issuing_ca = context.domain.issuing_ca
         if not issuing_ca:
             exc_msg = 'Issuing CA must be set in the domain.'
+            raise ValueError(exc_msg)
+        if not issuing_ca.is_active:
+            exc_msg = f'Issuing CA "{issuing_ca}" is not active.'
             raise ValueError(exc_msg)
 
         self._validate_est_enrollment_config(issuing_ca)
@@ -813,6 +819,9 @@ class RemoteCaCertificateIssueProcessor(CertificateIssueProcessor, LoggerMixin):
         issuing_ca = context.domain.issuing_ca
         if not issuing_ca:
             exc_msg = 'Issuing CA must be set in the domain.'
+            raise ValueError(exc_msg)
+        if not issuing_ca.is_active:
+            exc_msg = f'Issuing CA "{issuing_ca}" is not active.'
             raise ValueError(exc_msg)
 
         self._validate_cmp_enrollment_config(issuing_ca)

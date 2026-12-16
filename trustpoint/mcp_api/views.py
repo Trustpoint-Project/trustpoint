@@ -37,6 +37,7 @@ from mcp_api.config import (
 from mcp_api.constants import MAX_REQUEST_BYTES, MCP_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS
 from mcp_api.protocol import INVALID_REQUEST, PARSE_ERROR, error_response, handle_message
 from util.client_address import client_address
+from util.rate_limit import increment_counter_below
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
@@ -71,17 +72,7 @@ def _counter_below(key: str, limit: int, *, timeout: int = 70) -> bool:
 
     Fails closed: if the cache cannot count, the caller must not treat the action as allowed.
     """
-    # shortcut: FileBasedCache increments are not atomic across workers, so the
-    # budget is approximate; use a shared atomic backend if it must be exact.
-    for _attempt in range(2):
-        try:
-            count = 1 if cache.add(key, 1, timeout=timeout) else int(cache.incr(key))
-        except ValueError:  # key expired between add and incr
-            continue
-        except Exception:  # noqa: BLE001 - a cache outage must not remove the limit
-            return False
-        return count <= limit
-    return False
+    return increment_counter_below(key, limit, timeout=timeout, cache_backend=cache)
 
 
 def _auth_failure_allowed(source: str) -> bool:

@@ -382,16 +382,38 @@ def test_cmp_certificate_request_processor_persists_failed_issuance_outcome(
         'request.operation_processor.cmp_certificate_request.CertificateIssueProcessor.process_operation',
         side_effect=issue_side_effect,
     ) as issue:
+        CmpCertificateRequestProcessor().process_operation(context)
         if issue_side_effect is not None:
-            with pytest.raises(RuntimeError, match='issue failed'):
-                CmpCertificateRequestProcessor().process_operation(context)
-        else:
-            CmpCertificateRequestProcessor().process_operation(context)
+            assert context.error_details
 
     transaction_record = CmpTransactionModel.objects.get(transaction_id=context.cmp_transaction.transaction_id)
     assert transaction_record.status == CmpTransactionModel.Status.FAILED
     assert 'failed while issuing' in transaction_record.detail or 'without issuing' in transaction_record.detail
     issue.assert_called_once_with(context)
+
+
+@pytest.mark.django_db
+def test_cmp_failed_issuance_persists_through_atomic_wrapper() -> None:
+    """The outer issuance transaction commits only the failed transaction state."""
+    from request.security_hardening import process_certificate_operation_atomically
+
+    context = CmpCertificateRequestContext(
+        raw_message=Mock(body=b'cmp-ir-request'),
+        protocol='cmp',
+        operation='initialization',
+        domain_str='test-domain',
+        cmp_body_type='ir',
+        cmp_transaction_id='atomic-failure',
+    )
+    with patch(
+        'request.operation_processor.cmp_certificate_request.CertificateIssueProcessor.process_operation',
+        side_effect=RuntimeError('issue failed'),
+    ):
+        process_certificate_operation_atomically(context, CmpCertificateRequestProcessor())
+
+    transaction_record = CmpTransactionModel.objects.get(transaction_id='atomic-failure')
+    assert transaction_record.status == CmpTransactionModel.Status.FAILED
+    assert context.error_details
 
 
 @pytest.mark.django_db

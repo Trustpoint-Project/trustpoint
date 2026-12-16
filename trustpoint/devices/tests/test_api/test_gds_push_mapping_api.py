@@ -48,9 +48,10 @@ def api_client() -> APIClient:
 
 @pytest.fixture
 def mapping_client() -> APIClient:
-    """Return a client allowed to manage devices."""
+    """Return a client allowed to manage devices and GDS Push mappings."""
     role, _created = Group.objects.get_or_create(name='GDS Mapping Manager')
     role.permissions.add(Permission.objects.get(codename='manage_devices'))
+    role.permissions.add(Permission.objects.get(codename='manage_gds_push'))
     user = User.objects.create_user(username='gds-mapper', password='testpass123', role=role)  # noqa: S106
     client = APIClient()
     client.force_authenticate(user=user)
@@ -166,3 +167,47 @@ class TestGdsPushMappingApi:
         response = api_client.get(reverse('gds-push-mapping-list'))
 
         assert response.status_code == status.HTTP_403_FORBIDDEN
+
+    def test_requires_manage_gds_push(self, api_client: APIClient, gds_device: DeviceModel) -> None:
+        """The REST API enforces the dedicated GDS Push permission like the browser page."""
+        role, _created = Group.objects.get_or_create(name='GDS Device Manager Only')
+        role.permissions.set(Permission.objects.filter(codename='manage_devices'))
+        user = User.objects.create_user(username='device-only', password='testpass123', role=role)  # noqa: S106
+        api_client.force_authenticate(user=user)
+        credential = issue_test_credential(gds_device, 'tls_client')
+
+        assert api_client.get(reverse('gds-push-mapping-list')).status_code == status.HTTP_403_FORBIDDEN
+        response = api_client.post(
+            reverse('gds-push-mapping-list'), _payload(gds_device, credential.pk), format='json'
+        )
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+
+    def test_rejects_management_slot(self, mapping_client: APIClient, gds_device: DeviceModel) -> None:
+        """The managed server-certificate slot is reserved for the GDS Push workflow."""
+        config = gds_device.opc_ua_gds_push_config
+        config.opc_gds_push_certificate_groups = [
+            {
+                'node_id': 'ns=0;i=14156',
+                'name': 'DefaultApplicationGroup',
+                'is_application': True,
+                'managed_type_id': 'ns=0;i=12560',
+                'certificate_types': [
+                    {'id': 'ns=0;i=12560', 'name': 'RsaSha256ApplicationCertificateType'},
+                ],
+            }
+        ]
+        config.save(update_fields=['opc_gds_push_certificate_groups'])
+        credential = issue_test_credential(gds_device, 'tls_client')
+
+        response = mapping_client.post(
+            reverse('gds-push-mapping-list'),
+            _payload(
+                gds_device,
+                credential.pk,
+                certificate_group_id='ns=0;i=14156',
+                certificate_type_id='ns=0;i=12560',
+            ),
+            format='json',
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST

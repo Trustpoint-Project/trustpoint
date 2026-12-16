@@ -62,6 +62,13 @@ def claim_digest(value: object) -> str:
     return hashlib.sha256(str(value).encode()).hexdigest() if value else ''
 
 
+def _close_response(response: Any) -> None:
+    """Close an OIDC HTTP response when it exposes a close method."""
+    close = getattr(response, 'close', None)
+    if callable(close):
+        close()
+
+
 def _bounded_json(response: Any) -> Any:
     """Read a bounded OIDC response body before parsing it as JSON."""
     if not hasattr(response, 'iter_content'):
@@ -112,6 +119,7 @@ def discover(issuer: str) -> dict[str, Any]:
             stream=True,
         )
         if response.status_code != requests.codes.ok:
+            _close_response(response)
             cache.set(failure_key, 'failed', DISCOVERY_FAILURE_CACHE_SECONDS)
             raise OidcError(_('The identity provider configuration could not be loaded.'))
         metadata = _bounded_json(response)
@@ -196,6 +204,7 @@ def fetch_id_token(
             stream=True,
         )
         if response.status_code != requests.codes.ok:
+            _close_response(response)
             raise OidcError(_('The identity provider rejected the sign-in request.'))
         payload = _bounded_json(response)
     except (requests.RequestException, ValueError, OSError) as exc:

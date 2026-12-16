@@ -89,7 +89,7 @@ def _persist_issuer_chain(
     leaf: x509.Certificate,
     candidates: list[x509.Certificate],
 ) -> None:
-    """Persist the issuer path root-first, following the actual issuer links."""
+    """Persist the issuer path issuer-first, following the actual issuer links."""
     issuers: list[x509.Certificate] = []
     remaining = [cert for cert in candidates if cert != leaf]
     current = leaf
@@ -103,7 +103,7 @@ def _persist_issuer_chain(
     if not issuers:
         # Keep certificates whose signatures this backend cannot verify.
         issuers = remaining
-    for order, issuer in enumerate(reversed(issuers)):
+    for order, issuer in enumerate(issuers):
         CertificateChainOrderModel.objects.create(
             credential=credential,
             certificate=CertificateModel.save_certificate(issuer),
@@ -233,16 +233,8 @@ def persist_owner_credential_certificate(  # noqa: PLR0913
         issued_cert,
         logger=logger,
         domain_credential=False,
+        issuer_chain=chain,
     )
-    if chain and pending_issued.credential is not None and pending_issued.credential.certificate is not None:
-        issuers = [cert for cert in chain if cert != issued_cert]
-        for order, issuer in enumerate(reversed(issuers)):
-            CertificateChainOrderModel.objects.create(
-                credential=pending_issued.credential,
-                certificate=CertificateModel.save_certificate(issuer),
-                primary_certificate=pending_issued.credential.certificate,
-                order=order,
-            )
 
 
 def issue_owner_credential_from_management_ca(

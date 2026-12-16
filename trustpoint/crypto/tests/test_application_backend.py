@@ -10,6 +10,7 @@ from hashlib import sha256
 from unittest.mock import patch
 
 import pytest
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
@@ -26,6 +27,7 @@ from crypto.domain.errors import (
     MechanismUnsupportedError,
     ProviderConfigurationError,
     ProviderOperationNotImplementedError,
+    ProviderUnavailableError,
 )
 from crypto.domain.policies import KeyPolicy, SigningExecutionMode
 from crypto.domain.refs import ManagedKeyVerificationStatus
@@ -501,6 +503,43 @@ def test_imported_private_key_is_stored_as_protected_binding_and_signs_locally()
     assert binding.encrypted_private_key_pkcs8_der_b64
     assert adapter.sign_calls == []
     private_key.public_key().verify(signature, b'payload', padding.PKCS1v15(), hashes.SHA256())
+
+
+@pytest.mark.django_db
+def test_imported_private_key_decryption_failure_marks_runtime_error() -> None:
+    """A damaged app-secret decryption is audited as a provider failure, not an unhandled error."""
+    SecurityConfig.objects.update_or_create(pk=1, defaults={'allow_imported_private_keys': True})
+    _create_pkcs11_profile(name='protected-import-failure', active=True)
+    AppSecretBackendModel.objects.all().delete()
+    AppSecretBackendModel.objects.update_or_create(
+        singleton_id=AppSecretBackendModel.SINGLETON_ID,
+        defaults={'backend_kind': AppSecretBackendKind.PKCS11},
+    )
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    backend = _backend_with_adapter(
+        FakeAdapter(
+            public_key=private_key.public_key(),
+            generated_binding=Pkcs11ManagedKeyBinding(key_id=b'\x01\x02', algorithm=KeyAlgorithm.RSA),
+        )
+    )
+    with (
+        patch('crypto.application.service.get_app_secret_service') as app_secret_service,
+        patch('crypto.application.protected_import.encrypt_app_secret', side_effect=lambda value: value),
+        patch('crypto.application.protected_import.decrypt_app_secret', side_effect=lambda value: value),
+    ):
+        app_secret_service.return_value.ensure_backend_ready.return_value = None
+        key_ref = backend.import_managed_private_key(
+            alias='imported/decryption-failure',
+            private_key=private_key,
+            policy=KeyPolicy.managed_signing_key(signing_execution_mode=SigningExecutionMode.ALLOW_APPLICATION_HASH),
+        )
+
+    with patch('crypto.application.protected_import.decrypt_app_secret', side_effect=InvalidTag('bad tag')):
+        with pytest.raises(ProviderUnavailableError, match='Failed to decrypt'):
+            backend.verify_managed_key(key_ref)
+
+    managed_key = CryptoManagedKeyModel.objects.get(pk=key_ref.id)
+    assert managed_key.status == ManagedKeyStatus.ERROR
 
 
 @pytest.mark.django_db

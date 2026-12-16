@@ -66,7 +66,7 @@ class Command(BaseCommand):
         for approval in Workflow2Approval.objects.filter(
             expires_at__lte=now,
             status__in=(Workflow2Approval.STATUS_PENDING, Workflow2Approval.STATUS_EXPIRED),
-            instance__status__in=(Workflow2Instance.STATUS_AWAITING, Workflow2Instance.STATUS_TIMED_OUT),
+            instance__status=Workflow2Instance.STATUS_AWAITING,
         ).select_related('instance__definition'):
             if approval.expires_at is None:
                 continue

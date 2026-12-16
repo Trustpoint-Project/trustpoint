@@ -58,7 +58,7 @@ from users.authentication import (
     OIDC_ERROR_SESSION_KEY,
     REJECTED_CERTIFICATE_SESSION_KEY,
 )
-from users.form import TrustpointUserDetailsForm, UserClientCertificateForm
+from users.form import TrustpointUserDetailsForm, UserClientCertificateForm, UserOTPResetForm
 from users.models import (
     MAX_TOKEN_LENGTH,
     BuiltinRole,
@@ -599,21 +599,44 @@ class ManagedUserPasswordChangeView(UserProfileMixin, FormView[TrustpointPasswor
         return redirect('users:user-profile', pk=target_user.pk)
 
 
-class UserProfileResetOTPView(UserProfileMixin, View):
-    """Reset only the signed-in user's authenticator and recovery codes."""
+class UserProfileResetOTPView(UserProfileMixin, FormView[UserOTPResetForm]):
+    """Reset only the signed-in user's authenticator after re-authentication."""
 
-    http_method_names = ('post',)
+    form_class = UserOTPResetForm
+    template_name = 'users/profile_reset_otp.html'
+    success_url = reverse_lazy('users:profile')
 
-    def post(self, request: HttpRequest, *_args: Any, **_kwargs: Any) -> HttpResponse:
-        """Remove the current user's authenticator while holding their user row lock."""
+    def form_valid(self, form: UserOTPResetForm) -> HttpResponse:
+        """Verify the password and/or OTP under row locks before removing the authenticator."""
+        password = str(form.cleaned_data.get('current_password') or '')
+        token = str(form.cleaned_data.get('otp_token') or '')
+        errors: dict[str, str] = {}
         with transaction.atomic():
-            user = get_object_or_404(TrustpointUser.objects.select_for_update(), pk=request.user.pk)
+            user = get_object_or_404(TrustpointUser.objects.select_for_update(), pk=self.request.user.pk)
             device = UserOTPDevice.objects.select_for_update().filter(user=user).first()
-            if device is not None:
+            has_password = user.has_usable_password()
+            if has_password and not user.check_password(password):
+                errors['current_password'] = str(_('The current password is not correct.'))
+            elif has_password and not PasswordPolicy.is_otp_required():
+                pass
+            elif not token or device is None or not device.confirmed or not device.verify_token(token):
+                errors['otp_token'] = str(_('Enter a valid authenticator code.'))
+            if errors:
+                audit.record_account_security_action(
+                    user=user,
+                    actor=user,
+                    action='otp_reset_failed',
+                    details={'reason': next(iter(errors))},
+                )
+            elif device is not None:
                 device.delete()
                 audit.record_account_security_action(user=user, actor=user, action='otp_reset')
-        messages.success(request, _('Your authenticator has been reset. Set it up again when signing in.'))
-        return redirect('users:profile')
+        if errors:
+            for field, message in errors.items():
+                form.add_error(field, message)
+            return self.form_invalid(form)
+        messages.success(self.request, _('Your authenticator has been reset. Set it up again when signing in.'))
+        return super().form_valid(form)
 
 
 SSO_REQUIRED_MESSAGE = _(

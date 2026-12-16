@@ -632,13 +632,27 @@ class UserOTPRecoveryCodeTest(TestCase):
         assert UserOTPRecoveryCode.objects.filter(device=self.device, used_at__isnull=False).count() == 1
 
     def test_reset_otp_deletes_device_and_recovery_codes(self) -> None:
-        """Resetting an authenticator removes both the device and all recovery-code records."""
+        """Resetting an authenticator removes the device and recovery codes after re-authentication."""
         self.device.generate_recovery_codes()
         recovery_ids = list(self.device.recovery_codes.values_list('pk', flat=True))
         self.client.force_login(self.user)
 
-        response = self.client.post(reverse('users:profile_reset_otp'))
+        response = self.client.post(
+            reverse('users:profile_reset_otp'),
+            {'current_password': 'StrongPass123!'},
+        )
 
         self.assertRedirects(response, reverse('users:profile'), fetch_redirect_response=False)
         assert not UserOTPDevice.objects.filter(pk=self.device.pk).exists()
         assert not UserOTPRecoveryCode.objects.filter(pk__in=recovery_ids).exists()
+
+    def test_reset_otp_requires_reauthentication(self) -> None:
+        """A live session without password or OTP proof must not remove the second factor."""
+        self.device.generate_recovery_codes()
+        self.client.force_login(self.user)
+
+        response = self.client.post(reverse('users:profile_reset_otp'), {'current_password': 'wrong-password'})
+
+        assert response.status_code == 200
+        assert UserOTPDevice.objects.filter(pk=self.device.pk).exists()
+        assert UserOTPRecoveryCode.objects.filter(device=self.device).exists()

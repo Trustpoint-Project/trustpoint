@@ -39,7 +39,7 @@ def _attach_certificate(
     leaf: x509.Certificate,
     issuer_chain_leaf_first: list[x509.Certificate],
 ) -> None:
-    """Attach an issued leaf and root-first issuer chain to a pending credential."""
+    """Attach an issued leaf and issuer-first chain to a pending credential."""
     pending = CredentialModel.objects.select_for_update().get(pk=credential.pk)
     if pending.certificate_id is not None:
         msg = 'This credential already has a certificate.'
@@ -55,8 +55,8 @@ def _attach_certificate(
         credential=pending,
         defaults={'certificate': leaf_model, 'is_primary': True},
     )
-    # Chain entries are stored root-first, matching the existing external-CSR finalize.
-    for order, issuer in enumerate(reversed(issuer_chain_leaf_first)):
+    # Chain entries are stored issuer-first, matching the other credential writers.
+    for order, issuer in enumerate(issuer_chain_leaf_first):
         CertificateChainOrderModel.objects.create(
             credential=pending,
             certificate=CertificateModel.save_certificate(issuer),

@@ -8,11 +8,12 @@ from __future__ import annotations
 import base64
 from typing import TYPE_CHECKING
 
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.hazmat.primitives.asymmetric import padding as asym_padding
 
-from appsecrets.service import decrypt_app_secret, encrypt_app_secret
+from appsecrets.service import AppSecretConfigurationError, decrypt_app_secret, encrypt_app_secret
 from crypto.adapters.protected_import.bindings import (
     ProtectedImportManagedKeyBinding,
     ProtectedImportManagedKeyVerification,
@@ -122,9 +123,9 @@ class ProtectedImportKeyOperations:
                 (self._decrypt_secret or decrypt_app_secret)(key.encrypted_private_key_pkcs8_der_b64).encode('ascii')
             )
             private_key = serialization.load_der_private_key(private_key_der, password=None)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, InvalidTag, AppSecretConfigurationError) as exc:
             msg = 'Failed to decrypt protected imported private key material.'
-            raise KeyNotFoundError(msg) from exc
+            raise ProviderUnavailableError(msg) from exc
 
         if isinstance(private_key, (rsa.RSAPrivateKey, ec.EllipticCurvePrivateKey)):
             return private_key

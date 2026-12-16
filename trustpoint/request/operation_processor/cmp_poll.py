@@ -82,7 +82,8 @@ class CmpPollProcessor(AbstractOperationProcessor, LoggerMixin):
 
         replay_context = CmpCertificateRequestProcessor.build_replay_context(transaction_record, context)
         try:
-            CertificateIssueProcessor().process_operation(replay_context)
+            with transaction.atomic():
+                CertificateIssueProcessor().process_operation(replay_context)
         except Exception:  # noqa: BLE001
             context.cmp_transaction = self._mark_failed(
                 transaction_record.pk,

@@ -2695,10 +2695,18 @@ class ConnectExistingSummaryView(ConnectExistingWizardMixin[EmptyForm]):
             form.add_error(None, str(exception))
             return self.render_to_response(self.get_context_data(form=form, compatibility_report=report))
 
+        staged_archive = None
+        if self.attach_mode == OperationalAttachMode.RESTORE_BACKUP:
+            staged_archive = staged_restore_archive(config_model)
+            config_model.restore_backup_archive_path = ''
+            config_model.restore_backup_archive_original_name = ''
         config_model.operational_config_applied = True
         config_model.operational_db_password = ''
         config_model.mark_step_submitted(SetupWizardConfigModel.FreshInstallCurrentStep.SUMMARY)
         config_model.save()
+        if staged_archive is not None:
+            with contextlib.suppress(OSError):
+                staged_archive.unlink()
         SetupWizardCompletedModel.mark_setup_complete_once()
         if runtime_result.switched:
             success_message = (
@@ -2875,18 +2883,26 @@ class RestoreBackupImportView(ConnectExistingWizardMixin[RestoreBackupImportForm
             form.add_error('backup_archive', exception)
             return self.render_to_response(self.get_context_data(form=form))
 
+        staged_archive = staged_restore_archive(config_model)
+        config_model.restore_backup_archive_path = ''
+        config_model.restore_backup_archive_original_name = ''
         config_model.restore_backup_restored_at = timezone.now()
         config_model.restore_backup_target = restore_target_identity(config_model)
         config_model.restore_backup_restore_error = ''
         config_model.restore_backup_import_submitted = True
         config_model.save(
             update_fields=[
+                'restore_backup_archive_path',
+                'restore_backup_archive_original_name',
                 'restore_backup_restored_at',
                 'restore_backup_target',
                 'restore_backup_restore_error',
                 'restore_backup_import_submitted',
             ]
         )
+        if staged_archive is not None:
+            with contextlib.suppress(OSError):
+                staged_archive.unlink()
         messages.success(self.request, 'Backup restored into the configured PostgreSQL database.')
         return super().form_valid(form)
 

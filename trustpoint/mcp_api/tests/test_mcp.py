@@ -27,6 +27,7 @@ from management.models import (
     NotificationMessageModel,
     NotificationModel,
     NotificationStatus,
+    OidcAuthenticationConfig,
     PasswordPolicy,
 )
 from mcp_api.constants import MAX_REQUEST_BYTES
@@ -1147,6 +1148,36 @@ def test_human_authorization_code_flow_issues_bound_tokens(client: Any, enabled_
     user.set_password('changed-pw')
     user.save(update_fields=['password'])
     assert _mcp(client, refreshed_access, {'jsonrpc': '2.0', 'id': 3, 'method': 'ping'}).status_code == 401
+
+
+def test_administrator_sso_policy_blocks_mcp_tokens_refresh_and_authorization(
+    client: Any, enabled_config: McpServerConfig
+) -> None:
+    """Human MCP grants obey the administrator single sign-on requirement like REST tokens."""
+    role = _role(BuiltinRole.ADMIN.value, {'access_mcp'})
+    admin = TrustpointUser.objects.create_user(
+        username='mcp-local-admin',
+        password='pw',
+        account_type=TrustpointUser.AccountType.HUMAN,
+        role=role,
+    )
+    client.force_login(admin)
+    registered = _register_client(client)
+    verifier, challenge = _pkce()
+    params = _authorization_params(registered['client_id'], challenge)
+    code = _approve(client, params)
+    body = _exchange(client, code, registered['client_id'], verifier).json()
+    assert _mcp(client, body['access_token'], {'jsonrpc': '2.0', 'id': 1, 'method': 'ping'}).status_code == 200
+
+    OidcAuthenticationConfig.objects.create(
+        pk=1,
+        require_sso_for_admins=True,
+        local_emergency_account='breakglass',
+    )
+
+    assert _mcp(client, body['access_token'], {'jsonrpc': '2.0', 'id': 2, 'method': 'ping'}).status_code == 401
+    assert _refresh(client, body['refresh_token']).status_code == 400
+    assert client.get('/oauth/authorize', params).status_code in {302, 403}
 
 
 def test_forced_password_change_blocks_existing_mcp_token_and_refresh(

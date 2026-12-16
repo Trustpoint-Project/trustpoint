@@ -85,6 +85,7 @@ def test_restore_dump_gz_uses_pg_restore_custom_format(monkeypatch: Any, tmp_pat
     calls: list[dict[str, Any]] = []
 
     monkeypatch.setattr(views, 'restore_backup_staging_root', lambda: tmp_path)
+    monkeypatch.setattr(views, 'OperationalTargetInspector', _inspector_with_objects(has_objects=False))
     monkeypatch.setattr(views.subprocess, 'run', _successful_restore_recorder(calls))
 
     views.restore_operational_database_from_backup(_restore_config(backup_path), replace_existing=True)
@@ -192,6 +193,7 @@ def test_restore_custom_dump_retries_without_transaction_timeout(monkeypatch: An
         return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
 
     monkeypatch.setattr(views, 'restore_backup_staging_root', lambda: tmp_path)
+    monkeypatch.setattr(views, 'OperationalTargetInspector', _inspector_with_objects(has_objects=False))
     monkeypatch.setattr(views.subprocess, 'run', fake_run)
 
     views.restore_operational_database_from_backup(_restore_config(backup_path), replace_existing=True)
@@ -210,7 +212,7 @@ def test_restore_zip_bundle_extracts_manifest_and_restores_payload(monkeypatch: 
     payload = _gzip_payload()
     manifest = {
         'manifest_version': 1,
-        'trustpoint_version': '0.0-test',
+        'trustpoint_version': '1.0.0',
         'database_engine': 'postgresql',
         'crypto_backend_kind': 'software',
         'app_secret_backend_kind': 'software',
@@ -228,6 +230,7 @@ def test_restore_zip_bundle_extracts_manifest_and_restores_payload(monkeypatch: 
     calls: list[dict[str, Any]] = []
     stamp = Mock()
     monkeypatch.setattr(views, 'restore_backup_staging_root', lambda: tmp_path)
+    monkeypatch.setattr(views, 'OperationalTargetInspector', _inspector_with_objects(has_objects=False))
     monkeypatch.setattr(views.subprocess, 'run', _successful_restore_recorder(calls))
     monkeypatch.setattr(views, '_stamp_restored_app_version', stamp)
 
@@ -238,7 +241,7 @@ def test_restore_zip_bundle_extracts_manifest_and_restores_payload(monkeypatch: 
     assert '--format=custom' in calls[0]['command']
     assert calls[0]['payload'].startswith(b'PGDMP')
     assert not list(tmp_path.glob('extracted-*'))
-    assert stamp.call_args.kwargs['version'] == '0.0-test'
+    assert stamp.call_args.kwargs['version'] == '1.0.0'
 
 
 def test_restore_zip_bundle_rejects_manifest_digest_mismatch(monkeypatch: Any, tmp_path: Path) -> None:
@@ -246,7 +249,7 @@ def test_restore_zip_bundle_rejects_manifest_digest_mismatch(monkeypatch: Any, t
     payload = _gzip_payload()
     manifest = {
         'manifest_version': 1,
-        'trustpoint_version': '0.0-test',
+        'trustpoint_version': '1.0.0',
         'database_engine': 'postgresql',
         'crypto_backend_kind': 'software',
         'app_secret_backend_kind': 'software',
@@ -270,6 +273,68 @@ def test_restore_zip_bundle_rejects_manifest_digest_mismatch(monkeypatch: Any, t
 
     assert calls == []
     assert not list(tmp_path.glob('extracted-*'))
+
+
+def _write_zip_bundle(path: Path, payload: bytes, **overrides: Any) -> None:
+    """Write a Trustpoint ZIP backup bundle with a valid manifest."""
+    manifest: dict[str, Any] = {
+        'manifest_version': 1,
+        'trustpoint_version': '1.0.0',
+        'database_engine': 'postgresql',
+        'crypto_backend_kind': 'software',
+        'app_secret_backend_kind': 'software',
+        'backup_format': 'postgres_dump_gzip',
+        'encrypted': False,
+        'encryption': 'none',
+        'payload_sha256': hashlib.sha256(payload).hexdigest(),
+        'created_at': '2026-06-12T00:00:00Z',
+    }
+    manifest.update(overrides)
+    with zipfile.ZipFile(path, 'w') as archive:
+        archive.writestr('backup.dump.gz', payload)
+        archive.writestr('backup.dump.gz.manifest.json', json.dumps(manifest).encode('utf-8'))
+
+
+@pytest.mark.parametrize(
+    ('overrides', 'message'),
+    [
+        ({'trustpoint_version': '9999.0.0'}, 'newer Trustpoint'),
+        ({'database_engine': 'sqlite'}, 'database engine'),
+        ({'crypto_backend_kind': 'pkcs11'}, 'crypto backend'),
+    ],
+)
+def test_restore_rejects_incompatible_manifest_before_pg_restore(
+    monkeypatch: Any,
+    tmp_path: Path,
+    overrides: dict[str, Any],
+    message: str,
+) -> None:
+    """Manifest compatibility is validated before the target database is touched."""
+    payload = _gzip_payload()
+    bundle_path = tmp_path / 'backup.zip'
+    _write_zip_bundle(bundle_path, payload, **overrides)
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(views, 'restore_backup_staging_root', lambda: tmp_path)
+    monkeypatch.setattr(views, 'OperationalTargetInspector', _inspector_with_objects(has_objects=False))
+    monkeypatch.setattr(views.subprocess, 'run', _successful_restore_recorder(calls))
+
+    with pytest.raises(DjangoValidationError, match=message):
+        views.restore_operational_database_from_backup(_restore_config(bundle_path), replace_existing=True)
+
+    assert calls == []
+    assert not list(tmp_path.glob('extracted-*'))
+
+
+def test_previously_restored_target_is_rechecked_before_overwrite(
+    monkeypatch: Any,
+    tmp_path: Path,
+) -> None:
+    """A restore marker alone no longer authorizes replacing a populated database."""
+    config = _restore_config(tmp_path / 'backup.dump.gz')
+    monkeypatch.setattr(views, 'OperationalTargetInspector', _inspector_with_objects(has_objects=True))
+
+    with pytest.raises(DjangoValidationError, match='not empty'):
+        views._ensure_restore_target_is_empty(config, replace_existing=True)  # noqa: SLF001
 
 
 class _FakeCursor:

@@ -15,6 +15,7 @@ from typing import Any
 from rest_framework.throttling import AnonRateThrottle, ScopedRateThrottle, UserRateThrottle
 
 from util.client_address import client_address
+from util.rate_limit import cache_operation_lock
 
 # Do not use time.time: tests (and some apps) replace that module attribute globally.
 _timer = staticmethod(lambda: datetime.now(UTC).timestamp())
@@ -34,6 +35,11 @@ class _TrustedClientIdentMixin:
     def get_ident(self, request: Any) -> str:
         """Return the client address that the reverse proxy asserted."""
         return client_address(request)
+
+    def allow_request(self, request: Any, view: Any) -> bool:
+        """Serialize the throttle counter update across worker processes."""
+        with cache_operation_lock():
+            return bool(super().allow_request(request, view))  # type: ignore[misc]
 
 
 class SafeAnonRateThrottle(_TrustedClientIdentMixin, AnonRateThrottle):

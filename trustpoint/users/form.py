@@ -302,6 +302,25 @@ class UserClientCertificateForm(forms.ModelForm[UserClientCertificate]):
         return cleaned
 
 
+class UserOTPResetForm(forms.Form):
+    """Collect re-authentication before removing the signed-in authenticator."""
+
+    current_password = forms.CharField(
+        label=_('Current password'),
+        widget=forms.PasswordInput(attrs={'autocomplete': 'current-password'}),
+        strip=False,
+        required=False,
+        help_text=_('Confirm your password before resetting your authenticator.'),
+    )
+    otp_token = forms.CharField(
+        label=_('Authenticator code'),
+        widget=forms.TextInput(attrs={'autocomplete': 'one-time-code'}),
+        required=False,
+        max_length=MAX_TOKEN_LENGTH,
+        help_text=_('Required instead of the password when no local password is set or two-factor login is enforced.'),
+    )
+
+
 class TrustpointUserSetPasswordForm(SetPasswordForm[TrustpointUser]):
     """Set a user's password and optionally reset their authenticator."""
 

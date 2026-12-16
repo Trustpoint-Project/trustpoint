@@ -39,6 +39,8 @@ from users.authentication import (
     OIDC_ROLE_SESSION_KEY,
 )
 from users.oidc_sessions import LOGIN_TIMEOUT_SECONDS, authorize_browser_session, revoke_provider_sessions
+from util.client_address import client_address
+from util.rate_limit import increment_counter_below
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
@@ -46,6 +48,7 @@ if TYPE_CHECKING:
 OIDC_SESSION_KEY = 'oidc_login_requests'
 OIDC_FLOW_COOKIE_PREFIX = 'trustpoint_oidc_'
 OIDC_STATE_LENGTH = 32
+OIDC_LOGIN_RATE_PER_MINUTE = 60
 MAX_LOGOUT_BODY_BYTES = 16_384
 
 
@@ -65,6 +68,13 @@ class OidcLoginView(View):
         config = OidcAuthenticationConfig.enabled_configs().defer('client_secret').first()
         if config is None:
             raise Http404
+        minute = int(timezone.now().timestamp()) // 60
+        if not increment_counter_below(
+            f'oidc-login:{client_address(request)}:{minute}',
+            OIDC_LOGIN_RATE_PER_MINUTE,
+        ):
+            return HttpResponse(_('Too many sign-in attempts. Try again later.'), status=429)
+        Session.objects.filter(expire_date__lte=timezone.now()).delete()
         try:
             metadata = oidc.discover(config.issuer)
         except oidc.OidcError as exc:

@@ -27,12 +27,15 @@ from management.backup_artifacts import (
     load_backup_manifest,
     verify_backup_manifest,
 )
-from setup_wizard.operational_attach import OperationalDatabaseConfig, OperationalTargetInspector
+from setup_wizard.models import SetupWizardConfigModel
+from setup_wizard.operational_attach import (
+    CompatibilitySeverity,
+    OperationalDatabaseConfig,
+    OperationalTargetInspector,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
-
-    from setup_wizard.models import SetupWizardConfigModel
 
 MAX_RESTORE_OUTPUT_LENGTH = 4000
 MAX_RESTORE_DECOMPRESSED_BYTES = 8 * 1024 * 1024 * 1024
@@ -354,12 +357,6 @@ def restore_target_identity(config_model: SetupWizardConfigModel) -> list[str]:
 
 def _ensure_restore_target_is_empty(config_model: SetupWizardConfigModel, *, replace_existing: bool = False) -> None:
     """Refuse to overwrite a database that already contains schema objects."""
-    if (
-        replace_existing
-        and config_model.restore_backup_restored_at is not None
-        and config_model.restore_backup_target == restore_target_identity(config_model)
-    ):
-        return
     target = _operational_target(config_model)
     try:
         has_objects = OperationalTargetInspector().database_has_objects(target)
@@ -367,7 +364,12 @@ def _ensure_restore_target_is_empty(config_model: SetupWizardConfigModel, *, rep
         msg = f'Could not inspect the restore target database: {exception}'
         raise DjangoValidationError(msg) from exception
     if has_objects:
-        msg = 'The target database is not empty. Choose an empty database for a restore.'
+        msg = (
+            'The target database is not empty. Choose an empty database for a restore; '
+            'a database that was already restored or contains later writes cannot be overwritten.'
+            if replace_existing
+            else 'The target database is not empty. Choose an empty database for a restore.'
+        )
         raise DjangoValidationError(msg)
 
 
@@ -407,11 +409,46 @@ def _stamp_restored_app_version(*, database: OperationalDatabaseConfig, version:
         logger.warning('Restored database application version could not be recorded: %s', exception)
 
 
-def _manifest_version_for_restore(extracted_path: Path | None) -> str | None:
-    """Return the manifest version for an extracted backup bundle."""
+def _staged_backend_kinds(config_model: SetupWizardConfigModel) -> tuple[str, str]:
+    """Return the staged crypto and application-secret backend kinds."""
+    if config_model.crypto_storage == SetupWizardConfigModel.CryptoStorageType.HsmStorage:
+        crypto_kind = 'pkcs11'
+    elif config_model.crypto_storage == SetupWizardConfigModel.CryptoStorageType.RestBackend:
+        crypto_kind = 'rest'
+    else:
+        crypto_kind = 'software'
+    app_secret_kind = (
+        'pkcs11'
+        if crypto_kind == 'pkcs11' and config_model.fresh_install_pkcs11_enforce_app_secret_protection
+        else 'software'
+    )
+    return crypto_kind, app_secret_kind
+
+
+def _validate_restore_manifest(extracted_path: Path | None, config_model: SetupWizardConfigModel) -> str | None:
+    """Validate manifest version, database engine, and backend compatibility before restoring."""
     if extracted_path is None:
         return None
-    return load_backup_manifest(extracted_path).trustpoint_version
+    manifest = load_backup_manifest(extracted_path)
+    compatibility = manifest.version_check(current_version=str(settings.APP_VERSION))
+    if compatibility.severity is CompatibilitySeverity.ERROR:
+        raise DjangoValidationError(compatibility.message)
+    crypto_kind, app_secret_kind = _staged_backend_kinds(config_model)
+    if manifest.crypto_backend_kind not in {'', 'unconfigured'} and manifest.crypto_backend_kind != crypto_kind:
+        msg = (
+            f'The backup requires crypto backend {manifest.crypto_backend_kind!r}, '
+            f'but this bootstrap is configured for {crypto_kind!r}.'
+        )
+        raise DjangoValidationError(msg)
+    if manifest.app_secret_backend_kind not in {'', 'unconfigured'} and (
+        manifest.app_secret_backend_kind != app_secret_kind
+    ):
+        msg = (
+            f'The backup requires app-secret backend {manifest.app_secret_backend_kind!r}, '
+            f'but this bootstrap is configured for {app_secret_kind!r}.'
+        )
+        raise DjangoValidationError(msg)
+    return manifest.trustpoint_version
 
 
 def _record_restored_app_version(
@@ -449,7 +486,7 @@ def restore_operational_database_from_backup(
     try:
         decrypted_path = _decrypt_restore_archive_if_needed(archive_path, backup_password)
         extracted_path = _extract_restore_bundle_if_needed(decrypted_path or archive_path)
-        restore_manifest_version = _manifest_version_for_restore(extracted_path)
+        restore_manifest_version = _validate_restore_manifest(extracted_path, config_model)
         restore_source_path = extracted_path or decrypted_path or archive_path
         materialized_restore_path = _materialize_restore_archive(restore_source_path)
 

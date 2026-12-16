@@ -3,6 +3,7 @@
 
 """Tests for encrypted field wrappers over the app-secret subsystem."""
 
+import base64
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -11,6 +12,8 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase
 
 from util.encrypted_fields import EncryptedCharField, EncryptedJSONField, EncryptedTextField
+
+VALID_CIPHERTEXT = 'tpsec:v1:' + base64.b64encode(b'x' * 40).decode('ascii')
 
 
 class TestEncryptedTextField(TestCase):
@@ -81,8 +84,16 @@ class TestEncryptedTextField(TestCase):
         self.assertEqual(result, 'tpsec:v1:encrypted')
         mock_encrypt.assert_called_once_with(self.test_plaintext)
 
-    def test_get_prep_value_does_not_reencrypt_ciphertext(self) -> None:
-        self.assertEqual(self.field.get_prep_value('tpsec:v1:already-encrypted'), 'tpsec:v1:already-encrypted')
+    @patch('util.encrypted_fields.decrypt_app_secret', return_value='plaintext')
+    def test_get_prep_value_does_not_reencrypt_ciphertext(self, _mock_decrypt) -> None:
+        self.assertEqual(self.field.get_prep_value(VALID_CIPHERTEXT), VALID_CIPHERTEXT)
+
+    @patch('util.encrypted_fields.encrypt_app_secret', return_value='tpsec:v1:encrypted')
+    @patch('util.encrypted_fields.decrypt_app_secret', side_effect=RuntimeError('not ciphertext'))
+    def test_get_prep_value_encrypts_plaintext_with_ciphertext_prefix(self, _mock_decrypt, mock_encrypt) -> None:
+        plaintext = 'tpsec:v1:literal secret'
+        self.assertEqual(self.field.get_prep_value(plaintext), 'tpsec:v1:encrypted')
+        mock_encrypt.assert_called_once_with(plaintext)
 
     @patch.object(EncryptedTextField, 'encrypt_value', return_value='tpsec:v1:encrypted')
     def test_value_to_string_exports_ciphertext(self, _mock_encrypt) -> None:
@@ -95,10 +106,10 @@ class TestEncryptedTextField(TestCase):
 class TestEncryptedJSONField(TestCase):
     """Test cases for EncryptedJSONField."""
 
-    def test_to_python_accepts_ciphertext_for_loaddata(self) -> None:
+    @patch('util.encrypted_fields.decrypt_app_secret', return_value='{"password": "secret"}')
+    def test_to_python_accepts_ciphertext_for_loaddata(self, _mock_decrypt) -> None:
         field = EncryptedJSONField()
-        ciphertext = 'tpsec:v1:already-encrypted'
-        self.assertEqual(field.to_python(ciphertext), ciphertext)
+        self.assertEqual(field.to_python(VALID_CIPHERTEXT), VALID_CIPHERTEXT)
 
     @patch('util.encrypted_fields.encrypt_app_secret', return_value='tpsec:v1:encrypted')
     def test_value_to_string_exports_ciphertext(self, _mock_encrypt) -> None:
@@ -128,6 +139,12 @@ class TestEncryptedCharField(TestCase):
     def test_db_type_uses_encrypted_length(self) -> None:
         field = EncryptedCharField(max_length=128)
         self.assertEqual(field.db_type(None), f'varchar({field._calculate_encrypted_length(128)})')
+
+    def test_utf8_plaintext_must_fit_the_ciphertext_byte_budget(self) -> None:
+        field = EncryptedCharField(max_length=128)
+        field.validate_plaintext_value('é' * 64)
+        with pytest.raises(ValidationError, match='at most 128 bytes'):
+            field.validate_plaintext_value('é' * 65)
 
     @patch('util.encrypted_fields.encrypt_app_secret', return_value='tpsec:v1:encrypted')
     @patch('util.encrypted_fields.decrypt_app_secret', return_value='plaintext')

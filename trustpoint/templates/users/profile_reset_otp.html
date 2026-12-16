@@ -1,0 +1,25 @@
+{% extends 'trustpoint/base.html' %}
+{% load i18n crispy_forms_filters %}
+
+{% block content %}
+<div class="tp-full-height-card card">
+    <div class="card-header">
+        <h1>{% trans 'Reset Authenticator' %}</h1>
+    </div>
+
+    <div class="tp-scroll-body card-body text-start">
+        <p>
+            {% trans 'Remove your current authenticator and recovery codes. You will set up your authenticator again when signing in.' %}
+        </p>
+        <form method="post" id="otp-reset-form">
+            {% csrf_token %}
+            {{ form|crispy }}
+        </form>
+    </div>
+
+    <div class="card-footer d-flex justify-content-between tp-sticky-footer">
+        <a href="{% url 'users:profile' %}" class="btn btn-secondary m-1">{% trans 'Back' %}</a>
+        <button type="submit" form="otp-reset-form" class="btn btn-danger m-1">{% trans 'Reset Authenticator' %}</button>
+    </div>
+</div>
+{% endblock %}

@@ -294,6 +294,52 @@ def test_invalid_signing_key_response_is_reported_as_a_login_error(monkeypatch: 
         oidc.validate_id_token(_config(), _metadata(), 'token', NONCE)
 
 
+def test_non_200_discovery_and_token_responses_are_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Failed provider responses must release their streaming connection."""
+    discovery = Mock(status_code=HTTPStatus.SERVICE_UNAVAILABLE)
+    exchange = Mock(status_code=HTTPStatus.BAD_REQUEST)
+    monkeypatch.setattr(oidc.requests, 'get', Mock(return_value=discovery))
+    monkeypatch.setattr(oidc.requests, 'post', Mock(return_value=exchange))
+
+    with pytest.raises(oidc.OidcError):
+        oidc.discover('https://non-200.example')
+    with pytest.raises(oidc.OidcError):
+        oidc.fetch_id_token(
+            _config(),
+            _metadata(),
+            code='code',
+            redirect_uri='https://testserver/callback/',
+            code_verifier=VERIFIER,
+        )
+
+    discovery.close.assert_called_once()
+    exchange.close.assert_called_once()
+
+
+def test_oidc_login_start_is_throttled_and_cleans_expired_sessions(
+    client: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Anonymous login starts are bounded and expired flow rows are removed inline."""
+    from django.contrib.sessions.backends.db import SessionStore
+
+    from users import oidc_views
+
+    _config().save()
+    monkeypatch.setattr(oidc, 'discover', lambda _issuer: _metadata())
+    monkeypatch.setattr(oidc_views, 'OIDC_LOGIN_RATE_PER_MINUTE', 1)
+    source = f'oidc-throttle-{time.time_ns()}'
+    monkeypatch.setattr(oidc_views, 'client_address', lambda _request: source)
+    expired = SessionStore()
+    expired.set_expiry(-1)
+    expired.create()
+
+    first = client.get(reverse('users:oidc_login'))
+    assert first.status_code == REDIRECT_STATUS
+    assert not SessionStore().exists(expired.session_key)
+    second = client.get(reverse('users:oidc_login'))
+    assert second.status_code == 429
+
+
 def test_discovery_rejects_a_different_issuer(monkeypatch: pytest.MonkeyPatch) -> None:
     """The discovered document must belong to the configured issuer."""
     payload = {**_metadata(), 'issuer': 'https://other.example'}

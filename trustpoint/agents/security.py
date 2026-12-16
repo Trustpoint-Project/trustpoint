@@ -33,7 +33,7 @@ class AgentSecurity(LoggerMixin):
         try:
             cfg = SecurityConfig.get_single()
         except SecurityConfig.DoesNotExist:
-            return True
+            return False
         except SecurityConfig.MultipleObjectsReturned:
             return False
 

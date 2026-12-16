@@ -51,3 +51,28 @@ def test_scoped_and_user_throttles_share_the_resolution() -> None:
 
     assert SafeUserRateThrottle().get_ident(request) == '192.0.2.10'
     assert SafeScopedRateThrottle().get_ident(request) == '192.0.2.10'
+
+
+def test_atomic_counter_enforces_exact_limit_under_concurrency(tmp_path, settings) -> None:
+    """Concurrent counter updates serialize so security limits cannot be overshot."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from django.core.cache import cache
+
+    from util.rate_limit import increment_counter_below
+
+    settings.CACHES = {
+        **settings.CACHES,
+        'default': {**settings.CACHES['default'], 'LOCATION': str(tmp_path / 'cache')},
+    }
+    barrier = Barrier(20)
+
+    def attempt() -> bool:
+        barrier.wait()
+        return increment_counter_below('concurrency-test', 5, cache_backend=cache)
+
+    with ThreadPoolExecutor(max_workers=20) as pool:
+        allowed = sum(pool.map(lambda _index: attempt(), range(20)))
+
+    assert allowed == 5

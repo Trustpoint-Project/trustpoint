@@ -107,7 +107,7 @@ def finalize_external_certificate(
     certificate: x509.Certificate,
     chain: list[x509.Certificate] | None = None,
 ) -> None:
-    """Attach a leaf and root-first issuer chain without replacing the pending key."""
+    """Attach a leaf and issuer-first chain without replacing the pending key."""
     pending = CredentialModel.objects.select_for_update().get(pk=credential.pk)
     if pending.certificate_id is not None:
         msg = 'This credential already has a certificate.'
@@ -122,7 +122,7 @@ def finalize_external_certificate(
         credential=pending,
         defaults={'certificate': leaf, 'is_primary': True},
     )
-    for order, issuer in enumerate(reversed((chain or [certificate])[1:])):
+    for order, issuer in enumerate((chain or [certificate])[1:]):
         CertificateChainOrderModel.objects.create(
             credential=pending,
             certificate=CertificateModel.save_certificate(issuer),

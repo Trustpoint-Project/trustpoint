@@ -3,6 +3,8 @@
 
 """Certificate revocation operation processor classes."""
 
+from django.db import transaction
+
 from cmp.util import PKIFailureInfo
 from management.models.audit_log import AuditLog
 from pki.models.certificate import CertificateModel
@@ -58,27 +60,28 @@ class LocalCaCertificateRevocationProcessor(CertificateRevocationProcessor, Logg
         resolved_ca = resolve_revocation_ca(cred_cert, ca)
         context.issuer_credential = resolved_ca.get_credential() if resolved_ca is not None else None
 
-        revoked = revoke_certificates(
-            list(credential.certificates.all()) or [cred_cert],
-            reason=context.revocation_reason,
-            ca=resolved_ca,
-            only_unexpired=True,
-        )
-        if not revoked:
-            exc_msg = (
-                'The certificate is already revoked.'
-                if cred_cert.certificate_status == CertificateModel.CertificateStatus.REVOKED
-                else 'The credential has no remaining certificates eligible for revocation.'
+        with transaction.atomic():
+            revoked = revoke_certificates(
+                list(credential.certificates.all()) or [cred_cert],
+                reason=context.revocation_reason,
+                ca=resolved_ca,
+                only_unexpired=True,
             )
-            context.error(exc_msg, http_status=422, cmp_code=PKIFailureInfo.CERT_REVOKED)
-            raise ValueError(exc_msg)
+            if not revoked:
+                exc_msg = (
+                    'The certificate is already revoked.'
+                    if cred_cert.certificate_status == CertificateModel.CertificateStatus.REVOKED
+                    else 'The credential has no remaining certificates eligible for revocation.'
+                )
+                context.error(exc_msg, http_status=422, cmp_code=PKIFailureInfo.CERT_REVOKED)
+                raise ValueError(exc_msg)
 
-        domain_name = context.domain.unique_name
-        device_name = context.device.common_name
-        protocol = context.protocol if hasattr(context, 'protocol') else 'unknown'
-        AuditLog.create_entry(
-            operation_type=AuditLog.OperationType.CREDENTIAL_REVOKED,
-            target=context.device,
-            target_display=f'Device: {device_name} | Domain: {domain_name} | Protocol: {protocol}',
-            actor=None,
-        )
+            domain_name = context.domain.unique_name
+            device_name = context.device.common_name
+            protocol = context.protocol if hasattr(context, 'protocol') else 'unknown'
+            AuditLog.create_entry(
+                operation_type=AuditLog.OperationType.CREDENTIAL_REVOKED,
+                target=context.device,
+                target_display=f'Device: {device_name} | Domain: {domain_name} | Protocol: {protocol}',
+                actor=None,
+            )

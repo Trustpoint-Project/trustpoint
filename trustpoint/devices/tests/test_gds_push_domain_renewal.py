@@ -235,12 +235,13 @@ def test_failed_renewal_alerts_and_success_solves_the_alert(admin_client, renewa
     assert notification.statuses.filter(status=NotificationStatus.StatusChoices.SOLVED).exists()
 
 
-def test_busy_lock_reschedules_without_issuing(admin_client, renewal_device):
-    """A lock collision must not stop all future domain credential renewals."""
+def test_busy_lock_does_not_consume_renewal_cycle(admin_client, renewal_device):
+    """A lock collision leaves the due renewal ready for the next worker."""
     device = renewal_device
     enable_renewal(admin_client, device)
+    overdue = timezone.now() - timedelta(seconds=1)
     OpcUaGdsPushConfig.objects.filter(device=device).update(
-        opc_gds_push_domain_credential_next_renewal_at=timezone.now() - timedelta(seconds=1)
+        opc_gds_push_domain_credential_next_renewal_at=overdue
     )
     token = _acquire_device_lock(device.pk)
     assert token is not None
@@ -252,7 +253,7 @@ def test_busy_lock_reschedules_without_issuing(admin_client, renewal_device):
     device.refresh_from_db()
     assert device.issued_credentials.count() == 1
     assert Schedule.objects.filter(name=f'gds_push_domain_credential_renewal_{device.pk}').count() == 1
-    assert device.opc_ua_gds_push_config.opc_gds_push_domain_credential_next_renewal_at > timezone.now()
+    assert device.opc_ua_gds_push_config.opc_gds_push_domain_credential_next_renewal_at <= timezone.now()
 
 
 def test_disabled_task_does_not_issue(renewal_device):

@@ -16,6 +16,7 @@ from rest_framework.pagination import PageNumberPagination
 
 from devices.models import GdsPushCertificateMapping
 from devices.views.device_api import CanManageDevices
+from users.permissions import AppPermissions
 
 if TYPE_CHECKING:
     from rest_framework.serializers import BaseSerializer
@@ -65,6 +66,14 @@ class GdsPushCertificateMappingSerializer(serializers.ModelSerializer[GdsPushCer
         return attrs
 
 
+class CanManageGdsPushMappings(CanManageDevices):
+    """Require the device and dedicated GDS Push permissions for slot mappings."""
+
+    def has_permission(self, request: Any, view: Any) -> bool:
+        """Require both ``manage_devices`` and ``manage_gds_push``."""
+        return bool(super().has_permission(request, view) and request.user.has_perm(AppPermissions.MANAGE_GDS_PUSH))
+
+
 @extend_schema(tags=['Device'])
 class GdsPushCertificateMappingViewSet(viewsets.ModelViewSet[GdsPushCertificateMapping]):
     """Manage the certificate slots a GDS Push device's Application Credentials are pushed to.
@@ -78,7 +87,7 @@ class GdsPushCertificateMappingViewSet(viewsets.ModelViewSet[GdsPushCertificateM
         'device_id', 'certificate_group_name', 'certificate_type_name'
     )
     serializer_class = GdsPushCertificateMappingSerializer
-    permission_classes = (CanManageDevices,)
+    permission_classes = (CanManageGdsPushMappings,)
     pagination_class = PageNumberPagination
     filter_backends = (DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter)
     filterset_fields: ClassVar[list[str]] = ['device', 'enabled', 'deployment_status']

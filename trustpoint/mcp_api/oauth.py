@@ -49,6 +49,7 @@ from mcp_api.constants import MAX_REQUEST_BYTES
 from mcp_api.models import McpAuthorizationCode, McpOAuthClient, McpRefreshTokenUse
 from mcp_api.revocation import current_epoch, is_token_revoked
 from util.client_address import client_address
+from util.rate_limit import increment_counter_below
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponseBase
@@ -187,14 +188,7 @@ def _registration_budget(source: str) -> None:
     """Apply a small per-address budget so anonymous registration cannot flood the table."""
     minute = int(timezone.now().timestamp()) // 60
     key = f'mcp-client-registration:{source or "unknown"}:{minute}'
-    try:
-        # shortcut: FileBasedCache increments are not atomic across workers; the
-        # budget is approximate, which is enough to stop accidental floods.
-        count = 1 if cache.add(key, 1, timeout=70) else int(cache.incr(key))
-    except ValueError:
-        count = int(cache.get(key, 0)) + 1
-        cache.set(key, count, timeout=70)
-    if count > REGISTRATIONS_PER_MINUTE:
+    if not increment_counter_below(key, REGISTRATIONS_PER_MINUTE, cache_backend=cache):
         raise OAuthError('temporarily_unavailable', _('Too many registration requests.'), 429)
 
 

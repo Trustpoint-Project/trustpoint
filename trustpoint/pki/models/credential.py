@@ -217,7 +217,7 @@ class CredentialModel(LoggerMixin, CustomDeleteActionModel):
         certificate = cls._validate_and_save_certificate(normalized_credential_serializer)
         private_key_pem = cls._process_private_key(normalized_credential_serializer, credential_type)
         credential_model = cls._create_credential_model(certificate, credential_type, private_key_pem)
-        additional_certificates = list(reversed(normalized_credential_serializer.additional_certificates))
+        additional_certificates = list(normalized_credential_serializer.additional_certificates)
         cls._save_additional_certificates(credential_model, additional_certificates)
         return credential_model
 
@@ -330,7 +330,7 @@ class CredentialModel(LoggerMixin, CustomDeleteActionModel):
             private_key_pem='',
             managed_private_key=managed_key,
         )
-        cls._save_additional_certificates(credential_model, list(reversed(certificate_chain)))
+        cls._save_additional_certificates(credential_model, certificate_chain)
         return credential_model
 
     @classmethod

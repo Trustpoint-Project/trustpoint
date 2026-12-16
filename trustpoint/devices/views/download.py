@@ -309,7 +309,7 @@ class AbstractDeviceBaseCredentialDownloadView(PageContextMixin, DetailView[Issu
 
             elif file_format in (CredentialFileFormat.PEM_ZIP, CredentialFileFormat.PEM_TAR_GZ):
                 # Follow issuer links so the exported chain always ends with the root CA. Stored chains are the
-                # fallback because they are kept root-first.
+                # fallback and are kept issuer-first like the issuer links.
                 try:
                     issuer_models = list(certificate_chain(certificate_model))
                 except ValueError:
@@ -322,7 +322,7 @@ class AbstractDeviceBaseCredentialDownloadView(PageContextMixin, DetailView[Issu
                     issuer_models = []
                 issuer_certificates = [
                     issuer.get_certificate_serializer().as_crypto() for issuer in issuer_models
-                ] or list(reversed(credential_serializer.additional_certificates))
+                ] or list(credential_serializer.additional_certificates)
                 full_chain = [certificate_serializer.as_crypto(), *issuer_certificates]
                 chain_collection = CertificateCollectionSerializer(full_chain[1:])
                 full_chain_collection = CertificateCollectionSerializer(full_chain)

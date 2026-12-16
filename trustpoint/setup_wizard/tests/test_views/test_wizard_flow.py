@@ -307,6 +307,31 @@ def test_attach_summary_applies_and_records_completion(wizard_request, monkeypat
     assert ('successfully' if switched else 'Restart the runtime') in messages[0]
 
 
+def test_restore_import_removes_staged_archive_after_success(wizard_request, monkeypatch, tmp_path):
+    """A successful restore removes the staged backup payload from the bootstrap volume."""
+    from setup_wizard.models import SetupWizardConfigModel
+
+    config = SetupWizardConfigModel.get_singleton()
+    config.restore_backup_archive_path = 'staged-restore'
+    config.restore_backup_archive_original_name = 'backup.dump'
+    config.operational_db_host = 'postgres.test'
+    config.save()
+    archive = tmp_path / 'staged-restore'
+    archive.write_bytes(b'backup')
+    monkeypatch.setattr(views, 'staged_restore_archive', lambda _config: archive)
+    restore = Mock(return_value=None)
+    monkeypatch.setattr(views, 'restore_operational_database_from_backup', restore)
+
+    response = views.RestoreBackupImportView.as_view()(wizard_request('post'))
+
+    assert response.status_code == 302
+    restore.assert_called_once()
+    config.refresh_from_db()
+    assert config.restore_backup_archive_path == ''
+    assert config.restore_backup_archive_original_name == ''
+    assert not archive.exists()
+
+
 @pytest.mark.parametrize('view_class', [views.ConnectExistingSummaryView, views.RestoreBackupSummaryView])
 def test_attach_summary_handoff_error_leaves_setup_incomplete(wizard_request, monkeypatch, view_class):
     report = SimpleNamespace(can_apply=True)

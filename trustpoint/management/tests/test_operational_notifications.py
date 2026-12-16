@@ -14,7 +14,7 @@ from django.core.management import CommandError, call_command
 from django.utils import timezone
 
 from management.context_processors import notification_alerts
-from management.models import AccountSecurityConfig, NotificationConfig, NotificationModel
+from management.models import AccountSecurityConfig, NotificationConfig, NotificationModel, NotificationStatus
 from management.notifications import check_notification_cycle, notify_operational_issue
 from users.models import ServiceAccountCredential, TrustpointUser
 from workflows2.models import Workflow2Approval, Workflow2Definition, Workflow2Instance
@@ -199,6 +199,28 @@ def test_approval_deadlines(workflow, status, days, expected):
         approval.save()
         call_command('check_workflow_failures', stdout=StringIO())
         assert notification.statuses.filter(status='SOLV').exists()
+
+
+def test_timed_out_workflow_approval_alert_stays_solved(workflow):
+    """An approval on a timed-out workflow cannot reopen forever after an operator solves it."""
+    workflow.status = 'timed_out'
+    workflow.save()
+    approval = Workflow2Approval.objects.create(
+        instance=workflow,
+        step_id='approve',
+        status='expired',
+        expires_at=timezone.now() - timedelta(days=1),
+    )
+    event = f'WORKFLOW_APPROVAL_OVERDUE_{approval.pk}'
+    notification = NotificationModel.objects.create(event=event)
+    solved, _ = NotificationStatus.objects.get_or_create(status=NotificationStatus.StatusChoices.SOLVED)
+    notification.statuses.add(solved)
+
+    call_command('check_workflow_failures', stdout=StringIO())
+
+    notification.refresh_from_db()
+    assert notification.statuses.filter(status='SOLV').exists()
+    assert not notification.statuses.filter(status='NEW').exists()
 
 
 def test_backup_failure_preserves_original_error(monkeypatch, settings, tmp_path):

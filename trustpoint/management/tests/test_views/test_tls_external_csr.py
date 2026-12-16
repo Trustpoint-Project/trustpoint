@@ -335,7 +335,7 @@ def test_finalizes_same_key_chain_inactive_and_visible(wizard, pki_chain, encodi
     assert credential.private_key == ''
     assert PrimaryCredentialCertificate.objects.get(credential=credential).certificate_id == credential.certificate_id
     chain = list(CertificateChainOrderModel.objects.filter(credential=credential).order_by('order'))
-    assert [item.certificate.get_certificate_serializer().as_crypto() for item in chain] == [root, issuer]
+    assert [item.certificate.get_certificate_serializer().as_crypto() for item in chain] == [issuer, root]
     assert all(item.primary_certificate_id == credential.certificate_id for item in chain)
     assert not ActiveTrustpointTlsServerCredentialModel.objects.exists()
     assert CertificateModel.objects.filter(credential=credential).get().pk == credential.certificate_id

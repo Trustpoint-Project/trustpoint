@@ -461,7 +461,11 @@ class OpcUaGdsPushConfig(models.Model):
         type(self).objects.filter(pk=self.pk).update(opc_gds_push_last_update_scheduled_at=scheduled_time)
 
     @transaction.atomic
-    def schedule_next_gds_push_domain_credential_renewal(self) -> None:
+    def schedule_next_gds_push_domain_credential_renewal(
+        self,
+        *,
+        retry_delay: timedelta | None = None,
+    ) -> None:
         """Replace the domain credential's pending one-off task, or cancel it when disabled."""
         self.refresh_from_db(from_queryset=type(self).objects.select_for_update())
         task_name = f'gds_push_domain_credential_renewal_{self.device_id}'
@@ -471,7 +475,8 @@ class OpcUaGdsPushConfig(models.Model):
             self.opc_gds_push_enable_domain_credential_renewal
             and self.device.device_type == DeviceModel.DeviceType.OPC_UA_GDS_PUSH
         ):
-            next_run = timezone.now() + timedelta(hours=self.opc_gds_push_domain_credential_renewal_interval)
+            delay = retry_delay or timedelta(hours=self.opc_gds_push_domain_credential_renewal_interval)
+            next_run = timezone.now() + delay
             upsert_schedule(
                 name=task_name,
                 func='devices.tasks.perform_gds_push_domain_credential_renewal',
@@ -556,10 +561,36 @@ class GdsPushCertificateMapping(models.Model):
         """Identify the mapping by its certificate slot."""
         return f'GdsPushCertificateMapping({self.certificate_group_name}:{self.certificate_type_name})'
 
+    def _validate_slot(self) -> None:
+        """Reject undiscovered slots and the managed server-certificate slot when discovery data exists."""
+        if self.device_id is None or not self.certificate_group_id or not self.certificate_type_id:
+            return
+        config = getattr(self.device, 'opc_ua_gds_push_config', None)
+        groups = getattr(config, 'opc_gds_push_certificate_groups', []) or []
+        if not groups:
+            return
+        group = next(
+            (item for item in groups if str(item.get('node_id')) == str(self.certificate_group_id)),
+            None,
+        )
+        cert_type = next(
+            (
+                item
+                for item in (group or {}).get('certificate_types', [])
+                if str(item.get('id')) == str(self.certificate_type_id)
+            ),
+            None,
+        )
+        if group is None or cert_type is None:
+            raise ValidationError(_('The selected certificate group or type is not available.'))
+        if group.get('is_application') and str(group.get('managed_type_id', '')) == str(self.certificate_type_id):
+            raise ValidationError(_('The management certificate slot is handled by the existing GDS Push workflow.'))
+
     def clean(self) -> None:
-        """Validate device type, credential ownership and profile selection."""
+        """Validate device type, slot selection, credential ownership and profile selection."""
         if self.device_id is not None and self.device.device_type != DeviceModel.DeviceType.OPC_UA_GDS_PUSH:
             raise ValidationError(_('Only OPC UA GDS Push devices can hold certificate slot mappings.'))
+        self._validate_slot()
         if self.issued_credential_id is not None:
             if self.issued_credential.device_id != self.device_id:
                 raise ValidationError(_('The Application Credential belongs to another device.'))

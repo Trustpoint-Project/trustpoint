@@ -68,9 +68,18 @@ User = get_user_model()
 # ============================================================================
 
 
+def _ensure_permissive_agent_policy() -> None:
+    """Provide an explicit policy row for tests that exercise enabled agent paths."""
+    SecurityConfig.objects.update_or_create(
+        pk=1,
+        defaults={'permitted_onboarding_protocols': [OnboardingProtocol.AGENT.value]},
+    )
+
+
 @pytest.fixture
 def admin_user(db: Any) -> AbstractBaseUser:
     """Create an admin user."""
+    _ensure_permissive_agent_policy()
     user = User.objects.create_user(
         username='admin',
         password='adminpass',
@@ -123,6 +132,7 @@ def device(db: Any, domain: DomainModel) -> DeviceModel:
 @pytest.fixture
 def agent(db: Any, device: DeviceModel) -> TrustpointAgent:
     """Create a test agent."""
+    _ensure_permissive_agent_policy()
     return TrustpointAgent.objects.create(
         agent_id='test-agent-1',
         device=device,
@@ -622,7 +632,24 @@ class TestAgentJobsView:
     ):
         """Test GET is forbidden when the AGENT protocol is not permitted."""
         mock_auth.return_value = (agent, None)
+        SecurityConfig.objects.all().delete()
         SecurityConfig.objects.create(permitted_onboarding_protocols=[])
+
+        response = api_client.get('/api/agents/jobs/')
+
+        assert response.status_code == 403
+        assert response.json()['detail'] == ('Agent functionality is disabled by the current security configuration.')
+
+    @patch('agents.api_views.AgentCertificateAuthentication.authenticate')
+    def test_get_jobs_missing_security_config_fails_closed(
+        self,
+        mock_auth: Mock,
+        api_client: APIClient,
+        agent: TrustpointAgent,
+    ):
+        """A missing policy row must not enable agent operations."""
+        mock_auth.return_value = (agent, None)
+        SecurityConfig.objects.all().delete()
 
         response = api_client.get('/api/agents/jobs/')
 
@@ -734,6 +761,7 @@ class TestAgentJobResultView:
     ):
         """Test POST is forbidden when the AGENT protocol is not permitted."""
         mock_auth.return_value = (agent, None)
+        SecurityConfig.objects.all().delete()
         SecurityConfig.objects.create(permitted_onboarding_protocols=[])
 
         response = api_client.post(
@@ -930,6 +958,7 @@ class TestAgentProfileDefinitionTableView:
 
     def test_get_list_disabled_by_security_config(self, web_client: Client):
         """Test agent pages redirect when the AGENT protocol is not permitted."""
+        SecurityConfig.objects.all().delete()
         SecurityConfig.objects.create(permitted_onboarding_protocols=[])
 
         response = web_client.get(reverse('agents:profiles'))
