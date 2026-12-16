@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from django.db.models import Count
 from django.utils.translation import gettext as _
@@ -20,28 +20,43 @@ if TYPE_CHECKING:
     from users.models import TrustpointUser
 
 
+def _definition_summary(definition: Workflow2Definition) -> dict[str, Any]:
+    raw_ir = definition.ir_json
+    ir = cast('dict[str, Any]', raw_ir) if isinstance(raw_ir, dict) else {}
+    raw_workflow = ir.get('workflow')
+    workflow = cast('dict[str, Any]', raw_workflow) if isinstance(raw_workflow, dict) else {}
+    raw_steps = workflow.get('steps')
+    steps = cast('dict[str, Any]', raw_steps) if isinstance(raw_steps, dict) else {}
+    step_types = sorted(
+        {step['type'] for step in steps.values() if isinstance(step, dict) and isinstance(step.get('type'), str)}
+    )
+    return {
+        'id': str(definition.id),
+        'name': definition.name,
+        'enabled': definition.enabled,
+        'trigger_on': definition.trigger_on,
+        'instance_count': int(getattr(definition, 'instance_count', 0)),
+        'step_count': len(steps),
+        'step_types': step_types,
+        'created_at': iso(definition.created_at),
+    }
+
+
 def list_workflows(_user: TrustpointUser, arguments: dict[str, Any]) -> dict[str, Any]:
     """List workflow definitions without YAML or compiled execution data."""
     limit, offset = page_args(arguments)
     queryset = Workflow2Definition.objects.annotate(instance_count=Count('instances', distinct=True))
     if 'enabled' in arguments:
         queryset = queryset.filter(enabled=bool(arguments['enabled']))
+    trigger_on = arguments.get('trigger_on')
+    if isinstance(trigger_on, str) and trigger_on:
+        queryset = queryset.filter(trigger_on=trigger_on)
     search = arguments.get('search')
     if isinstance(search, str) and search:
         queryset = queryset.filter(name__icontains=search)
     queryset = apply_ordering(queryset, arguments, 'name')
     total = queryset.count()
-    items = [
-        {
-            'id': str(definition.id),
-            'name': definition.name,
-            'enabled': definition.enabled,
-            'trigger_on': definition.trigger_on,
-            'instance_count': int(definition.instance_count),
-            'created_at': iso(definition.created_at),
-        }
-        for definition in queryset[offset : offset + limit]
-    ]
+    items = [_definition_summary(definition) for definition in queryset[offset : offset + limit]]
     return page_result(items, total, limit, offset)
 
 
@@ -98,8 +113,9 @@ register_tool(
     Tool(
         name='list_workflows',
         description=(
-            'List workflow definitions with name, trigger, enabled state, and instance count. '
-            'Workflow YAML and compiled execution data are never returned. Read-only.'
+            'List workflow definitions with name, trigger, enabled state, instance count, and safe step '
+            'summary (step count and step types). Workflow YAML and compiled execution data are never returned. '
+            'Read-only.'
         ),
         category='workflows',
         permission=AppPermissions.MANAGE_WORKFLOWS,
@@ -109,6 +125,7 @@ register_tool(
                 **PAGING_PROPERTIES,
                 'enabled': {'type': 'boolean'},
                 'search': {'type': 'string', 'maxLength': 100},
+                'trigger_on': {'type': 'string', 'maxLength': 100},
                 'sort': {'type': 'string', 'enum': ['name', '-name', 'created_at', '-created_at']},
             },
             'additionalProperties': False,
