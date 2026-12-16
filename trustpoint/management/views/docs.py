@@ -3,6 +3,7 @@
 
 """Views for serving and building local documentation."""
 
+import logging
 import mimetypes
 import time
 from typing import Any
@@ -17,6 +18,8 @@ from django_q.tasks import async_task
 
 from trustpoint.views.base import UserPermissionRequiredMixin
 from users.permissions import AppPermissions
+
+logger = logging.getLogger(__name__)
 
 BUILD_TIMEOUT_SECONDS = 300
 
@@ -65,10 +68,11 @@ class BuildDocsTriggerView(UserPermissionRequiredMixin, View):
                 ack_failure=True,
             )
             return JsonResponse({'status': 'started'}, status=202)
-        except Exception as e:  # noqa: BLE001
+        except Exception:
+            logger.exception('Failed to start documentation build.')
             if lock_file.exists():
                 lock_file.unlink()
-            return JsonResponse({'status': 'error', 'message': str(e)}, status=500)
+            return JsonResponse({'status': 'error', 'message': 'Failed to start documentation build.'}, status=500)
 
     def get(self, _request: HttpRequest, *_args: Any, **_kwargs: Any) -> JsonResponse:
         """It checks poll if the page is refreshed during a build."""

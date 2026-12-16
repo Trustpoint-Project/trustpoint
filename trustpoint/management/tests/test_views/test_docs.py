@@ -37,3 +37,20 @@ def test_build_docs_allowed_user_starts_build(client: Client, admin_user: Any, s
     assert response.status_code == HTTPStatus.ACCEPTED
     assert response.json() == {'status': 'started'}
     enqueue.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_build_docs_failure_returns_generic_error(
+    client: Client, admin_user: Any, settings: Any, tmp_path: Path
+) -> None:
+    """Internal build errors are logged, not returned to the client, and the lock is cleared."""
+    settings.MEDIA_ROOT = tmp_path
+    client.force_login(admin_user)
+
+    with patch('management.views.docs.async_task', side_effect=RuntimeError('secret /srv/path')):
+        response = client.post(reverse('management:trigger_build_docs'))
+
+    assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+    assert response.json() == {'status': 'error', 'message': 'Failed to start documentation build.'}
+    assert b'secret' not in response.content
+    assert not (tmp_path / 'docs.building').exists()

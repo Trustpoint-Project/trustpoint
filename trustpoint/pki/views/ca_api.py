@@ -365,7 +365,8 @@ class IssuingCaManagementViewSet(PkiApiErrorsMixin, CaInventoryMixin, IssuingCaV
         try:
             ca = form.save()
         except (DjangoValidationError, ValueError) as exc:
-            raise ValidationError(str(exc)) from exc
+            msg = 'Unable to import the CA. Check the uploaded file and password.'
+            raise ValidationError(msg) from exc
         return self._created(ca)
 
     def _configure_remote(self, request: Request, protocol: str) -> Response:

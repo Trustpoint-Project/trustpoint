@@ -28,8 +28,8 @@ from devices.secrets import (
 from onboarding.authorization import PermittedProtocolsAuthorization
 from onboarding.models import NoOnboardingConfigModel, OnboardingConfigModel, OnboardingPkiProtocol, OnboardingProtocol
 from pki.models.truststore import TruststoreModel
+from util.validation import COMMON_NAME_CHARACTERS_ERROR, validate_common_name_characters
 from util.validation import ValidationError as GeneralValidationError
-from util.validation import validate_common_name_characters
 
 from .models import DeviceModel, GdsPushCertificateMapping, OpcUaGdsPushConfig
 
@@ -481,7 +481,7 @@ class DeviceSerializer(serializers.ModelSerializer[DeviceModel]):
         try:
             validate_common_name_characters(value)
         except GeneralValidationError as exc:
-            raise serializers.ValidationError(str(exc)) from exc
+            raise serializers.ValidationError(COMMON_NAME_CHARACTERS_ERROR) from exc
         return value
 
     def _extract_gds_push_config(self, data: dict[str, Any]) -> dict[str, Any]:

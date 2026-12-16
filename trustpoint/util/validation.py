@@ -31,6 +31,9 @@ DANGEROUS_PORTS = {
 }
 
 
+COMMON_NAME_CHARACTERS_ERROR = 'Common name can only contain letters, numbers, spaces, underscores, and hyphens.'
+
+
 class ValidationError(Exception):
     """Raised when validation fails."""
 
@@ -38,8 +41,7 @@ class ValidationError(Exception):
 def validate_common_name_characters(common_name: str) -> None:
     """Validate that the common name contains only safe characters and no URL-like constructs."""
     if not re.fullmatch(r'[a-zA-Z0-9 _-]+', common_name):
-        msg = 'Common name can only contain letters, numbers, spaces, underscores, and hyphens.'
-        raise ValidationError(msg)
+        raise ValidationError(COMMON_NAME_CHARACTERS_ERROR)
     parsed = urlparse(common_name)
     if parsed.scheme or parsed.netloc:
         msg = 'Common name cannot contain URL-like constructs.'

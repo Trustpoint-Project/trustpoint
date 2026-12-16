@@ -64,6 +64,7 @@ class OTScanner:
     def _get_ssl_info(self, sock: socket.socket, ip: str) -> dict[str, Any]:
         """Attempt a TLS handshake over the connected socket and extract certificate metadata."""
         context = ssl.create_default_context()
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
         try:

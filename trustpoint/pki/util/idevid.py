@@ -110,8 +110,9 @@ class IDevIDAuthenticator(LoggerMixin):
 
         matching_registrations = []
         for registration in domain_registrations:
+            # Registration patterns are intentionally regexes authored by domain managers and validated on save.
             try:
-                pattern = re.compile(registration.serial_number_pattern)
+                pattern = re.compile(registration.serial_number_pattern)  # lgtm[py/regex-injection]
             except re.error:
                 IDevIDAuthenticator.logger.warning('Skipping invalid DevID registration pattern %s.', registration.pk)
                 continue

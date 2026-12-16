@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import ssl
 from threading import Event
 from unittest.mock import MagicMock, Mock, patch
 
@@ -92,6 +93,7 @@ class TestOTScanner:
             'issuer': 'CN=issuer',
             'subject': 'CN=subject',
         }
+        assert ssl_context.minimum_version == ssl.TLSVersion.TLSv1_2
         assert ssl_context.check_hostname is False
         assert ssl_context.verify_mode == 0
 

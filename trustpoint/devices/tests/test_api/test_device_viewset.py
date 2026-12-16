@@ -206,6 +206,18 @@ class TestDeviceViewSetCreate:
         assert 'id' in response.data
         assert response.data['rfc_4122_uuid'] is not None
 
+    def test_create_invalid_common_name_returns_400(
+        self, authenticated_client: APIClient, no_onboarding_config: NoOnboardingConfigModel
+    ) -> None:
+        """POST with unsafe common name characters returns the shared validation message."""
+        payload = {
+            'common_name': 'bad@host',
+            'no_onboarding_config': {'pki_protocols': no_onboarding_config.pki_protocols},
+        }
+        response = authenticated_client.post(reverse('device-list'), payload, format='json')
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert 'Common name can only contain letters, numbers, spaces, underscores, and hyphens.' in str(response.data)
+
     def test_create_invalid_device_type_returns_400(
         self, authenticated_client: APIClient, no_onboarding_config: NoOnboardingConfigModel
     ) -> None:
