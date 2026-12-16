@@ -27,6 +27,8 @@ from request.request_context import CmpCertificateRequestContext, EstCertificate
 from trustpoint.logger import LoggerMixin
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from pki.models.cert_profile import CertificateProfileModel
     from pki.models.truststore import TruststoreModel
 
@@ -165,11 +167,54 @@ def _attach_est_ca_certificate(
     finalize_external_certificate(credential, issued_cert, chain)
 
 
+def _lock_ca_enrollment_target(ca: CaModel) -> CaModel:
+    """Reject results for a pending CA whose enrollment configuration changed."""
+    current = CaModel.objects.select_for_update().get(pk=ca.pk)
+    if (
+        not current.is_active
+        or current.updated_at != ca.updated_at
+        or current.credential_id != ca.credential_id
+        or current.no_onboarding_config_id != ca.no_onboarding_config_id
+    ):
+        msg = 'The CA enrollment configuration changed while enrollment was in progress.'
+        raise ValueError(msg)
+    original_config = ca.no_onboarding_config
+    current_config = (
+        NoOnboardingConfigModel.objects.select_for_update().get(pk=original_config.pk)
+        if original_config is not None
+        else None
+    )
+    if (
+        current_config is not None
+        and original_config is not None
+        and (
+            current_config.trust_store_id != original_config.trust_store_id
+            or current_config.est_password != original_config.est_password
+            or current_config.cmp_shared_secret != original_config.cmp_shared_secret
+        )
+    ):
+        msg = 'The upstream enrollment configuration changed while enrollment was in progress.'
+        raise ValueError(msg)
+    current.no_onboarding_config = current_config
+    if current.credential_id is not None:
+        current.credential = CredentialModel.objects.select_for_update().get(pk=current.credential_id)
+    if current.credential is None or current.credential.certificate_id is not None:
+        msg = 'This CA no longer has a pending credential.'
+        raise ValueError(msg)
+    return current
+
+
 class EstCaEnrollmentService(LoggerMixin):
     """Shared upstream CA enrollment independent of browser sessions."""
 
-    @transaction.atomic
-    def enroll(self, ca: CaModel, cert_content_data: dict[str, Any], cert_profile: CertificateProfileModel) -> None:
+    def enroll(
+        self,
+        ca: CaModel,
+        cert_content_data: dict[str, Any],
+        cert_profile: CertificateProfileModel,
+        *,
+        on_finalized: Callable[[], None] | None = None,
+    ) -> None:
         """Perform the EST enrollment process."""
         request_data = self._build_request_data_from_form(cert_content_data)
         self.logger.info('Built request data: %s', request_data)
@@ -193,29 +238,34 @@ class EstCaEnrollmentService(LoggerMixin):
         context.owner_credential = ca.credential
 
         issued_cert, extra_certs = enroll_est(context)
-        credential = validate_ca_enrollment_certificate(ca, issued_cert)
-        truststore = ca.chain_truststore or context.est_server_truststore
-        if truststore is None:
-            msg = 'The EST issuing CA has no truststore.'
-            raise ValueError(msg)
-        _attach_est_ca_certificate(credential, issued_cert, extra_certs, truststore)
+        with transaction.atomic():
+            current = _lock_ca_enrollment_target(ca)
+            credential = validate_ca_enrollment_certificate(current, issued_cert)
+            truststore = current.chain_truststore or context.est_server_truststore
+            if truststore is None:
+                msg = 'The EST issuing CA has no truststore.'
+                raise ValueError(msg)
+            _attach_est_ca_certificate(credential, issued_cert, extra_certs, truststore)
 
-        cn_attrs = issued_cert.subject.get_attributes_for_oid(x509.oid.NameOID.COMMON_NAME)
-        common_name_value = cn_attrs[0].value if cn_attrs else ''
-        # Ensure common_name is a string
-        if isinstance(common_name_value, bytes):
-            common_name = common_name_value.decode('utf-8')
-        else:
-            common_name = str(common_name_value)
-        remote_issued_credential = RemoteIssuedCredentialModel(
-            common_name=common_name,
-            issued_credential_type=RemoteIssuedCredentialModel.RemoteIssuedCredentialType.LOCAL_CA,
-            certificate_profile=cert_profile,
-            credential=ca.credential,
-            ca=ca,
-        )
-        remote_issued_credential.full_clean()
-        remote_issued_credential.save()
+            cn_attrs = issued_cert.subject.get_attributes_for_oid(x509.oid.NameOID.COMMON_NAME)
+            common_name_value = cn_attrs[0].value if cn_attrs else ''
+            # Ensure common_name is a string
+            if isinstance(common_name_value, bytes):
+                common_name = common_name_value.decode('utf-8')
+            else:
+                common_name = str(common_name_value)
+            remote_issued_credential = RemoteIssuedCredentialModel(
+                common_name=common_name,
+                issued_credential_type=RemoteIssuedCredentialModel.RemoteIssuedCredentialType.LOCAL_CA,
+                certificate_profile=cert_profile,
+                credential=current.credential,
+                ca=current,
+            )
+            remote_issued_credential.full_clean()
+            remote_issued_credential.save()
+
+            if on_finalized is not None:
+                on_finalized()
 
     def _build_request_data_from_form(self, cert_content_data: dict[str, Any]) -> dict[str, Any]:
         """Use the shared CA request conversion, including SAN list normalization."""
@@ -226,7 +276,6 @@ class EstCaEnrollmentService(LoggerMixin):
 class CmpCaEnrollmentService(LoggerMixin):
     """Shared upstream CA enrollment independent of browser sessions."""
 
-    @transaction.atomic
     def enroll(
         self,
         ca: CaModel,
@@ -234,6 +283,7 @@ class CmpCaEnrollmentService(LoggerMixin):
         cert_profile: CertificateProfileModel,
         *,
         sender_kid: int | None = None,
+        on_finalized: Callable[[], None] | None = None,
     ) -> None:
         """Perform the CMP enrollment process."""
         request_data = self._build_request_data_from_form(cert_content_data)
@@ -258,7 +308,11 @@ class CmpCaEnrollmentService(LoggerMixin):
 
         issued_cert, chain_certs = enroll_cmp(context, sender_kid=sender_kid)
 
-        self._save_cmp_certificates(ca, issued_cert, chain_certs, cert_profile)
+        with transaction.atomic():
+            current = _lock_ca_enrollment_target(ca)
+            self._save_cmp_certificates(current, issued_cert, chain_certs, cert_profile)
+            if on_finalized is not None:
+                on_finalized()
 
     def _build_request_data_from_form(self, cert_content_data: dict[str, Any]) -> dict[str, Any]:
         """Use the shared CA request conversion, including SAN list normalization."""

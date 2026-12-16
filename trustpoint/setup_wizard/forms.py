@@ -717,7 +717,7 @@ class RestoreBackupImportForm(forms.Form):
         required=False,
         label=gettext_lazy('Backup archive'),
         help_text=gettext_lazy(
-            'Upload a Trustpoint PostgreSQL backup archive as .dump, .dump.gz, a Trustpoint .zip bundle, '
+            'Restore to an empty database. Upload a Trustpoint PostgreSQL backup as .dump, .dump.gz, a .zip bundle, '
             'or a GPG-encrypted variant.'
         ),
     )
@@ -728,11 +728,6 @@ class RestoreBackupImportForm(forms.Form):
         widget=forms.PasswordInput(),
     )
 
-    replace_existing = forms.BooleanField(
-        required=False,
-        label=gettext_lazy('Replace the backup previously restored by this wizard'),
-    )
-
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Initialize upload styling and remember any already staged archive."""
         self.config_model = kwargs.pop('config_model', None)
@@ -740,8 +735,6 @@ class RestoreBackupImportForm(forms.Form):
         self.fields['backup_archive'].widget.attrs.setdefault('class', 'form-control')
         self.fields['backup_archive_password'].widget.attrs.setdefault('class', 'form-control')
         self.staged_backup_name = ''
-        if self.config_model is None or not self.config_model.restore_backup_restored_at:
-            self.fields['replace_existing'].widget = forms.HiddenInput()
         if self.config_model is not None:
             original_name = getattr(self.config_model, 'restore_backup_archive_original_name', '')
             archive_path = getattr(self.config_model, 'restore_backup_archive_path', '')

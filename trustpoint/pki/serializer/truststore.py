@@ -50,6 +50,13 @@ class TruststoreSerializer(serializers.ModelSerializer[TruststoreModel]):
         fields: ClassVar[list[str]] = ['id', 'unique_name', 'intended_usage', 'created_at', 'trust_store_file']
         read_only_fields: ClassVar[list[str]] = ['id']
 
+    def validate_intended_usage(self, value: int) -> int:
+        """Keep an existing truststore's validated usage immutable."""
+        if self.instance is not None and value != self.instance.intended_usage:
+            msg = 'The intended usage of an existing truststore cannot be changed.'
+            raise serializers.ValidationError(msg)
+        return value
+
     def validate_trust_store_file(self, file: UploadedFile[Any]) -> bytes:
         """Validate uploaded truststore file."""
         if not file or not file.name:

@@ -14,6 +14,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, pkcs7
 from cmp.models import CmpTransactionModel
 from onboarding.models import OnboardingStatus
 from request.message_responder.cmp import (
+    CmpCertificationResponder,
     CmpErrorMessageResponder,
     CmpInitializationResponder,
     CmpMessageResponder,
@@ -687,12 +688,13 @@ class TestCmpTransactionResponder:
         context.cmp_transaction = Mock(status=CmpTransactionModel.Status.WAITING)
         with (
             patch.object(CmpTransactionResponder, '_build_transaction_result_message', return_value=Mock()) as build,
-            patch.object(CmpTransactionResponder, '_protect_pki_message', side_effect=lambda message, **_: message),
+            patch.object(CmpCertificationResponder, '_protect_and_respond') as protect,
             patch('request.message_responder.cmp.encoder.encode', return_value=b'issued'),
         ):
             assert CmpTransactionResponder.respond_if_needed(context) is True
         assert build.call_args.kwargs['status'] == 0
         assert build.call_args.kwargs['issued_cert'] is context.issued_certificate
+        protect.assert_called_once()
 
     def test_unknown_operation_does_not_handle_transaction(self) -> None:
         context = Mock(spec=CmpCertificateRequestContext)

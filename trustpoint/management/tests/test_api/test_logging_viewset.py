@@ -48,7 +48,10 @@ def user():
     User = get_user_model()
     test_user = User.objects.create_user(username='log_testuser', password='testpass123')
     manage_system_configuration_perm = Permission.objects.get(codename='manage_system_configuration')
-    test_user.role.permissions.add(manage_system_configuration_perm)
+    test_user.role.permissions.add(
+        manage_system_configuration_perm,
+        Permission.objects.get(codename='view_system_logs'),
+    )
     return test_user
 
 

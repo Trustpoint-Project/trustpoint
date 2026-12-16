@@ -193,7 +193,7 @@ class WorkflowDispatchService:
                     run = Workflow2Run.objects.get(id=run_id)
                     self.runtime.recompute_run_status(run)
 
-    def drain_pending_jobs_if_inline(
+    def drain_pending_jobs_if_inline(  # noqa: PLR0913 - Scope, limits and manual override for the same dispatcher
         self,
         *,
         run_id: str | None = None,
@@ -201,9 +201,10 @@ class WorkflowDispatchService:
         max_jobs: int = 50,
         raise_on_limit: bool = True,
         min_age_seconds: int = 0,
+        force: bool = False,
     ) -> bool:
         """Drain pending worker jobs when the current execution mode routes work inline."""
-        if not self.runs_inline():
+        if not force and not self.runs_inline():
             return False
         if not self._has_pending_inline_backlog(min_age_seconds=min_age_seconds):
             return False

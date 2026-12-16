@@ -162,6 +162,7 @@ def test_certificate_save_failure_does_not_lose_discovered_device(queued_scan):
 
 def test_timeout_keeps_completed_scan_results(queued_scan):
     """The first completed observation is durable even if later probes time out."""
+
     def scan(_start, _end, *, should_stop):
         assert not should_stop()
         yield {'ip': '192.168.1.50', 'ports': [443], 'ssl_info': {}}
@@ -233,4 +234,4 @@ def test_rescan_preserves_values_a_failed_probe_did_not_observe():
     assert device.hostname == 'plc-5'
     assert device.ssl_info == {'ssl_open': True}
     assert device.certificate_record_id == certificate.pk
-    assert device.open_ports == []
+    assert device.open_ports == [443]

@@ -37,6 +37,7 @@ from pki.util.certificate_request import build_request_data
 
 if TYPE_CHECKING:
     import logging
+    from collections.abc import Callable
 
     from pki.models.cert_profile import CertificateProfileModel
     from request.request_context import CmpCertificateRequestContext, EstCertificateRequestContext
@@ -112,6 +113,7 @@ def _persist_issuer_chain(
         )
 
 
+@transaction.atomic
 def _persist_owner_credential_enrollment(  # noqa: PLR0913
     context: Any,
     pending_issued: RemoteIssuedCredentialModel,
@@ -120,9 +122,14 @@ def _persist_owner_credential_enrollment(  # noqa: PLR0913
     logger: logging.Logger,
     domain_credential: bool,
     issuer_chain: list[x509.Certificate] | None = None,
+    on_issued: Callable[[], None] | None = None,
 ) -> None:
     """Validate the issued certificate against the pending key and persist it with role metadata."""
-    signing_credential = pending_issued.credential
+    signing_credential = CredentialModel.objects.select_for_update().get(pk=pending_issued.credential_id)
+    if signing_credential.certificate_id is not None:
+        msg = 'This credential already has a certificate.'
+        raise ValueError(msg)
+    pending_issued.credential = signing_credential
     if not certificate_matches_credential(issued_cert, signing_credential):
         msg = 'The upstream certificate does not match the pending key.'
         raise ValueError(msg)
@@ -151,9 +158,19 @@ def _persist_owner_credential_enrollment(  # noqa: PLR0913
     pending_issued.certificate_profile = context.certificate_profile_model
     pending_issued.save(update_fields=['common_name', 'certificate_profile'])
     _persist_issuer_chain(signing_credential, cert_model, issued_cert, issuer_chain or [])
-    if domain_credential:
-        return
+    if not domain_credential:
+        _store_idevid_references(pending_issued, issued_cert, cert_model, logger)
+    if on_issued is not None:
+        on_issued()
 
+
+def _store_idevid_references(
+    pending_issued: RemoteIssuedCredentialModel,
+    issued_cert: x509.Certificate,
+    cert_model: CertificateModel,
+    logger: logging.Logger,
+) -> None:
+    """Persist the IDevID references in an issued DevOwnerID certificate."""
     try:
         san_ext = issued_cert.extensions.get_extension_for_class(x509.SubjectAlternativeName)
         for san in san_ext.value:
@@ -176,6 +193,7 @@ def enroll_owner_credential_est(
     *,
     logger: logging.Logger,
     domain_credential: bool = False,
+    on_issued: Callable[[], None] | None = None,
 ) -> None:
     """Enroll with the pending key via EST, then persist the certificate."""
     if context.certificate_profile_model is None:
@@ -190,6 +208,7 @@ def enroll_owner_credential_est(
         logger=logger,
         domain_credential=domain_credential,
         issuer_chain=issuer_chain,
+        on_issued=on_issued,
     )
 
 
@@ -199,6 +218,7 @@ def enroll_owner_credential_cmp(
     *,
     logger: logging.Logger,
     sender_kid: int | None = None,
+    on_issued: Callable[[], None] | None = None,
 ) -> None:
     """Enroll with the pending key via CMP, then persist the certificate."""
     if context.certificate_profile_model is None:
@@ -213,6 +233,7 @@ def enroll_owner_credential_cmp(
         logger=logger,
         domain_credential=False,
         issuer_chain=issuer_chain,
+        on_issued=on_issued,
     )
 
 
@@ -237,13 +258,14 @@ def persist_owner_credential_certificate(  # noqa: PLR0913
     )
 
 
-def issue_owner_credential_from_management_ca(
+def issue_owner_credential_from_management_ca(  # noqa: PLR0913 - Issuance inputs and audit callback
     pending_issued: RemoteIssuedCredentialModel,
     cert_profile: CertificateProfileModel,
     content: dict[str, Any],
     ca: CaModel,
     *,
     logger: logging.Logger,
+    on_issued: Callable[[], None] | None = None,
 ) -> None:
     """Issue a DevOwnerID locally or request it from an external management CA."""
     if ca.is_issuing_ca:
@@ -257,6 +279,7 @@ def issue_owner_credential_from_management_ca(
             logger=logger,
             domain_credential=False,
             issuer_chain=issuer_chain,
+            on_issued=on_issued,
         )
         return
 
@@ -272,7 +295,7 @@ def issue_owner_credential_from_management_ca(
             )
         )
         est_context.request_data = build_request_data(content)
-        enroll_owner_credential_est(est_context, pending_issued, logger=logger)
+        enroll_owner_credential_est(est_context, pending_issued, logger=logger, on_issued=on_issued)
         return
 
     if ca.ca_type == CaModel.CaTypeChoice.REMOTE_CMP_RA:
@@ -292,6 +315,7 @@ def issue_owner_credential_from_management_ca(
             pending_issued,
             logger=logger,
             sender_kid=ca.cmp_sender_kid,
+            on_issued=on_issued,
         )
         return
 

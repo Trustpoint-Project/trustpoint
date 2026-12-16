@@ -845,7 +845,7 @@ class NotificationSettingsView(UserPermissionRequiredMixin, SettingsFormViewMixi
             raise PermissionDenied
 
         notification_config = form.instance
-        was_enabled = notification_config.enabled
+        was_enabled = NotificationConfig.objects.values_list('enabled', flat=True).get(pk=notification_config.pk)
 
         form.save()
         notification_config.refresh_from_db()

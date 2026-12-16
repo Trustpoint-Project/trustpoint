@@ -19,6 +19,7 @@ from workflows2.models import (
     Workflow2Approval,
     Workflow2Definition,
     Workflow2Instance,
+    Workflow2Job,
     Workflow2Run,
     Workflow2StepRun,
 )
@@ -136,6 +137,20 @@ class WorkflowRuntimeService:
     def _raise_runtime_type_error(message: str) -> None:
         raise TypeError(message)
 
+    @staticmethod
+    def owns_job(claim: Workflow2Job | None) -> bool:
+        """Check the worker claim while the instance row is locked."""
+        return (
+            claim is None
+            or Workflow2Job.objects.select_for_update()
+            .filter(
+                pk=claim.pk,
+                status=Workflow2Job.STATUS_RUNNING,
+                locked_by=claim.locked_by,
+            )
+            .exists()
+        )
+
     def _persist_run_one_step_failure(
         self,
         instance: Workflow2Instance,
@@ -143,6 +158,7 @@ class WorkflowRuntimeService:
         *,
         expected_run_count: int | None = None,
         expected_step_id: str | None = None,
+        claim: Workflow2Job | None = None,
     ) -> None:
         err = f'{type(exc).__name__}: {exc}'
 
@@ -153,6 +169,7 @@ class WorkflowRuntimeService:
                 or instance.status in WorkflowInstanceTransitionService.WAITING_STATUSES
                 or (expected_run_count is not None and int(instance.run_count) != expected_run_count)
                 or (expected_step_id is not None and instance.current_step != expected_step_id)
+                or not self.owns_job(claim)
             ):
                 # Another actor advanced or stopped the instance while the step ran.
                 return
@@ -221,12 +238,15 @@ class WorkflowRuntimeService:
         return approval.status == Workflow2Approval.STATUS_EXPIRED
 
     @staticmethod
-    def _load_approval_resolution_context(
+    def load_approval_resolution_context(
         approval_id: Any,
         instance_id: Any,
     ) -> tuple[Workflow2Approval, Workflow2Instance]:
-        approval = Workflow2Approval.objects.select_for_update().select_related('instance').get(id=approval_id)
-        inst = Workflow2Instance.objects.select_for_update().select_related('definition').get(id=instance_id)
+        """Lock the instance before its approval, matching cancellation."""
+        inst = (
+            Workflow2Instance.objects.select_for_update(of=('self',)).select_related('definition').get(id=instance_id)
+        )
+        approval = Workflow2Approval.objects.select_for_update().get(id=approval_id, instance_id=inst.pk)
         return approval, inst
 
     @staticmethod
@@ -474,7 +494,9 @@ class WorkflowRuntimeService:
         else:
             instance.current_step = ''
 
-    def run_one_step(self, instance: Workflow2Instance) -> StepResult:  # noqa: C901, PLR0911, PLR0915
+    def run_one_step(  # noqa: C901, PLR0911, PLR0915
+        self, instance: Workflow2Instance, *, claim: Workflow2Job | None = None
+    ) -> StepResult:
         """Execute exactly one workflow step and persist the checkpoint."""
         expected_run_count: int | None = None
         expected_step_id: str | None = None
@@ -487,6 +509,7 @@ class WorkflowRuntimeService:
                 if (
                     WorkflowInstanceTransitionService.is_terminal(instance.status)
                     or instance.status in WorkflowInstanceTransitionService.WAITING_STATUSES
+                    or not self.owns_job(claim)
                 ):
                     msg = 'Instance is terminal/blocked; cannot run'
                     self._raise_runtime_state_error(msg)
@@ -569,6 +592,7 @@ class WorkflowRuntimeService:
                     or current.status in WorkflowInstanceTransitionService.WAITING_STATUSES
                     or int(current.run_count) != run_index - 1
                     or current.current_step != step_id
+                    or not self.owns_job(claim)
                 ):
                     # Another actor advanced or stopped the instance while the step ran.
                     # Keep its state; do not replay this result over it.
@@ -625,6 +649,7 @@ class WorkflowRuntimeService:
                 e,
                 expected_run_count=expected_run_count,
                 expected_step_id=expected_step_id,
+                claim=claim,
             )
             raise
 
@@ -644,7 +669,7 @@ class WorkflowRuntimeService:
         expired = False
         continued = False
         with transaction.atomic():
-            approval, inst = self._load_approval_resolution_context(
+            approval, inst = self.load_approval_resolution_context(
                 approval.id,
                 approval.instance_id,
             )
@@ -725,16 +750,16 @@ def expire_pending_approvals(*, limit: int = 100, drain_inline: bool = True) -> 
     from executing a large batch of workflows after downtime.
     """
     now = timezone.now()
-    approval_ids = list(
+    candidates = list(
         Workflow2Approval.objects.filter(
             status=Workflow2Approval.STATUS_PENDING,
             expires_at__isnull=False,
             expires_at__lte=now,
         )
         .order_by('expires_at')
-        .values_list('id', flat=True)[:limit]
+        .values_list('id', 'instance_id')[:limit]
     )
-    if not approval_ids:
+    if not candidates:
         return
 
     from workflows2.engine.executor import WorkflowExecutor  # noqa: PLC0415
@@ -743,13 +768,12 @@ def expire_pending_approvals(*, limit: int = 100, drain_inline: bool = True) -> 
     executor = WorkflowExecutor()
     runtime = WorkflowRuntimeService(executor=executor)
     dispatch = WorkflowDispatchService(executor=executor)
-    for approval_id in approval_ids:
+    for approval_id, instance_id in candidates:
         with transaction.atomic():
-            approval = (
-                Workflow2Approval.objects.select_for_update()
-                .select_related('instance', 'instance__run')
-                .get(id=approval_id)
-            )
+            try:
+                approval, inst = runtime.load_approval_resolution_context(approval_id, instance_id)
+            except (Workflow2Approval.DoesNotExist, Workflow2Instance.DoesNotExist):
+                continue
             if approval.status != Workflow2Approval.STATUS_PENDING:
                 continue
 
@@ -759,7 +783,6 @@ def expire_pending_approvals(*, limit: int = 100, drain_inline: bool = True) -> 
             approval.comment = ''
             approval.save(update_fields=['status', 'decided_at', 'decided_by', 'comment'])
 
-            inst = approval.instance
             if inst.status == Workflow2Instance.STATUS_AWAITING and inst.current_step == approval.step_id:
                 continued = runtime.record_approval_timeout_locked(inst=inst, approval=approval)
                 if continued:

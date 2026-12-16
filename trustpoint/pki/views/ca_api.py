@@ -293,12 +293,10 @@ class IssuingCaManagementViewSet(PkiApiErrorsMixin, CaInventoryMixin, IssuingCaV
 
     @extend_schema(request=CaEnrollmentSerializer, responses=CaSerializer)
     @action(detail=True, methods=['post'], url_path='enroll')
-    @transaction.atomic
     def enroll(self, request: Request, pk: str | None = None) -> Response:
         """Request a CA certificate from its configured upstream EST or CMP server."""
         del pk
         ca = self.get_object()
-        ca = CaModel.objects.select_for_update().get(pk=ca.pk)
         if ca.ca_type not in (CaModel.CaTypeChoice.REMOTE_ISSUING_EST, CaModel.CaTypeChoice.REMOTE_ISSUING_CMP):
             msg = 'Only remote EST or CMP issuing CAs support enrollment.'
             raise ValidationError(msg)
@@ -312,18 +310,23 @@ class IssuingCaManagementViewSet(PkiApiErrorsMixin, CaInventoryMixin, IssuingCaV
             msg = 'The CA already has a certificate. Use a CA rollover to replace it.'
             raise Conflict(msg)
         profile, content, sender_kid = self._certificate_content(request)
-        with security_change(target=ca, actor=request.user):
-            try:
-                if ca.ca_type == CaModel.CaTypeChoice.REMOTE_ISSUING_EST:
-                    EstCaEnrollmentService().enroll(ca, content, profile)
-                else:
-                    CmpCaEnrollmentService().enroll(ca, content, profile, sender_kid=sender_kid)
-            except (EstClientError, CmpClientError) as exc:
-                raise UpstreamError from exc
-            except ValueError as exc:
-                msg = 'Unable to enroll the CA. Check the enrollment configuration and request data.'
-                raise ValidationError(msg) from exc
+        before = snapshot_security_state(ca)
+
+        def finalize() -> None:
+            ca.refresh_from_db()
             CaRolloverService.complete_awaiting_rollover_for_ca(ca)
+            audit_security_change(target=ca, actor=request.user, before=before, action='updated')
+
+        try:
+            if ca.ca_type == CaModel.CaTypeChoice.REMOTE_ISSUING_EST:
+                EstCaEnrollmentService().enroll(ca, content, profile, on_finalized=finalize)
+            else:
+                CmpCaEnrollmentService().enroll(ca, content, profile, sender_kid=sender_kid, on_finalized=finalize)
+        except (EstClientError, CmpClientError) as exc:
+            raise UpstreamError from exc
+        except ValueError as exc:
+            msg = 'Unable to enroll the CA. Check the enrollment configuration and request data.'
+            raise ValidationError(msg) from exc
         return Response(CaSerializer(ca).data)
 
     @extend_schema(request=CaGenerateSerializer, responses={201: CaSerializer})

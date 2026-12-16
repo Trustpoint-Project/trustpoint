@@ -393,19 +393,23 @@ class OwnerCredentialExternalCsrView(
         """Persist the uploaded certificate and finish the CSR flow."""
         profile = get_object_or_404(CertificateProfileModel, pk=self.state.get('profile_pk'))
         certificate = form.cleaned_data['certificate'].as_crypto()
-        with transaction.atomic():
-            persist_owner_credential_certificate(
-                self.owner_credential,
-                profile,
-                self.csr,
-                certificate,
-                form.chain,
-                logger=self.logger,
-            )
-            record_dev_owner_id_created(
-                self.owner_credential,
-                self.request.user if self.request.user.is_authenticated else None,
-            )
+        try:
+            with transaction.atomic():
+                persist_owner_credential_certificate(
+                    self.owner_credential,
+                    profile,
+                    self.csr,
+                    certificate,
+                    form.chain,
+                    logger=self.logger,
+                )
+                record_dev_owner_id_created(
+                    self.owner_credential,
+                    self.request.user if self.request.user.is_authenticated else None,
+                )
+        except (ValueError, CredentialModel.DoesNotExist) as exc:
+            form.add_error(None, str(exc))
+            return self.form_invalid(form)
         del self.request.session[f'dev_owner_id_external_csr_{self.owner_credential.pk}']
         messages.success(
             self.request,
@@ -709,7 +713,13 @@ class OwnerCredentialRequestCertManagementCaView(
             context['cert_profile'] = None
         return context
 
-    def _perform_enrollment(self, credential: RemoteIssuedCredentialModel, cert_content_data: dict[str, Any]) -> None:
+    def _perform_enrollment(
+        self,
+        credential: RemoteIssuedCredentialModel,
+        cert_content_data: dict[str, Any],
+        *,
+        actor: Any,
+    ) -> None:
         """Issue or forward the pending DevOwnerID using its selected management CA."""
         profile_name = cert_content_data.get('cert_profile_unique_name', 'dev_owner_id')
         cert_profile = CertificateProfileModel.objects.get(unique_name=profile_name)
@@ -726,6 +736,7 @@ class OwnerCredentialRequestCertManagementCaView(
             cert_content_data,
             ca,
             logger=self.logger,
+            on_issued=lambda: record_dev_owner_id_created(credential, actor),
         )
 
     def post(self, request: HttpRequest, *_args: Any, **_kwargs: Any) -> HttpResponse:
@@ -737,12 +748,11 @@ class OwnerCredentialRequestCertManagementCaView(
             messages.error(request, _('Certificate content data not found. Please define it first.'))
             return redirect(self.define_content_url_name, pk=credential.pk)
         try:
-            with transaction.atomic():
-                self._perform_enrollment(credential, cert_content_data)
-                record_dev_owner_id_created(
-                    credential,
-                    request.user if request.user.is_authenticated else None,
-                )
+            self._perform_enrollment(
+                credential,
+                cert_content_data,
+                actor=request.user if request.user.is_authenticated else None,
+            )
             del request.session[session_key]
             credential.refresh_from_db()
             messages.success(

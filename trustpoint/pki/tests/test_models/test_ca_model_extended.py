@@ -304,6 +304,38 @@ class TestCaCrlHelpers:
         assert latest is not None
         assert latest.crl_number == newest_number + 1
 
+    def test_deleting_an_imported_crl_keeps_its_number_reserved(self, ca_hierarchy: dict[str, Any]) -> None:
+        """Reserve the highest published number even if another tool signed the CRL."""
+        from pki.util.crl import generate_empty_crl
+
+        ca = ca_hierarchy['root_ca']
+        ca.import_crl(generate_empty_crl(ca_hierarchy['root_cert'], ca_hierarchy['root_key'], crl_number=27)).delete()
+        assert ca.issue_crl()
+        assert ca.crl_number == 28
+
+    def test_delta_crl_cannot_replace_the_active_full_list(self, ca_hierarchy: dict[str, Any]) -> None:
+        """A valid signature does not make an incomplete list suitable for publishing."""
+        from datetime import timedelta
+
+        from cryptography.hazmat.primitives import hashes, serialization
+
+        ca = ca_hierarchy['root_ca']
+        assert ca.issue_crl()
+        active = ca.get_active_crl()
+        now = timezone.now()
+        builder = (
+            x509.CertificateRevocationListBuilder()
+            .issuer_name(ca_hierarchy['root_cert'].subject)
+            .last_update(now)
+            .next_update(now + timedelta(days=1))
+            .add_extension(x509.CRLNumber(50), critical=False)
+            .add_extension(x509.DeltaCRLIndicator(1), critical=True)
+        )
+        delta = builder.sign(ca_hierarchy['root_key'], hashes.SHA256()).public_bytes(serialization.Encoding.PEM)
+        with pytest.raises(ValidationError, match='delta CRL'):
+            ca.import_crl(delta.decode('ascii'))
+        assert ca.get_active_crl() == active
+
     def test_keyless_ca_cannot_issue_a_crl(self) -> None:
         """A keyless CA has no signing key and cannot issue CRLs."""
         certificate, _ = CertificateGenerator.create_root_ca('Keyless CRL CA')

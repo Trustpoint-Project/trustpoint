@@ -28,11 +28,14 @@ def notify_operational_issue(  # noqa: PLR0913
     *,
     strict: bool = False,
     device: Any | None = None,
+    require_enabled: bool = True,
 ) -> None:
     """Deduplicate an issue and reopen it if it recurs after recovery."""
     try:
         with transaction.atomic():
-            if NotificationConfig.objects.select_for_update().filter(enabled=True).first() is None:
+            current = NotificationConfig.get()
+            current = NotificationConfig.objects.select_for_update().get(pk=current.pk)
+            if require_enabled and not current.enabled:
                 return
             defaults = {
                 'notification_source': NotificationModel.NotificationSource.SYSTEM,
@@ -67,6 +70,29 @@ def notify_operational_issue(  # noqa: PLR0913
         if strict:
             raise
         logger.exception('Unable to record operational notification %s.', event)
+
+
+@transaction.atomic
+def create_open_notification(
+    *,
+    identity: dict[str, Any],
+    new_status: NotificationStatus,
+    **details: Any,
+) -> None:
+    """Create one open notification for this event and object."""
+    config = NotificationConfig.get()
+    NotificationConfig.objects.select_for_update().get(pk=config.pk)
+    if (
+        NotificationModel.objects.filter(**identity)
+        .exclude(
+            statuses__status=NotificationStatus.StatusChoices.SOLVED,
+        )
+        .exists()
+    ):
+        return
+    notification = NotificationModel.objects.create(**identity, **details)
+    notification.statuses.add(new_status)
+    transaction.on_commit(lambda: cache.delete(NOTIFICATION_BADGE_CACHE_KEY))
 
 
 def resolve_operational_issue(event: str, *, strict: bool = False) -> None:

@@ -12,7 +12,7 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from management.models import NotificationConfig, NotificationModel, NotificationStatus
-from management.notifications import resolve_notification
+from management.notifications import create_open_notification, resolve_notification
 from pki.models import CaModel
 
 
@@ -124,17 +124,15 @@ class Command(BaseCommand):
                     .exclude(statuses__status=NotificationStatus.StatusChoices.SOLVED)
                     .exists()
                 ):
-                    notification = NotificationModel.objects.create(
-                        domain=domain,
-                        issuing_ca=issuing_ca,
+                    create_open_notification(
+                        identity={'event': event, 'issuing_ca': issuing_ca, 'domain': domain},
+                        new_status=new_status,
                         created_at=timezone.now(),
                         notification_source=NotificationModel.NotificationSource.ISSUING_CA,
                         notification_type=notification_type,
                         message_type=message_type,
-                        event=event,
                         message_data=message_data,
                     )
-                    notification.statuses.add(new_status)
         else:
             keys.add((event, issuing_ca.pk, None))
             if not (
@@ -142,14 +140,13 @@ class Command(BaseCommand):
                 .exclude(statuses__status=NotificationStatus.StatusChoices.SOLVED)
                 .exists()
             ):
-                notification = NotificationModel.objects.create(
-                    issuing_ca=issuing_ca,
+                create_open_notification(
+                    identity={'event': event, 'issuing_ca': issuing_ca, 'domain': None},
+                    new_status=new_status,
                     created_at=timezone.now(),
                     notification_source=NotificationModel.NotificationSource.ISSUING_CA,
                     notification_type=notification_type,
                     message_type=message_type,
-                    event=event,
                     message_data=message_data,
                 )
-                notification.statuses.add(new_status)
         return keys

@@ -110,6 +110,34 @@ class CrlModel(LoggerMixin, CustomDeleteActionModel):
             raise ValidationError(msg)
 
     @classmethod
+    def _validate_active_import(
+        cls,
+        ca: CaModel,
+        crl: x509.CertificateRevocationList,
+        this_update: dt.datetime,
+        next_update: dt.datetime | None,
+        crl_number: int | None,
+    ) -> None:
+        """Check dates, scope and number before replacing the published list."""
+        cls._require_active_crl_current(next_update, this_update)
+        if any(isinstance(extension.value, x509.DeltaCRLIndicator) for extension in crl.extensions):
+            raise ValidationError(_('A delta CRL cannot be published as the active CRL.'))
+        if any(
+            isinstance(extension.value, x509.IssuingDistributionPoint) and extension.value.indirect_crl
+            for extension in crl.extensions
+        ):
+            raise ValidationError(_('An indirect CRL cannot be published as the active CRL.'))
+        active = cls.objects.filter(ca=ca, is_active=True).order_by('-this_update').first()
+        if crl_number is not None and crl_number < ca.last_crl_number:
+            raise ValidationError(_('The imported CRL number is older than the active CRL number for this CA.'))
+        if active is not None and (
+            this_update < active.this_update
+            or (crl_number is not None and active.crl_number is not None and crl_number < active.crl_number)
+        ):
+            msg = _('The imported CRL is older than the active CRL for this CA.')
+            raise ValidationError(msg)
+
+    @classmethod
     @transaction.atomic
     def create_from_pem(
         cls,
@@ -166,14 +194,7 @@ class CrlModel(LoggerMixin, CustomDeleteActionModel):
 
         if set_active and ca is not None:
             ca = type(ca).objects.select_for_update().get(pk=ca.pk)
-            cls._require_active_crl_current(next_update, this_update)
-            active = cls.objects.filter(ca=ca, is_active=True).order_by('-this_update').first()
-            if active is not None and (
-                this_update < active.this_update
-                or (crl_number is not None and active.crl_number is not None and crl_number < active.crl_number)
-            ):
-                msg = _('The imported CRL is older than the active CRL for this CA.')
-                raise ValidationError(msg)
+            cls._validate_active_import(ca, crl, this_update, next_update, crl_number)
 
         crl_model = cls(
             ca=ca,
@@ -184,6 +205,8 @@ class CrlModel(LoggerMixin, CustomDeleteActionModel):
             is_active=set_active if ca is not None else False,
         )
         crl_model.save()
+        if set_active and ca is not None and crl_number is not None:
+            type(ca).objects.filter(pk=ca.pk, last_crl_number__lt=crl_number).update(last_crl_number=crl_number)
 
         return crl_model
 

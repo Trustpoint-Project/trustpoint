@@ -19,7 +19,7 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from management.models import NotificationConfig, NotificationModel, NotificationStatus
-from management.notifications import resolve_stale_events
+from management.notifications import create_open_notification, resolve_stale_events
 from signer.models import SignerModel
 
 
@@ -101,24 +101,17 @@ class Command(BaseCommand):
             message_type: The notification message type enum value.
             not_valid_after: The certificate expiry datetime.
         """
-        if (
-            NotificationModel.objects.filter(event=event)
-            .exclude(statuses__status=NotificationStatus.StatusChoices.SOLVED)
-            .exists()
-        ):
-            return
-
         message_data = {
             'signer_name': signer.unique_name,
             'not_valid_after': not_valid_after.strftime('%Y-%m-%d %H:%M:%S'),
         }
 
-        notification = NotificationModel.objects.create(
+        create_open_notification(
+            identity={'event': event},
+            new_status=self._new_status,
             created_at=timezone.now(),
             notification_source=NotificationModel.NotificationSource.SYSTEM,
             notification_type=notification_type,
             message_type=message_type,
-            event=event,
             message_data=message_data,
         )
-        notification.statuses.add(self._new_status)

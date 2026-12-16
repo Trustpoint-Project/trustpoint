@@ -213,12 +213,15 @@ class AuditSigningConfigView(
 
     def form_valid(self, form: AuditSigningConfigForm) -> HttpResponse:
         """Persist settings and require a successful baseline signature before enabling."""
-        was_enabled = bool(AuditSigningConfig.objects.filter(pk=1).values_list('enabled', flat=True).first())
-        config = form.save(commit=False)
         try:
             with transaction.atomic():
+                config = AuditSigningConfig.objects.select_for_update().get(pk=form.instance.pk)
+                was_enabled = config.enabled
+                fields = AuditSigningConfigForm.Meta.fields
+                for field in fields:
+                    setattr(config, field, form.cleaned_data[field])
                 config.full_clean()
-                config.save()
+                config.save(update_fields=[*fields, 'updated_at'])
                 if config.enabled and not was_enabled:
                     create_checkpoint(config=config)
                 AuditLog.create_entry(

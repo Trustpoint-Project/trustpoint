@@ -176,6 +176,16 @@ class CaRolloverModel(LoggerMixin, models.Model):
         self.started_at = timezone.now()
         self.save(update_fields=['state', 'started_at'])
 
+    def require_usable_replacement(self) -> None:
+        """Ensure the replacement can accept enrollment at cutover."""
+        replacement = self.new_issuing_ca
+        if replacement is not None and replacement.is_active and replacement.credential is not None:
+            certificate = replacement.credential.certificate
+            if certificate is not None and certificate.certificate_status == certificate.CertificateStatus.OK:
+                return
+        msg = 'The replacement CA must be active and have a currently valid issuing certificate.'
+        raise ValueError(msg)
+
     def transition_to_transition(self) -> None:
         """Transition from PREPARATION to TRANSITION.
 
@@ -184,6 +194,7 @@ class CaRolloverModel(LoggerMixin, models.Model):
         if self.state != CaRolloverState.PREPARATION:
             msg = f'Cannot transition to TRANSITION state from {self.get_state_display()}.'
             raise ValueError(msg)
+        self.require_usable_replacement()
         self.state = CaRolloverState.TRANSITION
         self.save(update_fields=['state'])
 
@@ -195,6 +206,7 @@ class CaRolloverModel(LoggerMixin, models.Model):
         if self.state != CaRolloverState.TRANSITION:
             msg = f'Cannot complete rollover in state {self.get_state_display()}.'
             raise ValueError(msg)
+        self.require_usable_replacement()
         self.state = CaRolloverState.COMPLETED
         self.completed_at = timezone.now()
         self.save(update_fields=['state', 'completed_at'])

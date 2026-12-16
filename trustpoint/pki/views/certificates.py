@@ -10,7 +10,7 @@ from urllib.parse import urlencode
 
 from django.core.exceptions import FieldError
 from django.db import transaction
-from django.db.models import Case, IntegerField, QuerySet, Value, When
+from django.db.models import Case, IntegerField, Model, QuerySet, Value, When
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
 from django.urls import reverse_lazy
@@ -32,6 +32,7 @@ from trustpoint_core.archiver import ArchiveFormat, Archiver
 from trustpoint_core.oid import NameOid
 from trustpoint_core.serializer import CertificateCollectionSerializer, CertificateFormat
 
+from management.models import AuditLog
 from pki.filters import CertificateApiFilter, CertificateFilter
 from pki.models import CertificateModel
 from pki.models.truststore import ActiveTrustpointTlsServerCredentialModel
@@ -548,14 +549,15 @@ class CertificateViewSet(
 
     @transaction.atomic
     def perform_destroy(self, instance: CertificateModel) -> None:
-        """Certificate deletion also removes any truststore memberships."""
+        """Reject deletion while truststores reference the certificate and audit removal."""
         if not self.request.user.has_perm(AppPermissions.MANAGE_CAS):
             raise PermissionDenied
         instance = get_object_or_404(CertificateModel.objects.select_for_update(), pk=instance.pk)
-        if instance.trust_store_components.exists() and not self.request.user.has_perm(
-            AppPermissions.MANAGE_TRUSTSTORES
-        ):
-            raise PermissionDenied
+        if instance.trust_store_components.exists():
+            if not self.request.user.has_perm(AppPermissions.MANAGE_TRUSTSTORES):
+                raise PermissionDenied
+            msg = 'Remove the certificate from its truststores before deleting it.'
+            raise ValidationError(msg)
         if instance.certificate_status == CertificateModel.CertificateStatus.REVOKED:
             msg = 'Revoked certificates cannot be deleted; the CRL entry would be lost.'
             raise ValidationError(msg)
@@ -565,6 +567,12 @@ class CertificateViewSet(
         ):
             msg = 'Issued certificates cannot be deleted. Revoke them first.'
             raise ValidationError(msg)
+        AuditLog.create_entry(
+            operation_type=AuditLog.OperationType.MODEL_DELETED,
+            target=instance,
+            target_display=f'Certificate: {instance.sha256_fingerprint}',
+            actor=self.request.user if isinstance(self.request.user, Model) else None,
+        )
         super().perform_destroy(instance)
 
     def _download_certificates(

@@ -283,7 +283,7 @@ class Workflow2DbWorker:
                 if inst.status in (
                     WorkflowInstanceTransitionService.WAITING_STATUSES
                     | WorkflowInstanceTransitionService.TERMINAL_STATUSES
-                ):
+                ) or not self.runtime.owns_job(job):
                     skipped = True
                     self._mark_done(job)
                     return True, False, skipped
@@ -302,7 +302,7 @@ class Workflow2DbWorker:
             # run_one_step() has its own transaction handling and failure persistence.
             # shortcut: a crash after the side effect but before the step row is written
             # can still repeat the step; add a pre-write marker if that ever matters.
-            step_res = self.runtime.run_one_step(inst)
+            step_res = self.runtime.run_one_step(inst, claim=job)
 
             with transaction.atomic():
                 # lock instance before job to match cancel/failure/recovery lock order
@@ -332,7 +332,11 @@ class Workflow2DbWorker:
     @transaction.atomic
     def _mark_done(self, job: Workflow2Job) -> bool:
         return bool(
-            Workflow2Job.objects.filter(id=job.id, status=Workflow2Job.STATUS_RUNNING, locked_by=self.worker_id).update(
+            Workflow2Job.objects.filter(
+                id=job.id,
+                status=Workflow2Job.STATUS_RUNNING,
+                locked_by=self.worker_id,
+            ).update(
                 status=Workflow2Job.STATUS_DONE,
                 locked_until=None,
                 locked_by='',

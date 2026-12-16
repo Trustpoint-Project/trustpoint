@@ -56,7 +56,7 @@ def resolve_approval(
     continue_inline = dispatch.runs_inline()
 
     with transaction.atomic():
-        approval = Workflow2Approval.objects.select_for_update().select_related('instance').get(id=approval_id)
+        approval = Workflow2Approval.objects.get(id=approval_id)
         resolution = runtime.resolve_approval(
             approval=approval,
             decision=normalized,

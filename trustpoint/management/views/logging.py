@@ -329,14 +329,15 @@ class LoggingFilesDownloadMultipleView(UserPermissionRequiredMixin, PageContextM
 
 
 class CanManageLogging(BasePermission):
-    """Allow only users permitted to manage logging settings."""
+    """Enforce dedicated log access permissions for the API."""
 
-    def has_permission(self, request: Request, _view: Any) -> bool:
-        """Check if the user has permission to manage logging settings."""
+    def has_permission(self, request: Request, view: Any) -> bool:
+        """Require log access and management permission for deletion."""
         return bool(
             request.user
             and request.user.is_authenticated
-            and request.user.has_perm(AppPermissions.MANAGE_SYSTEM_CONFIGURATION)
+            and request.user.has_perm(AppPermissions.VIEW_SYSTEM_LOGS)
+            and (view.action != 'delete' or request.user.has_perm(AppPermissions.MANAGE_SYSTEM_CONFIGURATION))
         )
 
 

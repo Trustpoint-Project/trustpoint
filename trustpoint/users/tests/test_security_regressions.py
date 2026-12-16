@@ -432,3 +432,35 @@ def test_replayed_rest_refresh_token_is_rejected():
     replay = client.post('/api/token/refresh/', {'refresh': refresh}, format='json')
     assert replay.status_code == 401
     assert client.post('/api/token/refresh/', {'refresh': first.data['refresh']}, format='json').status_code == 200
+
+
+@pytest.mark.django_db(transaction=True)
+def test_overlapping_rest_requests_rotates_a_refresh_token_once():
+    """Only one ordinary request can consume a refresh token."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from django.db import connection, connections
+
+    if connection.vendor != 'postgresql':
+        pytest.skip('Requires PostgreSQL concurrent writers.')
+    role = Group.objects.create(name='Concurrent REST access')
+    role.permissions.add(Permission.objects.get(codename='use_rest_api'))
+    user = TrustpointUser.objects.create_user(username='concurrent-rest', role=role)
+    token = RefreshToken.for_user(user)
+    token['tp_api_token_version'] = user.api_token_version
+    raw = str(token)
+    barrier = Barrier(2)
+
+    def refresh():
+        try:
+            barrier.wait(timeout=10)
+            return APIClient().post(reverse('token_refresh'), {'refresh': raw}, format='json').status_code
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(refresh)
+        second = pool.submit(refresh)
+        statuses = sorted((first.result(timeout=15), second.result(timeout=15)))
+    assert statuses == [200, 401]

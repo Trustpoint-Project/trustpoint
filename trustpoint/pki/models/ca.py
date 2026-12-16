@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from itertools import count
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from cryptography import x509
@@ -685,16 +686,27 @@ class CaModel(LoggerMixin, CustomDeleteActionModel):
         """
         chain = issuing_ca.get_hierarchy_path()
         cert_models = [ca.ca_certificate_model for ca in chain]
-        truststore = TruststoreModel.objects.create(
-            unique_name=f'{issuing_ca.unique_name}_chain',
-            intended_usage=TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN,
-        )
+        max_length = int(TruststoreModel._meta.get_field('unique_name').max_length or 100)  # noqa: SLF001 - Django model metadata
+        name = f'{issuing_ca.unique_name}_chain'
+        if len(name) > max_length:
+            suffix = f'_{issuing_ca.pk}_chain'
+            name = f'{issuing_ca.unique_name[: max_length - len(suffix)]}{suffix}'
+        for index in count(1):
+            truststore, created = TruststoreModel.objects.get_or_create(
+                unique_name=name,
+                defaults={'intended_usage': TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN},
+            )
+            if created:
+                break
+            suffix = f'_{issuing_ca.pk}_{index}_chain'
+            name = f'{issuing_ca.unique_name[: max_length - len(suffix)]}{suffix}'
         for idx, cert in enumerate(cert_models):
             if cert:  # Only add non-None certificates
                 TruststoreOrderModel.objects.create(order=idx, certificate=cert, trust_store=truststore)
         return truststore
 
     @classmethod
+    @transaction.atomic
     def create_new_issuing_ca(
         cls,
         credential_serializer: CredentialSerializer,
@@ -770,10 +782,7 @@ class CaModel(LoggerMixin, CustomDeleteActionModel):
 
         crl_pem = crl.public_bytes(encoding=serialization.Encoding.PEM).decode()
 
-        crl_model = CrlModel.create_from_pem(ca=self, crl_pem=crl_pem, set_active=True)
-        if crl_model.crl_number is not None and crl_model.crl_number > self.last_crl_number:
-            self.last_crl_number = crl_model.crl_number
-            type(self).objects.filter(pk=self.pk).update(last_crl_number=crl_model.crl_number)
+        CrlModel.create_from_pem(ca=self, crl_pem=crl_pem, set_active=True)
 
         self.logger.info('CRL generation for CA %s finished.', self.unique_name)
 

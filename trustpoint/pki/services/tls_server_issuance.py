@@ -25,6 +25,8 @@ from pki.util.certificate_request import build_request_data
 from request.request_context import CmpCertificateRequestContext, EstCertificateRequestContext
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from cryptography import x509
 
     from pki.models.cert_profile import CertificateProfileModel
@@ -99,6 +101,8 @@ def issue_tls_server_remote(
     cert_profile: CertificateProfileModel,
     content: dict[str, Any],
     ca: CaModel,
+    *,
+    on_issued: Callable[[], None] | None = None,
 ) -> CredentialModel:
     """Request a TLS server certificate from an external management CA acting as RA."""
     config = ca.no_onboarding_config
@@ -126,4 +130,8 @@ def issue_tls_server_remote(
         msg = f'Management CA type {ca.get_ca_type_display()} cannot issue TLS certificates.'
         raise ValueError(msg)
 
-    return finalize_tls_server_enrollment(credential, issued_cert, list(extra_certs), anchors)
+    with transaction.atomic():
+        result = finalize_tls_server_enrollment(credential, issued_cert, list(extra_certs), anchors)
+        if on_issued is not None:
+            on_issued()
+        return result

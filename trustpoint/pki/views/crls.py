@@ -328,7 +328,7 @@ class CrlImportForm(forms.Form):
 
     crl_file = forms.FileField(
         label=_('CRL File'),
-        help_text=_('Select the CRL file to import (PEM, DER, PKCS#7 PEM, or PKCS#7 DER format)'),
+        help_text=_('Select the CRL file to import (PEM or DER format)'),
         required=True,
     )
 

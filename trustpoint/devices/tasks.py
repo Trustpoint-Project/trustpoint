@@ -9,7 +9,9 @@ import asyncio
 import logging
 import time
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
+from asgiref.sync import async_to_sync
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -22,6 +24,9 @@ from management.models.notifications import NotificationModel
 from management.notifications import notify_operational_issue, resolve_operational_issue
 from onboarding.enums import OnboardingStatus
 from request.gds_push import GdsPushError, GdsPushService
+
+if TYPE_CHECKING:
+    from pki.models import IssuedCredentialModel
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +123,23 @@ def _report_periodic_push_failure(device: DeviceModel, message: str) -> None:
     )
 
 
+@transaction.atomic
+def _retry_busy_gds_push(device_id: int, *, renew_identity: bool) -> None:
+    """Replace a consumed one-off schedule only if the saved cycle is still due."""
+    config = OpcUaGdsPushConfig.objects.select_for_update().filter(device_id=device_id).first()
+    if config is None:
+        return
+    delay = timedelta(minutes=1)
+    if renew_identity:
+        due = config.opc_gds_push_domain_credential_next_renewal_at
+        if config.opc_gds_push_enable_domain_credential_renewal and (due is None or due <= timezone.now()):
+            config.schedule_next_gds_push_domain_credential_renewal(retry_delay=delay)
+    else:
+        due = config.opc_gds_push_last_update_scheduled_at
+        if config.opc_gds_push_enable_periodic_update and (due is None or due <= timezone.now()):
+            config.schedule_next_gds_push_update(retry_delay=delay)
+
+
 def perform_gds_push_update(device_id: int) -> None:  # noqa: C901, PLR0915
     """Perform a periodic GDS Push server certificate and trustlist update for a device.
 
@@ -142,7 +164,8 @@ def perform_gds_push_update(device_id: int) -> None:  # noqa: C901, PLR0915
 
     owner_token = _acquire_device_lock(device_id)
     if owner_token is None:
-        logger.warning('GDS Push operation already running for device %s; skipping this cycle', device.common_name)
+        logger.info('GDS Push operation already running for device %s; retrying when due', device.common_name)
+        _retry_busy_gds_push(device_id, renew_identity=False)
         return
 
     try:
@@ -486,7 +509,8 @@ def perform_gds_push_domain_credential_renewal(device_id: int) -> None:
 
     owner_token = _acquire_device_lock(device_id)
     if owner_token is None:
-        logger.warning('GDS Push operation already running for device %s; skipping credential renewal', device_id)
+        logger.info('GDS Push operation already running for device %s; retrying credential renewal', device_id)
+        _retry_busy_gds_push(device_id, renew_identity=True)
         return
 
     try:
@@ -512,8 +536,10 @@ def perform_gds_push_domain_credential_renewal(device_id: int) -> None:
         try:
             # shortcut: the replacement is verified over the network inside the atomic renewal;
             # move issuance/verification/revocation into separate transactions if lock time becomes an issue.
-            def verify_replacement(_replacement: object) -> tuple[bool, str]:
-                return asyncio.run(GdsPushService(device=device).verify_connection())
+            def verify_replacement(replacement: IssuedCredentialModel) -> tuple[bool, str]:
+                service = GdsPushService(device=device)
+                service.domain_credential = replacement
+                return async_to_sync(service.verify_connection)()
 
             with transaction.atomic():
                 replacement = renew_gds_push_domain_credential(device, verify=verify_replacement)

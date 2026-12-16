@@ -35,12 +35,13 @@ from setup_wizard.operational_attach import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Iterator
 
 MAX_RESTORE_OUTPUT_LENGTH = 4000
 MAX_RESTORE_DECOMPRESSED_BYTES = 8 * 1024 * 1024 * 1024
 RESTORE_COPY_CHUNK_BYTES = 1024 * 1024
 MAX_RESTORE_MANIFEST_BYTES = 1024 * 1024
+RESTORE_ADVISORY_LOCK = 0x5450524553544F52
 GPG_EXECUTABLE = '/usr/bin/gpg'
 
 logger = logging.getLogger(__name__)
@@ -175,7 +176,7 @@ def _retry_custom_restore_without_transaction_timeout(
     env: dict[str, str],
 ) -> subprocess.CompletedProcess[bytes]:
     """Retry a custom dump restore after filtering unsupported transaction_timeout setup."""
-    restore_options = ['--clean', '--if-exists', '--no-owner', '--no-privileges']
+    restore_options = ['--no-owner', '--no-privileges']
     dump_to_sql_command = [
         'pg_restore',
         '--format=custom',
@@ -184,11 +185,9 @@ def _retry_custom_restore_without_transaction_timeout(
         str(materialized_restore_path),
     ]
     with tempfile.TemporaryFile(dir=restore_backup_staging_root()) as sql:
-        dump_to_sql = subprocess.run(  # noqa: S603
-            dump_to_sql_command, env=env, stdout=sql, stderr=subprocess.PIPE, check=False
-        )
-        if dump_to_sql.returncode != 0:
-            return dump_to_sql
+        failure = _expand_restore_sql(dump_to_sql_command, env, sql)
+        if failure is not None:
+            return failure
 
         # pg_restore writes the session settings before any schema or COPY data.
         sql.seek(0)
@@ -202,6 +201,29 @@ def _retry_custom_restore_without_transaction_timeout(
         sql.seek(0)
         psql_command = ['psql', '--set', 'ON_ERROR_STOP=1', '--single-transaction', *common_args]
         return subprocess.run(psql_command, stdin=sql, env=env, capture_output=True, check=False)  # noqa: S603
+
+
+def _expand_restore_sql(
+    command: list[str],
+    env: dict[str, str],
+    destination: Any,
+) -> subprocess.CompletedProcess[bytes] | None:
+    """Bound the SQL that pg_restore expands from the custom-format archive."""
+    with (
+        tempfile.TemporaryFile(dir=restore_backup_staging_root()) as diagnostics,
+        subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=diagnostics) as process,  # noqa: S603
+    ):
+        output = process.stdout
+        assert output is not None  # noqa: S101 - stdout is assigned by subprocess.PIPE
+        try:
+            _write_restore_bytes(iter(lambda: output.read(RESTORE_COPY_CHUNK_BYTES), b''), destination)
+        except BaseException:
+            process.kill()
+            raise
+        if returncode := process.wait():
+            diagnostics.seek(max(0, diagnostics.tell() - MAX_RESTORE_OUTPUT_LENGTH))
+            return subprocess.CompletedProcess(command, returncode, stderr=diagnostics.read())
+    return None
 
 
 def _decrypt_restore_archive_if_needed(archive_path: Path, backup_password: str) -> Path | None:
@@ -355,7 +377,7 @@ def restore_target_identity(config_model: SetupWizardConfigModel) -> list[str]:
     return [target.host, str(target.port), target.name, target.user]
 
 
-def _ensure_restore_target_is_empty(config_model: SetupWizardConfigModel, *, replace_existing: bool = False) -> None:
+def _ensure_restore_target_is_empty(config_model: SetupWizardConfigModel) -> None:
     """Refuse to overwrite a database that already contains schema objects."""
     target = _operational_target(config_model)
     try:
@@ -364,12 +386,7 @@ def _ensure_restore_target_is_empty(config_model: SetupWizardConfigModel, *, rep
         msg = f'Could not inspect the restore target database: {exception}'
         raise DjangoValidationError(msg) from exception
     if has_objects:
-        msg = (
-            'The target database is not empty. Choose an empty database for a restore; '
-            'a database that was already restored or contains later writes cannot be overwritten.'
-            if replace_existing
-            else 'The target database is not empty. Choose an empty database for a restore.'
-        )
+        msg = 'The target database is not empty. Choose an empty database for a restore.'
         raise DjangoValidationError(msg)
 
 
@@ -464,11 +481,73 @@ def _record_restored_app_version(
     )
 
 
+@contextlib.contextmanager
+def _lock_restore_target(config_model: SetupWizardConfigModel) -> Iterator[None]:
+    """Serialize Trustpoint restores on the target PostgreSQL database."""
+    target = _operational_target(config_model)
+    try:
+        connection = psycopg.connect(
+            dbname=target.name,
+            user=target.user,
+            password=target.password,
+            host=target.host,
+            port=target.port,
+            connect_timeout=5,
+            autocommit=True,
+        )
+    except psycopg.Error as exception:
+        msg = f'Could not connect to the restore target database: {exception}'
+        raise DjangoValidationError(msg) from exception
+    with connection:
+        try:
+            row = connection.execute('SELECT pg_try_advisory_lock(%s)', (RESTORE_ADVISORY_LOCK,)).fetchone()
+        except psycopg.Error as exception:
+            msg = f'Could not reserve the restore target database: {exception}'
+            raise DjangoValidationError(msg) from exception
+        if not row or not row[0]:
+            msg = 'Another backup restore is already running on the target database. Retry after it completes.'
+            raise DjangoValidationError(msg)
+        yield
+
+
+def _restore_into_empty_target(
+    config_model: SetupWizardConfigModel,
+    materialized_restore_path: Path,
+    common_args: list[str],
+    env: dict[str, str],
+) -> subprocess.CompletedProcess[bytes]:
+    """Serialize empty-target checks and restores across bootstrap workers."""
+    with _lock_restore_target(config_model):
+        _ensure_restore_target_is_empty(config_model)
+        command = [
+            'pg_restore',
+            '--format=custom',
+            '--exit-on-error',
+            '--single-transaction',
+            '--no-owner',
+            '--no-privileges',
+            *common_args,
+            str(materialized_restore_path),
+        ]
+        completed_process = subprocess.run(  # noqa: S603
+            command,
+            env=env,
+            capture_output=True,
+            check=False,
+        )
+        if completed_process.returncode != 0 and _restore_failed_on_transaction_timeout(completed_process):
+            completed_process = _retry_custom_restore_without_transaction_timeout(
+                materialized_restore_path=materialized_restore_path,
+                common_args=common_args,
+                env=env,
+            )
+    return completed_process
+
+
 def restore_operational_database_from_backup(
     config_model: SetupWizardConfigModel,
     *,
     backup_password: str = '',
-    replace_existing: bool = False,
 ) -> None:
     """Restore the staged backup archive into the configured operational PostgreSQL database."""
     archive_path = staged_restore_archive(config_model)
@@ -507,31 +586,12 @@ def restore_operational_database_from_backup(
                 'Trustpoint backup bundle. Plain SQL archives are not accepted.'
             )
             raise DjangoValidationError(msg)
-        _ensure_restore_target_is_empty(config_model, replace_existing=replace_existing)
-        command = [
-            'pg_restore',
-            '--format=custom',
-            '--exit-on-error',
-            '--single-transaction',
-            '--clean',
-            '--if-exists',
-            '--no-owner',
-            '--no-privileges',
-            *common_args,
-            str(materialized_restore_path),
-        ]
-        completed_process = subprocess.run(  # noqa: S603
-            command,
-            env=env,
-            capture_output=True,
-            check=False,
+        completed_process = _restore_into_empty_target(
+            config_model,
+            materialized_restore_path,
+            common_args,
+            env,
         )
-        if completed_process.returncode != 0 and _restore_failed_on_transaction_timeout(completed_process):
-            completed_process = _retry_custom_restore_without_transaction_timeout(
-                materialized_restore_path=materialized_restore_path,
-                common_args=common_args,
-                env=env,
-            )
     except FileNotFoundError as exception:
         error_message = f'Restore tool not available in this container: {exception.filename}.'
         raise DjangoValidationError(error_message) from exception

@@ -159,7 +159,9 @@ class OTScanner:
                 for future in done:
                     try:
                         data = future.result()
-                        if data:
+                        if data is None:
+                            self.failed_hosts += 1
+                        else:
                             yield data
                     except concurrent.futures.CancelledError:
                         continue

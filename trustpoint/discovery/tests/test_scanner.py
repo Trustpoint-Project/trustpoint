@@ -147,6 +147,23 @@ class TestOTScanner:
         scanner.stop_requested.set()
         assert scanner._scan_host('192.168.10.20') is None
 
+    def test_scan_network_counts_timed_out_hosts_as_failed(self) -> None:
+        """An unreachable host must not look like a clean empty result."""
+        scanner = OTScanner(target_ports=[443])
+        with patch('discovery.scanner.socket.create_connection', side_effect=TimeoutError):
+            assert scanner.scan_network('192.168.10.20', '192.168.10.20') == []
+        assert scanner.failed_hosts == 1
+
+    def test_scan_network_does_not_count_refused_hosts_as_failed(self) -> None:
+        """A definitive connection refusal still reports the closed port."""
+        scanner = OTScanner(target_ports=[443])
+        with patch('discovery.scanner.socket.create_connection', side_effect=ConnectionRefusedError):
+            results = scanner.scan_network('192.168.10.20', '192.168.10.20')
+        assert results == [
+            {'ip': '192.168.10.20', 'hostname': '', 'ports': [], 'ssl_info': {}, 'closed_ports': [443]}
+        ]
+        assert scanner.failed_hosts == 0
+
     def test_scan_network_collects_results_and_ignores_cancelled_or_failed_futures(self) -> None:
         """Network scans should keep successful results and skip cancelled or broken futures."""
         scanner = OTScanner(target_ports=[443])

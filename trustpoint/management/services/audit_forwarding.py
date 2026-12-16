@@ -12,6 +12,10 @@ destination must deduplicate on ``entry_hash`` (and may verify the chain using
 from __future__ import annotations
 
 import logging
+import signal
+import threading
+import time
+from contextlib import contextmanager
 from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
@@ -26,7 +30,7 @@ from util.http import RequestsWebhookAdapter
 from util.scheduling import upsert_schedule
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Iterator
 
     from django.db.models import QuerySet
 
@@ -78,6 +82,34 @@ def _record_failure(config: AuditForwardingConfig, message: str) -> None:
     logger.warning('Audit event forwarding failed: %s', message[:MAX_ERROR_LENGTH])
 
 
+@contextmanager
+def _delivery_deadline(seconds: int) -> Iterator[None]:
+    """Interrupt network I/O before the process-level Django-Q task deadline."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def timed_out(_signum: int, _frame: object) -> None:
+        msg = 'Audit collector did not respond within the delivery deadline.'
+        raise TimeoutError(msg)
+
+    previous = signal.signal(signal.SIGALRM, timed_out)
+    previous_delay, previous_interval = signal.getitimer(signal.ITIMER_REAL)
+    started = time.monotonic()
+    signal.setitimer(signal.ITIMER_REAL, min(seconds, previous_delay) if previous_delay else seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+        if previous_delay:
+            signal.setitimer(
+                signal.ITIMER_REAL,
+                max(0.001, previous_delay - (time.monotonic() - started)),
+                previous_interval,
+            )
+
+
 def forward_pending_events(
     config: AuditForwardingConfig | None = None,
     adapter: RequestsWebhookAdapter | None = None,
@@ -106,13 +138,15 @@ def forward_pending_events(
         if not entries or remaining_seconds < 1:
             break
         try:
-            response = client.request(
-                method='POST',
-                url=config.target_url,
-                headers=_headers(config),
-                body=_build_batch(entries),
-                timeout_seconds=min(config.timeout_seconds, remaining_seconds),
-            )
+            timeout = min(config.timeout_seconds, remaining_seconds)
+            with _delivery_deadline(timeout):
+                response = client.request(
+                    method='POST',
+                    url=config.target_url,
+                    headers=_headers(config),
+                    body=_build_batch(entries),
+                    timeout_seconds=timeout,
+                )
         except Exception as error:  # noqa: BLE001 - forwarding must never break the caller
             _record_failure(config, f'{type(error).__name__}: {error}')
             return forwarded

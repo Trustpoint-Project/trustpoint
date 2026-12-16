@@ -94,14 +94,7 @@ class SignerGenerateView(UserPermissionRequiredMixin, SignerContextMixin, FormVi
             raise PermissionDenied
         user = getattr(self.request, 'user', None)
         actor = user if user is not None and user.is_authenticated else None
-        with transaction.atomic():
-            signer = form.save()
-            AuditLog.create_entry(
-                operation_type=AuditLog.OperationType.SIGNER_ADDED,
-                target=signer,
-                target_display=f'Signer: {signer.unique_name}',
-                actor=actor,
-            )
+        signer = form.save(actor=actor)
         messages.success(
             self.request,
             _('Successfully generated Signer {name}.').format(name=signer.unique_name),

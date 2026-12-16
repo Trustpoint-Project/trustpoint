@@ -289,12 +289,18 @@ class TlsLocalCaRequestView(
         try:
             profile = get_object_or_404(CertificateProfileModel, pk=self.state.get('profile_pk'))
             issuing_ca = get_object_or_404(CaModel, pk=self.state['ca_pk'])
-            with transaction.atomic():
-                if issuing_ca.is_issuing_ca:
+            if issuing_ca.is_issuing_ca:
+                with transaction.atomic():
                     issue_tls_server_local(credential, profile, content, issuing_ca)
-                else:
-                    issue_tls_server_remote(credential, profile, content, issuing_ca)
-                _record_tls_issuance(credential, request, 'management CA')
+                    _record_tls_issuance(credential, request, 'management CA')
+            else:
+                issue_tls_server_remote(
+                    credential,
+                    profile,
+                    content,
+                    issuing_ca,
+                    on_issued=lambda: _record_tls_issuance(credential, request, 'management CA'),
+                )
         except (
             ValidationError,
             ValueError,

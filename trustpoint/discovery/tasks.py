@@ -35,8 +35,7 @@ def _flush_batch(batch: list[DiscoveredDevice], closed_ports: dict[str, set[int]
         closed = (closed_ports or {}).get(device.ip_address, set())
         if not device.hostname:
             device.hostname = previous.hostname
-        if closed:
-            device.open_ports = sorted((set(previous.open_ports) | set(device.open_ports)) - closed)
+        device.open_ports = sorted((set(previous.open_ports) | set(device.open_ports)) - closed)
         previous_tls = previous.ssl_info or {}
         current_tls = device.ssl_info or {}
         previous_endpoints = previous_tls.get('endpoints', {})
@@ -147,6 +146,10 @@ def run_scan(scan_id: str) -> None:
             outcome = DiscoveryScan.Outcome.COMPLETE
     finally:
         active.update(
-            is_running=False, stop_pending=False, claimed_at=None, started_at=None,
-            outcome=outcome, failed_hosts=failed_hosts,
+            is_running=False,
+            stop_pending=False,
+            claimed_at=None,
+            started_at=None,
+            outcome=outcome,
+            failed_hosts=failed_hosts,
         )

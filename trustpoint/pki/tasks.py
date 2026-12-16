@@ -12,6 +12,7 @@ from django.db import transaction
 from django.utils import timezone
 from django_q.tasks import schedule
 
+from management.models import AuditLog
 from pki.models import CaModel
 from pki.models.ca_rollover import CaRolloverModel, CaRolloverState
 
@@ -97,6 +98,12 @@ def check_rollover_transition(rollover_id: int) -> None:
                     rollover.transition_scheduled_at,
                 )
                 rollover.transition_to_transition()
+                AuditLog.create_entry(
+                    operation_type=AuditLog.OperationType.CA_ROLLOVER_TRANSITIONED,
+                    target=rollover,
+                    target_display=f'CA Rollover: {rollover.old_issuing_ca} → {rollover.new_issuing_ca}',
+                    details={'trigger': 'scheduled'},
+                )
                 logger.info('Successfully transitioned rollover %s to TRANSITION state', rollover.id)
             else:
                 logger.debug(

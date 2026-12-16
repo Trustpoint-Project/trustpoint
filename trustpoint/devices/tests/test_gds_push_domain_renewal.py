@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from asgiref.sync import sync_to_async
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from django.contrib.auth import get_user_model
@@ -26,7 +27,7 @@ from devices.tasks import (
     perform_gds_push_domain_credential_renewal,
 )
 from management.models import NotificationConfig, NotificationModel, NotificationStatus, SecurityConfig
-from pki.models import CredentialModel
+from pki.models import CredentialModel, IssuedCredentialModel
 from pki.models.cert_profile import CertificateProfileModel
 from pki.models.certificate import RevokedCertificateModel
 from pki.models.truststore import ActiveTrustpointTlsServerCredentialModel
@@ -193,7 +194,14 @@ def test_task_renews_and_schedules_next_run(admin_client, renewal_device):
     )
     previous = device.issued_credentials.get()
     with patch('devices.tasks.GdsPushService') as service:
-        service.return_value.verify_connection = AsyncMock(return_value=(True, ''))
+
+        async def verify_replacement():
+            replacement = service.return_value.domain_credential
+            assert replacement.pk != previous.pk
+            assert await sync_to_async(IssuedCredentialModel.objects.filter(pk=replacement.pk).exists)()
+            return True, ''
+
+        service.return_value.verify_connection = AsyncMock(side_effect=verify_replacement)
         perform_gds_push_domain_credential_renewal(device.pk)
     device.refresh_from_db()
     assert device.issued_credentials.count() == 2
@@ -235,14 +243,13 @@ def test_failed_renewal_alerts_and_success_solves_the_alert(admin_client, renewa
     assert notification.statuses.filter(status=NotificationStatus.StatusChoices.SOLVED).exists()
 
 
-def test_busy_lock_does_not_consume_renewal_cycle(admin_client, renewal_device):
-    """A lock collision leaves the due renewal ready for the next worker."""
+def test_busy_lock_replaces_a_consumed_schedule(admin_client, renewal_device):
+    """A lock collision requeues the cycle after the scheduler consumes it."""
     device = renewal_device
     enable_renewal(admin_client, device)
     overdue = timezone.now() - timedelta(seconds=1)
-    OpcUaGdsPushConfig.objects.filter(device=device).update(
-        opc_gds_push_domain_credential_next_renewal_at=overdue
-    )
+    OpcUaGdsPushConfig.objects.filter(device=device).update(opc_gds_push_domain_credential_next_renewal_at=overdue)
+    Schedule.objects.filter(name=f'gds_push_domain_credential_renewal_{device.pk}').delete()
     token = _acquire_device_lock(device.pk)
     assert token is not None
     try:
@@ -253,7 +260,7 @@ def test_busy_lock_does_not_consume_renewal_cycle(admin_client, renewal_device):
     device.refresh_from_db()
     assert device.issued_credentials.count() == 1
     assert Schedule.objects.filter(name=f'gds_push_domain_credential_renewal_{device.pk}').count() == 1
-    assert device.opc_ua_gds_push_config.opc_gds_push_domain_credential_next_renewal_at <= timezone.now()
+    assert device.opc_ua_gds_push_config.opc_gds_push_domain_credential_next_renewal_at > timezone.now()
 
 
 def test_disabled_task_does_not_issue(renewal_device):

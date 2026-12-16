@@ -436,7 +436,7 @@ class OpcUaGdsPushConfig(models.Model):
             raise ValidationError(errors)
 
     @transaction.atomic
-    def schedule_next_gds_push_update(self) -> None:
+    def schedule_next_gds_push_update(self, *, retry_delay: timedelta | None = None) -> None:
         """Replace the device's pending update, removing legacy timestamp-named schedules."""
         self.refresh_from_db(from_queryset=type(self).objects.select_for_update())
         task_name = f'gds_push_update_{self.device_id}'
@@ -446,7 +446,7 @@ class OpcUaGdsPushConfig(models.Model):
             self.opc_gds_push_enable_periodic_update
             and self.device.device_type == DeviceModel.DeviceType.OPC_UA_GDS_PUSH
         ):
-            scheduled_time = timezone.now() + timedelta(hours=self.opc_gds_push_renewal_interval)
+            scheduled_time = timezone.now() + (retry_delay or timedelta(hours=self.opc_gds_push_renewal_interval))
             upsert_schedule(
                 name=task_name,
                 func='devices.tasks.perform_gds_push_update',

@@ -2868,7 +2868,6 @@ class RestoreBackupImportView(ConnectExistingWizardMixin[RestoreBackupImportForm
             restore_operational_database_from_backup(
                 config_model,
                 backup_password=form.cleaned_data.get('backup_archive_password') or '',
-                replace_existing=form.cleaned_data.get('replace_existing', False),
             )
         except DjangoValidationError as exception:
             logger.warning('Database restore from uploaded setup-wizard backup failed: %s', exception)

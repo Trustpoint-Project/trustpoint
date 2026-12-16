@@ -129,11 +129,12 @@ class SignerGenerateForm(LoggerMixin, forms.Form):
             self.add_error('key_type', _('The active crypto backend does not support this signer key type.'))
         return cleaned_data
 
-    def save(self) -> SignerModel:
+    def save(self, *, actor: Any = None) -> SignerModel:
         """Generate and persist the backend-managed signer."""
         self.created_signer = SignerModel.create_backend_managed_signer(
             unique_name=self.cleaned_data['unique_name'],
             key_spec=self._key_spec_for_key_type(self.cleaned_data['key_type']),
+            actor=actor,
         )
         return self.created_signer
 

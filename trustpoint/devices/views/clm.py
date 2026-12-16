@@ -480,6 +480,7 @@ class AbstractCertificateLifecycleManagementSummaryView(
             if self.object.device_type in _agent_device_types:
                 # Agent device
                 form = ClmAgentDeviceForm(request.POST, instance=self.object)
+                form.actor = request.user
                 if form.is_valid():
                     try:
                         form.save(

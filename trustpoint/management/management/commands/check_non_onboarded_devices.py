@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from devices.models import DeviceModel
 from management.models import NotificationModel, NotificationStatus
-from management.notifications import resolve_absent_object_notifications
+from management.notifications import create_open_notification, resolve_absent_object_notifications
 from onboarding.models import OnboardingStatus
 
 
@@ -46,26 +46,20 @@ class Command(BaseCommand):
         pending_device_ids: set[int] = set()
         for device in non_onboarded_devices:
             pending_device_ids.add(device.pk)
-            if not (
-                NotificationModel.objects.filter(event='DEVICE_NOT_ONBOARDED', device=device)
-                .exclude(statuses__status=NotificationStatus.StatusChoices.SOLVED)
-                .exists()
-            ):
-                device_name = device.common_name
-                unique_name = device.domain.unique_name if device.domain is not None else ''
+            device_name = device.common_name
+            unique_name = device.domain.unique_name if device.domain is not None else ''
 
-                message_data = {'device': device_name, 'domain': unique_name}
+            message_data = {'device': device_name, 'domain': unique_name}
 
-                notification = NotificationModel.objects.create(
-                    domain=device.domain,
-                    device=device,
-                    created_at=timezone.now(),
-                    notification_source=NotificationModel.NotificationSource.DEVICE,
-                    notification_type=NotificationModel.NotificationTypes.INFO,
-                    message_type=NotificationModel.NotificationMessageType.DEVICE_NOT_ONBOARDED,
-                    event='DEVICE_NOT_ONBOARDED',
-                    message_data=message_data,
-                )
-                notification.statuses.add(new_status)
+            create_open_notification(
+                identity={'event': 'DEVICE_NOT_ONBOARDED', 'device': device},
+                new_status=new_status,
+                domain=device.domain,
+                created_at=timezone.now(),
+                notification_source=NotificationModel.NotificationSource.DEVICE,
+                notification_type=NotificationModel.NotificationTypes.INFO,
+                message_type=NotificationModel.NotificationMessageType.DEVICE_NOT_ONBOARDED,
+                message_data=message_data,
+            )
 
         resolve_absent_object_notifications(event='DEVICE_NOT_ONBOARDED', field='device', keep_ids=pending_device_ids)

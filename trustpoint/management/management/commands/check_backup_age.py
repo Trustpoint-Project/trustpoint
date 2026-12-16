@@ -16,8 +16,8 @@ from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
 from management.backup_artifacts import MANIFEST_SUFFIX, BackupManifestError, load_backup_manifest
-from management.models import NotificationModel, NotificationStatus
-from management.notifications import resolve_operational_issue
+from management.models import NotificationModel
+from management.notifications import notify_operational_issue, resolve_operational_issue
 from setup_wizard.operational_attach import SUPPORTED_BACKUP_MANIFEST_VERSION
 
 
@@ -57,23 +57,17 @@ class Command(BaseCommand):
             self.stdout.write(self.style.SUCCESS(f'Latest completed local backup: {latest_backup.isoformat()}.'))
             return
 
-        notification, created = NotificationModel.objects.update_or_create(
-            event='BACKUP_OVERDUE',
-            defaults={
-                'notification_source': NotificationModel.NotificationSource.SYSTEM,
-                'notification_type': NotificationModel.NotificationTypes.WARNING,
-                'message_type': NotificationModel.NotificationMessageType.BACKUP_OVERDUE,
-                'message_data': {
-                    'max_age_days': max_age_days,
-                    'last_backup': latest_backup.isoformat() if latest_backup else None,
-                },
+        notify_operational_issue(
+            'BACKUP_OVERDUE',
+            NotificationModel.NotificationMessageType.BACKUP_OVERDUE,
+            NotificationModel.NotificationTypes.WARNING,
+            {
+                'max_age_days': max_age_days,
+                'last_backup': latest_backup.isoformat() if latest_backup else None,
             },
+            strict=True,
+            require_enabled=False,
         )
-        solved = notification.statuses.filter(status=NotificationStatus.StatusChoices.SOLVED)
-        if created or solved.exists():
-            notification.statuses.remove(*solved)
-            new_status, _ = NotificationStatus.objects.get_or_create(status=NotificationStatus.StatusChoices.NEW)
-            notification.statuses.add(new_status)
         self.stdout.write(self.style.WARNING(f'No completed local backup found within the last {max_age_days:g} days.'))
 
     @staticmethod

@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.x509.oid import NameOID
-from django.db import DatabaseError, models
+from django.db import DatabaseError, models, transaction
 from django.utils.translation import gettext_lazy as _
 from trustpoint_core import oid
 
@@ -25,6 +25,7 @@ from crypto.application.private_keys import (
 from crypto.application.service import TrustpointCryptoBackend
 from crypto.domain.errors import CryptoError
 from crypto.models import CryptoManagedKeyModel
+from management.models import AuditLog
 from pki.models.credential import CredentialModel
 from util.db import CustomDeleteActionModel
 
@@ -112,6 +113,7 @@ class SignerModel(CustomDeleteActionModel):
         unique_name: str,
         key_spec: KeySpec,
         validity_days: int = 3650,
+        actor: models.Model | None = None,
     ) -> SignerModel:
         """Create a signer whose private key is owned by the configured crypto backend."""
         private_key = generate_managed_signing_private_key(
@@ -119,20 +121,28 @@ class SignerModel(CustomDeleteActionModel):
             key_spec=key_spec,
         )
         try:
-            certificate = cls._create_self_signed_signer_certificate(
-                unique_name=unique_name,
-                private_key=private_key,
-                validity_days=validity_days,
-            )
-            managed_key = CryptoManagedKeyModel.objects.get(pk=private_key.managed_key_ref.id)
-            credential = CredentialModel.save_managed_key_credential(
-                certificate=certificate,
-                certificate_chain=[],
-                credential_type=CredentialModel.CredentialTypeChoice.SIGNER,
-                managed_key=managed_key,
-            )
-            signer = cls(unique_name=unique_name, credential=credential)
-            signer.save()
+            with transaction.atomic():
+                certificate = cls._create_self_signed_signer_certificate(
+                    unique_name=unique_name,
+                    private_key=private_key,
+                    validity_days=validity_days,
+                )
+                managed_key = CryptoManagedKeyModel.objects.get(pk=private_key.managed_key_ref.id)
+                credential = CredentialModel.save_managed_key_credential(
+                    certificate=certificate,
+                    certificate_chain=[],
+                    credential_type=CredentialModel.CredentialTypeChoice.SIGNER,
+                    managed_key=managed_key,
+                )
+                signer = cls(unique_name=unique_name, credential=credential)
+                signer.save()
+                if actor is not None:
+                    AuditLog.create_entry(
+                        operation_type=AuditLog.OperationType.SIGNER_ADDED,
+                        target=signer,
+                        target_display=f'Signer: {signer.unique_name}',
+                        actor=actor,
+                    )
         except Exception:
             cls._cleanup_generated_managed_key(unique_name=unique_name, private_key=private_key)
             raise

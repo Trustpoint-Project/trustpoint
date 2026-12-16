@@ -10,6 +10,7 @@ import hashlib
 import json
 import subprocess
 import zipfile
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Self
 from unittest.mock import Mock
@@ -24,6 +25,12 @@ from setup_wizard.operational_attach import OperationalDatabaseConfig
 
 CUSTOM_DUMP_PAYLOAD = b'PGDMP\x01\x10trustpoint custom dump bytes'
 pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture(autouse=True)
+def mock_restore_lock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep simulated pg_restore tests independent of a live PostgreSQL server."""
+    monkeypatch.setattr(views, '_lock_restore_target', lambda _config: nullcontext())
 
 
 def _gzip_payload(payload: bytes = CUSTOM_DUMP_PAYLOAD) -> bytes:
@@ -88,13 +95,13 @@ def test_restore_dump_gz_uses_pg_restore_custom_format(monkeypatch: Any, tmp_pat
     monkeypatch.setattr(views, 'OperationalTargetInspector', _inspector_with_objects(has_objects=False))
     monkeypatch.setattr(views.subprocess, 'run', _successful_restore_recorder(calls))
 
-    views.restore_operational_database_from_backup(_restore_config(backup_path), replace_existing=True)
+    views.restore_operational_database_from_backup(_restore_config(backup_path))
 
     assert len(calls) == 1
     assert calls[0]['command'][0] == 'pg_restore'
     assert '--format=custom' in calls[0]['command']
-    assert '--clean' in calls[0]['command']
-    assert '--if-exists' in calls[0]['command']
+    assert '--clean' not in calls[0]['command']
+    assert '--if-exists' not in calls[0]['command']
     assert '--single-transaction' in calls[0]['command']
     assert calls[0]['payload'].startswith(b'PGDMP')
     assert calls[0]['env']['PGPASSWORD'] == 'testing321'
@@ -161,7 +168,7 @@ def test_replacement_does_not_authorize_a_different_target(monkeypatch: Any, tmp
     monkeypatch.setattr(views.OperationalTargetInspector, 'database_has_objects', lambda *_args: True)
 
     with pytest.raises(DjangoValidationError, match='not empty'):
-        views._ensure_restore_target_is_empty(config, replace_existing=True)  # noqa: SLF001
+        views._ensure_restore_target_is_empty(config)  # noqa: SLF001
 
 
 def test_restore_custom_dump_retries_without_transaction_timeout(monkeypatch: Any, tmp_path: Path) -> None:
@@ -184,27 +191,24 @@ def test_restore_custom_dump_retries_without_transaction_timeout(monkeypatch: An
                 stdout=b'',
                 stderr=b'ERROR: unrecognized configuration parameter "transaction_timeout"',
             )
-        if command[0] == 'pg_restore' and '--file=-' in command:
-            kwargs['stdout'].write(
-                b'SET transaction_timeout = 0;\n'
-                b'DROP TABLE IF EXISTS app_secret_backend;\n'
-                b'CREATE TABLE app_secret_backend(id integer);\n'
-            )
         return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
 
+    def fake_expand(command, _env, sql):
+        calls.append({'command': command, 'input': None})
+        sql.write(b'SET transaction_timeout = 0;\nCREATE TABLE app_secret_backend(id integer);\n')
+
+    monkeypatch.setattr(views, '_expand_restore_sql', fake_expand)
     monkeypatch.setattr(views, 'restore_backup_staging_root', lambda: tmp_path)
     monkeypatch.setattr(views, 'OperationalTargetInspector', _inspector_with_objects(has_objects=False))
     monkeypatch.setattr(views.subprocess, 'run', fake_run)
 
-    views.restore_operational_database_from_backup(_restore_config(backup_path), replace_existing=True)
+    views.restore_operational_database_from_backup(_restore_config(backup_path))
 
     assert [call['command'][0] for call in calls] == ['pg_restore', 'pg_restore', 'psql']
-    assert '--clean' in calls[1]['command']
-    assert '--if-exists' in calls[1]['command']
+    assert '--clean' not in calls[1]['command']
+    assert '--if-exists' not in calls[1]['command']
     assert '--single-transaction' in calls[2]['command']
-    assert calls[2]['input'].lstrip() == (
-        b'DROP TABLE IF EXISTS app_secret_backend;\nCREATE TABLE app_secret_backend(id integer);\n'
-    )
+    assert calls[2]['input'].lstrip() == (b'CREATE TABLE app_secret_backend(id integer);\n')
 
 
 def test_restore_zip_bundle_extracts_manifest_and_restores_payload(monkeypatch: Any, tmp_path: Path) -> None:
@@ -234,7 +238,7 @@ def test_restore_zip_bundle_extracts_manifest_and_restores_payload(monkeypatch: 
     monkeypatch.setattr(views.subprocess, 'run', _successful_restore_recorder(calls))
     monkeypatch.setattr(views, '_stamp_restored_app_version', stamp)
 
-    views.restore_operational_database_from_backup(_restore_config(bundle_path), replace_existing=True)
+    views.restore_operational_database_from_backup(_restore_config(bundle_path))
 
     assert len(calls) == 1
     assert calls[0]['command'][0] == 'pg_restore'
@@ -269,7 +273,7 @@ def test_restore_zip_bundle_rejects_manifest_digest_mismatch(monkeypatch: Any, t
     monkeypatch.setattr(views.subprocess, 'run', _successful_restore_recorder(calls))
 
     with pytest.raises(DjangoValidationError, match='payload SHA-256'):
-        views.restore_operational_database_from_backup(_restore_config(bundle_path), replace_existing=True)
+        views.restore_operational_database_from_backup(_restore_config(bundle_path))
 
     assert calls == []
     assert not list(tmp_path.glob('extracted-*'))
@@ -319,7 +323,7 @@ def test_restore_rejects_incompatible_manifest_before_pg_restore(
     monkeypatch.setattr(views.subprocess, 'run', _successful_restore_recorder(calls))
 
     with pytest.raises(DjangoValidationError, match=message):
-        views.restore_operational_database_from_backup(_restore_config(bundle_path), replace_existing=True)
+        views.restore_operational_database_from_backup(_restore_config(bundle_path))
 
     assert calls == []
     assert not list(tmp_path.glob('extracted-*'))
@@ -334,7 +338,7 @@ def test_previously_restored_target_is_rechecked_before_overwrite(
     monkeypatch.setattr(views, 'OperationalTargetInspector', _inspector_with_objects(has_objects=True))
 
     with pytest.raises(DjangoValidationError, match='not empty'):
-        views._ensure_restore_target_is_empty(config, replace_existing=True)  # noqa: SLF001
+        views._ensure_restore_target_is_empty(config)  # noqa: SLF001
 
 
 class _FakeCursor:

@@ -20,6 +20,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from management.models import NotificationConfig, NotificationModel, NotificationStatus
+from management.notifications import create_open_notification
 from pki.models import CertificateModel, IssuedCredentialModel
 
 
@@ -177,29 +178,30 @@ class Command(BaseCommand):
         if issued_credential_domain_id is not None:
             key = (event, certificate.pk, issued_credential_domain_id)
             if key not in self._existing_notifications:
-                notification = NotificationModel.objects.create(
-                    domain_id=issued_credential_domain_id,
-                    certificate=certificate,
+                create_open_notification(
+                    identity={
+                        'event': event,
+                        'certificate': certificate,
+                        'domain_id': issued_credential_domain_id,
+                    },
+                    new_status=new_status,
                     created_at=timezone.now(),
                     notification_source=NotificationModel.NotificationSource.CERTIFICATE,
                     notification_type=notification_type,
                     message_type=message_type,
-                    event=event,
                     message_data=message_data,
                 )
-                notification.statuses.add(new_status)
                 self._existing_notifications.add(key)
         else:
             key = (event, certificate.pk, None)
             if key not in self._existing_notifications:
-                notification = NotificationModel.objects.create(
-                    certificate=certificate,
+                create_open_notification(
+                    identity={'event': event, 'certificate': certificate, 'domain_id': None},
+                    new_status=new_status,
                     created_at=timezone.now(),
                     notification_source=NotificationModel.NotificationSource.CERTIFICATE,
                     notification_type=notification_type,
                     message_type=message_type,
-                    event=event,
                     message_data=message_data,
                 )
-                notification.statuses.add(new_status)
                 self._existing_notifications.add(key)

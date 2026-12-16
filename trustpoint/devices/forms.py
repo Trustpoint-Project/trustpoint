@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import secrets
-import string
 from typing import TYPE_CHECKING, Any, cast, override
 
 from crispy_bootstrap5.bootstrap5 import Field
@@ -70,7 +69,6 @@ class SwitchCheckboxSelectMultiple(forms.CheckboxSelectMultiple):
 
 PASSWORD_MIN_LENGTH = 12
 OTP_SPLIT_PARTS = 2
-ALLOWED_CHARS = allowed_chars = string.ascii_letters + string.digits
 
 
 ONBOARDING_PROTOCOLS_ALLOWED_FOR_FORMS = [
@@ -114,18 +112,6 @@ def _get_permitted_onboarding_protocols(
         return []
 
     return [(proto_value, proto_label) for proto_value, proto_label in protocol_choices if proto_value in permitted]
-
-
-def _get_secret(number_of_symbols: int = 16) -> str:
-    """Generates a secret with the number of symbols provided.
-
-    Args:
-        number_of_symbols: Number of symbols of the generated secret. Defaults to 16.
-
-    Returns:
-        The generated secret.
-    """
-    return ''.join(secrets.choice(allowed_chars) for _ in range(number_of_symbols))
 
 
 class CredentialDownloadForm(forms.Form):
@@ -1463,6 +1449,8 @@ class OpcUaGdsPushTruststoreAssociationForm(forms.Form):
 class ClmAgentDeviceForm(ClmDeviceNameValidationMixin):
     """CLM form for agent devices."""
 
+    actor: Any = None
+
     common_name = forms.CharField(max_length=100, validators=[UniqueNameValidator()])
     serial_number = forms.CharField(max_length=100, required=False)
     domain_queryset: QuerySet[DomainModel] = DomainModel.objects.filter(is_active=True)
@@ -1536,13 +1524,15 @@ class ClmAgentDeviceForm(ClmDeviceNameValidationMixin):
                 not self.instance.onboarding_config.est_password
                 and self.instance.onboarding_config.onboarding_status != OnboardingStatus.ONBOARDED
             ):
-                self.instance.onboarding_config.est_password = _get_secret()
+                prepare_secret(self.instance.onboarding_config, 'est_password')
 
             _validate_clm_protocols(self.instance)
             self.instance.onboarding_config.full_clean()
             self.instance.onboarding_config.save()
             self.instance.full_clean()
             self.instance.save()
+
+            audit_assignments(self.instance.onboarding_config, device=self.instance, actor=self.actor)
 
             # Update TrustpointAgent fields if this device has an agent
             from agents.models import TrustpointAgent  # noqa: PLC0415

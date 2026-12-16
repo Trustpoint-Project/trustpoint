@@ -12,6 +12,8 @@ import pytest
 from django.utils import timezone
 from django_q.models import Schedule
 
+from management.models import AuditLog
+from pki.models import CertificateModel
 from pki.models.ca_rollover import CaRolloverModel, CaRolloverState, CaRolloverStrategyType
 from pki.tasks import check_rollover_transition
 
@@ -45,6 +47,29 @@ class TestCheckRolloverTransition:
 
         # Should be in TRANSITION state now
         assert rollover_in_preparation.state == CaRolloverState.TRANSITION
+        check_rollover_transition(rollover_in_preparation.id)
+        assert (
+            AuditLog.objects.filter(
+                operation_type=AuditLog.OperationType.CA_ROLLOVER_TRANSITIONED,
+                target_object_id=str(rollover_in_preparation.pk),
+            ).count()
+            == 1
+        )
+
+    def test_expired_replacement_stays_in_preparation(self, rollover_in_preparation):
+        """Refuse scheduled cutover when the replacement expired during preparation."""
+        rollover = rollover_in_preparation
+        rollover.transition_scheduled_at = timezone.now() - timedelta(minutes=1)
+        rollover.save(update_fields=['transition_scheduled_at'])
+        CertificateModel.objects.filter(pk=rollover.new_issuing_ca.credential.certificate_id).update(
+            not_valid_after=timezone.now() - timedelta(seconds=1),
+        )
+
+        with pytest.raises(ValueError, match='currently valid'):
+            check_rollover_transition(rollover.pk)
+
+        rollover.refresh_from_db()
+        assert rollover.state == CaRolloverState.PREPARATION
 
     def test_no_transition_when_time_not_reached(self, rollover_in_preparation):
         """Test that the task does not transition when scheduled time is in the future."""

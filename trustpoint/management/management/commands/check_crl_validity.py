@@ -19,7 +19,7 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from management.models import NotificationConfig, NotificationModel, NotificationStatus
-from management.notifications import resolve_notification
+from management.notifications import create_open_notification, resolve_notification
 from pki.models import CrlModel
 
 
@@ -147,16 +147,14 @@ class Command(BaseCommand):
             keys.add(key)
             if key in existing:
                 continue
-            notification = NotificationModel.objects.create(
-                domain=domain,
-                issuing_ca=crl.ca,
+            create_open_notification(
+                identity={'event': event, 'issuing_ca': crl.ca, 'domain': domain},
+                new_status=new_status,
                 created_at=timezone.now(),
                 notification_source=NotificationModel.NotificationSource.ISSUING_CA,
                 notification_type=notification_type,
                 message_type=message_type,
-                event=event,
                 message_data=message_data,
             )
-            notification.statuses.add(new_status)
             existing.add(key)
         return keys

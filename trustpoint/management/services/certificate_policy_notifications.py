@@ -7,11 +7,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from django.db import transaction
 from django.utils import timezone
 from trustpoint_core.oid import PublicKeyAlgorithmOid
 
 from management.models import NotificationModel, NotificationStatus, SecurityConfig
-from management.notifications import resolve_notification
+from management.notifications import create_open_notification, resolve_notification
 from pki.models import CertificateModel
 from pki.security_policy import (
     CryptographicPolicy,
@@ -65,16 +66,17 @@ def _create_certificate_notification(
     message_data: dict[str, object],
     new_status: NotificationStatus,
 ) -> None:
-    notification = NotificationModel.objects.create(
-        certificate=certificate,
-        created_at=timezone.now(),
-        event=event,
-        notification_source=NotificationModel.NotificationSource.CERTIFICATE,
-        notification_type=NotificationModel.NotificationTypes.WARNING,
-        message_type=message_type,
-        message_data=message_data,
-    )
-    notification.statuses.add(new_status)
+    with transaction.atomic():
+        CertificateModel.objects.select_for_update().get(pk=certificate.pk)
+        create_open_notification(
+            identity={'event': event, 'certificate': certificate},
+            new_status=new_status,
+            created_at=timezone.now(),
+            notification_source=NotificationModel.NotificationSource.CERTIFICATE,
+            notification_type=NotificationModel.NotificationTypes.WARNING,
+            message_type=message_type,
+            message_data=message_data,
+        )
 
 
 def _notification_payload(

@@ -126,13 +126,15 @@ BACKUP_JOB_RETENTION = dt.timedelta(days=7)
 def queue_backup(*, upload: bool = False) -> str:
     """Record accepted work in the same transaction as the ORM queue message."""
     BackupJob.objects.filter(created_at__lt=timezone.now() - BACKUP_JOB_RETENTION).delete()
-    task_id = str(async_task(
-        BACKUP_JOB_FUNCTION,
-        upload=upload,
-        timeout=900,
-        ack_failure=True,
-        hook='management.views.backup.record_backup_result',
-    ))
+    task_id = str(
+        async_task(
+            BACKUP_JOB_FUNCTION,
+            upload=upload,
+            timeout=900,
+            ack_failure=True,
+            hook='management.views.backup.record_backup_result',
+        )
+    )
     BackupJob.objects.get_or_create(pk=task_id)
     return task_id
 
@@ -140,7 +142,8 @@ def queue_backup(*, upload: bool = False) -> str:
 def record_backup_result(task: Task) -> None:
     """Retain the result when Django-Q later prunes its history."""
     BackupJob.objects.update_or_create(
-        pk=task.pk, defaults={'succeeded': task.success, 'filename': str(task.result) if task.success else ''},
+        pk=task.pk,
+        defaults={'succeeded': task.success, 'filename': str(task.result) if task.success else ''},
     )
 
 
@@ -148,7 +151,9 @@ def _backup_job(task_id: str) -> dict[str, Any]:
     job = BackupJob.objects.filter(pk=task_id, created_at__gte=timezone.now() - BACKUP_JOB_RETENTION).first()
     if job is None:
         legacy_task = Task.objects.filter(
-            pk=task_id, func=BACKUP_JOB_FUNCTION, stopped__gte=timezone.now() - BACKUP_JOB_RETENTION,
+            pk=task_id,
+            func=BACKUP_JOB_FUNCTION,
+            stopped__gte=timezone.now() - BACKUP_JOB_RETENTION,
         ).first()
         if legacy_task is None:
             msg = 'Backup job not found.'
@@ -574,22 +579,31 @@ class BackupFilesDeleteMultipleView(UserPermissionRequiredMixin, View, LoggerMix
                 self.logger.warning(warn_msg)
                 errors.append(fname)
                 continue
+            staged = path.with_name(f'.deleting-{uuid4().hex}-{path.name}')
             try:
-                path.unlink()
-                AuditLog.create_entry(
-                    operation_type=AuditLog.OperationType.MODEL_DELETED,
-                    target=BackupOptions(pk=1),
-                    target_display=f'Backup file: {fname}',
-                    actor=request.user,
-                    details={'action': 'backup_file_deleted', 'filename': fname},
-                )
+                with transaction.atomic():
+                    AuditLog.create_entry(
+                        operation_type=AuditLog.OperationType.MODEL_DELETED,
+                        target=BackupOptions(pk=1),
+                        target_display=f'Backup file: {fname}',
+                        actor=request.user,
+                        details={'action': 'backup_file_deleted', 'filename': fname},
+                    )
+                    path.rename(staged)
+            except Exception:
+                if staged.exists():
+                    staged.rename(path)
+                self.logger.exception('Error deleting backup file %s', fname)
+                errors.append(fname)
+                continue
+
+            deleted.append(fname)
+            try:
+                staged.unlink(missing_ok=True)
                 backup_manifest_path(path).unlink(missing_ok=True)
-                info = f'Deleted backup file: {fname}'
-                self.logger.info(info)
-                deleted.append(fname)
-            except OSError as exc:
-                err_msg = f'Error deleting backup file {fname}: {exc}'
-                self.logger.exception(err_msg)
+                path.with_name(f'{path.name}.metadata').unlink(missing_ok=True)
+            except OSError:
+                self.logger.exception('Could not clean up deleted backup file %s', fname)
                 errors.append(fname)
 
         if deleted:
@@ -696,7 +710,8 @@ class BackupFileViewSet(LoggerMixin, viewsets.GenericViewSet[Any]):
         )
 
     @extend_schema(
-        responses={200: BackupJobSerializer, 404: None}, description='Read the status of an accepted backup job.',
+        responses={200: BackupJobSerializer, 404: None},
+        description='Read the status of an accepted backup job.',
     )
     @action(detail=False, methods=['get'], url_path=r'jobs/(?P<job_id>[a-f0-9]{32})', url_name='job-status')
     def job_status(self, _request: Request, job_id: str) -> Response:
