@@ -148,6 +148,7 @@ class TestCmpInitializationRequestView:
         assert call_kwargs['protocol'] == 'cmp'
         assert call_kwargs['operation'] == None
         assert call_kwargs['cert_profile_str'] is None
+        assert call_kwargs['is_aoki'] is False
 
         # Verify all processors were called
         mock_validator_cls.return_value.validate.assert_called_once()
@@ -489,6 +490,43 @@ class TestCmpCertificationRequestView:
 
         mock_authz_cls.assert_called_once()
 
+    @patch('cmp.views.CmpMessageResponder')
+    @patch('cmp.views.OperationProcessor')
+    @patch('request.enrollment.Workflow2Handler')
+    @patch('cmp.views.CmpAuthorization')
+    @patch('cmp.views.authenticate_cmp_request')
+    @patch('cmp.views.CmpMessageParser')
+    @patch('cmp.views.CmpHttpRequestValidator')
+    @patch('cmp.views.CmpCertificateRequestContext')
+    def test_post_domain_scoped_aoki_sets_flag(
+        self,
+        mock_context_cls,
+        mock_validator_cls,
+        mock_parser_cls,
+        mock_authenticate,
+        mock_authz_cls,
+        mock_workflow2_cls,
+        mock_processor_cls,
+        mock_responder_cls,
+        request_factory,
+        mock_request_context,
+        security_helpers,
+    ):
+        """Domain-scoped AOKI initialization sets the explicit context marker."""
+        mock_workflow2_cls.return_value.handle.return_value = Workflow2HandleResult.continue_processing()
+        mock_context_cls.return_value = mock_request_context
+        mock_parser_cls.return_value.parse.return_value = mock_request_context
+        request = request_factory.post('/cmp/p/test_domain/.aoki/initialization')
+        response = CmpRequestView().post(
+            request, domain='test_domain', cert_profile='.aoki', operation='initialization'
+        )
+        call_kwargs = mock_context_cls.call_args[1]
+        assert call_kwargs['domain_str'] == 'test_domain'
+        assert call_kwargs['cert_profile_str'] == '.aoki'
+        assert call_kwargs['operation'] == 'initialization'
+        assert call_kwargs['is_aoki'] is True
+        assert response.status_code == 200
+
 
 class TestCmpRequestViewPathParamExtraction:
     """Tests for path parameter extraction in CmpRequestView."""
@@ -586,6 +624,14 @@ class TestCmpRequestViewPathParamExtraction:
 
         assert domain == 'test_domain'
         assert profile is None
+        assert operation == 'initialization'
+
+    def test_extract_path_domain_scoped_aoki_initialization(self, request_factory):
+        """The domain-scoped AOKI path carries .aoki as the profile marker."""
+        url = resolve('/.well-known/cmp/p/test_domain/.aoki/initialization/')
+        domain, profile, operation = CmpRequestView()._extract_path_params(url.kwargs)
+        assert domain == 'test_domain'
+        assert profile == '.aoki'
         assert operation == 'initialization'
 
     def test_extract_path_all(self, request_factory):

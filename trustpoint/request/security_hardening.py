@@ -32,10 +32,19 @@ from devices.secrets import retire_onboarding_secrets
 from management.models import SecurityConfig
 from onboarding.enums import OnboardingPkiProtocol, OnboardingProtocol, OnboardingStatus
 from onboarding.models import OnboardingConfigModel
-from pki.models import CaModel, IssuedCredentialModel, get_credential_for_certificate
+from pki.models import (
+    CaModel,
+    IssuedCredentialModel,
+    get_credential_for_certificate,
+    get_credential_for_certificate_model,
+)
 from pki.util.certificate_path import validate_issued_certificate_path
 from pki.util.idevid import IDevIDAuthenticationError, IDevIDAuthenticator
-from request.authentication.base import ClientCertificateAuthentication, IDevIDAuthentication
+from request.authentication.base import (
+    ClientCertificateAuthentication,
+    IDevIDAuthentication,
+    update_device_ip_from_request,
+)
 from request.authentication.cmp import (
     CmpSharedSecretAuthentication,
     CmpSignatureBasedCertificationAuthentication,
@@ -44,7 +53,11 @@ from request.authentication.cmp import (
     CmpSignatureBasedRevocationAuthentication,
 )
 from request.authentication.est import ReenrollmentAuthentication, UsernamePasswordAuthentication
-from request.cmp_key_update import validate_key_update_identity, validate_signature_followup
+from request.cmp_key_update import (
+    get_original_protection_certificate,
+    validate_key_update_identity,
+    validate_signature_followup,
+)
 from request.cmp_transaction_state import CmpTransactionState
 from request.request_context import (
     BaseCertificateRequestContext,
@@ -232,7 +245,14 @@ def _require_active_issued_signer(context: CmpBaseRequestContext, *, domain_only
         raise ValueError(msg)
 
 
-def authenticate_cmp_request(  # noqa: C901, PLR0911, PLR0912, PLR0915
+def authenticate_cmp_request(context: CmpBaseRequestContext) -> None:
+    """Authenticate a CMP request and record the client IP on the authenticated device."""
+    _authenticate_cmp_request(context)
+    if context.device is not None:
+        update_device_ip_from_request(context)
+
+
+def _authenticate_cmp_request(  # noqa: C901, PLR0911, PLR0912, PLR0915
     context: CmpBaseRequestContext,
 ) -> None:
     """Authenticate CMP using an operation-bound mechanism.
@@ -266,10 +286,18 @@ def authenticate_cmp_request(  # noqa: C901, PLR0911, PLR0912, PLR0915
             if (
                 tx is not None
                 and tx.operation == 'initialization'
-                and config is not None
-                and config.onboarding_protocol == OnboardingProtocol.CMP_IDEVID
+                and (
+                    tx.owner_credential_id is not None
+                    or (
+                        config is not None
+                        and config.onboarding_protocol in (OnboardingProtocol.CMP_IDEVID, OnboardingProtocol.AOKI)
+                    )
+                )
             ):
                 validate_signature_followup(context, tx)
+                if tx.owner_credential_id is not None:
+                    context.owner_credential = tx.owner_credential
+                    context.is_aoki = True
             else:
                 _require_active_issued_signer(context, domain_only=True)
         return
@@ -689,6 +717,46 @@ def _authenticate_certconf(  # noqa: C901, PLR0912, PLR0915
             raise ValueError(msg)
 
     context.client_certificate = signer
+    _configure_aoki_pkiconf_signer(context, tx)
+
+
+def _configure_aoki_pkiconf_signer(
+    context: CmpCertConfRequestContext,
+    transaction: CmpTransactionModel,
+) -> None:
+    """Protect an AOKI initialization confirmation with the owner selected for issuance."""
+    if (
+        transaction.operation != 'initialization'
+        or context.cmp_shared_secret
+        or transaction.device is None
+        or transaction.final_certificate is None
+    ):
+        return
+    onboarding_config = transaction.device.onboarding_config
+    owner_credential = transaction.owner_credential
+    if (
+        owner_credential is None
+        and transaction.domain_name != '.aoki'
+        and (onboarding_config is None or onboarding_config.onboarding_protocol != OnboardingProtocol.AOKI)
+    ):
+        return
+    issued_credential = get_credential_for_certificate_model(transaction.final_certificate)
+    if (
+        issued_credential is None
+        or issued_credential.issued_credential_type != IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL
+    ):
+        return
+    if owner_credential is None:
+        # Transactions created before owner persistence can recover the owner from the original IDevID.
+        from aoki.views import AokiServiceMixin  # noqa: PLC0415 - avoid request/view import cycle
+
+        original_signer = get_original_protection_certificate(transaction)
+        if original_signer is not None:
+            owner_credential = AokiServiceMixin.get_owner_credential(original_signer)
+        owner_credential = owner_credential or AokiServiceMixin.get_domain_based_owner_credential(transaction.domain)
+    if owner_credential is not None:
+        context.owner_credential = owner_credential
+        context.is_aoki = True
 
 
 def _retire_onboarding_secrets(config: OnboardingConfigModel) -> None:

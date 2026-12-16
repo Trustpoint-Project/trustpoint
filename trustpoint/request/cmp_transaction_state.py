@@ -28,7 +28,9 @@ class CmpTransactionState:
     def get_by_transaction_id(transaction_id: str) -> CmpTransactionModel | None:
         """Return one CMP transaction by transaction ID, if present."""
         record = (
-            CmpTransactionModel.objects.select_related('device', 'domain', 'final_certificate', 'issuer_credential')
+            CmpTransactionModel.objects.select_related(
+                'device', 'domain', 'final_certificate', 'issuer_credential', 'owner_credential'
+            )
             .filter(transaction_id=transaction_id)
             .first()
         )
@@ -176,6 +178,8 @@ class CmpTransactionState:
             transaction_record.detail = ''
             transaction_record.final_certificate = final_certificate
             transaction_record.issuer_credential = context.issuer_credential
+            if transaction_record.operation == 'initialization' and transaction_record.owner_credential_id is None:
+                transaction_record.owner_credential = context.owner_credential
             transaction_record.finalized_at = timezone.now()
             start_confirmation_wait(transaction_record)
             transaction_record.save(
@@ -184,6 +188,7 @@ class CmpTransactionState:
                     'detail',
                     'final_certificate',
                     'issuer_credential',
+                    'owner_credential',
                     'finalized_at',
                     'confirmation_deadline',
                     'confirmation_timeout_policy',

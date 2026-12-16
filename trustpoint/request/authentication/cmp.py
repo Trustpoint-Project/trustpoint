@@ -45,14 +45,21 @@ class CmpAuthenticationBase(AuthenticationComponent, LoggerMixin):
     """Base class for CMP authentication components with common functionality."""
 
     def _is_aoki_request(self, context: CmpBaseRequestContext) -> bool:
-        """Determine if this is an AOKI request based on domain name and URL path."""
+        """Determine if this is a legacy or domain-scoped AOKI initialization request."""
+        if context.is_aoki:
+            return True
+
         domain_name = context.domain_str
         request_path = getattr(context, 'request_path', None)
 
         if hasattr(context, 'raw_message') and context.raw_message:
             request_path = context.raw_message.path
 
-        return bool(domain_name == '.aoki' and request_path and '/p/.aoki/initialization' in request_path)
+        return bool(
+            domain_name == '.aoki'
+            and isinstance(request_path, str)
+            and request_path.rstrip('/').endswith('/p/.aoki/initialization')
+        )
 
     def _verify_protection_signature(
         self, parsed_message: rfc4210.PKIMessage, cmp_signer_cert: x509.Certificate
@@ -441,16 +448,20 @@ class CmpSignatureBasedInitializationAuthentication(CmpAuthenticationBase):
     ) -> DeviceModel:
         """Authenticate the device using IDevID."""
         is_aoki = self._is_aoki_request(context)
+        aoki_domain = context.domain if is_aoki and context.domain is not None else None
         device = IDevIDAuthenticator.authenticate_idevid_from_x509(
             idevid_cert=cmp_signer_cert,
             intermediate_cas=intermediate_certs,
-            domain=None if is_aoki else context.domain,
+            domain=aoki_domain if is_aoki else context.domain,
             onboarding_protocol=OnboardingProtocol.AOKI if is_aoki else OnboardingProtocol.CMP_IDEVID,
             pki_protocol=OnboardingPkiProtocol.CMP,
         )
 
         if not device.domain:
             self._raise_value_error('Device domain is not set.')
+
+        if is_aoki and context.domain is not None and device.domain != context.domain:
+            self._raise_value_error('Authenticated device does not belong to the requested AOKI domain.')
 
         if not context.domain and device.domain:
             context.domain = device.domain
@@ -806,16 +817,22 @@ class CmpCertConfAuthentication(CmpAuthenticationBase):
             issued_cred.domain.unique_name if issued_cred.domain else 'unknown',
         )
 
-        # AOKI devices trust the DevOwner root, which may be independent of the
-        # issuing CA. Protect pkiConf with the same domain DevOwnerID as the IP.
-        # Domains without a DevOwnerID retain the issuing-CA signer fallback.
-        from aoki.views import AokiServiceMixin  # noqa: PLC0415 - avoid the request/view import cycle
+        # DevOwnerID protection is only for an AOKI domain-credential initialization.
+        # Renewals and application-certificate confirmations keep the issuing-CA signer,
+        # and challenge-password confirmations stay MAC-protected.
+        if (
+            context.operation == 'initialization'
+            and not context.cmp_shared_secret
+            and getattr(issued_cred, 'issued_credential_type', None)
+            == IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL
+        ):
+            from aoki.views import AokiServiceMixin  # noqa: PLC0415 - avoid the request/view import cycle
 
-        owner_credential = AokiServiceMixin.get_domain_based_owner_credential(issued_cred.domain)
-        if owner_credential is not None:
-            context.owner_credential = owner_credential
-            context.is_aoki = True
-            self.logger.info('certConf: using domain DevOwnerID to protect the pkiConf response.')
+            owner_credential = AokiServiceMixin.get_domain_based_owner_credential(issued_cred.domain)
+            if owner_credential is not None:
+                context.owner_credential = owner_credential
+                context.is_aoki = True
+                self.logger.info('certConf: using domain DevOwnerID to protect the pkiConf response.')
 
     def _resolve_certconf_hash_algorithm(self, context: CmpCertConfRequestContext) -> hashes.HashAlgorithm:
         """Resolve the confirmation digest through the shared allowlist."""

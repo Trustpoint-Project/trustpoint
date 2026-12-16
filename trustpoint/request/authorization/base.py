@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 """Provides the `AuthorizationComponent` class for authorization logic."""
+
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
@@ -23,7 +24,7 @@ from pki.security_policy import (
     signature_facts,
 )
 from request.profile_validator import ProfileValidator
-from request.request_context import BaseCertificateRequestContext, BaseRequestContext
+from request.request_context import BaseCertificateRequestContext, BaseRequestContext, CmpCertConfRequestContext
 from trustpoint.logger import LoggerMixin
 
 _CertRequest = x509.CertificateSigningRequest | CertificateBuilder
@@ -31,12 +32,14 @@ _CertRequest = x509.CertificateSigningRequest | CertificateBuilder
 if TYPE_CHECKING:
     from cryptography.hazmat.primitives.asymmetric import ec
 
+
 class AuthorizationComponent(ABC):
     """Abstract base class for authorization components."""
 
     @abstractmethod
     def authorize(self, context: BaseRequestContext) -> None:
         """Execute authorization logic."""
+
 
 class ProtocolAuthorization(AuthorizationComponent, LoggerMixin):
     """Ensures the request is under the correct protocol: CMP or EST."""
@@ -56,16 +59,15 @@ class ProtocolAuthorization(AuthorizationComponent, LoggerMixin):
 
         if protocol not in self.allowed_protocols:
             error_message = (
-                f"Unauthorized protocol: '{protocol}'. "
-                f"Allowed protocols: {', '.join(self.allowed_protocols)}."
+                f"Unauthorized protocol: '{protocol}'. Allowed protocols: {', '.join(self.allowed_protocols)}."
             )
             self.logger.warning(
                 'Protocol authorization failed: %(protocol)s not in allowed protocols %(allowed_protocols)s',
-                extra={'protocol': protocol, 'allowed_protocols': self.allowed_protocols})
+                extra={'protocol': protocol, 'allowed_protocols': self.allowed_protocols},
+            )
             raise ValueError(error_message)
 
-        self.logger.debug('Protocol authorization successful for protocol: %(protocol)s',
-                          extra={'protocol': protocol})
+        self.logger.debug('Protocol authorization successful for protocol: %(protocol)s', extra={'protocol': protocol})
 
 
 class CertificateProfileAuthorization(AuthorizationComponent, LoggerMixin):
@@ -78,6 +80,10 @@ class CertificateProfileAuthorization(AuthorizationComponent, LoggerMixin):
             return
 
         requested_profile = context.cert_profile_str
+        is_aoki = context.domain_str == '.aoki' or getattr(context, 'is_aoki', False)
+        if is_aoki and requested_profile == '.aoki':
+            requested_profile = None
+            context.cert_profile_str = None
 
         if not context.domain:
             error_message = 'Domain information is missing in the context. Authorization denied.'
@@ -89,7 +95,7 @@ class CertificateProfileAuthorization(AuthorizationComponent, LoggerMixin):
             self.logger.warning('Certificate profile authorization failed: Device information is missing')
             raise ValueError(error_message)
 
-        if not requested_profile and context.domain_str == '.aoki':
+        if not requested_profile and is_aoki:
             # For AOKI requests, if no profile is specified, default to the domain credential profile
             requested_profile = context.domain.get_domain_credential_profile_name()
             context.cert_profile_str = requested_profile
@@ -106,29 +112,28 @@ class CertificateProfileAuthorization(AuthorizationComponent, LoggerMixin):
             context.http_response_status = 403
             error_message = (
                 f"Unauthorized certificate profile: '{requested_profile}'. "
-                f"Allowed profiles: {', '.join(context.domain.get_allowed_cert_profile_names())}."
+                f'Allowed profiles: {", ".join(context.domain.get_allowed_cert_profile_names())}.'
             )
             self.logger.warning(error_message)
             raise ValueError(error_message) from e
 
-        if (not context.device.onboarding_config
+        if (
+            not context.device.onboarding_config
             and context.certificate_profile_model.credential_type
-            == CertificateProfileModel.ProfileCredentialType.DOMAIN):
+            == CertificateProfileModel.ProfileCredentialType.DOMAIN
+        ):
             context.http_response_content = f'Not authorized for requested certificate profile "{requested_profile}".'
             context.http_response_status = 403
             error_message = (
                 f"No-Onboarding Device '{context.device.common_name}' "
-                f"is not allowed to request domain credential profiles."
+                f'is not allowed to request domain credential profiles.'
             )
             self.logger.warning(error_message)
             raise ValueError(error_message)
 
         ProfileValidator.validate(context)
 
-        self.logger.debug(
-            'Certificate profile authorization successful for profile: %s',
-            requested_profile
-        )
+        self.logger.debug('Certificate profile authorization successful for profile: %s', requested_profile)
 
 
 class DomainScopeValidation(AuthorizationComponent, LoggerMixin):
@@ -152,28 +157,29 @@ class DomainScopeValidation(AuthorizationComponent, LoggerMixin):
         device_domain = authenticated_device.domain
 
         if not device_domain or device_domain != requested_domain:
-            error_message = (
-                f"Unauthorized requested domain: '{requested_domain}'. "
-                f"Device domain: '{device_domain}'."
-            )
+            error_message = f"Unauthorized requested domain: '{requested_domain}'. Device domain: '{device_domain}'."
             self.logger.warning(
                 "Domain scope validation failed: Device domain %s doesn't match requested domain %s",
-                device_domain, requested_domain
+                device_domain,
+                requested_domain,
             )
             raise ValueError(error_message)
 
         self.logger.debug(
             'Domain scope validation successful: Device %s authorized for domain %s',
-            authenticated_device.common_name, requested_domain
+            authenticated_device.common_name,
+            requested_domain,
         )
 
 
 class OnboardingDomainCredentialAuthorization(AuthorizationComponent, LoggerMixin):
     """Ensures that a device requiring onboarding has a valid domain credential first."""
 
-    _DEFAULT_DOMAIN_CREDENTIAL_PROFILES: frozenset[str] = frozenset({
-        'domain_credential',
-    })
+    _DEFAULT_DOMAIN_CREDENTIAL_PROFILES: frozenset[str] = frozenset(
+        {
+            'domain_credential',
+        }
+    )
 
     def authorize(self, context: BaseRequestContext) -> None:
         """Reject enrollment when the onboarding device lacks a valid domain credential."""
@@ -206,18 +212,16 @@ class OnboardingDomainCredentialAuthorization(AuthorizationComponent, LoggerMixi
         if not has_valid:
             error_message = (
                 f"Device '{device.common_name}' requires onboarding but has no valid domain credential. "
-                f"A domain credential must be issued before enrolling for profile "
+                f'A domain credential must be issued before enrolling for profile '
                 f"'{profile_model.unique_name}'."
             )
             self.logger.warning(
-                'Onboarding domain credential authorization failed for device %s: '
-                'no valid domain credential found',
+                'Onboarding domain credential authorization failed for device %s: no valid domain credential found',
                 device.common_name,
             )
             context.http_response_content = error_message
             context.http_response_status = 403
             raise ValueError(error_message)
-
 
 
 class DevOwnerIDAuthorization(AuthorizationComponent, LoggerMixin):
@@ -227,7 +231,9 @@ class DevOwnerIDAuthorization(AuthorizationComponent, LoggerMixin):
         """Authorize the request based on the DevOwnerID corresponding to the client certificate."""
         if context.protocol != 'cmp':
             return
-        if context.domain_str != '.aoki':
+        if isinstance(context, CmpCertConfRequestContext) or context.owner_credential is not None:
+            return
+        if context.domain_str != '.aoki' and not getattr(context, 'is_aoki', False):
             return
 
         client_cert = context.client_certificate
@@ -237,10 +243,9 @@ class DevOwnerIDAuthorization(AuthorizationComponent, LoggerMixin):
             self.logger.warning('DevOwnerID authorization failed: Client certificate is missing')
             raise ValueError(error_message)
 
-        owner_credential = (
-            AokiServiceMixin.get_owner_credential(client_cert)
-            or AokiServiceMixin.get_domain_based_owner_credential(context.domain)
-        )
+        owner_credential = AokiServiceMixin.get_owner_credential(
+            client_cert
+        ) or AokiServiceMixin.get_domain_based_owner_credential(context.domain)
         if not owner_credential:
             err_msg = 'No DevOwnerID credential present for this IDevID.'
             context.http_response_content = err_msg
@@ -249,6 +254,7 @@ class DevOwnerIDAuthorization(AuthorizationComponent, LoggerMixin):
             raise ValueError(err_msg)
 
         context.owner_credential = owner_credential
+
 
 class SecurityConfigAuthorization(AuthorizationComponent, LoggerMixin):
     """Validates a certificate request against the active :class:`~management.models.SecurityConfig` policy."""
@@ -271,15 +277,11 @@ class SecurityConfigAuthorization(AuthorizationComponent, LoggerMixin):
         try:
             cfg: SecurityConfig = SecurityConfig.objects.get()
         except SecurityConfig.DoesNotExist:
-            self.logger.warning(
-                'SecurityConfigAuthorization: no SecurityConfig row found; skipping checks.'
-            )
+            self.logger.warning('SecurityConfigAuthorization: no SecurityConfig row found; skipping checks.')
             return
         except SecurityConfig.MultipleObjectsReturned:
             cfg = SecurityConfig.objects.first()  # type: ignore[assignment]
-            self.logger.warning(
-                'SecurityConfigAuthorization: multiple SecurityConfig rows found; using first.'
-            )
+            self.logger.warning('SecurityConfigAuthorization: multiple SecurityConfig rows found; using first.')
 
         policy = CryptographicPolicy.from_config(cfg)
         key = self._get_public_key(csr) if csr is not None else None
@@ -342,8 +344,7 @@ class SecurityConfigAuthorization(AuthorizationComponent, LoggerMixin):
         for ext in self._get_extensions(csr):
             if isinstance(ext.value, x509.BasicConstraints) and ext.value.ca:
                 msg = (
-                    'CA certificate issuance (BasicConstraints ca=True) is not permitted '
-                    'by the active security policy.'
+                    'CA certificate issuance (BasicConstraints ca=True) is not permitted by the active security policy.'
                 )
                 self.logger.warning('SecurityConfigAuthorization: %s', msg)
                 raise ValueError(msg)
@@ -377,25 +378,31 @@ class CompositeAuthorization(AuthorizationComponent, LoggerMixin):
         for i, component in enumerate(self.components):
             try:
                 component.authorize(context)
-                self.logger.debug('Authorization component passed',
-                                  extra={'component_name': component.__class__.__name__})
+                self.logger.debug(
+                    'Authorization component passed', extra={'component_name': component.__class__.__name__}
+                )
             except ValueError as e:
                 error_message = f'{component.__class__.__name__}: {e}'
-                self.logger.warning('Authorization component failed',
-                                    extra={'component_name': component.__class__.__name__, 'error_message': str(e)})
-                self.logger.exception(
-                    'Composite authorization failed at component %d/%d: %s',
-                    i + 1, len(self.components), component.__class__.__name__)
-                raise ValueError(error_message) from e
-            except Exception as e:
-                error_message = f'Unexpected error in {component.__class__.__name__}: {e}'
-                self.logger.exception(
-                    'Unexpected error in authorization component %s',
-                    component.__class__.__name__
+                self.logger.warning(
+                    'Authorization component failed',
+                    extra={'component_name': component.__class__.__name__, 'error_message': str(e)},
                 )
                 self.logger.exception(
                     'Composite authorization failed at component %d/%d: %s',
-                    i + 1, len(self.components), component.__class__.__name__)
+                    i + 1,
+                    len(self.components),
+                    component.__class__.__name__,
+                )
+                raise ValueError(error_message) from e
+            except Exception as e:
+                error_message = f'Unexpected error in {component.__class__.__name__}: {e}'
+                self.logger.exception('Unexpected error in authorization component %s', component.__class__.__name__)
+                self.logger.exception(
+                    'Composite authorization failed at component %d/%d: %s',
+                    i + 1,
+                    len(self.components),
+                    component.__class__.__name__,
+                )
                 raise ValueError(error_message) from e
 
         self.logger.info('Composite authorization successful. All %d components passed', len(self.components))

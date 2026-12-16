@@ -24,9 +24,11 @@ from devices.secrets import retire_onboarding_secrets
 from pki.models.ca_rollover import CaRolloverState
 from pki.services.ca_rollover import CaRolloverService
 from request.message_responder.base import AbstractMessageResponder
+from request.message_responder.ca_pubs import build_ca_pubs, load_ca_pubs_certificates
 from request.operation_processor import LocalCaCmpSignatureProcessor
 from request.operation_processor.cmp_general import CA_CERTS_OID
 from request.request_context import (
+    BaseRequestContext,
     CmpBaseRequestContext,
     CmpCertConfRequestContext,
     CmpCertificateRequestContext,
@@ -39,7 +41,6 @@ from trustpoint.logger import LoggerMixin
 
 if TYPE_CHECKING:
     from pki.models import CredentialModel
-    from request.request_context import BaseRequestContext
 
 CMP_MESSAGE_VERSION = 2
 SENDER_NONCE_LENGTH = 16
@@ -355,11 +356,9 @@ class CmpInitializationResponder(CmpMessageResponder):
         ip_body['ip'] = rfc4210.CertRepMessage().subtype(
             explicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatConstructed, 1)
         )
-        ip_body['ip']['caPubs'] = univ.SequenceOf().subtype(
-            sizeSpec=rfc4210.constraint.ValueSizeConstraint(1, rfc4210.MAX),
-            explicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatConstructed, 1),
-        )
-        # TODO(AlexHx8472): Add TLS Server Certificate Root CA  # noqa: FIX002
+        # AOKI devices trust only the DevOwner root and must not receive other CAs here.
+        is_aoki = isinstance(context, BaseRequestContext) and context.owner_credential is not None
+        ip_body['ip']['caPubs'] = build_ca_pubs([] if is_aoki else load_ca_pubs_certificates())
 
         cert_response = rfc4210.CertResponse()
         cert_response['certReqId'] = 0
@@ -637,10 +636,10 @@ class CmpTransactionResponder(CmpMessageResponder):
         check_after_seconds: int,
     ) -> rfc4210.PKIMessage:
         sender_kid = CmpTransactionResponder._build_sender_kid(None)
-        issuer_credential = CmpTransactionResponder._resolve_issuer_credential(context)
-        if issuer_credential is not None:
-            sender_kid = CmpTransactionResponder._build_sender_kid(issuer_credential)
-            issuer_cert = issuer_credential.get_certificate()
+        signer_credential = context.owner_credential or CmpTransactionResponder._resolve_issuer_credential(context)
+        if signer_credential is not None:
+            sender_kid = CmpTransactionResponder._build_sender_kid(signer_credential)
+            issuer_cert = signer_credential.get_certificate()
         else:
             issuer_cert = None
 

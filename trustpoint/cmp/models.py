@@ -149,6 +149,14 @@ class CmpTransactionModel(models.Model):
         on_delete=models.SET_NULL,
         related_name='cmp_transaction_issuer_records',
     )
+    owner_credential = models.ForeignKey(
+        'pki.CredentialModel',
+        verbose_name=_('AOKI Owner Credential'),
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='cmp_transaction_owner_records',
+    )
 
     created_at = models.DateTimeField(verbose_name=_('Created At'), default=timezone.now)
     updated_at = models.DateTimeField(verbose_name=_('Updated At'), auto_now=True)
