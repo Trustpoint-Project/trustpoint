@@ -78,20 +78,14 @@ jobs:
         run: |
           uv run trustpoint/manage.py shell -c "from management.models.organization import OrganizationModel; OrganizationModel.objects.create(name='migration-compatibility-probe')"
 
-      - name: Keep the pull request dependency files
-        run: cp uv.lock pyproject.toml "$RUNNER_TEMP/"
-
       - name: Checkout base branch
         uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.base.sha }}
 
-      - name: Sync dependencies for the new schema
-        run: |
-          # The base lockfile cannot install on the current CI Python (missing wheels), so run the
-          # base code in the environment it ships in. pyproject.toml must match the lockfile.
-          cp "$RUNNER_TEMP/uv.lock" "$RUNNER_TEMP/pyproject.toml" .
-          uv sync --locked
+      - name: Sync base branch dependencies
+        # Run base code with the dependencies it declared, including ones removed by the PR.
+        run: uv sync --locked
 
       - name: Verify base code works with new schema
         run: |
