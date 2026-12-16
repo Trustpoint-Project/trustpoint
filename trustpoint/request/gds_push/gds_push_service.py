@@ -61,6 +61,7 @@ from pki.security_policy import (
 )
 from pki.services.csr import parse_csr
 from pki.services.revocation import revoke_certificate
+from request.gds_push.certificate_policy import csr_key_incompatibility, profile_incompatibility
 from request.operation_processor import CertificateIssueProcessor
 from request.profile_validator import ProfileValidator
 from request.request_context import BaseCertificateRequestContext
@@ -253,10 +254,11 @@ class GdsPushService(LoggerMixin):
         """Return the central SecurityConfig, failing closed when it is not initialized."""
         if self._security_config is not None:
             return self._security_config
-        config = await sync_to_async(SecurityConfig.objects.first)()
-        if config is None:
-            msg = 'Security configuration is not initialized; OPC UA GDS Push cannot select a policy.'
-            raise GdsPushError(msg)
+        try:
+            config = await sync_to_async(SecurityConfig.get_single)()
+        except (SecurityConfig.DoesNotExist, SecurityConfig.MultipleObjectsReturned) as exc:
+            msg = 'Exactly one security configuration is required; OPC UA GDS Push cannot select a policy.'
+            raise GdsPushError(msg) from exc
         self._security_config = config
         return config
 
@@ -2004,50 +2006,17 @@ class GdsPushService(LoggerMixin):
         """Return whether the certificate type belongs to the OPC UA application identity slot."""
         return type_id in CertificateTypes.APPLICATION_TYPE_IDS
 
-    @staticmethod
-    def _profile_eku_usages(profile: Any) -> set[str]:
-        """Extract extended-key-usage names from a certificate profile."""
-        try:
-            profile_json = profile.profile if hasattr(profile, 'profile') else profile
-            extensions = profile_json.get('ext', profile_json.get('extensions', {})) or {}
-            extended = extensions.get('extended_key_usage', {}) or {}
-            usages = extended.get('usages', []) if isinstance(extended, dict) else []
-            if isinstance(usages, dict):
-                usages = usages.get('value', [])
-            return {str(usage).lower() for usage in usages or []}
-        except (AttributeError, TypeError, ValueError):
-            return set()
-
     def validate_profile_for_certificate_type(self, profile: Any, type_id: int) -> None:
         """Reject a profile that is clearly incompatible with the selected OPC UA certificate type."""
-        usages = self._profile_eku_usages(profile)
-        required: set[str] = set()
-        if type_id in CertificateTypes.TLS_SERVER_TYPE_IDS:
-            required = {'server_auth'}
-        elif type_id in CertificateTypes.TLS_CLIENT_TYPE_IDS:
-            required = {'client_auth'}
-        elif type_id in CertificateTypes.APPLICATION_TYPE_IDS:
-            required = {'server_auth'}
-        if required and not required.issubset(usages):
-            name = getattr(profile, 'unique_name', str(profile))
-            msg = (
-                f'Certificate profile "{name}" is not compatible with certificate type '
-                f'"{self.certificate_type_name(type_id)}": missing {", ".join(sorted(required))}.'
-            )
-            raise GdsPushError(msg)
+        error = profile_incompatibility(profile, type_id, self.certificate_type_name(type_id))
+        if error:
+            raise GdsPushError(error)
 
     def validate_csr_key_for_certificate_type(self, csr: x509.CertificateSigningRequest, type_id: int) -> None:
         """Reject a CSR key family that cannot satisfy the selected certificate type."""
-        public_key = csr.public_key()
-        if type_id in {
-            CertificateTypes.RSA_MIN_APPLICATION_CERTIFICATE.Identifier,
-            CertificateTypes.RSA_SHA256_APPLICATION_CERTIFICATE.Identifier,
-        } and not isinstance(public_key, rsa.RSAPublicKey):
-            msg = f'Certificate type {self.certificate_type_name(type_id)} requires an RSA key.'
-            self._raise_gds_push_error(msg)
-        if type_id in CertificateTypes.ECC_TYPE_CURVES and not isinstance(public_key, ec.EllipticCurvePublicKey):
-            msg = f'Certificate type {self.certificate_type_name(type_id)} requires an ECC key.'
-            self._raise_gds_push_error(msg)
+        error = csr_key_incompatibility(csr, type_id, self.certificate_type_name(type_id))
+        if error:
+            self._raise_gds_push_error(error)
 
     async def _read_group_properties(self, group_node: Node) -> tuple[ua.NodeId | None, list[ua.NodeId]]:
         """Read the optional Purpose and the mandatory CertificateTypes properties."""

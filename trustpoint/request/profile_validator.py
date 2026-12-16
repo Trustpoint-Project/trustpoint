@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 """Handles Request Conversion to JSON and Profile Validation."""
+
 import json
 
 from cryptography import x509
@@ -9,7 +10,7 @@ from pydantic_core import ValidationError
 
 from cmp.util import PKIFailureInfo as CMPErrs
 from pki.services.csr import csr_to_request
-from pki.util.cert_profile import JSONProfileVerifier, ProfileValidationError
+from pki.util.cert_profile import JSONProfileVerifier, ProfileValidationError, enforce_profile_validity
 from pki.util.cert_req_converter import JSONCertRequestConverter
 from request.request_context import BaseCertificateRequestContext, BaseRequestContext, ManualCredentialRequestContext
 from request.template_vars import resolve_template_variables
@@ -28,8 +29,9 @@ class ProfileValidator(LoggerMixin):
         """
         if not isinstance(context, BaseCertificateRequestContext):
             exc_msg = 'Profile validation can only be performed on certificate request contexts.'
-            context.error('Invalid request context for profile validation.',
-                          http_status=500, cmp_code=CMPErrs.SYSTEM_FAILURE)
+            context.error(
+                'Invalid request context for profile validation.', http_status=500, cmp_code=CMPErrs.SYSTEM_FAILURE
+            )
             raise TypeError(exc_msg)
 
         if context.csr_strict:
@@ -46,8 +48,9 @@ class ProfileValidator(LoggerMixin):
 
         if not context.certificate_profile_model:
             exc_msg = 'Certificate profile model is not set in the context.'
-            context.error('Corresponding certificate profile is missing.',
-                          http_status=422, cmp_code=CMPErrs.UNACCEPTED_POLICY)
+            context.error(
+                'Corresponding certificate profile is missing.', http_status=422, cmp_code=CMPErrs.UNACCEPTED_POLICY
+            )
             raise ValueError(exc_msg)
 
         try:
@@ -56,17 +59,21 @@ class ProfileValidator(LoggerMixin):
                 cert_profile = {**cert_profile, 'reject_mods': True}
         except json.JSONDecodeError as e:
             exc_msg = f'Error decoding certificate profile JSON: {e}'
-            context.error('Certificate profile data is corrupted.',
-                          http_status=500, cmp_code=CMPErrs.UNACCEPTED_POLICY)
+            context.error('Certificate profile data is corrupted.', http_status=500, cmp_code=CMPErrs.UNACCEPTED_POLICY)
             raise ValueError(exc_msg) from e
 
         try:
             validated_request = JSONProfileVerifier(cert_profile).apply_profile_to_request(cert_request_json)
             validated_request = resolve_template_variables(validated_request, context)
+            enforce_profile_validity(
+                validated_request.get('validity') or {},
+                context.certificate_profile_model.credential_type,
+            )
         except (ValidationError, ProfileValidationError, ValueError) as e:
             exc_msg = f'Certificate request validation against profile failed: {e}'
-            context.error('Request does not match the certificate profile.',
-                          http_status=400, cmp_code=CMPErrs.UNACCEPTED_POLICY)
+            context.error(
+                'Request does not match the certificate profile.', http_status=400, cmp_code=CMPErrs.UNACCEPTED_POLICY
+            )
             raise ValueError(exc_msg) from e
 
         cls.logger.info('Validated Cert Request JSON: %s', validated_request)

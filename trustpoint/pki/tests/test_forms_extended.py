@@ -406,8 +406,7 @@ class TestTruststoreAddFormValidation:
         form = TruststoreAddForm(data=form_data, files={'trust_store_file': uploaded_file})
 
         assert form.is_valid(), f'Form should be valid but got errors: {form.errors}'
-        assert 'truststore' in form.cleaned_data
-        truststore = form.cleaned_data['truststore']
+        truststore = form.save(actor=None)
         assert truststore.number_of_certificates == 1
 
 

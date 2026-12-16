@@ -18,7 +18,7 @@ class Command(BaseCommand):
     def handle(self, *_args: tuple[str], **_kwargs: dict[str, str]) -> None:
         """Creates default organization."""
         name = 'trustpoint'
-        _obj, created = OrganizationModel.objects.update_or_create(
+        _obj, created = OrganizationModel.objects.get_or_create(
             pk=1,
             defaults={
                 'name': name,

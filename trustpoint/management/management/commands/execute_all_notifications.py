@@ -25,10 +25,7 @@ class Command(BaseCommand):
             parser: The argument parser.
         """
         parser.add_argument(
-            '--interval-minutes',
-            type=float,
-            default=5,
-            help='Number of minutes between notification checks (default: 5)'
+            '--interval-minutes', type=float, help='Optionally replace the recurring interval with this many minutes'
         )
 
     def handle(self, *args: Any, **kwargs: Any) -> None:  # noqa: ARG002
@@ -38,27 +35,25 @@ class Command(BaseCommand):
             *args: Additional positional arguments.
             **kwargs: Additional keyword arguments.
         """
-        interval_minutes = kwargs.get('interval_minutes', 5)
-        interval_hours = interval_minutes / 60
+        interval_minutes = kwargs.get('interval_minutes')
 
         notification_config = NotificationConfig.get()
 
         if not notification_config.enabled:
-            self.stdout.write(
-                self.style.WARNING('Notifications are disabled. Enable them in Management > Settings.')
-            )
+            self.stdout.write(self.style.WARNING('Notifications are disabled. Enable them in Management > Settings.'))
             return
 
         try:
             call_command('run_all_notifications')
             self.stdout.write(self.style.SUCCESS('All notifications executed successfully.'))
 
-            notification_config.schedule_next_notification_check(cycle_interval_hours=interval_hours)
-            self.stdout.write(
-                self.style.SUCCESS(
-                    f'Successfully scheduled next notification check in {interval_minutes} minute(s).'
+            if interval_minutes is not None:
+                notification_config.schedule_next_notification_check(cycle_interval_hours=interval_minutes / 60)
+                self.stdout.write(
+                    self.style.SUCCESS(
+                        f'Successfully scheduled next notification check in {interval_minutes} minute(s).'
+                    )
                 )
-            )
         except Exception as exc:
             self.stdout.write(self.style.ERROR(f'Failed to execute or schedule notifications: {exc}'))
             raise

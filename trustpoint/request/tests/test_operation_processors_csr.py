@@ -429,6 +429,7 @@ class TestCertificateRevocationProcessor:
         credential.credential.certificate_or_error = Mock(
             certificate_status=CertificateModel.CertificateStatus.OK,
         )
+        credential.credential.certificates.all.return_value = [credential.credential.certificate_or_error]
         ctx.credential_to_revoke = credential
         ca = ctx.domain.get_issuing_ca_or_value_error.return_value
         ca.get_credential.return_value = Mock()
@@ -459,8 +460,12 @@ class TestCertificateRevocationProcessor:
         ctx.credential_to_revoke.credential.certificate_or_error = Mock(
             certificate_status=CertificateModel.CertificateStatus.REVOKED,
         )
+        ctx.credential_to_revoke.credential.certificates.all.return_value = []
 
-        with patch('request.operation_processor.revoke_cert.resolve_revocation_ca'):
+        with (
+            patch('request.operation_processor.revoke_cert.resolve_revocation_ca'),
+            patch('request.operation_processor.revoke_cert.revoke_certificates', return_value=0),
+        ):
             with pytest.raises(ValueError, match='already revoked'):
                 CertificateRevocationProcessor().process_operation(ctx)
 

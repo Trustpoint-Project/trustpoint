@@ -401,6 +401,17 @@ class Workflow2Job(models.Model):
         self.locked_by = ''
 
     @classmethod
+    def fail_running_for_resume(cls, instance: Workflow2Instance) -> int:
+        """Replace an orphaned running job before a manual resume creates a queued job."""
+        return cls.objects.filter(instance=instance, status=cls.STATUS_RUNNING).update(
+            status=cls.STATUS_FAILED,
+            last_error='Running job replaced by manual resume.',
+            locked_until=None,
+            locked_by='',
+            updated_at=timezone.now(),
+        )
+
+    @classmethod
     @transaction.atomic
     def get_or_create_active(
         cls,

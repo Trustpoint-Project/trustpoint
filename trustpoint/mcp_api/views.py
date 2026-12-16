@@ -32,11 +32,12 @@ from mcp_api.config import (
     mcp_resource_url,
     oauth_issuer,
     registration_endpoint,
-    source_address,
     token_endpoint,
 )
 from mcp_api.constants import MAX_REQUEST_BYTES, MCP_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS
 from mcp_api.protocol import INVALID_REQUEST, PARSE_ERROR, error_response, handle_message
+from util.client_address import client_address
+from util.rate_limit import increment_counter_below
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
@@ -71,17 +72,7 @@ def _counter_below(key: str, limit: int, *, timeout: int = 70) -> bool:
 
     Fails closed: if the cache cannot count, the caller must not treat the action as allowed.
     """
-    # shortcut: FileBasedCache increments are not atomic across workers, so the
-    # budget is approximate; use a shared atomic backend if it must be exact.
-    for _attempt in range(2):
-        try:
-            count = 1 if cache.add(key, 1, timeout=timeout) else int(cache.incr(key))
-        except ValueError:  # key expired between add and incr
-            continue
-        except Exception:  # noqa: BLE001 - a cache outage must not remove the limit
-            return False
-        return count <= limit
-    return False
+    return increment_counter_below(key, limit, timeout=timeout, cache_backend=cache)
 
 
 def _auth_failure_allowed(source: str) -> bool:
@@ -100,19 +91,19 @@ def _authenticate(request: HttpRequest, correlation_id: str) -> Any:
     try:
         return authenticate_mcp_request(request)
     except McpAuthenticationError as exception:
-        if _auth_failure_allowed(source_address(request)):
+        if _auth_failure_allowed(client_address(request)):
             record_mcp_event_safely(
                 event='mcp.authentication',
                 outcome='denied',
                 details={
                     'reason': exception.code,
                     'correlation_id': correlation_id,
-                    'source': source_address(request),
+                    'source': client_address(request),
                 },
             )
         raise
     except Exception:  # noqa: BLE001 - convert unexpected auth failures into a safe challenge
-        if _auth_failure_allowed(source_address(request)):
+        if _auth_failure_allowed(client_address(request)):
             record_mcp_event_safely(
                 event='mcp.authentication',
                 outcome='failed',

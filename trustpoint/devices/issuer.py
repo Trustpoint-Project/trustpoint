@@ -274,6 +274,10 @@ class CredentialSaver(SaveCredentialToDbMixin):
         certificate_chain: list[x509.Certificate],
         common_name: str,
         certificate_profile: CertificateProfileModel,
+        *,
+        issued_credential_type: RemoteIssuedCredentialModel.RemoteIssuedCredentialType = (
+            RemoteIssuedCredentialModel.RemoteIssuedCredentialType.RA_DEVICE
+        ),
     ) -> RemoteIssuedCredentialModel:
         """Saves a keyless credential issued via a remote/RA CA as a RemoteIssuedCredentialModel."""
         return cast(
@@ -282,7 +286,7 @@ class CredentialSaver(SaveCredentialToDbMixin):
                 certificate,
                 certificate_chain,
                 common_name,
-                RemoteIssuedCredentialModel.RemoteIssuedCredentialType.RA_DEVICE,
+                issued_credential_type,
                 certificate_profile,
                 remote=True,
             ),

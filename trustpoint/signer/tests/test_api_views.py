@@ -16,6 +16,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from appsecrets.models import AppSecretBackendKind, AppSecretBackendModel, AppSecretSoftwareConfigModel
+from management.models import AuditLog
 from signer.models import SignerModel, SignedMessageModel
 
 
@@ -221,6 +222,19 @@ class TestSignerViewSet:
 
         # Verify SignedMessage was created
         assert SignedMessageModel.objects.filter(signer=sample_signer).exists()
+        assert AuditLog.objects.filter(operation_type=AuditLog.OperationType.HASH_SIGNED).exists()
+
+    def test_sign_hash_rejects_inactive_signer(self, authenticated_client, sample_signer):
+        """A deactivated signer cannot be used through the REST API."""
+        sample_signer.is_active = False
+        sample_signer.save(update_fields=['is_active'])
+        url = '/api/signers/sign/'
+        data = {'signer_id': sample_signer.pk, 'hash_value': 'a' * 64}
+
+        response = authenticated_client.post(url, data, format='json')
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert not SignedMessageModel.objects.filter(signer=sample_signer).exists()
 
     def test_sign_hash_with_ec_success(self, authenticated_client, sample_ec_signer):
         """Test sign_hash successfully signs with EC key."""
@@ -307,6 +321,7 @@ class TestSignerViewSet:
 
         with patch('signer.api_views.SignerModel.objects.get') as mock_get:
             mock_signer = Mock()
+            mock_signer.credential.certificate = sample_signer.credential.certificate
             mock_signer.id = sample_signer.pk
             mock_signer.unique_name = sample_signer.unique_name
             mock_signer.hash_algorithm = 'SHA256'
@@ -326,6 +341,7 @@ class TestSignerViewSet:
         # Mock at the model level to raise an exception during get_private_key
         with patch('signer.api_views.SignerModel.objects.get') as mock_get:
             mock_signer = Mock()
+            mock_signer.credential.certificate = sample_signer.credential.certificate
             mock_signer.id = sample_signer.pk
             mock_signer.hash_algorithm = 'SHA256'
             mock_signer.credential.get_private_key.side_effect = Exception('Signing failed')
@@ -356,8 +372,7 @@ class TestSignerViewSet:
         """Test get_certificate with non-existent signer."""
         url = '/api/signers/99999/certificate/'
         response = authenticated_client.get(url)
-        # DRF's get_object_or_404 raises Http404 which gets caught by the view's exception handler
-        assert response.status_code in [status.HTTP_404_NOT_FOUND, status.HTTP_500_INTERNAL_SERVER_ERROR]
+        assert response.status_code == status.HTTP_404_NOT_FOUND
 
 
 @pytest.mark.django_db
@@ -388,7 +403,8 @@ class TestSignedMessageViewSet:
         url = reverse('signed-message-list')
         response = authenticated_client.get(url)
         assert response.status_code == status.HTTP_200_OK
-        assert len(response.data) >= 2
+        assert response.data['count'] >= 2
+        assert len(response.data['results']) >= 2
 
     def test_list_signed_messages_ordered_by_created_at(self, authenticated_client, sample_signer):
         """Test list endpoint returns messages ordered by created_at desc."""
@@ -399,7 +415,7 @@ class TestSignedMessageViewSet:
         response = authenticated_client.get(url)
         assert response.status_code == status.HTTP_200_OK
         # Most recent should be first
-        assert response.data[0]['id'] == msg2.id
+        assert response.data['results'][0]['id'] == msg2.id
 
     def test_list_signed_messages_filter_by_signer(self, authenticated_client, sample_signer, sample_ec_signer):
         """Test list endpoint can filter by signer."""
@@ -410,7 +426,7 @@ class TestSignedMessageViewSet:
         response = authenticated_client.get(url, {'signer': sample_signer.pk})
         assert response.status_code == status.HTTP_200_OK
         # Should only return messages for sample_signer
-        for msg in response.data:
+        for msg in response.data['results']:
             assert msg['signer'] == sample_signer.pk
 
     def test_retrieve_signed_message(self, authenticated_client, sample_signer):

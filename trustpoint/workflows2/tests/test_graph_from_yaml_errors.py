@@ -6,6 +6,7 @@
 from unittest.mock import Mock, patch
 
 import pytest
+from django.contrib.auth.models import Group, Permission
 from django.urls import reverse
 from django.utils import translation
 
@@ -14,7 +15,9 @@ from workflows2.compiler.errors import CompileError
 
 @pytest.fixture
 def authenticated_client(client, django_user_model):
-    user = django_user_model.objects.create_user(username='graph-preview-user')
+    role = Group.objects.create(name='graph-preview-role')
+    role.permissions.set(Permission.objects.filter(codename='manage_workflows'))
+    user = django_user_model.objects.create_user(username='graph-preview-user', role=role)
     client.force_login(user)
     return client
 
@@ -92,3 +95,32 @@ def test_malformed_yaml_returns_generic_json_error(authenticated_client):
         )
     assert response.status_code == 400
     assert response.json() == {'error': 'Unable to generate a graph from this workflow YAML.'}
+
+
+@pytest.mark.django_db
+def test_graph_preview_requires_manage_workflows(client, django_user_model) -> None:
+    """A signed-in user without the workflow permission cannot compile drafts."""
+    user = django_user_model.objects.create_user(username='graph-viewer')
+    client.force_login(user)
+
+    response = client.post(
+        reverse('workflows2:api_graph_from_yaml'),
+        {'yaml_text': 'draft'},
+        content_type='application/json',
+    )
+
+    assert response.status_code == 403
+
+
+@pytest.mark.django_db
+def test_oversized_yaml_is_rejected(authenticated_client) -> None:
+    """A draft above the size bound is refused before the YAML loader runs."""
+    with translation.override('en'):
+        response = authenticated_client.post(
+            reverse('workflows2:api_graph_from_yaml'),
+            {'yaml_text': 'a' * (64 * 1024 + 1)},
+            content_type='application/json',
+        )
+
+    assert response.status_code == 413
+    assert response.json() == {'error': 'yaml_text is too large.'}

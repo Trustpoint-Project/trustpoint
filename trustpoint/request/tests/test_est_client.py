@@ -76,12 +76,12 @@ class TestEstClient:
     def test_parse_response_rejects_content_type_and_empty_pkcs7(self) -> None:
         client = EstClient(client_context())
         with pytest.raises(EstClientError, match='Unexpected content type'):
-            client._parse_response(b'', 'text/plain')
+            client._parse_response(b'', 'text/plain', public_key_bytes=b'')
         with patch('trustpoint_core.serializer.pkcs7.load_der_pkcs7_certificates', return_value=[]):
             with pytest.raises(EstClientError, match='No certificates found'):
-                client._parse_response(base64.b64encode(b'valid-pkcs7'), 'application/pkcs7-mime')
+                client._parse_response(base64.b64encode(b'valid-pkcs7'), 'application/pkcs7-mime', public_key_bytes=b'')
 
-    def test_parse_response_returns_first_certificate(self) -> None:
+    def test_parse_response_returns_matching_certificate(self) -> None:
         key, certificate, _ = certificate_and_csr()
         data = (
             pkcs7.PKCS7SignatureBuilder()
@@ -89,7 +89,13 @@ class TestEstClient:
             .add_signer(certificate, key, hashes.SHA256())
             .sign(serialization.Encoding.DER, [])
         )
-        result, chain = EstClient(client_context())._parse_response(base64.b64encode(data), 'application/pkcs7-mime')
+        result, chain = EstClient(client_context())._parse_response(
+            base64.b64encode(data),
+            'application/pkcs7-mime',
+            public_key_bytes=certificate.public_key().public_bytes(
+                serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+            ),
+        )
         assert result.subject == certificate.subject
         assert chain == []
 
@@ -110,7 +116,13 @@ class TestEstClient:
         )
         _, leaf, _ = certificate_and_csr()
         data = pkcs7.serialize_certificates([ca_cert, leaf], serialization.Encoding.DER)
-        result, chain = EstClient(client_context())._parse_response(base64.b64encode(data), 'application/pkcs7-mime')
+        result, chain = EstClient(client_context())._parse_response(
+            base64.b64encode(data),
+            'application/pkcs7-mime',
+            public_key_bytes=leaf.public_key().public_bytes(
+                serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+            ),
+        )
         assert result.subject == leaf.subject
         assert chain == [ca_cert]
 
@@ -158,6 +170,7 @@ class TestEstClient:
         response = Mock(
             status_code=200, content=base64.b64encode(response_data), headers={'Content-Type': 'application/pkcs7-mime'}
         )
+        response.iter_content.return_value = [response.content]
         post.return_value = response
         ca_path = tempfile.NamedTemporaryFile(delete=False).name
         auth_path = tempfile.NamedTemporaryFile(delete=False).name

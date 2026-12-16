@@ -26,6 +26,7 @@ from management.views import notifications, tls
 from management.views.backend_configuration import BackendConfigurationView
 from management.views.logging import LoggingViewSet
 from management.views.service_accounts import (
+    ServiceAccountCreateView,
     generate_credential_view,
     revoke_credential_view,
     service_account_created_view,
@@ -199,6 +200,21 @@ def test_notification_status_changes_require_post(manager):
     assert notification.statuses.filter(status='SOLV').exists()
 
 
+def test_browser_service_account_creation_rolls_back_if_credential_issue_fails(manager, monkeypatch):
+    grant(manager, 'manage_service_accounts')
+    view = ServiceAccountCreateView()
+    view.request = request(manager)
+    account = TrustpointUser(username='failed-service', role=BuiltinRole.get_service_group())
+    form = Mock()
+    form.save.return_value = account
+    monkeypatch.setattr(ServiceAccountCredential, 'issue', Mock(side_effect=RuntimeError('credential write failed')))
+
+    with pytest.raises(RuntimeError, match='credential write failed'):
+        view.form_valid(form)
+
+    assert not TrustpointUser.objects.filter(username=account.username).exists()
+
+
 def test_service_manager_rotates_and_revokes_with_app_permission(manager):
     grant(manager, 'manage_service_accounts')
     service = TrustpointUser.objects.create_user(
@@ -208,14 +224,25 @@ def test_service_manager_rotates_and_revokes_with_app_permission(manager):
     )
     assert generate_credential_view(request(manager, 'get'), service.pk).status_code == 405
     assert not ServiceAccountCredential.objects.filter(service_account=service).exists()
+    from urllib.parse import parse_qs, urlsplit
+
+    from django.contrib.sessions.backends.db import SessionStore
+    from django.contrib.sessions.models import Session
+
     submission = request(manager)
-    assert generate_credential_view(submission, service.pk).status_code == 302
-    secret = submission.session['new_service_account']['secret']
-    submission.method = 'GET'
-    display = service_account_created_view(submission)
+    submission.session = SessionStore()
+    submission.session.save()
+    issued = generate_credential_view(submission, service.pk)
+    assert issued.status_code == 302
+    token = parse_qs(urlsplit(issued.url).query)['disclosure'][0]
+    secret = Session.objects.get(pk=token).get_decoded()['service_account_disclosure']['secret']
+
+    display_request = request(manager, 'get', {'disclosure': token})
+    display_request.session = submission.session
+    display = service_account_created_view(display_request)
     assert display.status_code == 200
     assert secret.encode() in display.content
-    assert 'new_service_account' not in submission.session
+    assert service_account_created_view(display_request).status_code == 302
     credential = ServiceAccountCredential.objects.get(service_account=service)
     assert revoke_credential_view(request(manager), credential.pk).status_code == 302
     credential.refresh_from_db()

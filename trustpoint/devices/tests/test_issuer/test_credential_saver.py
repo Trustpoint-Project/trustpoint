@@ -7,6 +7,7 @@ from typing import Any
 from unittest.mock import Mock
 
 import pytest
+from cryptography.hazmat.primitives import hashes
 
 from devices.issuer import CredentialSaver
 from pki.models import IssuedCredentialModel
@@ -37,6 +38,7 @@ def test_keyless_renewal_reuses_existing_credential(device_instance: dict[str, A
     """Keyless renewal updates the matching device record rather than creating another one."""
     device = device_instance['device']
     first = issue_test_credential(device, 'domain_credential')
+    first_chain = [certificate.fingerprint(hashes.SHA256()) for certificate in first.credential.get_certificate_chain()]
     key = KeyGenerator.generate_private_key(domain=device.domain)
     second = issue_test_credential(device, 'domain_credential', public_key=key.public_key_serializer.as_crypto())
     assert first.pk == second.pk
@@ -47,6 +49,9 @@ def test_keyless_renewal_reuses_existing_credential(device_instance: dict[str, A
         ).count()
         == 1
     )
+    assert [
+        certificate.fingerprint(hashes.SHA256()) for certificate in second.credential.get_certificate_chain()
+    ] == first_chain
 
 
 def test_credential_saver_preserves_associations_and_updates_profile(device_instance: dict[str, Any]) -> None:

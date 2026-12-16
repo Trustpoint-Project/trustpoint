@@ -23,6 +23,15 @@ class ScepServerConfigModel(models.Model):
         related_name='+',
     )
 
+    previous_server_credential = models.ForeignKey(
+        'pki.CredentialModel',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='+',
+    )
+    previous_server_credential_until = models.DateTimeField(null=True, blank=True)
+
     def __str__(self) -> str:
         """Return a string representation of the SCEP server configuration."""
         return super().__str__()

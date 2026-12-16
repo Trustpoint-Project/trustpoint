@@ -132,6 +132,19 @@ _SECURITY_AUDIT_SPECS: Final[dict[str, SecurityAuditSpec]] = {
         ),
         category=_SECURITY_CATEGORY,
     ),
+    'devices.DeviceModel': SecurityAuditSpec(
+        operation_prefix='DEVICE',
+        fields=(
+            'common_name',
+            'serial_number',
+            'domain',
+            'ip_address',
+            'device_type',
+            'onboarding_config',
+            'no_onboarding_config',
+        ),
+        category=_SECURITY_CATEGORY,
+    ),
     'pki.CaModel': SecurityAuditSpec(
         operation_prefix='CA',
         fields=(
@@ -179,6 +192,24 @@ _SECURITY_AUDIT_SPECS: Final[dict[str, SecurityAuditSpec]] = {
     'pki.CertificateProfileModel': SecurityAuditSpec(
         operation_prefix='CERT_PROFILE',
         fields=('unique_name', 'display_name', 'credential_type', 'profile_json', 'is_default'),
+        category=_SECURITY_CATEGORY,
+    ),
+    'pki.RemoteIssuedCredentialModel': SecurityAuditSpec(
+        operation_prefix='CREDENTIAL',
+        fields=(
+            'common_name',
+            'issued_credential_type',
+            'certificate_profile',
+            'credential',
+            'ca',
+            'device',
+            'domain',
+        ),
+        category=_SECURITY_CATEGORY,
+    ),
+    'workflows2.Workflow2Definition': SecurityAuditSpec(
+        operation_prefix='WORKFLOW_DEFINITION',
+        fields=('name', 'enabled', 'trigger_on', 'ir_hash'),
         category=_SECURITY_CATEGORY,
     ),
     'pki.DevIdRegistration': SecurityAuditSpec(
@@ -324,6 +355,8 @@ def audit_security_change(
     operation_name = f'{spec.operation_prefix}_{action.upper()}'
     if spec.operation_prefix == 'SECURITY_CONFIG' and action == 'updated':
         operation_name = 'SECURITY_CONFIG_CHANGED'
+    elif spec.operation_prefix == 'DEVICE' and action == 'created':
+        operation_name = 'DEVICE_ADDED'
     operation_type = AuditLog.OperationType[operation_name]
 
     return AuditLog.create_entry(
@@ -336,6 +369,23 @@ def audit_security_change(
             'security_change_category': spec.category,
             'changed_fields': changed_fields,
         },
+    )
+
+
+def record_operational_settings_change(
+    *,
+    target: models.Model,
+    actor: models.Model | AnonymousUser | None,
+    action: str,
+    details: dict[str, object] | None = None,
+) -> AuditLog:
+    """Record a non-security-object operational settings change."""
+    return AuditLog.create_entry(
+        operation_type=AuditLog.OperationType.MODEL_UPDATED,
+        target=target,
+        target_display=f'{target._meta.verbose_name}: {target.pk}',  # noqa: SLF001 - Django model metadata.
+        actor=actor if isinstance(actor, models.Model) else None,
+        details={'action': action, **(details or {})},
     )
 
 

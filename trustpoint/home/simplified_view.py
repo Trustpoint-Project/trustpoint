@@ -142,7 +142,9 @@ class SimplifiedDomainOverviewView(DeviceHealthPresentationMixin, ContextDataMix
                 .distinct()
                 .order_by('-created_at')[:5]
             )
-            domain.recent_notifications = domain_notifications
+            domain.recent_notifications = (
+                domain_notifications if self.request.user.has_perm(AppPermissions.MANAGE_NOTIFICATIONS) else []
+            )
 
             prepared_devices_list: list[Any] = list(domain.device_page)
             for device in prepared_devices_list:
@@ -184,6 +186,8 @@ class SimplifiedDomainOverviewView(DeviceHealthPresentationMixin, ContextDataMix
         if view_mode != TrustpointUser.ViewModeChoices.SIMPLIFIED:
             return redirect('home:dashboard')
 
+        if not request.user.has_perms((AppPermissions.MANAGE_DOMAINS, AppPermissions.MANAGE_DEVICES)):
+            raise PermissionDenied
         return super().dispatch(request, *args, **kwargs)
 
 

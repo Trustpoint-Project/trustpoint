@@ -25,10 +25,10 @@ Chromium copying syntax colors into native inline formatting during replacement;
 composition and clipboard handling remain with CodeMirror. The fallback textarea
 uses external CSS.
 
-Swagger and ReDoc use distributions already installed with `drf-yasg`, rather
+Swagger and ReDoc use vendored distributions under `trustpoint/static/`, rather
 than remote CDN scripts or fonts. ReDoc receives the nonce for generated styles.
 Its view alone additionally authorizes `worker-src 'self' blob:` for its local
-search worker. `redoc-csp.min.js` is reproduced from the installed `drf-yasg`
+search worker. `redoc-csp.min.js` is reproduced from `trustpoint/static/vendor/redoc`
 asset with two reviewed substitutions: initialize Webpack's nonce before loading
 embedded styles, and load its branding image from the installed local image.
 The license notice is retained alongside the bundle. Search, mobile navigation

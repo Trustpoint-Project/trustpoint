@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import HttpResponse
+from django.utils.http import content_disposition_header
 
 from pki.models import CredentialModel
 from pki.models.cert_profile import CertificateProfileModel
@@ -37,7 +38,7 @@ def parse_single_certificate(data: bytes) -> x509.Certificate:
     try:
         if data.lstrip().startswith(b'-----BEGIN'):
             certificate = x509.load_pem_x509_certificate(data)
-            if data.strip() != certificate.public_bytes(Encoding.PEM).strip():
+            if data.replace(b'\r\n', b'\n').strip() != certificate.public_bytes(Encoding.PEM).strip():
                 msg = 'Upload only the issued leaf certificate, not a bundle.'
                 raise ValidationError(msg)
         else:
@@ -71,12 +72,19 @@ def external_csr_profile(profile: CertificateProfileModel) -> CertificateProfile
 
 
 def build_external_csr(
-    credential: CredentialModel, profile: CertificateProfileModel, content: dict[str, Any], *, allow_ca: bool = False,
+    credential: CredentialModel,
+    profile: CertificateProfileModel,
+    content: dict[str, Any],
+    *,
+    allow_ca: bool = False,
 ) -> x509.CertificateSigningRequest:
     """Build a profile-aware CSR using the existing credential's managed key."""
     context = CmpCertificateRequestContext(
-        operation='certification', protocol='cmp', domain=None,
-        cert_profile_str=profile.unique_name, certificate_profile_model=external_csr_profile(profile),
+        operation='certification',
+        protocol='cmp',
+        domain=None,
+        cert_profile_str=profile.unique_name,
+        certificate_profile_model=external_csr_profile(profile),
         allow_ca_certificate_request=allow_ca,
     )
     context.request_data = request_data_from_content(content)
@@ -89,15 +97,17 @@ def build_external_csr(
 def csr_download_response(csr: x509.CertificateSigningRequest, filename: str) -> HttpResponse:
     """Return the CSR as a PEM attachment."""
     response = HttpResponse(csr.public_bytes(Encoding.PEM), content_type='application/pkcs10')
-    response['Content-Disposition'] = f'attachment; filename="{filename}.csr"'
+    response['Content-Disposition'] = content_disposition_header(as_attachment=True, filename=f'{filename}.csr')
     return response
 
 
 @transaction.atomic
 def finalize_external_certificate(
-    credential: CredentialModel, certificate: x509.Certificate, chain: list[x509.Certificate] | None = None,
+    credential: CredentialModel,
+    certificate: x509.Certificate,
+    chain: list[x509.Certificate] | None = None,
 ) -> None:
-    """Attach a leaf and root-first issuer chain without replacing the pending key."""
+    """Attach a leaf and issuer-first chain without replacing the pending key."""
     pending = CredentialModel.objects.select_for_update().get(pk=credential.pk)
     if pending.certificate_id is not None:
         msg = 'This credential already has a certificate.'
@@ -109,10 +119,13 @@ def finalize_external_certificate(
     pending.certificate = leaf
     pending.save(update_fields=['certificate'])
     PrimaryCredentialCertificate.objects.update_or_create(
-        credential=pending, defaults={'certificate': leaf, 'is_primary': True},
+        credential=pending,
+        defaults={'certificate': leaf, 'is_primary': True},
     )
-    for order, issuer in enumerate(reversed((chain or [certificate])[1:])):
+    for order, issuer in enumerate((chain or [certificate])[1:]):
         CertificateChainOrderModel.objects.create(
-            credential=pending, certificate=CertificateModel.save_certificate(issuer),
-            primary_certificate=leaf, order=order,
+            credential=pending,
+            certificate=CertificateModel.save_certificate(issuer),
+            primary_certificate=leaf,
+            order=order,
         )

@@ -36,8 +36,11 @@ class AutoGenPkiFeature(SecurityFeature, LoggerMixin):
     @classmethod
     def is_enabled(cls) -> bool:
         """Returns True if the auto-generated PKI is enabled."""
-        config = SecurityConfig.objects.first()
-        return config.auto_gen_pki if config else False
+        try:
+            config = SecurityConfig.get_single()
+        except (SecurityConfig.DoesNotExist, SecurityConfig.MultipleObjectsReturned):
+            return False
+        return config.auto_gen_pki
 
     @classmethod
     def disable(cls, **_kwargs: object) -> None:

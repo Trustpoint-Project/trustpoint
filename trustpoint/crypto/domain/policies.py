@@ -78,3 +78,8 @@ class KeyPolicy:
         """Whether this policy allows private-key signing operations."""
         signing_usages = {KeyUsage.SIGN, KeyUsage.CERTIFICATE_SIGN, KeyUsage.CRL_SIGN}
         return bool(self.usages.intersection(signing_usages))
+
+    @property
+    def can_decrypt(self) -> bool:
+        """Whether this policy allows private-key decryption operations."""
+        return KeyUsage.DECRYPT in self.usages

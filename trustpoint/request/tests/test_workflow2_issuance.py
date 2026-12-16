@@ -155,18 +155,18 @@ def test_release_delivered_workflow2_request_keeps_rejected_est_run() -> None:
 
 
 @pytest.mark.django_db
-def test_rejected_approval_branch_keeps_finished_est_run_rejected_for_requests() -> None:
-    """A rejected approval must stay rejected even when the workflow run later ends finished."""
+def test_finished_est_run_continues_after_an_earlier_rejection() -> None:
+    """A workflow that successfully handles a rejected approval can finish issuance."""
     run = _create_rejected_request_run(trigger_on='est.simpleenroll')
     context = EstCertificateRequestContext(protocol='est', operation='simpleenroll')
     context.workflow2_outcome = DispatchOutcome(status='completed', run=run, instances=[])
 
-    assert get_workflow2_issuance_decision(context) == Workflow2IssuanceDecision.REJECT
+    assert get_workflow2_issuance_decision(context) == Workflow2IssuanceDecision.CONTINUE
 
     release_delivered_workflow2_request(context)
 
     run.refresh_from_db()
-    assert run.idempotency_key == 'same-request'
+    assert run.idempotency_key == ''
 
 
 @pytest.mark.django_db

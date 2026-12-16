@@ -187,6 +187,32 @@ class DispatchTests(TestCase):
         self.assertEqual(inst.status, Workflow2Instance.STATUS_QUEUED)
         self.assertEqual(Workflow2Job.objects.filter(instance=inst, status=Workflow2Job.STATUS_QUEUED).count(), 1)
 
+    def test_replayed_event_drains_jobs_a_time_capped_inline_drain_left_behind(self) -> None:
+        """A retried device request must resume jobs the earlier inline drain abandoned."""
+        cfg = WorkflowExecutionConfig.load()
+        cfg.mode = WorkflowExecutionConfig.Mode.INLINE
+        cfg.save()
+
+        self._store_definition()
+        svc = WorkflowDispatchService()
+        event = {'device': {'common_name': 'dev1'}}
+        svc.emit_event(
+            on='device.created',
+            event=event,
+            source=EventSource(trustpoint=True),
+            idempotency_key='retry-1',
+        )
+
+        with patch.object(WorkflowDispatchService, 'drain_pending_jobs_if_inline') as drain:
+            instances = svc.emit_event(
+                on='device.created',
+                event=event,
+                source=EventSource(trustpoint=True),
+                idempotency_key='retry-1',
+            )
+
+        drain.assert_called_once_with(run_id=str(instances[0].run_id))
+
     def test_drain_pending_jobs_if_inline_processes_existing_backlog_when_auto_has_no_worker(self) -> None:
         cfg = WorkflowExecutionConfig.load()
         cfg.mode = WorkflowExecutionConfig.Mode.WORKER

@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from crypto.domain.algorithms import SupportedPublicKey
     from crypto.domain.policies import KeyPolicy
     from crypto.domain.refs import ManagedKeyVerificationStatus
-    from crypto.domain.specs import KeySpec, SignRequest
+    from crypto.domain.specs import DecryptRequest, KeySpec, SignRequest
 
 
 class BackendManagedKeyVerification(Protocol):
@@ -40,6 +40,9 @@ class ManagedKeyBackendAdapter(Protocol):
 
     def sign(self, *, key: object, data: bytes, request: SignRequest) -> bytes:
         """Sign bytes with a backend-managed key binding."""
+
+    def decrypt(self, *, key: object, ciphertext: bytes, request: DecryptRequest) -> bytes:
+        """Decrypt bytes with a backend-managed key binding."""
 
     def destroy_managed_key(self, key: object) -> None:
         """Best-effort cleanup of a generated binding after persistence failure."""

@@ -36,3 +36,11 @@ class BackupFileSerializer(serializers.Serializer[Any]):
     size_kb = serializers.CharField()
     created_at = serializers.CharField(help_text='File creation time in UTC, formatted YYYY-MM-DD HH:MM:SS.')
     modified_at = serializers.CharField(help_text='Last write time in UTC, formatted YYYY-MM-DD HH:MM:SS.')
+
+
+class BackupJobSerializer(serializers.Serializer[Any]):
+    """Status of a background backup request."""
+
+    job_id = serializers.CharField()
+    status = serializers.ChoiceField(choices=('pending', 'complete', 'failed'))
+    filename = serializers.CharField(required=False)

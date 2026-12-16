@@ -15,11 +15,10 @@ from cryptography.hazmat.primitives import serialization
 from django.contrib import messages
 from django.core.exceptions import FieldError, PermissionDenied, ValidationError
 from django.db import transaction
-from django.forms import Form
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse, reverse_lazy
-from django.utils.http import url_has_allowed_host_and_scheme
+from django.utils.http import content_disposition_header, url_has_allowed_host_and_scheme
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 from django.views.generic.detail import DetailView
@@ -88,6 +87,7 @@ from trustpoint.views.base import (
     ContextDataMixin,
     SortableTableMixin,
     UserPermissionRequiredMixin,
+    safe_sort_param,
 )
 from users.permissions import AppPermissions
 
@@ -182,9 +182,12 @@ class SelfSignedManagementCaAddView(IssuingCaContextMixin, LoggerMixin, FormView
         return self.form_invalid(form)
 
 
-class IssuingCaTableView(IssuingCaContextMixin, SortableTableMixin[CaModel], ListView[CaModel]):
+class IssuingCaTableView(
+    UserPermissionRequiredMixin, IssuingCaContextMixin, SortableTableMixin[CaModel], ListView[CaModel]
+):
     """Issuing CA Table View."""
 
+    permission_required = AppPermissions.MANAGE_CAS
     model = CaModel
     template_name = 'pki/issuing_cas/issuing_cas.html'  # Template file
     context_object_name = 'issuing_ca'
@@ -202,6 +205,12 @@ class IssuingCaTableView(IssuingCaContextMixin, SortableTableMixin[CaModel], Lis
             sort_param = 'credential__certificate__common_name'
         elif sort_param == '-common_name':
             sort_param = '-credential__certificate__common_name'
+        sort_param = safe_sort_param(
+            self.model,
+            sort_param,
+            default=self.default_sort_param,
+            allowed_relations=frozenset({'credential__certificate__common_name', 'certificate__not_valid_after'}),
+        )
 
         try:
             if hasattr(self.model, 'is_active'):
@@ -211,16 +220,22 @@ class IssuingCaTableView(IssuingCaContextMixin, SortableTableMixin[CaModel], Lis
             return queryset.order_by(self.default_sort_param)
 
 
-class IssuingCaAddMethodSelectView(IssuingCaContextMixin, FormView[IssuingCaAddMethodSelectForm]):
+class IssuingCaAddMethodSelectView(
+    UserPermissionRequiredMixin, IssuingCaContextMixin, FormView[IssuingCaAddMethodSelectForm]
+):
     """View to select the method to add an Issuing CA."""
 
+    permission_required = AppPermissions.MANAGE_CAS
     template_name = 'pki/issuing_cas/add/method_select.html'
     form_class = IssuingCaAddMethodSelectForm
 
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         """Expose self-signed creation availability and the selected role."""
         context = super().get_context_data(**kwargs)
-        security_config = SecurityConfig.objects.first()
+        try:
+            security_config = SecurityConfig.get_single()
+        except (SecurityConfig.DoesNotExist, SecurityConfig.MultipleObjectsReturned):
+            security_config = None
         allowed = bool(security_config and security_config.auto_gen_pki)
         ca_role = selected_ca_role(self.request)
         if ca_role == CaModel.CaRole.MANAGEMENT:
@@ -256,9 +271,14 @@ class IssuingCaAddAutoGenView(SelfSignedManagementCaAddView):
     ca_role = CaModel.CaRole.ISSUING
 
 
-class IssuingCaFileImportView(IssuingCaContextMixin, FormView[Form]):
+class IssuingCaFileImportView(
+    UserPermissionRequiredMixin,
+    IssuingCaContextMixin,
+    FormView[IssuingCaAddFileImportPkcs12Form | IssuingCaAddFileImportSeparateFilesForm],
+):
     """Audit imported CAs and return to the issuing-CA list."""
 
+    permission_required = AppPermissions.MANAGE_CAS
     template_name = 'pki/issuing_cas/add/file_import.html'
     success_url = reverse_lazy('pki:issuing_cas')
 
@@ -271,18 +291,19 @@ class IssuingCaFileImportView(IssuingCaContextMixin, FormView[Form]):
         """Keep form persistence and the creation audit in one transaction."""
         return cast('HttpResponse', super().dispatch(request, *args, **kwargs))
 
-    def form_valid(self, form: Form) -> HttpResponse:
+    def form_valid(
+        self, form: IssuingCaAddFileImportPkcs12Form | IssuingCaAddFileImportSeparateFilesForm
+    ) -> HttpResponse:
         """Handle the case where the form is valid."""
         if not self.request.user.has_perm(AppPermissions.MANAGE_CAS):
             raise PermissionDenied
-        messages.success(
-            self.request,
-            _('Successfully added Issuing CA {name}.').format(name=form.cleaned_data['unique_name']),
-        )
-        ca = CaModel.objects.filter(unique_name=form.cleaned_data['unique_name']).first()
-        if ca is not None:
-            actor = self.request.user if self.request.user.is_authenticated else None
-            audit_security_change(target=ca, actor=actor, before=None, action='created')
+        try:
+            ca = form.save()
+        except (ValidationError, ValueError) as exc:
+            form.add_error(None, str(exc))
+            return self.form_invalid(form)
+        audit_security_change(target=ca, actor=self.request.user, before=None, action='created')
+        messages.success(self.request, _('Successfully added Issuing CA {name}.').format(name=ca.unique_name))
         return super().form_valid(form)
 
 
@@ -393,14 +414,14 @@ class IssuingCaTruststoreAssociationView(IssuingCaContextMixin, FormView[Issuing
 
     def _handle_import(self, request: HttpRequest) -> HttpResponse:
         """Handle truststore import from modal."""
+        if not request.user.has_perm(AppPermissions.MANAGE_TRUSTSTORES):
+            raise PermissionDenied
         import_form = TruststoreAddForm(request.POST, request.FILES)
         ca = self.get_ca()
 
         if import_form.is_valid():
-            truststore = import_form.cleaned_data['truststore']
-
             allowed_usages = self._get_allowed_truststore_usages(ca)
-            if truststore.intended_usage not in allowed_usages:
+            if import_form.cleaned_data['intended_usage'] not in allowed_usages:
                 usage_names = ', '.join(str(TruststoreModel.IntendedUsage(usage).label) for usage in allowed_usages)
                 import_form.add_error(
                     'intended_usage',
@@ -412,6 +433,7 @@ class IssuingCaTruststoreAssociationView(IssuingCaContextMixin, FormView[Issuing
                 context['import_form'] = import_form
                 return self.render_to_response(context)
 
+            truststore = import_form.save(actor=request.user)
             messages.success(
                 request,
                 _('Successfully imported truststore {name}.').format(name=truststore.unique_name),
@@ -737,7 +759,9 @@ class IssuingCaExternalCsrView(LoggerMixin, IssuingCaContextMixin, FormView[Issu
                 return redirect('pki:issuing_cas-external-csr', pk=self.kwargs['pk'])
 
             response = HttpResponse(csr.public_bytes(serialization.Encoding.PEM), content_type='application/pkcs10')
-            response['Content-Disposition'] = f'attachment; filename="{self.get_ca().unique_name}.csr"'
+            response['Content-Disposition'] = content_disposition_header(
+                as_attachment=True, filename=f'{self.get_ca().unique_name}.csr'
+            )
             return response
         return super().get(request, *args, **kwargs)
 
@@ -886,9 +910,10 @@ class IssuingCaDefineCertContentCmpView(
     cancel_url_name = 'pki:issuing_cas'
 
 
-class IssuingCaConfigView(LoggerMixin, IssuingCaContextMixin, DetailView[CaModel]):
+class IssuingCaConfigView(UserPermissionRequiredMixin, LoggerMixin, IssuingCaContextMixin, DetailView[CaModel]):
     """View to display the details of an Issuing CA."""
 
+    permission_required = AppPermissions.MANAGE_CAS
     model = CaModel
     success_url = reverse_lazy('pki:issuing_cas')
     ignore_url = reverse_lazy('pki:issuing_cas')
@@ -1028,7 +1053,7 @@ class IssuingCaRequestCertEstView(UserPermissionRequiredMixin, IssuingCaContextM
         self,
         credential: CredentialModel,
         issued_cert: Any,
-        _extra_certs: list[Any],
+        extra_certs: list[Any],
         truststore: TruststoreModel,
     ) -> CaModel:
         """Create the Issuing CA from the EST-issued certificate."""
@@ -1036,6 +1061,7 @@ class IssuingCaRequestCertEstView(UserPermissionRequiredMixin, IssuingCaContextM
         ca = finalize_est_issuing_ca(
             credential=credential,
             issued_cert=issued_cert,
+            extra_certs=extra_certs,
             truststore=truststore,
             cert_profile=profile,
             unique_name=self.state['unique_name'],
@@ -1102,9 +1128,10 @@ class IssuingCaRequestCertCmpView(UserPermissionRequiredMixin, IssuingCaContextM
         return redirect('pki:issuing_cas-config', pk=result.pk)
 
 
-class KeylessCaConfigView(LoggerMixin, KeylessCaContextMixin, DetailView[CaModel]):
+class KeylessCaConfigView(UserPermissionRequiredMixin, LoggerMixin, KeylessCaContextMixin, DetailView[CaModel]):
     """View to display the details of a Keyless CA."""
 
+    permission_required = AppPermissions.MANAGE_CAS
     http_method_names = ('get',)
 
     model = CaModel
@@ -1125,9 +1152,10 @@ class KeylessCaConfigView(LoggerMixin, KeylessCaContextMixin, DetailView[CaModel
         return context
 
 
-class IssuedCertificatesListView(IssuingCaContextMixin, ListView[CertificateModel]):
+class IssuedCertificatesListView(UserPermissionRequiredMixin, IssuingCaContextMixin, ListView[CertificateModel]):
     """View to display all certificates issued by a specific Issuing CA."""
 
+    permission_required = AppPermissions.MANAGE_CAS
     model = CertificateModel
     template_name = 'pki/issuing_cas/issued_certificates.html'
     context_object_name = 'issued_certificates'
@@ -1163,9 +1191,10 @@ class IssuedCertificatesListView(IssuingCaContextMixin, ListView[CertificateMode
         return context
 
 
-class IssuingCaDetailView(IssuingCaContextMixin, DetailView[CaModel]):
+class IssuingCaDetailView(UserPermissionRequiredMixin, IssuingCaContextMixin, DetailView[CaModel]):
     """Detail view for an Issuing CA."""
 
+    permission_required = AppPermissions.MANAGE_CAS
     model = CaModel
     success_url = reverse_lazy('pki:issuing_cas')
     ignore_url = reverse_lazy('pki:issuing_cas')
@@ -1300,10 +1329,14 @@ class CrlDownloadView(IssuingCaContextMixin, DetailView[CaModel]):
                 return redirect('pki:issuing_cas')
 
             response = HttpResponse(crl_der, content_type='application/pkix-crl')
-            response['Content-Disposition'] = f'attachment; filename="{ca.unique_name}.crl.der"'
+            response['Content-Disposition'] = content_disposition_header(
+                as_attachment=True, filename=f'{ca.unique_name}.crl.der'
+            )
         else:
             response = HttpResponse(crl_pem, content_type='application/x-pem-file')
-            response['Content-Disposition'] = f'attachment; filename="{ca.unique_name}.crl"'
+            response['Content-Disposition'] = content_disposition_header(
+                as_attachment=True, filename=f'{ca.unique_name}.crl'
+            )
         return response
 
 
@@ -1322,9 +1355,11 @@ class CanManageIssuingCas(BasePermission):
 class IssuingCaViewSet(LoggerMixin, viewsets.ModelViewSet[CaModel]):
     """ViewSet for managing Issuing CA instances via REST API."""
 
-    queryset = CaModel.objects.exclude(
-        ca_type__in=[CaModel.CaTypeChoice.KEYLESS, CaModel.CaTypeChoice.AUTOGEN_ROOT]
-    ).order_by('-created_at')
+    queryset = (
+        CaModel.queryset_with_crl_summary()
+        .exclude(ca_type__in=[CaModel.CaTypeChoice.KEYLESS, CaModel.CaTypeChoice.AUTOGEN_ROOT])
+        .order_by('-created_at')
+    )
     serializer_class = IssuingCaSerializer
     permission_classes = (CanManageIssuingCas,)
     filter_backends = (
@@ -1609,13 +1644,17 @@ class IssuingCaViewSet(LoggerMixin, viewsets.ModelViewSet[CaModel]):
 
         if crl_format == 'pem':
             response = HttpResponse(crl_pem, content_type='application/x-pem-file')
-            response['Content-Disposition'] = f'attachment; filename="{ca.unique_name}.crl"'
+            response['Content-Disposition'] = content_disposition_header(
+                as_attachment=True, filename=f'{ca.unique_name}.crl'
+            )
         else:  # der
             try:
                 crl_obj = x509.load_pem_x509_crl(crl_pem.encode(), default_backend())
                 crl_der = crl_obj.public_bytes(encoding=serialization.Encoding.DER)
                 response = HttpResponse(crl_der, content_type='application/pkix-crl')
-                response['Content-Disposition'] = f'attachment; filename="{ca.unique_name}.crl"'
+                response['Content-Disposition'] = content_disposition_header(
+                    as_attachment=True, filename=f'{ca.unique_name}.crl'
+                )
             except (ValueError, TypeError):
                 self.logger.exception('Failed to convert CRL to DER format')
                 return Response(

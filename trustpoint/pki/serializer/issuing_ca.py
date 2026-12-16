@@ -58,12 +58,14 @@ class IssuingCaSerializer(serializers.ModelSerializer[CaModel]):
         ]
 
     def get_has_crl(self, obj: CaModel) -> bool:
-        """Check if the CA has a CRL available."""
+        """Check if the CA has a CRL available without reading CRL contents."""
+        if hasattr(obj, 'has_active_crl'):
+            return bool(obj.has_active_crl)
         return bool(obj.crl_pem)
 
     def get_last_crl_issued_at(self, obj: CaModel) -> str | None:
         """Get the last CRL issued at timestamp."""
-        timestamp = obj.last_crl_issued_at
+        timestamp = obj.active_crl_this_update if hasattr(obj, 'active_crl_this_update') else obj.last_crl_issued_at
         return timestamp.isoformat() if timestamp else None
 
     def get_common_name(self, obj: CaModel) -> str:

@@ -234,13 +234,21 @@ class _DekCache:
 
 _DEK_CACHE_LOCK = threading.Lock()
 _DEK_CACHE = _DekCache()
+_SERVICE_CACHE_LOCK = threading.Lock()
+# shortcut: backend changes clear this via clear_app_secret_cache (wizard, save);
+# a config row edited by hand needs a process restart.
+_SERVICE_CACHE: dict[str, BaseAppSecretService | None] = {'service': None}
 
 
 def clear_app_secret_cache() -> None:
-    """Clear the process-local DEK cache."""
+    """Clear the process-local KEK, DEK and service caches."""
     with _DEK_CACHE_LOCK:
         _DEK_CACHE.signature = None
         _DEK_CACHE.value = None
+    with _SERVICE_CACHE_LOCK:
+        _SERVICE_CACHE['service'] = None
+    with _KEK_CACHE_LOCK:
+        _KEK_CACHE.clear()
 
 
 class BaseAppSecretService:
@@ -298,29 +306,64 @@ SOFTWARE_ENVELOPE_PAYLOAD_BYTES: Final[int] = 72  # 32-byte KEK fingerprint and 
 SOFTWARE_DEK_PREFIX: Final[bytes] = b'tpsec:software:aes256-kwp:v1:'
 
 
+def _development_software_kek_path() -> Path:
+    """Return the local development KEK path used when no file is configured."""
+    return settings.REPO_ROOT / 'var' / 'development' / 'software_kek'
+
+
+def _software_kek_location() -> tuple[Path, bool]:
+    """Resolve the KEK location and whether it is the creatable development default."""
+    configured = os.environ.get('TRUSTPOINT_SOFTWARE_KEK_FILE')
+    if configured:
+        return Path(configured), False
+    if (settings.DEBUG or settings.TRUSTPOINT_DEVELOPMENT_SERVER) and not settings.DOCKER_CONTAINER:
+        return _development_software_kek_path(), True
+    return Path('/run/secrets/trustpoint_software_kek'), False
+
+
+def software_kek_path() -> str:
+    """Return the configured software KEK path for crypto provider configuration."""
+    path, _development_default = _software_kek_location()
+    return str(path)
+
+
+_KEK_CACHE_LOCK = threading.Lock()
+# Cache the parsed key by path, size and mtime so a field read does not reopen the file.
+_KEK_CACHE: dict[tuple[str, int, int], bytes] = {}
+
+
 def load_software_kek(*, allow_development_creation: bool = False) -> bytes:
     """Load the KEK; only fresh local initialization may create a development file."""
-    path = os.environ.get('TRUSTPOINT_SOFTWARE_KEK_FILE')
+    path, development_default = _software_kek_location()
     try:
-        if path is None:
-            if (settings.DEBUG or settings.TRUSTPOINT_DEVELOPMENT_SERVER) and not settings.DOCKER_CONTAINER:
-                path = str(
-                    development_software_kek(
-                        settings.REPO_ROOT / 'var' / 'development' / 'software_kek',
-                        allow_creation=allow_development_creation,
-                    )
-                )
-            else:
-                path = '/run/secrets/trustpoint_software_kek'
-        with Path(path).open(encoding='ascii', newline='') as stream:
+        if development_default:
+            path = development_software_kek(path, allow_creation=allow_development_creation)
+        metadata = path.stat()
+    except (OSError, ImproperlyConfigured) as exception:
+        msg = 'Software KEK file cannot be read. Set TRUSTPOINT_SOFTWARE_KEK_FILE to the original readable secret file.'
+        raise AppSecretConfigurationError(msg) from exception
+
+    cache_key = (str(path), metadata.st_mtime_ns, metadata.st_size)
+    with _KEK_CACHE_LOCK:
+        cached = _KEK_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    try:
+        with path.open(encoding='ascii', newline='') as stream:
             value = stream.read(65)
-    except (OSError, UnicodeError, ImproperlyConfigured) as exception:
+    except (OSError, UnicodeError) as exception:
         msg = 'Software KEK file cannot be read. Set TRUSTPOINT_SOFTWARE_KEK_FILE to the original readable secret file.'
         raise AppSecretConfigurationError(msg) from exception
     if re.fullmatch(r'[0-9a-fA-F]{64}', value) is None:
         msg = 'Software KEK file must contain exactly 64 hexadecimal characters, without whitespace.'
         raise AppSecretConfigurationError(msg)
-    return bytes.fromhex(value)
+
+    kek = bytes.fromhex(value)
+    with _KEK_CACHE_LOCK:
+        _KEK_CACHE.clear()
+        _KEK_CACHE[cache_key] = kek
+    return kek
 
 
 def _stored_dek_ready[Config: (AppSecretSoftwareConfigModel, AppSecretPkcs11ConfigModel)](
@@ -388,7 +431,7 @@ class SoftwareAppSecretService(BaseAppSecretService):
                     raise AppSecretConfigurationError(msg)
                 load_software_kek()
                 return
-            if backend.dek_initialized or _setup_completed():
+            if backend.dek_initialized or _setup_completed() or _encrypted_data_exists():
                 msg = (
                     'Software DEK is missing in an initialized installation. '
                     'Restore the database; no key was generated.'
@@ -442,6 +485,31 @@ def _setup_completed() -> bool:
     )
 
 
+def _encrypted_data_exists() -> bool:
+    """Return whether the database already stores application-secret ciphertext.
+
+    Compare the stored column to NULL/empty without decrypting, so every encrypted
+    model field is covered even if a partial restore lost the app-secret tables.
+    """
+    from django.apps import apps  # noqa: PLC0415
+
+    from util.encrypted_fields import _EncryptedFieldMixin  # noqa: PLC0415
+
+    for model in apps.get_models():
+        meta = model._meta  # noqa: SLF001
+        if meta.abstract or meta.proxy:
+            continue
+        for field in meta.concrete_fields:
+            if not isinstance(field, _EncryptedFieldMixin):
+                continue
+            queryset = model._base_manager.using(connection.alias).exclude(  # noqa: SLF001
+                **{f'{field.name}__isnull': True}
+            )
+            if queryset.exclude(**{field.name: ''}).exists():
+                return True
+    return False
+
+
 class Pkcs11AppSecretService(BaseAppSecretService):
     """PKCS#11-backed DEK/KEK implementation for app secrets."""
 
@@ -478,7 +546,7 @@ class Pkcs11AppSecretService(BaseAppSecretService):
                     msg = 'Wrapped DEK exists without its initialization marker. Restore consistent database state.'
                     raise AppSecretConfigurationError(msg)
                 return
-            if backend.dek_initialized or _setup_completed():
+            if backend.dek_initialized or _setup_completed() or _encrypted_data_exists():
                 msg = 'PKCS#11 DEK is missing in an initialized installation. Restore the database backup.'
                 raise AppSecretConfigurationError(msg)
             with self._open_session() as session:
@@ -1044,7 +1112,11 @@ class Pkcs11AppSecretService(BaseAppSecretService):
 
 
 def get_app_secret_service() -> BaseAppSecretService:
-    """Return the active application-secret service implementation."""
+    """Return the active application-secret service, cached per process."""
+    with _SERVICE_CACHE_LOCK:
+        cached = _SERVICE_CACHE['service']
+    if cached is not None:
+        return cached
     ensure_local_software_backends()
     backend = AppSecretBackendModel.objects.select_related('software_config', 'pkcs11_config').first()
     if backend is None:
@@ -1053,12 +1125,18 @@ def get_app_secret_service() -> BaseAppSecretService:
 
     try:
         if backend.backend_kind == AppSecretBackendKind.PKCS11:
-            return Pkcs11AppSecretService(backend.pkcs11_config)
-        if backend.backend_kind == AppSecretBackendKind.SOFTWARE:
-            return SoftwareAppSecretService(backend.software_config)
+            service: BaseAppSecretService = Pkcs11AppSecretService(backend.pkcs11_config)
+        elif backend.backend_kind == AppSecretBackendKind.SOFTWARE:
+            service = SoftwareAppSecretService(backend.software_config)
+        else:
+            msg = f'Unsupported app-secret backend kind {backend.backend_kind!r}.'
+            raise AppSecretConfigurationError(msg)
     except ObjectDoesNotExist as exception:
         msg = 'Application-secret configuration is missing. Restore the installation database backup.'
         raise AppSecretConfigurationError(msg) from exception
+    with _SERVICE_CACHE_LOCK:
+        _SERVICE_CACHE['service'] = service
+    return service
 
     msg = f'Unsupported app-secret backend kind {backend.backend_kind!r}.'
     raise AppSecretConfigurationError(msg)

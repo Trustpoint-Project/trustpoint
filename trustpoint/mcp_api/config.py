@@ -5,8 +5,6 @@
 
 from __future__ import annotations
 
-import ipaddress
-from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from django.conf import settings
@@ -15,9 +13,6 @@ from django.urls import reverse
 
 from mcp_api.constants import TOOL_CATEGORY_KEYS
 from mcp_api.models import McpServerConfig
-
-if TYPE_CHECKING:
-    from django.http import HttpRequest
 
 
 def mcp_enabled() -> bool:
@@ -53,29 +48,6 @@ def public_origin() -> str:
     """Return the deployment origin derived from settings, never from request headers."""
     parts = urlsplit(mcp_resource_url() or oauth_issuer() or str(settings.TRUSTPOINT_PUBLIC_ORIGIN))
     return f'{parts.scheme}://{parts.netloc}'
-
-
-def _trusted_proxy(remote: str) -> bool:
-    """Return whether the request came from a configured proxy address."""
-    try:
-        peer = ipaddress.ip_address(remote)
-    except ValueError:
-        return False
-    for network in getattr(settings, 'TRUSTPOINT_TRUSTED_PROXY_IPS', ()):
-        try:
-            if peer in ipaddress.ip_network(network, strict=False):
-                return True
-        except ValueError:
-            continue
-    return False
-
-
-def source_address(request: HttpRequest) -> str:
-    """Return the client address, trusting the proxy header only from configured proxies."""
-    remote = str(request.META.get('REMOTE_ADDR', ''))
-    if _trusted_proxy(remote):
-        return str(request.META.get('HTTP_X_REAL_IP') or remote)[:64]
-    return remote[:64]
 
 
 def token_endpoint() -> str:

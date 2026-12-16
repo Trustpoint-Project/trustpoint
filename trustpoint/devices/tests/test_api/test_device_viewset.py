@@ -206,6 +206,18 @@ class TestDeviceViewSetCreate:
         assert 'id' in response.data
         assert response.data['rfc_4122_uuid'] is not None
 
+    def test_create_invalid_common_name_returns_400(
+        self, authenticated_client: APIClient, no_onboarding_config: NoOnboardingConfigModel
+    ) -> None:
+        """POST with unsafe common name characters returns the shared validation message."""
+        payload = {
+            'common_name': 'bad@host',
+            'no_onboarding_config': {'pki_protocols': no_onboarding_config.pki_protocols},
+        }
+        response = authenticated_client.post(reverse('device-list'), payload, format='json')
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert 'Common name can only contain letters, numbers, spaces, underscores, and hyphens.' in str(response.data)
+
     def test_create_invalid_device_type_returns_400(
         self, authenticated_client: APIClient, no_onboarding_config: NoOnboardingConfigModel
     ) -> None:
@@ -245,6 +257,24 @@ class TestDeviceViewSetUpdate:
         assert response.data['serial_number'] == 'SN-UPDATED'
         device.refresh_from_db()
         assert device.serial_number == 'SN-UPDATED'
+
+    def test_patch_writes_a_device_update_audit_entry(
+        self, authenticated_client: APIClient, device: DeviceModel
+    ) -> None:
+        """A field change is recorded with the changed field and the actor."""
+        from management.models.audit_log import AuditLog
+
+        url = reverse('device-detail', args=[device.pk])
+
+        response = authenticated_client.patch(url, {'serial_number': 'SN-AUDITED'}, format='json')
+
+        assert response.status_code == status.HTTP_200_OK
+        entry = AuditLog.objects.get(
+            operation_type=AuditLog.OperationType.DEVICE_UPDATED, target_object_id=str(device.pk)
+        )
+        assert entry.details['changed_fields'] == {
+            'serial_number': {'before': device.serial_number, 'after': 'SN-AUDITED'}
+        }
 
     def test_patch_missing_device_returns_404(self, authenticated_client: APIClient) -> None:
         """PATCH on a non-existent device returns 404."""

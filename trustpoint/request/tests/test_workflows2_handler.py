@@ -26,7 +26,7 @@ def _create_rejected_request_run(*, trigger_on: str) -> Workflow2Run:
         trigger_on=trigger_on,
         event_json={'x': 1},
         source_json={'trustpoint': True},
-        status=Workflow2Run.STATUS_FINISHED,
+        status=Workflow2Run.STATUS_REJECTED,
         finalized=True,
     )
     definition = Workflow2Definition.objects.create(
@@ -42,7 +42,7 @@ def _create_rejected_request_run(*, trigger_on: str) -> Workflow2Run:
         definition=definition,
         event_json={'x': 1},
         vars_json={},
-        status=Workflow2Instance.STATUS_FINISHED,
+        status=Workflow2Instance.STATUS_REJECTED,
     )
     Workflow2Approval.objects.create(
         instance=instance,

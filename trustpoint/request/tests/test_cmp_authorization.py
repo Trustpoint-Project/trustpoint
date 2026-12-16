@@ -98,16 +98,19 @@ class TestCmpRevocationAuthorization:
         ctx = CmpRevocationRequestContext(
             operation='revocation',
             cert_serial_number='1234',
-            client_certificate=Mock(),
+            client_certificate=Mock(serial_number=0x1234),
             device=device,
             domain=domain,
         )
         issued = Mock(
             credential=Mock(certificate_or_error=Mock(serial_number='1234')),
-            device_id=device.id,
-            domain_id=domain.id,
+            device_id=device.pk,
+            domain_id=domain.pk,
         )
-        with patch.object(IssuedCredentialModel, 'get_credential_for_certificate', return_value=issued):
+        with (
+            patch.object(IssuedCredentialModel, 'get_credential_for_certificate', return_value=issued),
+            patch('request.authorization.cmp.get_credential_for_serial_number', return_value=issued),
+        ):
             CmpRevocationAuthorization().authorize(ctx)
         assert ctx.credential_to_revoke is issued
 
@@ -116,7 +119,7 @@ class TestCmpRevocationAuthorization:
         ctx = CmpRevocationRequestContext(
             operation='revocation',
             cert_serial_number='1234',
-            client_certificate=Mock(),
+            client_certificate=Mock(serial_number=0x5678),
             domain=Mock(),
             device=target_device,
         )
@@ -499,9 +502,9 @@ def test_self_revocation_rejects_signer_from_another_device() -> None:
     context = CmpRevocationRequestContext(
         operation='revocation',
         cert_serial_number='1234',
-        client_certificate=Mock(),
-        device=Mock(id=7),
-        domain=Mock(id=11),
+        client_certificate=Mock(serial_number=0x1234),
+        device=Mock(id=7, pk=7),
+        domain=Mock(id=11, pk=11),
     )
     other_device_credential = Mock(
         credential=Mock(certificate_or_error=Mock(serial_number='1234')),

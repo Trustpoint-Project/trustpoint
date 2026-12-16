@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from devices.models import DeviceModel
 from management.models import NotificationModel
-from management.notifications import notify_operational_issue, resolve_operational_issue
+from management.notifications import notify_operational_issue, resolve_notification, resolve_operational_issue
 
 
 class Command(BaseCommand):
@@ -83,9 +83,22 @@ class Command(BaseCommand):
         stale_events = (
             NotificationModel.objects.filter(
                 message_type=NotificationModel.NotificationMessageType.GDS_PUSH_FAILED,
+                event__startswith='GDS_PUSH_FAILED_',
             )
             .exclude(event__in=active_events)
             .values_list('event', flat=True)
         )
         for event in stale_events:
             resolve_operational_issue(event, strict=True)
+        for notification in (
+            NotificationModel.objects.filter(
+                event__startswith='GDS_PUSH_RECONCILIATION_FAILED_',
+            )
+            .exclude(
+                device__opc_ua_gds_push_config__opc_gds_push_enable_periodic_update=True,
+            )
+            .exclude(
+                statuses__status='SOLV',
+            )
+        ):
+            resolve_notification(notification)

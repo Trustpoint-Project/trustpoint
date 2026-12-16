@@ -5,8 +5,9 @@
 
 from __future__ import annotations
 
+import json
 import textwrap
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
@@ -28,6 +29,11 @@ if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
 
 
+def _pretty_ir(ir: dict[str, Any] | None) -> str:
+    """Render the compiled IR as indented JSON for the preview pane."""
+    return json.dumps(ir, indent=2, sort_keys=True, default=str) if ir else ''
+
+
 class WF2DefPermReqMixin(UserPermissionRequiredMixin):
     """Mixin requiring the user to have the 'users.manage_workflow' permission."""
 
@@ -36,7 +42,8 @@ class WF2DefPermReqMixin(UserPermissionRequiredMixin):
 
 
 class Workflow2DefinitionListView(
-    WF2DefPermReqMixin, PageContextMixin, LoginRequiredMixin, ListView[Workflow2Definition]):
+    WF2DefPermReqMixin, PageContextMixin, LoginRequiredMixin, ListView[Workflow2Definition]
+):
     """Show saved Workflow 2 definitions."""
 
     page_category = 'workflows2'
@@ -123,6 +130,7 @@ class Workflow2DefinitionCreateView(WF2DefPermReqMixin, PageContextMixin, LoginR
         obj, res = svc.create_definition(
             enabled=bool(form.cleaned_data['enabled']),
             yaml_text=form.cleaned_data['yaml_text'],
+            actor=request.user,
         )
 
         if not res.ok:
@@ -182,7 +190,7 @@ class Workflow2DefinitionEditView(WF2DefPermReqMixin, PageContextMixin, LoginReq
                 'form': form,
                 'definition': obj,
                 'compile_error': None,
-                'ir_json': obj.ir_json,
+                'ir_json': _pretty_ir(obj.ir_json),
             },
         )
 
@@ -201,7 +209,7 @@ class Workflow2DefinitionEditView(WF2DefPermReqMixin, PageContextMixin, LoginReq
                     'form': form,
                     'definition': obj,
                     'compile_error': None,
-                    'ir_json': obj.ir_json,
+                    'ir_json': _pretty_ir(obj.ir_json),
                 },
             )
 
@@ -210,6 +218,7 @@ class Workflow2DefinitionEditView(WF2DefPermReqMixin, PageContextMixin, LoginReq
             definition=obj,
             enabled=bool(form.cleaned_data['enabled']),
             yaml_text=form.cleaned_data['yaml_text'],
+            actor=request.user,
         )
 
         if not res.ok:
@@ -222,7 +231,7 @@ class Workflow2DefinitionEditView(WF2DefPermReqMixin, PageContextMixin, LoginReq
                     'form': form,
                     'definition': obj,
                     'compile_error': res.error,
-                    'ir_json': obj.ir_json,
+                    'ir_json': _pretty_ir(obj.ir_json),
                 },
             )
 
@@ -236,7 +245,7 @@ class Workflow2DefinitionEditView(WF2DefPermReqMixin, PageContextMixin, LoginReq
                     'form': form,
                     'definition': obj,
                     'compile_error': 'Workflow update completed without returning a definition.',
-                    'ir_json': obj.ir_json,
+                    'ir_json': _pretty_ir(obj.ir_json),
                 },
             )
         messages.success(request, 'Workflow updated.')

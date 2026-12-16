@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import logging
 from typing import TYPE_CHECKING, Any
 
 from django import forms
@@ -31,9 +30,6 @@ if TYPE_CHECKING:
     from django.utils.datastructures import MultiValueDict
 
     from pki.models import CaModel
-    from pki.models.ca_rollover import CaRolloverModel
-
-logger = logging.getLogger(__name__)
 
 
 class ImportCaRolloverForm(IssuingCaImportMixin, LoggerMixin, forms.Form):
@@ -73,18 +69,19 @@ class ImportCaRolloverForm(IssuingCaImportMixin, LoggerMixin, forms.Form):
     )
 
     def clean(self) -> dict[str, Any] | None:
-        """Validate the PKCS#12 file and create the new Issuing CA."""
+        """Validate the replacement CA without importing its private key."""
         cleaned_data = super().clean()
-        if not cleaned_data:
+        if self.errors or not cleaned_data:
             return cleaned_data
 
-        unique_name = cleaned_data.get('unique_name')
         pkcs12_file = cleaned_data.get('pkcs12_file')
         pkcs12_password = cleaned_data.get('pkcs12_password')
 
         pkcs12_raw = read_pkcs12_upload(
-            pkcs12_file, missing_message=_('PKCS#12 file is required.'),
-            read_message=_('Failed to read the uploaded file.'), read_error_code=None,
+            pkcs12_file,
+            missing_message=_('PKCS#12 file is required.'),
+            read_message=_('Failed to read the uploaded file.'),
+            read_error_code=None,
         )
         password_bytes = encode_credential_password(pkcs12_password, pkcs12=True)
         try:
@@ -110,20 +107,23 @@ class ImportCaRolloverForm(IssuingCaImportMixin, LoggerMixin, forms.Form):
         chain = list(credential_serializer.additional_certificates or [])
         self._verify_ca_cert_with_chain(cert_crypto, chain)
 
-        # Import the CA through the crypto backend instead of using PrivateKeyReference
+        cleaned_data.update(credential_serializer=credential_serializer)
+        return cleaned_data
+
+    def save(self) -> CaModel:
+        """Import the validated key and certificate after the rollover lock is held."""
+        serializer = self.cleaned_data['credential_serializer']
         try:
-            new_ca = self._create_protected_import_issuing_ca(
-                unique_name=unique_name or None,
-                cert=cert_crypto,
-                credential_serializer=credential_serializer,
-                chain=chain,
+            self._new_issuing_ca = self._create_protected_import_issuing_ca(
+                unique_name=self.cleaned_data.get('unique_name') or None,
+                cert=serializer.certificate,
+                credential_serializer=serializer,
+                chain=list(serializer.additional_certificates or []),
                 backend_class=TrustpointCryptoBackend,
             )
         except ProviderConfigurationError as exc:
             self._raise_validation_error(str(exc))
-
-        self._new_issuing_ca = new_ca
-        return cleaned_data
+        return self._new_issuing_ca
 
     @property
     def new_issuing_ca(self) -> CaModel:
@@ -175,30 +175,12 @@ class ImportCaRolloverStrategy(RolloverStrategy):
         return ImportCaRolloverForm(data=data, files=files)
 
     def create_new_ca(self, form: forms.Form, old_ca: CaModel) -> CaModel | None:
-        """Return the new CA created during form validation."""
+        """Import the replacement CA inside the locked rollover transaction."""
         _ = old_ca
         if not isinstance(form, (ImportCaRolloverForm, SeparateFilesCaRolloverForm)):
             msg = 'Expected ImportCaRolloverForm or SeparateFilesCaRolloverForm instance.'
             raise TypeError(msg)
-        return form.new_issuing_ca
-
-    def on_complete(self, rollover: CaRolloverModel) -> None:
-        """Reassign domains and deactivate the old CA when rollover completes."""
-        old_ca = rollover.old_issuing_ca
-        new_ca = rollover.new_issuing_ca
-
-        if new_ca is not None:
-            updated = old_ca.domains.update(issuing_ca=new_ca)
-            logger.info(
-                'Reassigned %d domain(s) from old CA %s to new CA %s.',
-                updated,
-                old_ca.unique_name,
-                new_ca.unique_name,
-            )
-
-        old_ca.is_active = False
-        old_ca.save(update_fields=['is_active'])
-        logger.info('Deactivated old CA %s after rollover completion.', old_ca.unique_name)
+        return form.save()
 
     def get_template_name(self) -> str:
         """Return the template for import-specific form fields."""

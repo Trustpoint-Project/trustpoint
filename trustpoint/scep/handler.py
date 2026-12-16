@@ -114,6 +114,37 @@ class ScepPkiOperationHandler(LoggerMixin):
         self.server_key = server_key
         self.server_cert = credential.get_certificate()
 
+    def _decrypt_request(self, enveloped_data: bytes) -> bytes:
+        """Accept requests addressed to the previous SCEP key during rotation."""
+        try:
+            return decrypt_pkcs_pki_envelope(enveloped_data, self.server_key, self.server_cert)
+        except ScepProtocolError as exc:
+            if exc.fail_info != FailInfo.BAD_CERT_ID:
+                raise
+            from scep.models import ScepServerConfigModel  # noqa: PLC0415
+
+            config = (
+                ScepServerConfigModel.objects.select_related('previous_server_credential__certificate')
+                .filter(
+                    domain=self.domain,
+                    previous_server_credential_until__gt=timezone.now(),
+                )
+                .first()
+            )
+            previous = config.previous_server_credential if config is not None else None
+            if previous is None or previous.certificate is None:
+                raise
+            certificate = previous.get_certificate()
+            if certificate.not_valid_after_utc <= timezone.now():
+                raise
+            private_key = previous.get_private_key()
+            if not isinstance(private_key, rsa.RSAPrivateKey):
+                raise
+            csr_der = decrypt_pkcs_pki_envelope(enveloped_data, private_key, certificate)
+            self.server_key = private_key
+            self.server_cert = certificate
+            return csr_der
+
     # ------------------------------------------------------------------ entry point
     def handle(self, body: bytes) -> ScepHttpResult:
         """Process the POST body; protocol failures are returned as CertRep FAILURE."""
@@ -165,7 +196,7 @@ class ScepPkiOperationHandler(LoggerMixin):
             raise ScepProtocolError(FailInfo.BAD_REQUEST, 'Unsupported SCEP message type.')
         if message.enveloped_data is None:
             raise ScepProtocolError(FailInfo.BAD_REQUEST, 'The request carries no pkcsPKIEnvelope.')
-        csr_der = decrypt_pkcs_pki_envelope(message.enveloped_data, self.server_key, self.server_cert)
+        csr_der = self._decrypt_request(message.enveloped_data)
         csr = self._load_csr(csr_der)
         if message.message_type == MessageType.PKCS_REQ:
             try:
@@ -243,21 +274,6 @@ class ScepPkiOperationHandler(LoggerMixin):
             raise ScepProtocolError(FailInfo.BAD_REQUEST, _GENERIC_FAILURE_TEXT) from exc
         if ctx.issued_certificate is None:
             raise ScepProtocolError(FailInfo.BAD_REQUEST, _GENERIC_FAILURE_TEXT)
-        AuditLog.create_entry(
-            operation_type=(
-                AuditLog.OperationType.SCEP_ENROLLMENT
-                if authenticated.operation == 'pkcsreq'
-                else AuditLog.OperationType.SCEP_RENEWAL
-            ),
-            target=device,
-            target_display=f'Device: {device.common_name} | Domain: {self.domain.unique_name} | Protocol: scep',
-            details={
-                'transaction_id': message.transaction_id,
-                'operation': authenticated.operation,
-                'certificate_profile': profile.unique_name,
-                'serial_number': format(ctx.issued_certificate.serial_number, 'x'),
-            },
-        )
         return self._success_response(
             message,
             [ctx.issued_certificate],
@@ -297,15 +313,38 @@ class ScepPkiOperationHandler(LoggerMixin):
                 'message_type': int(message_type),
                 'digest': request_digest,
                 'cert_sha256': ctx.issued_certificate.fingerprint(hashes.SHA256()).hex().upper(),
+                'recorded_at': timezone.now().isoformat(),
             }
             # Replay protection only needs recent transaction IDs. Keep the JSON bounded.
-            transactions = dict(list(transactions.items())[-_MAX_SCEP_TRANSACTIONS:])
+            transactions = dict(
+                sorted(transactions.items(), key=lambda item: (item[1].get('recorded_at', ''), item[0]))[
+                    -_MAX_SCEP_TRANSACTIONS:
+                ]
+            )
             locked.scep_transactions = transactions
             update_fields = ['scep_transactions']
             if ctx.operation == 'pkcsreq':
                 locked.scep_challenge_consumed_at = timezone.now()
                 update_fields.append('scep_challenge_consumed_at')
             locked.save(update_fields=update_fields)
+            AuditLog.create_entry(
+                operation_type=(
+                    AuditLog.OperationType.SCEP_ENROLLMENT
+                    if ctx.operation == 'pkcsreq'
+                    else AuditLog.OperationType.SCEP_RENEWAL
+                ),
+                target=ctx.device if ctx.device is not None else self.domain,
+                target_display=(
+                    f'Device: {ctx.device.common_name if ctx.device else "Unknown"}'
+                    f' | Domain: {self.domain.unique_name} | Protocol: scep'
+                ),
+                details={
+                    'transaction_id': message.transaction_id,
+                    'operation': ctx.operation,
+                    'certificate_profile': ctx.cert_profile_str,
+                    'serial_number': format(ctx.issued_certificate.serial_number, 'x'),
+                },
+            )
             config.scep_transactions = transactions
             if ctx.operation == 'pkcsreq':
                 config.scep_challenge_consumed_at = locked.scep_challenge_consumed_at

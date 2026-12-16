@@ -18,7 +18,7 @@ from django.core.management import call_command
 from django.utils import timezone
 from trustpoint_core.oid import HashAlgorithm, NamedCurve, PublicKeyAlgorithmOid
 
-from management.models import NotificationModel, SecurityConfig
+from management.models import NotificationModel, NotificationStatus, SecurityConfig
 from pki.authorization import PkiSecurityAuthorization
 from pki.models import CaModel, CertificateModel, CredentialModel
 from pki.security_policy import (
@@ -256,7 +256,7 @@ def test_snapshot_does_not_follow_later_config_mutations(policy_keys):
 def test_verification_reads_one_policy_snapshot(policy_keys):
     """All checks within certificate verification share one DB configuration read."""
     certificate, _ = _material(policy_keys['ec256'])
-    with patch('pki.util.x509.SecurityConfig.objects.first', return_value=_config()) as lookup:
+    with patch('pki.util.x509.SecurityConfig.get_single', return_value=_config()) as lookup:
         CertificateVerifier.verify_ca_cert(certificate, [certificate])
     lookup.assert_called_once_with()
 
@@ -319,6 +319,33 @@ def test_notification_commands_follow_shared_policy_and_deduplicate(policy_keys,
     for _ in range(2):
         call_command(command, stdout=StringIO())
     assert NotificationModel.objects.filter(event=event, certificate=model).count() == 1
+
+
+def test_policy_notifications_reopen_after_solving_and_resolve_when_policy_allows(policy_keys):
+    """Solved policy alerts do not suppress later violations, and stale alerts are resolved."""
+    config = _config(rsa_minimum_key_size=3072)
+    config.save()
+    certificate, _ = _material(policy_keys['rsa'])
+    model = CertificateModel.save_certificate(certificate)
+    call_command('check_for_insufficient_key_length', stdout=StringIO())
+    notification = NotificationModel.objects.get(event='INSUFFICIENT_KEY_LENGTH', certificate=model)
+    solved, _ = NotificationStatus.objects.get_or_create(status=NotificationStatus.StatusChoices.SOLVED)
+    notification.statuses.add(solved)
+
+    call_command('check_for_insufficient_key_length', stdout=StringIO())
+    active = NotificationModel.objects.filter(event='INSUFFICIENT_KEY_LENGTH', certificate=model).exclude(
+        statuses__status=NotificationStatus.StatusChoices.SOLVED
+    )
+    assert active.count() == 1
+
+    config.rsa_minimum_key_size = 0
+    config.save()
+    call_command('check_for_insufficient_key_length', stdout=StringIO())
+    assert (
+        not NotificationModel.objects.filter(event='INSUFFICIENT_KEY_LENGTH', certificate=model)
+        .exclude(statuses__status=NotificationStatus.StatusChoices.SOLVED)
+        .exists()
+    )
 
 
 def test_combined_policy_command_reports_all_checks_in_one_run(policy_keys):

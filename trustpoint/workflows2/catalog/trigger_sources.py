@@ -10,6 +10,9 @@ from typing import Any
 from devices.models import DeviceModel
 from pki.models import CaModel, DomainModel
 
+# shortcut: catalog is capped per source; add a search-backed picker when sites outgrow the editor.
+MAX_TRIGGER_SOURCE_ITEMS = 500
+
 
 def build_trigger_source_catalog() -> dict[str, Any]:
     """Return human-readable CA, domain, and device choices for trigger filters."""
@@ -20,7 +23,9 @@ def build_trigger_source_catalog() -> dict[str, Any]:
             'active': bool(ca.is_active),
             'type': ca.get_ca_type_display() if ca.ca_type is not None else '',
         }
-        for ca in CaModel.objects.only('id', 'unique_name', 'is_active', 'ca_type').order_by('unique_name')
+        for ca in CaModel.objects.only('id', 'unique_name', 'is_active', 'ca_type').order_by('unique_name')[
+            :MAX_TRIGGER_SOURCE_ITEMS
+        ]
     ]
 
     domains = [
@@ -34,7 +39,7 @@ def build_trigger_source_catalog() -> dict[str, Any]:
         for domain in (
             DomainModel.objects.select_related('issuing_ca')
             .only('id', 'unique_name', 'is_active', 'issuing_ca_id', 'issuing_ca__unique_name')
-            .order_by('unique_name')
+            .order_by('unique_name')[:MAX_TRIGGER_SOURCE_ITEMS]
         )
     ]
 
@@ -49,7 +54,7 @@ def build_trigger_source_catalog() -> dict[str, Any]:
         for device in (
             DeviceModel.objects.select_related('domain')
             .only('id', 'common_name', 'serial_number', 'domain_id', 'domain__unique_name')
-            .order_by('common_name')
+            .order_by('common_name')[:MAX_TRIGGER_SOURCE_ITEMS]
         )
     ]
 

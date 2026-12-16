@@ -44,10 +44,12 @@ from rest_framework_simplejwt.utils import get_md5_hash_password
 
 from mcp_api.audit import record_mcp_event_safely
 from mcp_api.auth import human_mcp_user
-from mcp_api.config import enabled_config, mcp_enabled, mcp_resource_url, oauth_issuer, source_address
+from mcp_api.config import enabled_config, mcp_enabled, mcp_resource_url, oauth_issuer
 from mcp_api.constants import MAX_REQUEST_BYTES
 from mcp_api.models import McpAuthorizationCode, McpOAuthClient, McpRefreshTokenUse
 from mcp_api.revocation import current_epoch, is_token_revoked
+from util.client_address import client_address
+from util.rate_limit import increment_counter_below
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponseBase
@@ -186,14 +188,7 @@ def _registration_budget(source: str) -> None:
     """Apply a small per-address budget so anonymous registration cannot flood the table."""
     minute = int(timezone.now().timestamp()) // 60
     key = f'mcp-client-registration:{source or "unknown"}:{minute}'
-    try:
-        # shortcut: FileBasedCache increments are not atomic across workers; the
-        # budget is approximate, which is enough to stop accidental floods.
-        count = 1 if cache.add(key, 1, timeout=70) else int(cache.incr(key))
-    except ValueError:
-        count = int(cache.get(key, 0)) + 1
-        cache.set(key, count, timeout=70)
-    if count > REGISTRATIONS_PER_MINUTE:
+    if not increment_counter_below(key, REGISTRATIONS_PER_MINUTE, cache_backend=cache):
         raise OAuthError('temporarily_unavailable', _('Too many registration requests.'), 429)
 
 
@@ -268,6 +263,7 @@ def exchange_authorization_code(
         return _issue_tokens(row.user)
 
 
+@transaction.atomic
 def refresh_access_token(*, refresh_token: object) -> dict[str, Any]:  # noqa: C901 - explicit grant checks
     """Mint a new MCP-bound access token from a valid refresh token."""
     if not mcp_enabled():
@@ -318,10 +314,8 @@ def authorization_response(request: HttpRequest, *, source: dict[str, Any]) -> H
         return redirect_to_login(request.get_full_path(), resolve_url(settings.LOGIN_URL))
     user = cast('TrustpointUser', user)
 
-    params = {
-        name: _text(source.get(name), MAX_STATE_LENGTH if name == 'state' else MAX_FIELD_LENGTH)
-        for name in AUTHORIZATION_PARAMETERS
-    }
+    params = {name: _text(source.get(name)) for name in AUTHORIZATION_PARAMETERS if name != 'state'}
+    params['state'] = source.get('state', '')
     try:
         client, redirect_uri = _validate_authorization_request(params, user)
     except OAuthError as exception:
@@ -369,6 +363,8 @@ def authorization_response(request: HttpRequest, *, source: dict[str, Any]) -> H
 
 def _validate_authorization_request(params: dict[str, str], user: Any) -> tuple[McpOAuthClient, str]:
     """Return the registered client and redirect URI, or raise a safe OAuth error."""
+    if len(params['state']) > MAX_STATE_LENGTH:
+        raise OAuthError('invalid_request', _('The state parameter is too long.'))
     if params['response_type'] != 'code':
         raise OAuthError('unsupported_response_type', _('Only response_type=code is supported.'))
     if not params['client_id']:
@@ -443,7 +439,7 @@ class ClientRegistrationView(View):
             )
         try:
             payload = json.loads(body or b'{}')
-            registration = register_client(payload, source_address(request))
+            registration = register_client(payload, client_address(request))
         except OAuthError as exception:
             return _json(
                 {'error': exception.code, 'error_description': exception.description},

@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import time
+from copy import copy
 from io import BytesIO
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import quote, urlencode
@@ -52,8 +53,12 @@ from setup_wizard.models import SetupWizardCompletedModel
 from trustpoint.logger import LoggerMixin
 from trustpoint.views.base import ContextDataMixin
 from users import audit, oidc
-from users.authentication import CERTIFICATE_LOGIN_ERROR_SESSION_KEY, REJECTED_CERTIFICATE_SESSION_KEY
-from users.form import TrustpointUserDetailsForm, UserClientCertificateForm
+from users.authentication import (
+    CERTIFICATE_LOGIN_ERROR_SESSION_KEY,
+    OIDC_ERROR_SESSION_KEY,
+    REJECTED_CERTIFICATE_SESSION_KEY,
+)
+from users.form import TrustpointUserDetailsForm, UserClientCertificateForm, UserOTPResetForm
 from users.models import (
     MAX_TOKEN_LENGTH,
     BuiltinRole,
@@ -93,9 +98,11 @@ class PasswordChangeRequiredView(LoginRequiredMixin, FormView[TrustpointPassword
     def form_valid(self, form: TrustpointPasswordChangeForm) -> HttpResponse:
         """Change the password, clear the requirement, and keep the session active."""
         user = cast('TrustpointUser', self.request.user)
-        form.save()
-        user.must_change_password = False
-        user.save(update_fields=['must_change_password'])
+        with transaction.atomic():
+            form.save()
+            user.must_change_password = False
+            user.save(update_fields=['must_change_password'])
+            audit.record_account_security_action(user=user, actor=user, action='password_changed')
         update_session_auth_hash(self.request, user)
         messages.success(self.request, gettext('Password changed successfully.'))
         return super().form_valid(form)
@@ -112,11 +119,14 @@ class TrustpointProfileView(LoginRequiredMixin, UpdateView[TrustpointUser, Trust
         """Return the requested user when self-editing or managing users."""
         current_user = cast('TrustpointUser', self.request.user)
         target_pk = self.kwargs.get('pk')
-        if target_pk is None or target_pk == current_user.pk:
+        if target_pk is None or str(target_pk) == str(current_user.pk):
             return current_user
         if not current_user.has_perm(AppPermissions.MANAGE_USERS):
             raise PermissionDenied
-        return TrustpointUser.objects.get(pk=target_pk)
+        target = get_object_or_404(TrustpointUser, pk=target_pk)
+        if target.is_superuser and not current_user.is_superuser:
+            raise PermissionDenied
+        return target
 
     def get_form_kwargs(self) -> dict[str, Any]:
         """Pass the current user so role/organization fields can be permission-aware."""
@@ -158,8 +168,14 @@ class TrustpointProfileView(LoginRequiredMixin, UpdateView[TrustpointUser, Trust
             self.object = self.get_object()
             if not request.user.has_perm(AppPermissions.MANAGE_USERS):
                 raise PermissionDenied
-            self.object.must_change_password = True
-            self.object.save(update_fields=['must_change_password'])
+            with transaction.atomic():
+                self.object.must_change_password = True
+                self.object.save(update_fields=['must_change_password'])
+                audit.record_account_security_action(
+                    user=self.object,
+                    actor=request.user,
+                    action='password_change_required',
+                )
             messages.success(
                 request,
                 gettext('The user will be required to change their password at their next login.'),
@@ -223,6 +239,14 @@ class TrustpointProfileView(LoginRequiredMixin, UpdateView[TrustpointUser, Trust
             return self.form_invalid(form)
         self.object = form.save(commit=False)
         self.object.save(update_fields=form.changed_data)
+        if role_changed and original_user.role_id != self.object.role_id:
+            audit.record_role_changed(
+                user=self.object,
+                role_before=original_user.role.name if original_user.role_id else '',
+                role_after=self.object.role.name if self.object.role_id else '',
+                reason='profile_update',
+                actor=cast('TrustpointUser', self.request.user),
+            )
         user = cast('TrustpointUser', self.request.user)
         translation.activate(user.language)
         timezone.activate(user.timezone)
@@ -247,12 +271,15 @@ class UserProfileDeleteView(LoginRequiredMixin, DeleteView[TrustpointUser, forms
         """Allow self-deletion and require manage-users permission for another account."""
         current_user = cast('TrustpointUser', self.request.user)
         target_pk = self.kwargs.get('pk')
-        if target_pk is None or target_pk == current_user.pk:
+        if target_pk is None or str(target_pk) == str(current_user.pk):
             return current_user
         if not current_user.has_perm(AppPermissions.MANAGE_USERS):
             raise PermissionDenied
         user_queryset = queryset or TrustpointUser.objects.filter(account_type=TrustpointUser.AccountType.HUMAN)
-        return get_object_or_404(user_queryset, pk=target_pk)
+        target = get_object_or_404(user_queryset, pk=target_pk)
+        if target.is_superuser and not current_user.is_superuser:
+            raise PermissionDenied
+        return target
 
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         """Identify whether confirmation deletes the signed-in account."""
@@ -280,7 +307,12 @@ class UserProfileDeleteView(LoginRequiredMixin, DeleteView[TrustpointUser, forms
             return redirect('users:user-profile', pk=self.object.pk)
 
         username = self.object.username
+        audit_target = copy(self.object)
         self.object.delete()
+        audit.record_user_deleted(
+            user=audit_target,
+            actor=None if is_self_delete else cast('TrustpointUser', self.request.user),
+        )
         if is_self_delete:
             logout(self.request)
             messages.success(self.request, _('Your account was deleted.'))
@@ -385,6 +417,15 @@ class UserProfileCertificateAuthenticationView(UserProfileMixin, LoggerMixin, Fo
                     identifier=identifier,
                     is_active=True,
                 )
+                audit.record_account_security_action(
+                    user=user,
+                    actor=user,
+                    action='client_certificate_created',
+                    details={
+                        'identifier': association.identifier,
+                        'fingerprint': certificate_model.sha256_fingerprint,
+                    },
+                )
         except ValidationError as exc:
             form.add_error(None, exc)
         except IntegrityError:
@@ -430,8 +471,14 @@ class UserProfileClientCertificateActionView(UserProfileMixin, View):
                 pk=pk,
                 user=request.user,
             )
+            certificate = association.certificate
+            audit.record_account_security_action(
+                user=association.user,
+                actor=request.user,
+                action=f'client_certificate_{action}',
+                details={'identifier': association.identifier, 'fingerprint': certificate.sha256_fingerprint},
+            )
             if action == 'delete':
-                certificate = association.certificate
                 association.delete()
                 try:
                     with transaction.atomic():
@@ -495,7 +542,10 @@ class UserProfilePasswordChangeView(UserProfileMixin, PasswordChangeView):
 
     def form_valid(self, form: PasswordChangeForm) -> HttpResponse:
         """Save the password and keep the current session authenticated."""
-        response = super().form_valid(form)
+        user = cast('TrustpointUser', self.request.user)
+        with transaction.atomic():
+            response = super().form_valid(form)
+            audit.record_account_security_action(user=user, actor=user, action='password_changed')
         messages.success(self.request, _('Your password has been changed.'))
         return response
 
@@ -543,7 +593,13 @@ class ManagedUserPasswordChangeView(UserProfileMixin, FormView[TrustpointPasswor
     def form_valid(self, form: TrustpointPasswordSetForm) -> HttpResponse:
         """Save the new password and return to the target user's profile."""
         target_user = self.get_target_user()
-        form.save()
+        with transaction.atomic():
+            form.save()
+            audit.record_account_security_action(
+                user=target_user,
+                actor=self.request.user,
+                action='password_reset',
+            )
         messages.success(
             self.request,
             _('Password for %(username)s changed.') % {'username': target_user.username},
@@ -551,20 +607,44 @@ class ManagedUserPasswordChangeView(UserProfileMixin, FormView[TrustpointPasswor
         return redirect('users:user-profile', pk=target_user.pk)
 
 
-class UserProfileResetOTPView(UserProfileMixin, View):
-    """Reset only the signed-in user's authenticator and recovery codes."""
+class UserProfileResetOTPView(UserProfileMixin, FormView[UserOTPResetForm]):
+    """Reset only the signed-in user's authenticator after re-authentication."""
 
-    http_method_names = ('post',)
+    form_class = UserOTPResetForm
+    template_name = 'users/profile_reset_otp.html'
+    success_url = reverse_lazy('users:profile')
 
-    def post(self, request: HttpRequest, *_args: Any, **_kwargs: Any) -> HttpResponse:
-        """Remove the current user's authenticator while holding their user row lock."""
+    def form_valid(self, form: UserOTPResetForm) -> HttpResponse:
+        """Verify the password and/or OTP under row locks before removing the authenticator."""
+        password = str(form.cleaned_data.get('current_password') or '')
+        token = str(form.cleaned_data.get('otp_token') or '')
+        errors: dict[str, str] = {}
         with transaction.atomic():
-            user = get_object_or_404(TrustpointUser.objects.select_for_update(), pk=request.user.pk)
+            user = get_object_or_404(TrustpointUser.objects.select_for_update(), pk=self.request.user.pk)
             device = UserOTPDevice.objects.select_for_update().filter(user=user).first()
-            if device is not None:
+            has_password = user.has_usable_password()
+            if has_password and not user.check_password(password):
+                errors['current_password'] = str(_('The current password is not correct.'))
+            elif has_password and not PasswordPolicy.is_otp_required():
+                pass
+            elif not token or device is None or not device.confirmed or not device.verify_token(token):
+                errors['otp_token'] = str(_('Enter a valid authenticator code.'))
+            if errors:
+                audit.record_account_security_action(
+                    user=user,
+                    actor=user,
+                    action='otp_reset_failed',
+                    details={'reason': next(iter(errors))},
+                )
+            elif device is not None:
                 device.delete()
-        messages.success(request, _('Your authenticator has been reset. Set it up again when signing in.'))
-        return redirect('users:profile')
+                audit.record_account_security_action(user=user, actor=user, action='otp_reset')
+        if errors:
+            for field, message in errors.items():
+                form.add_error(field, message)
+            return self.form_invalid(form)
+        messages.success(self.request, _('Your authenticator has been reset. Set it up again when signing in.'))
+        return super().form_valid(form)
 
 
 SSO_REQUIRED_MESSAGE = _(
@@ -627,8 +707,9 @@ class TrustpointLoginView(LoginView):
             The HttpResponse object, which may be a redirect.
         """
         self.request.session.pop(PENDING_OTP_SESSION_KEY, None)
-        for _message in messages.get_messages(self.request):
-            pass
+        if not request.session.pop(OIDC_ERROR_SESSION_KEY, False):
+            for _message in messages.get_messages(request):
+                pass
 
         return super().get(request, *args, **kwargs)
 
@@ -644,8 +725,9 @@ class TrustpointLoginView(LoginView):
             The HttpResponse object, which may be a redirect.
         """
         self.request.session.pop(PENDING_OTP_SESSION_KEY, None)
-        for _message in messages.get_messages(self.request):
-            pass
+        if not request.session.pop(OIDC_ERROR_SESSION_KEY, False):
+            for _message in messages.get_messages(request):
+                pass
 
         return super().post(request, *args, **kwargs)
 

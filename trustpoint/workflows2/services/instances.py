@@ -10,9 +10,9 @@ from typing import TYPE_CHECKING
 from django.db import transaction
 from django.utils import timezone
 
-from management.models.workflows2 import WorkflowExecutionConfig
 from workflows2.engine.executor import WorkflowExecutor
 from workflows2.models import Workflow2Approval, Workflow2Instance, Workflow2Job, Workflow2StepRun
+from workflows2.services.dispatch import WorkflowDispatchService
 from workflows2.services.runtime import WorkflowRuntimeService
 from workflows2.services.transitions import WorkflowInstanceTransitionService, save_instance_status
 
@@ -25,6 +25,7 @@ NOT_RESUMABLE = 'not_resumable'
 STOPPED = 'stopped'
 NOT_STOPPABLE = 'not_stoppable'
 CANCELLED = 'cancelled'
+NOT_CANCELLABLE = 'not_cancellable'
 
 
 def resume_instance(instance_id: UUID) -> str:
@@ -33,22 +34,17 @@ def resume_instance(instance_id: UUID) -> str:
     Returns:
         ``RESUMED_INLINE``, ``RESUMED_QUEUED`` or ``NOT_RESUMABLE``.
     """
-    executor = WorkflowExecutor()
-    runtime = WorkflowRuntimeService(executor=executor)
-
+    dispatch = WorkflowDispatchService()
     with transaction.atomic():
         instance = Workflow2Instance.objects.select_for_update().get(id=instance_id)
         if not WorkflowInstanceTransitionService.is_resumable(instance.status):
             return NOT_RESUMABLE
+        Workflow2Job.fail_running_for_resume(instance)
         WorkflowInstanceTransitionService.mark_queued(instance)
         save_instance_status(instance)
-        Workflow2Job.get_or_create_active(instance=instance, kind=Workflow2Job.KIND_RUN, run_after=timezone.now())
-
-    config = WorkflowExecutionConfig.load()
-    if str(config.mode).lower() == WorkflowExecutionConfig.Mode.INLINE:
-        runtime.run_instance(Workflow2Instance.objects.get(id=instance_id))
-        return RESUMED_INLINE
-    return RESUMED_QUEUED
+        inline = dispatch.runs_inline()
+        dispatch.continue_instance(instance=instance)
+    return RESUMED_INLINE if inline else RESUMED_QUEUED
 
 
 def stop_instance(instance_id: UUID) -> str:
@@ -94,10 +90,12 @@ def cancel_instance(instance_id: UUID) -> str:
     """Cancel an instance together with its queued jobs and pending approvals.
 
     Returns:
-        ``CANCELLED``.
+        ``CANCELLED``, or ``NOT_CANCELLABLE`` for an instance that already ended.
     """
     with transaction.atomic():
         instance = Workflow2Instance.objects.select_for_update().get(id=instance_id)
+        if WorkflowInstanceTransitionService.is_terminal(instance.status):
+            return NOT_CANCELLABLE
         Workflow2Job.objects.filter(
             instance=instance,
             status__in=[Workflow2Job.STATUS_QUEUED, Workflow2Job.STATUS_RUNNING],

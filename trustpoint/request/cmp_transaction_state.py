@@ -198,19 +198,23 @@ class CmpTransactionState:
             return transaction_record
 
     @staticmethod
+    @transaction.atomic
     def sync_from_workflow2_run(*, run: Workflow2Run) -> None:
         """Synchronize CMP transactions that are waiting on one workflows2 run."""
         run_id = getattr(run, 'id', None)
         run_status = str(run.status)
         transactions = list(
-            CmpTransactionModel.objects.filter(
+            CmpTransactionModel.objects.select_for_update()
+            .filter(
                 backend=CmpTransactionModel.Backend.WORKFLOW2,
                 backend_reference=str(run_id),
                 status__in=[
                     CmpTransactionModel.Status.WAITING,
                     CmpTransactionModel.Status.PROCESSING,
                 ],
-            ).values_list('pk', 'backend', 'backend_reference', 'check_after_seconds')
+            )
+            .order_by('pk')
+            .values_list('pk', 'backend', 'backend_reference', 'check_after_seconds')
         )
         if not transactions:
             return

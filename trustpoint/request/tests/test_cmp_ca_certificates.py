@@ -66,6 +66,12 @@ def _certificates(message):
     return [x509.load_der_x509_certificate(encoder.encode(cert)) for cert in value]
 
 
+def _assert_unsigned(message):
+    """An unauthenticated request must never receive a CA-key signature."""
+    assert not message['header']['protectionAlg'].hasValue()
+    assert not message['protection'].hasValue()
+
+
 @pytest.mark.parametrize(
     'layout',
     [
@@ -113,7 +119,10 @@ def test_ca_certificates_rejects_invalid_requests(material, invalid):
     response = _post(message, f'/.well-known/cmp/p/{issued.domain.unique_name}/getcacerts')
     assert response['body'].getName() == 'error'
     assert int(response['body']['error']['pKIStatusInfo']['status']) == 2
-    _assert_signature(response, issued.domain.issuing_ca.credential.get_certificate())
+    if invalid in {'signature', 'unprotected'}:
+        _assert_unsigned(response)
+    else:
+        _assert_signature(response, issued.domain.issuing_ca.credential.get_certificate())
     assert not CmpTransactionModel.objects.exists()
 
 
@@ -138,7 +147,7 @@ def test_ca_certificates_rejects_pbm(material):
     CmpClient(context)._add_protection_shared_secret(message)
     response = _post(message, f'/.well-known/cmp/p/{issued.domain.unique_name}/getcacerts')
     assert response['body'].getName() == 'error'
-    _assert_signature(response, issued.domain.issuing_ca.credential.get_certificate())
+    _assert_unsigned(response)
 
 
 def test_ca_certificates_omits_empty_info_value(material):
@@ -271,7 +280,7 @@ def test_ca_certificates_rejects_revoked_signer(material):
     issued.revoke()
     response = _post(_request(certificate, key), f'/.well-known/cmp/p/{issued.domain.unique_name}/getcacerts')
     assert response['body'].getName() == 'error'
-    _assert_signature(response, issued.domain.issuing_ca.credential.get_certificate())
+    _assert_unsigned(response)
 
 
 @pytest.mark.parametrize('oid', [CA_CERTS_OID, '1.2.3.4'])

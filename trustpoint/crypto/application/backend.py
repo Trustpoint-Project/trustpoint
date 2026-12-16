@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from crypto.domain.algorithms import SupportedPublicKey
     from crypto.domain.policies import KeyPolicy
     from crypto.domain.refs import ManagedKeyRef, ManagedKeyVerification
-    from crypto.domain.specs import KeySpec, SignRequest
+    from crypto.domain.specs import DecryptRequest, KeySpec, SignRequest
 
 
 class CryptoBackend(Protocol):
@@ -43,3 +43,6 @@ class CryptoBackend(Protocol):
 
     def sign(self, *, key: ManagedKeyRef, data: bytes, request: SignRequest) -> bytes:
         """Sign bytes with a managed key."""
+
+    def decrypt(self, *, key: ManagedKeyRef, ciphertext: bytes, request: DecryptRequest) -> bytes:
+        """Decrypt bytes with a managed key."""

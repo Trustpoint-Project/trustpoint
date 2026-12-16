@@ -49,7 +49,7 @@ from trustpoint.page_context import (
     PageContextMixin,
 )
 from trustpoint.settings import UIConfig
-from trustpoint.views.base import UserPermissionRequiredMixin
+from trustpoint.views.base import UserPermissionRequiredMixin, safe_sort_param
 from users.permissions import AppPermissions
 
 if TYPE_CHECKING:
@@ -65,9 +65,15 @@ ActiveTrustpointTlsServerCredentialModelMissingErrorMsg = gettext_lazy(
 PublicKeyInfoMissingErrorMsg = DeviceWithoutDomainErrorMsg
 
 
-class AbstractCertificateLifecycleManagementSummaryView(PageContextMixin, DetailView[DeviceModel], abc.ABC):
+class AbstractCertificateLifecycleManagementSummaryView(
+    UserPermissionRequiredMixin,
+    PageContextMixin,
+    DetailView[DeviceModel],
+    abc.ABC,
+):
     """This is the CLM summary view in the devices section."""
 
+    permission_required = AppPermissions.MANAGE_DEVICES
     http_method_names = ('get', 'post')
 
     model = DeviceModel
@@ -98,7 +104,9 @@ class AbstractCertificateLifecycleManagementSummaryView(PageContextMixin, Detail
         Returns:
             Sorted queryset of all IssuedCredentialModels.
         """
-        issued_creds_qs = IssuedCredentialModel.objects.select_related('certificate_profile')
+        issued_creds_qs = IssuedCredentialModel.objects.select_related(
+            'certificate_profile', 'credential__certificate__revoked_certificate'
+        )
 
         sort_param = self.request.GET.get('sort', self.default_sort_param)
         if sort_param.lstrip('-') == 'issued_using_cert_profile':
@@ -108,6 +116,8 @@ class AbstractCertificateLifecycleManagementSummaryView(PageContextMixin, Detail
                 )
             )
             sort_param = sort_param.replace('issued_using_cert_profile', 'profile_label')
+        else:
+            sort_param = safe_sort_param(self.model, sort_param, default=self.default_sort_param)
         try:
             return issued_creds_qs.order_by(sort_param)
         except FieldError:
@@ -118,8 +128,11 @@ class AbstractCertificateLifecycleManagementSummaryView(PageContextMixin, Detail
         sort_param = self.request.GET.get('sort', self.default_sort_param)
         issued_creds_qs = RemoteIssuedCredentialModel.objects.filter(
             device=self.object,
-            issued_credential_type=RemoteIssuedCredentialModel.RemoteIssuedCredentialType.RA_DEVICE,
-        ).select_related('credential__certificate', 'domain', 'certificate_profile')
+            issued_credential_type__in=[
+                RemoteIssuedCredentialModel.RemoteIssuedCredentialType.DOMAIN_CREDENTIAL,
+                RemoteIssuedCredentialModel.RemoteIssuedCredentialType.RA_DEVICE,
+            ],
+        ).select_related('credential__certificate__revoked_certificate', 'domain', 'certificate_profile')
         if sort_param.lstrip('-') == 'issued_using_cert_profile':
             issued_creds_qs = issued_creds_qs.alias(
                 profile_label=Coalesce(
@@ -129,6 +142,8 @@ class AbstractCertificateLifecycleManagementSummaryView(PageContextMixin, Detail
                 )
             )
             sort_param = sort_param.replace('issued_using_cert_profile', 'profile_label')
+        else:
+            sort_param = safe_sort_param(self.model, sort_param, default=self.default_sort_param)
         try:
             return issued_creds_qs.order_by(sort_param)
         except FieldError:
@@ -145,7 +160,9 @@ class AbstractCertificateLifecycleManagementSummaryView(PageContextMixin, Detail
             Sorted queryset of domain credentials.
         """
         if self._is_ra_domain():
-            return self.remote_issued_creds_qs.none()
+            return self.remote_issued_creds_qs.filter(
+                issued_credential_type=RemoteIssuedCredentialModel.RemoteIssuedCredentialType.DOMAIN_CREDENTIAL
+            )
         return self.issued_creds_qs.filter(
             Q(device=self.object)
             & Q(issued_credential_type=IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL.value)
@@ -162,7 +179,9 @@ class AbstractCertificateLifecycleManagementSummaryView(PageContextMixin, Detail
             Sorted queryset of application credentials.
         """
         if self._is_ra_domain():
-            return self.remote_issued_creds_qs
+            return self.remote_issued_creds_qs.filter(
+                issued_credential_type=RemoteIssuedCredentialModel.RemoteIssuedCredentialType.RA_DEVICE
+            )
         return self.issued_creds_qs.filter(
             Q(device=self.object)
             & Q(issued_credential_type=IssuedCredentialModel.IssuedCredentialType.APPLICATION_CREDENTIAL.value)
@@ -461,6 +480,7 @@ class AbstractCertificateLifecycleManagementSummaryView(PageContextMixin, Detail
             if self.object.device_type in _agent_device_types:
                 # Agent device
                 form = ClmAgentDeviceForm(request.POST, instance=self.object)
+                form.actor = request.user
                 if form.is_valid():
                     try:
                         form.save(
@@ -526,9 +546,7 @@ class DeviceCertificateLifecycleManagementSummaryView(AbstractCertificateLifecyc
         return super().dispatch(request, *args, **kwargs)
 
 
-class OpcUaGdsPushCertificateLifecycleManagementSummaryView(
-    UserPermissionRequiredMixin, AbstractCertificateLifecycleManagementSummaryView
-):
+class OpcUaGdsPushCertificateLifecycleManagementSummaryView(AbstractCertificateLifecycleManagementSummaryView):
     """Certificate Lifecycle Management Summary View for OPC UA GDS Push devices."""
 
     permission_required = AppPermissions.MANAGE_DEVICES

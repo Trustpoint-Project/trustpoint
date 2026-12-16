@@ -7,7 +7,8 @@ import uuid
 from datetime import timedelta
 from typing import Any
 
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
 from django.db.models import QuerySet
 from django.http import HttpResponse
 from django.urls import reverse_lazy
@@ -26,11 +27,14 @@ from devices.models import (
     DeviceModel,
 )
 from devices.views.tables import AbstractDeviceTableView
+from management.models.audit_log import AuditLog
 from trustpoint.page_context import (
     DEVICES_PAGE_AGENTS_SUBCATEGORY,
     DEVICES_PAGE_CATEGORY,
     PageContextMixin,
 )
+from trustpoint.views.base import UserPermissionRequiredMixin
+from users.models import TrustpointUser
 from users.permissions import AppPermissions
 
 
@@ -83,9 +87,12 @@ class AgentTableView(AbstractDeviceTableView):
         return context
 
 
-class AgentCreateOneToOneOnboardingView(PageContextMixin, FormView[AgentOnboardingCreateForm]):
+class AgentCreateOneToOneOnboardingView(
+    UserPermissionRequiredMixin, PageContextMixin, FormView[AgentOnboardingCreateForm]
+):
     """Create a new 1-to-1 agent device using the standard onboarding form."""
 
+    permission_required = AppPermissions.MANAGE_DEVICES
     http_method_names = ('get', 'post')
     form_class = AgentOnboardingCreateForm
     template_name = 'devices/create.html'
@@ -104,28 +111,43 @@ class AgentCreateOneToOneOnboardingView(PageContextMixin, FormView[AgentOnboardi
         """Save the form as an AGENT_ONE_TO_ONE device."""
         if not self.request.user.has_perm(AppPermissions.MANAGE_DEVICES):
             raise PermissionDenied
-        self.object = form.save(device_type=DeviceModel.DeviceType.AGENT_ONE_TO_ONE)
-        agent_uuid = uuid.uuid4().hex.upper()
-        agent_os_path = form.cleaned_data.get('agent_os_path', '/etc/trustpoint')
-        agent = TrustpointAgent.objects.create(
-            name=self.object.common_name,
-            agent_id=agent_uuid,
-            device=self.object,
-            os_path=agent_os_path,
-        )
+        actor = self.request.user if isinstance(self.request.user, TrustpointUser) else None
+        form.actor = actor  # type: ignore[attr-defined]
+        try:
+            with transaction.atomic():
+                self.object = form.save(device_type=DeviceModel.DeviceType.AGENT_ONE_TO_ONE)
+                agent_uuid = uuid.uuid4().hex.upper()
+                agent_os_path = form.cleaned_data.get('agent_os_path', '/etc/trustpoint')
+                agent = TrustpointAgent.objects.create(
+                    name=self.object.common_name,
+                    agent_id=agent_uuid,
+                    device=self.object,
+                    os_path=agent_os_path,
+                )
 
-        default_wf = AgentProfileDefinition.objects.filter(name='Domain Credential Update', is_active=True).first()
-        if default_wf is not None:
-            AgentAssignedProfile.objects.get_or_create(
-                agent=agent,
-                workflow_definition=default_wf,
-                # Give the freshly onboarded credential a short grace period. The first
-                # acknowledgement then schedules the next renewal from the certificate expiry.
-                defaults={
-                    'renewal_threshold_days': 30,
-                    'next_certificate_update_scheduled': timezone.now() + timedelta(days=1),
-                },
-            )
+                default_wf = AgentProfileDefinition.objects.filter(
+                    name='Domain Credential Update', is_active=True
+                ).first()
+                if default_wf is not None:
+                    AgentAssignedProfile.objects.get_or_create(
+                        agent=agent,
+                        workflow_definition=default_wf,
+                        # Give the freshly onboarded credential a short grace period. The first
+                        # acknowledgement then schedules the next renewal from the certificate expiry.
+                        defaults={
+                            'renewal_threshold_days': 30,
+                            'next_certificate_update_scheduled': timezone.now() + timedelta(days=1),
+                        },
+                    )
+                AuditLog.create_entry(
+                    operation_type=AuditLog.OperationType.DEVICE_ADDED,
+                    target=self.object,
+                    target_display=f'Device: {self.object.common_name}',
+                    actor=actor,
+                )
+        except (ValidationError, ValueError) as exc:
+            form.add_error(None, exc if isinstance(exc, ValidationError) else str(exc))
+            return self.form_invalid(form)
 
         return super().form_valid(form)
 

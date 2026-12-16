@@ -20,7 +20,7 @@ from django.db import transaction
 from django.db.models import Count, Q
 from django.utils import timezone
 
-from onboarding.enums import NoOnboardingPkiProtocol, OnboardingProtocol, OnboardingStatus
+from onboarding.enums import NoOnboardingPkiProtocol, OnboardingPkiProtocol, OnboardingProtocol, OnboardingStatus
 from request.request_context import BaseCertificateRequestContext
 
 if TYPE_CHECKING:
@@ -186,6 +186,27 @@ def ensure_eligible(config: Config, field: str) -> None:  # noqa: C901 - Protoco
             raise ValidationError(msg)
 
 
+def _retires_scep_credential(old: Config, config: Config) -> bool:
+    """Return whether a save clears all SCEP lifecycle state while SCEP is disabled."""
+    if not (
+        old.scep_challenge
+        or old.scep_challenge_digest
+        or old.scep_challenge_expires_at is not None
+        or old.scep_challenge_consumed_at is not None
+    ):
+        return False
+    if (
+        config.scep_challenge
+        or config.scep_challenge_digest
+        or config.scep_challenge_expires_at is not None
+        or config.scep_challenge_consumed_at is not None
+    ):
+        return False
+    if _is_onboarding_config(config):
+        return not config.has_pki_protocol(OnboardingPkiProtocol.SCEP)
+    return not config.has_pki_protocol(NoOnboardingPkiProtocol.SCEP)
+
+
 def _check_scep_unique(config: Config) -> None:
     digest = config.scep_challenge_digest
     if not digest:
@@ -207,6 +228,7 @@ def guard_configuration_save(config: Config, kwargs: dict[str, Any]) -> Iterator
         if fields is None or 'scep_challenge' in fields or 'scep_challenge_digest' in fields:
             assignment_lock()
         old = type(config).objects.select_for_update().filter(pk=config.pk).first() if config.pk else None
+        retires_scep = old is not None and _retires_scep_credential(old, config)
         if (
             _is_onboarding_config(old)
             and old.onboarding_status == OnboardingStatus.ONBOARDED
@@ -235,7 +257,7 @@ def guard_configuration_save(config: Config, kwargs: dict[str, Any]) -> Iterator
                     and config.onboarding_status == OnboardingStatus.ONBOARDED
                     and field != 'scep_challenge'
                     and not getattr(config, field)
-                )
+                ) or (field == 'scep_challenge' and retires_scep)
                 if not retiring:
                     if _is_onboarding_config(old) and old.onboarding_status == OnboardingStatus.ONBOARDED:
                         msg = 'Completed onboarding credentials cannot be changed.'
@@ -249,6 +271,7 @@ def guard_configuration_save(config: Config, kwargs: dict[str, Any]) -> Iterator
             and old.scep_challenge_consumed_at is not None
             and (fields is None or 'scep_challenge_consumed_at' in fields)
             and config.scep_challenge_consumed_at != old.scep_challenge_consumed_at
+            and not retires_scep
         ):
             msg = 'Consumed SCEP enrollment authorization cannot be reopened.'
             raise ValidationError(msg)

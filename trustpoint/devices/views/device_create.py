@@ -7,6 +7,7 @@ from typing import Any
 
 from django import forms
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
 from django.http import HttpResponse
 from django.urls import reverse_lazy
 from django.utils.translation import gettext_lazy
@@ -29,6 +30,7 @@ from trustpoint.page_context import (
     DEVICES_PAGE_DEVICES_SUBCATEGORY,
     PageContextMixin,
 )
+from trustpoint.views.base import UserPermissionRequiredMixin
 from users.permissions import AppPermissions
 
 DeviceWithoutDomainErrorMsg = gettext_lazy('Device does not have an associated domain.')
@@ -41,9 +43,10 @@ ActiveTrustpointTlsServerCredentialModelMissingErrorMsg = gettext_lazy(
 PublicKeyInfoMissingErrorMsg = DeviceWithoutDomainErrorMsg
 
 
-class AbstractCreateChooseOnboaringView(PageContextMixin, TemplateView):
+class AbstractCreateChooseOnboaringView(UserPermissionRequiredMixin, PageContextMixin, TemplateView):
     """Abstract view for choosing if the new device shall be onboarded or not."""
 
+    permission_required = AppPermissions.MANAGE_DEVICES
     http_method_names = ('get',)
     template_name = 'devices/create_choose_onboarding.html'
 
@@ -95,9 +98,10 @@ class OpcUaGdsPushCreateChooseOnboardingView(RedirectView):
     pattern_name = 'devices:devices_create'
 
 
-class AbstractCreateAddOnboardingTypeView(PageContextMixin, TemplateView):
+class AbstractCreateAddOnboardingTypeView(UserPermissionRequiredMixin, PageContextMixin, TemplateView):
     """Abstract view for choosing how new device shall be added."""
 
+    permission_required = AppPermissions.MANAGE_DEVICES
     http_method_names = ('get',)
     template_name = 'devices/add_onboarding_type.html'
 
@@ -126,9 +130,10 @@ class DeviceCreateAddOnboardingTypeView(AbstractCreateAddOnboardingTypeView):
     page_name = DEVICES_PAGE_DEVICES_SUBCATEGORY
 
 
-class DeviceCreateView(PageContextMixin, FormView[forms.Form]):
+class DeviceCreateView(UserPermissionRequiredMixin, PageContextMixin, FormView[forms.Form]):
     """Create and audit a device using the selected onboarding form."""
 
+    permission_required = AppPermissions.MANAGE_DEVICES
     http_method_names = ('get', 'post')
 
     template_name = 'devices/create.html'
@@ -149,6 +154,24 @@ class DeviceCreateView(PageContextMixin, FormView[forms.Form]):
         context['cancel_create_url'] = f'{self.page_category}:{self.page_name}'
         return context
 
+    def _save_and_audit(self, form: forms.Form, device_type: DeviceModel.DeviceType) -> bool:
+        """Persist the device and its audit entry in one transaction."""
+        form.actor = self.request.user  # type: ignore[attr-defined]
+        try:
+            with transaction.atomic():
+                self.object = form.save(device_type=device_type)  # type: ignore[attr-defined]
+                actor = self.request.user if self.request.user.is_authenticated else None
+                AuditLog.create_entry(
+                    operation_type=AuditLog.OperationType.DEVICE_ADDED,
+                    target=self.object,
+                    target_display=f'Device: {self.object.common_name}',
+                    actor=actor,
+                )
+        except (ValidationError, ValueError) as exc:
+            form.add_error(None, exc if isinstance(exc, ValidationError) else str(exc))
+            return False
+        return True
+
     def form_valid(self, form: forms.Form) -> HttpResponse:
         """Saves the form / creates the device model object.
 
@@ -160,21 +183,8 @@ class DeviceCreateView(PageContextMixin, FormView[forms.Form]):
         """
         if not self.request.user.has_perm(AppPermissions.MANAGE_DEVICES):
             raise PermissionDenied
-        form.actor = self.request.user  # type: ignore[attr-defined]
-        try:
-            self.object = form.save(device_type=DeviceModel.DeviceType.GENERIC_DEVICE)  # type: ignore[attr-defined]
-        except (ValidationError, ValueError) as exc:
-            form.add_error(None, exc if isinstance(exc, ValidationError) else str(exc))
+        if not self._save_and_audit(form, DeviceModel.DeviceType.GENERIC_DEVICE):
             return self.form_invalid(form)
-
-        actor = self.request.user if self.request.user.is_authenticated else None
-        AuditLog.create_entry(
-            operation_type=AuditLog.OperationType.DEVICE_ADDED,
-            target=self.object,
-            target_display=f'Device: {self.object.common_name}',
-            actor=actor,
-        )
-
         return super().form_valid(form)
 
     def get_success_url(self) -> str:
@@ -231,20 +241,8 @@ class DeviceCreateOpcUaGdsPushView(AbstractCreateOnboardingView):
         """
         if not self.request.user.has_perm(AppPermissions.MANAGE_DEVICES):
             raise PermissionDenied
-        try:
-            self.object = form.save(device_type=DeviceModel.DeviceType.OPC_UA_GDS_PUSH)  # type: ignore[attr-defined]
-        except (ValidationError, ValueError) as exc:
-            form.add_error(None, exc if isinstance(exc, ValidationError) else str(exc))
+        if not self._save_and_audit(form, DeviceModel.DeviceType.OPC_UA_GDS_PUSH):
             return self.form_invalid(form)
-
-        actor = self.request.user if self.request.user.is_authenticated else None
-        AuditLog.create_entry(
-            operation_type=AuditLog.OperationType.DEVICE_ADDED,
-            target=self.object,
-            target_display=f'Device: {self.object.common_name}',
-            actor=actor,
-        )
-
         return FormView.form_valid(self, form)
 
 

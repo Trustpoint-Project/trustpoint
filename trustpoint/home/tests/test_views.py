@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 from devices.models import DeviceModel
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -44,6 +45,12 @@ class IndexViewTests(TestCase):
         """Test that IndexView redirects to simplified overview in simplified mode."""
         self.user.view_mode = User.ViewModeChoices.SIMPLIFIED
         self.user.save(update_fields=['view_mode'])
+        self.user.user_permissions.set(
+            Permission.objects.filter(
+                content_type__app_label='users',
+                codename__in=('manage_domains', 'manage_devices'),
+            )
+        )
 
         view = IndexView()
         view.request = self.factory.get(reverse('home:index'))
@@ -127,6 +134,21 @@ class DashboardChartsAndCountsViewTests(TestCase):
         assert response.status_code == 200
         assert b'device_counts' in response.content
         assert b'cert_counts' in response.content
+
+    @patch('home.views.cache')
+    def test_get_dashboard_cache_key_includes_timezone(self, mock_cache: Mock) -> None:
+        """Users in different timezones must not share date-filtered cache entries."""
+        mock_cache.get.return_value = {}
+        request = self.factory.get('/dashboard_data/', {'start_date': '2026-04-15'})
+
+        with timezone.override('Europe/Berlin'):
+            self.view.get(request)
+        berlin_key = mock_cache.get.call_args.args[0]
+        with timezone.override('UTC'):
+            self.view.get(request)
+        utc_key = mock_cache.get.call_args.args[0]
+
+        assert berlin_key != utc_key
 
     def test_get_device_count_by_onboarding_status(self) -> None:
         """Test get_device_count_by_onboarding_status method."""

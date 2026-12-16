@@ -88,7 +88,7 @@
                     </td>
 
                     <td data-col="ssl_status">
-                        {% if d.certificate_record.is_self_signed %}
+                        {% if d.ssl_info.has_self_signed_endpoint or d.certificate_record.is_self_signed and not d.ssl_info.endpoints %}
                             <span class="badge text-bg-warning">
                                 {% trans "Self-Signed" %}
                             </span>

@@ -81,6 +81,7 @@ class CredentialModel(LoggerMixin, CustomDeleteActionModel):
         {
             CredentialTypeChoice.ROOT_CA,
             CredentialTypeChoice.ISSUING_CA,
+            CredentialTypeChoice.SCEP_SERVER,
             CredentialTypeChoice.EVIDENCE_SIGNING_CREDENTIAL,
         }
     )
@@ -216,7 +217,7 @@ class CredentialModel(LoggerMixin, CustomDeleteActionModel):
         certificate = cls._validate_and_save_certificate(normalized_credential_serializer)
         private_key_pem = cls._process_private_key(normalized_credential_serializer, credential_type)
         credential_model = cls._create_credential_model(certificate, credential_type, private_key_pem)
-        additional_certificates = list(reversed(normalized_credential_serializer.additional_certificates))
+        additional_certificates = list(normalized_credential_serializer.additional_certificates)
         cls._save_additional_certificates(credential_model, additional_certificates)
         return credential_model
 
@@ -268,8 +269,27 @@ class CredentialModel(LoggerMixin, CustomDeleteActionModel):
                     'crypto backend before being linked to a CredentialModel.'
                 )
                 raise ValueError(msg)
+            if credential_type in (
+                CredentialModel.CredentialTypeChoice.SIGNER,
+                CredentialModel.CredentialTypeChoice.DEV_OWNER_ID,
+            ):
+                CredentialModel._require_imported_private_keys_allowed()
             return private_key_serializer.as_pkcs8_pem().decode()
         return ''
+
+    @staticmethod
+    def _require_imported_private_keys_allowed() -> None:
+        """Fail closed when the active security policy forbids imported private keys."""
+        from management.models import SecurityConfig  # noqa: PLC0415
+
+        try:
+            security_config = SecurityConfig.get_single()
+        except (SecurityConfig.DoesNotExist, SecurityConfig.MultipleObjectsReturned) as exc:
+            msg = 'Imported private keys are disabled because the security policy is missing or ambiguous.'
+            raise ValidationError(msg) from exc
+        if not security_config.allow_imported_private_keys:
+            msg = 'Imported private keys are disabled by the active security policy.'
+            raise ValidationError(msg)
 
     @classmethod
     def _create_credential_model(
@@ -310,7 +330,7 @@ class CredentialModel(LoggerMixin, CustomDeleteActionModel):
             private_key_pem='',
             managed_private_key=managed_key,
         )
-        cls._save_additional_certificates(credential_model, list(reversed(certificate_chain)))
+        cls._save_additional_certificates(credential_model, certificate_chain)
         return credential_model
 
     @classmethod
@@ -395,7 +415,6 @@ class CredentialModel(LoggerMixin, CustomDeleteActionModel):
             certificate=certificate_model, credential=self, is_primary=True
         )
 
-        certificate_chain.reverse()
         for order, certificate_in_chain in enumerate(certificate_chain):
             certificate_model = CertificateModel.save_certificate(certificate_in_chain)
             _, _ = CertificateChainOrderModel.objects.get_or_create(
@@ -522,7 +541,9 @@ class CredentialModel(LoggerMixin, CustomDeleteActionModel):
         Returns:
             CertificateCollectionSerializer: The credential certificate chain.
         """
-        certificate_chain_order_models = self.certificatechainordermodel_set.order_by('order')
+        certificate_chain_order_models = self.certificatechainordermodel_set.filter(
+            primary_certificate=self.certificate
+        ).order_by('order')
         return CertificateCollectionSerializer(
             [
                 certificate_chain_order_model.certificate.get_certificate_serializer().as_crypto()
@@ -532,7 +553,9 @@ class CredentialModel(LoggerMixin, CustomDeleteActionModel):
 
     def get_last_in_chain(self) -> CertificateModel | None:
         """Gets the root ca certificate model, if any."""
-        last_certificate_in_chain = self.certificatechainordermodel_set.order_by('order').last()
+        last_certificate_in_chain = (
+            self.certificatechainordermodel_set.filter(primary_certificate=self.certificate).order_by('order').last()
+        )
         if last_certificate_in_chain is None:
             return self.certificate
         return last_certificate_in_chain.certificate
@@ -546,7 +569,9 @@ class CredentialModel(LoggerMixin, CustomDeleteActionModel):
 
     def get_root_ca_certificate_serializer(self) -> CertificateSerializer | None:
         """Get the root CA certificate serializer or a self-signed main certificate."""
-        last_certificate_in_chain = self.certificatechainordermodel_set.order_by('order').last()
+        last_certificate_in_chain = (
+            self.certificatechainordermodel_set.filter(primary_certificate=self.certificate).order_by('order').last()
+        )
         if last_certificate_in_chain is not None and last_certificate_in_chain.certificate.is_root_ca:
             return last_certificate_in_chain.certificate.get_certificate_serializer()
 

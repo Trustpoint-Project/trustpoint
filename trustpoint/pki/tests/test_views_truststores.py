@@ -22,16 +22,13 @@ class TestTruststoreTableView:
     def truststore_instances(self):
         """Create test truststore instances."""
         ts1 = TruststoreModel.objects.create(
-            unique_name='test_truststore_1',
-            intended_usage=TruststoreModel.IntendedUsage.TLS
+            unique_name='test_truststore_1', intended_usage=TruststoreModel.IntendedUsage.TLS
         )
         ts2 = TruststoreModel.objects.create(
-            unique_name='test_truststore_2',
-            intended_usage=TruststoreModel.IntendedUsage.IDEVID
+            unique_name='test_truststore_2', intended_usage=TruststoreModel.IntendedUsage.IDEVID
         )
         ts3 = TruststoreModel.objects.create(
-            unique_name='another_truststore',
-            intended_usage=TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN
+            unique_name='another_truststore', intended_usage=TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN
         )
         return [ts1, ts2, ts3]
 
@@ -98,7 +95,8 @@ class TestTruststoreTableView:
         """Test get_queryset applies combined filters."""
         request_factory = RequestFactory()
         request = request_factory.get(
-            reverse('pki:truststores') + f'?unique_name=another&intended_usage={TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN}'
+            reverse('pki:truststores')
+            + f'?unique_name=another&intended_usage={TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN}'
         )
         view = TruststoreTableView()
         view.request = request
@@ -112,7 +110,8 @@ class TestTruststoreTableView:
         """Test get_queryset returns empty queryset when combined filters don't match."""
         request_factory = RequestFactory()
         request = request_factory.get(
-            reverse('pki:truststores') + f'?unique_name=test&intended_usage={TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN}'
+            reverse('pki:truststores')
+            + f'?unique_name=test&intended_usage={TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN}'
         )
         view = TruststoreTableView()
         view.request = request
@@ -158,6 +157,7 @@ class TestTruststoreTableView:
         filtered_queryset = view.apply_filters(base_queryset)
 
         assert filtered_queryset.count() == 2
+
 
 @pytest.mark.django_db
 class TestTruststoreCreateView:
@@ -205,12 +205,15 @@ class TestTruststoreCreateView:
             view.for_devid = False
         assert view.for_devid is False
 
-    @pytest.mark.parametrize('path,expected_for_devid', [
-        ('/pki/truststores/add/from-device/', True),
-        ('/from-device/', True),
-        ('/pki/truststores/add/', False),
-        ('/fromdevice', False),
-    ])
+    @pytest.mark.parametrize(
+        'path,expected_for_devid',
+        [
+            ('/pki/truststores/add/from-device/', True),
+            ('/from-device/', True),
+            ('/pki/truststores/add/', False),
+            ('/fromdevice', False),
+        ],
+    )
     def test_dispatch_parametrized(self, factory, path, expected_for_devid):
         """Test for Parametrized full dispatch with proper setup."""
         view = TruststoreCreateView()
@@ -246,14 +249,16 @@ class TestTruststoreCreateViewFormValid:
         mock_truststore.id = 123
         mock_truststore.unique_name = 'test-ts'
         mock_truststore.number_of_certificates = 1
-        mock_form.cleaned_data = {'truststore': mock_truststore}
+        mock_form.save.return_value = mock_truststore
         return mock_form
 
     def test_domain_id_branch(self, mock_messages, view, mock_form):
         """Test if domain_id is present."""
         view.kwargs = {'pk': '42'}
         response = view.form_valid(mock_form)
-        expected_url = reverse('pki:devid_registration_create-with_truststore_id', kwargs={'pk': '42', 'truststore_id': 123})
+        expected_url = reverse(
+            'pki:devid_registration_create-with_truststore_id', kwargs={'pk': '42', 'truststore_id': 123}
+        )
         assert response.url == expected_url
 
     def test_for_devid_query_branch(self, mock_messages, view, mock_form):
@@ -261,14 +266,14 @@ class TestTruststoreCreateViewFormValid:
         view.kwargs = {}
         view.for_devid = True
         response = view.form_valid(mock_form)
-        expected_url = f"{reverse('pki:devid_registration_create')}?truststore_id=123"
+        expected_url = f'{reverse("pki:devid_registration_create")}?truststore_id=123'
         assert response.url == expected_url
 
     def test_messages_plural_success(self, mock_messages, view, mock_form):
         """Test for normal success + ngettext plural."""
         view.kwargs = {}
         view.for_devid = False
-        mock_form.cleaned_data['truststore'].number_of_certificates = 2  # Triggers plural
+        mock_form.save.return_value.number_of_certificates = 2  # Triggers plural
         response = view.form_valid(mock_form)
         mock_messages.assert_called_once()
         assert 'certificates' in mock_messages.call_args.args[1]  # Plural check
@@ -278,7 +283,7 @@ class TestTruststoreCreateViewFormValid:
         """Test ngettext singular."""
         view.kwargs = {}
         view.for_devid = False
-        mock_form.cleaned_data['truststore'].number_of_certificates = 1
+        mock_form.save.return_value.number_of_certificates = 1
         response = view.form_valid(mock_form)
         mock_messages.assert_called_once()
         assert 'certificate' in mock_messages.call_args.args[1]

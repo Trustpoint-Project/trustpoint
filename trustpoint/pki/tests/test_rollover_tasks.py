@@ -10,7 +10,10 @@ from unittest.mock import patch
 
 import pytest
 from django.utils import timezone
+from django_q.models import Schedule
 
+from management.models import AuditLog
+from pki.models import CertificateModel
 from pki.models.ca_rollover import CaRolloverModel, CaRolloverState, CaRolloverStrategyType
 from pki.tasks import check_rollover_transition
 
@@ -44,6 +47,29 @@ class TestCheckRolloverTransition:
 
         # Should be in TRANSITION state now
         assert rollover_in_preparation.state == CaRolloverState.TRANSITION
+        check_rollover_transition(rollover_in_preparation.id)
+        assert (
+            AuditLog.objects.filter(
+                operation_type=AuditLog.OperationType.CA_ROLLOVER_TRANSITIONED,
+                target_object_id=str(rollover_in_preparation.pk),
+            ).count()
+            == 1
+        )
+
+    def test_expired_replacement_stays_in_preparation(self, rollover_in_preparation):
+        """Refuse scheduled cutover when the replacement expired during preparation."""
+        rollover = rollover_in_preparation
+        rollover.transition_scheduled_at = timezone.now() - timedelta(minutes=1)
+        rollover.save(update_fields=['transition_scheduled_at'])
+        CertificateModel.objects.filter(pk=rollover.new_issuing_ca.credential.certificate_id).update(
+            not_valid_after=timezone.now() - timedelta(seconds=1),
+        )
+
+        with pytest.raises(ValueError, match='currently valid'):
+            check_rollover_transition(rollover.pk)
+
+        rollover.refresh_from_db()
+        assert rollover.state == CaRolloverState.PREPARATION
 
     def test_no_transition_when_time_not_reached(self, rollover_in_preparation):
         """Test that the task does not transition when scheduled time is in the future."""
@@ -116,43 +142,39 @@ class TestScheduleTransitionCheck:
         rollover.start()
         return rollover
 
-    @patch('pki.models.ca_rollover.schedule')
-    @patch('pki.models.ca_rollover.Schedule')
-    def test_schedule_with_specific_time(self, mock_schedule_model, mock_schedule, rollover_in_preparation):
-        """Test scheduling a transition check with a specific time."""
+    def test_schedule_with_specific_time(self, rollover_in_preparation):
+        """Replace only this rollover's legacy schedule."""
         transition_time = timezone.now() + timedelta(days=7)
         rollover_in_preparation.transition_scheduled_at = transition_time
         rollover_in_preparation.save()
+        rollover_id = rollover_in_preparation.pk
+        name = f'rollover_transition_check_{rollover_id}'
+        task = 'pki.tasks.check_rollover_transition'
+        legacy = Schedule.objects.create(name=f'{name}_1234', func=task)
+        other = Schedule.objects.create(name=f'rollover_transition_check_{rollover_id}0_1234', func=task)
 
-        # Call the scheduling method
+        rollover_in_preparation.schedule_transition_check()
         rollover_in_preparation.schedule_transition_check()
 
-        # Verify schedule was called with the correct parameters
-        mock_schedule.assert_called_once()
-        call_args = mock_schedule.call_args
-        assert call_args[0][0] == 'pki.tasks.check_rollover_transition'
-        assert call_args[0][1] == rollover_in_preparation.id
-        assert call_args[1]['schedule_type'] == 'O'
-        assert call_args[1]['next_run'] == transition_time
+        assert not Schedule.objects.filter(pk=legacy.pk).exists()
+        assert Schedule.objects.filter(pk=other.pk).exists()
+        schedule = Schedule.objects.get(name=name)
+        assert schedule.func == task
+        assert schedule.schedule_type == Schedule.ONCE
+        assert schedule.next_run == transition_time
 
-    @patch('pki.models.ca_rollover.schedule')
-    @patch('pki.models.ca_rollover.Schedule')
-    def test_schedule_without_specific_time(self, mock_schedule_model, mock_schedule, rollover_in_preparation):
-        """Test scheduling a periodic transition check when no specific time is set."""
-        rollover_in_preparation.transition_scheduled_at = None
-        rollover_in_preparation.save()
+    @patch('pki.models.ca_rollover.upsert_schedule')
+    def test_schedule_without_specific_time(self, mock_schedule, rollover_in_preparation):
+        """A manual transition removes any leftover schedule and queues no task."""
+        name = f'rollover_transition_check_{rollover_in_preparation.pk}'
+        Schedule.objects.create(name=name, func='pki.tasks.check_rollover_transition')
 
-        # Call the scheduling method
         rollover_in_preparation.schedule_transition_check()
 
-        # Verify schedule was called
-        mock_schedule.assert_called_once()
-        call_args = mock_schedule.call_args
-        assert call_args[0][0] == 'pki.tasks.check_rollover_transition'
-        assert call_args[0][1] == rollover_in_preparation.id
-        assert call_args[1]['schedule_type'] == 'O'
+        mock_schedule.assert_not_called()
+        assert not Schedule.objects.filter(name=name).exists()
 
-    @patch('pki.models.ca_rollover.schedule')
+    @patch('pki.models.ca_rollover.upsert_schedule')
     @patch('pki.models.ca_rollover.Schedule')
     def test_no_schedule_when_not_in_preparation(
         self, mock_schedule_model, mock_schedule, issuing_ca_model, second_issuing_ca_model

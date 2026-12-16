@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from django.core.exceptions import ValidationError
+from django.db import connection
 
 from setup_wizard.models import (
     SetupWizardCompletedModel,
@@ -17,6 +18,68 @@ from setup_wizard.models import (
     default_tls_ipv4_addresses,
     default_tls_ipv6_addresses,
 )
+
+
+@pytest.mark.django_db
+def test_operational_db_password_is_encrypted_at_rest() -> None:
+    """The bootstrap database holds ciphertext while model access returns plaintext."""
+    config = SetupWizardConfigModel.get_singleton()
+    config.operational_db_password = 'plaintext-db-password'
+    config.save()
+    config.refresh_from_db()
+    assert config.operational_db_password == 'plaintext-db-password'
+    with connection.cursor() as cursor:
+        table = SetupWizardConfigModel._meta.db_table  # noqa: SLF001 - raw storage assertion.
+        pk_column = SetupWizardConfigModel._meta.pk.column  # noqa: SLF001 - raw storage assertion.
+        cursor.execute(
+            f'SELECT operational_db_password FROM {table} WHERE {pk_column} = %s',
+            [config.pk],
+        )
+        stored = cursor.fetchone()[0]
+    assert stored.startswith('enc:v1:')
+    assert 'plaintext-db-password' not in stored
+
+
+@pytest.mark.django_db
+def test_operational_db_password_serializes_as_ciphertext() -> None:
+    """dumpdata serialization must not expose the decrypted bootstrap password."""
+    config = SetupWizardConfigModel.get_singleton()
+    config.operational_db_password = 'plaintext-db-password'
+    config.save()
+    field = SetupWizardConfigModel._meta.get_field('operational_db_password')  # noqa: SLF001
+
+    serialized = field.value_to_string(config)
+
+    assert serialized.startswith('enc:v1:')
+    assert 'plaintext-db-password' not in serialized
+
+
+@pytest.mark.django_db
+def test_bootstrap_manager_encrypts_legacy_plaintext_password() -> None:
+    """Starting bootstrap also encrypts rows written before the encrypted field existed."""
+    from setup_wizard.management.commands.bootstrap_manager import Command
+
+    config = SetupWizardConfigModel.get_singleton()
+    config.operational_db_password = 'legacy-password'
+    config.save()
+    with connection.cursor() as cursor:
+        table = SetupWizardConfigModel._meta.db_table  # noqa: SLF001
+        pk_column = SetupWizardConfigModel._meta.pk.column  # noqa: SLF001
+        cursor.execute(
+            f'UPDATE {table} SET operational_db_password = %s WHERE {pk_column} = %s',
+            ['legacy-password', config.pk],
+        )
+
+    Command._encrypt_existing_bootstrap_secrets()  # noqa: SLF001 - direct regression check.
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f'SELECT operational_db_password FROM {table} WHERE {pk_column} = %s',
+            [config.pk],
+        )
+        stored = cursor.fetchone()[0]
+    assert stored.startswith('enc:v1:')
+    assert 'legacy-password' not in stored
 
 
 # ---------------------------------------------------------------------------

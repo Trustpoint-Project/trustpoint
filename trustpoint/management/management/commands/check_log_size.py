@@ -14,8 +14,8 @@ from typing import Any
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-from management.models import NotificationModel, NotificationStatus
-from management.notifications import resolve_operational_issue
+from management.models import NotificationModel
+from management.notifications import notify_operational_issue, resolve_operational_issue
 
 
 class Command(BaseCommand):
@@ -56,25 +56,17 @@ class Command(BaseCommand):
             self.stdout.write(self.style.SUCCESS(f'Log data size: {total_mib:.2f} MiB (within threshold).'))
             return
 
-        notification, created = NotificationModel.objects.update_or_create(
-            event='LOG_SIZE_EXCEEDED',
-            defaults={
-                'notification_source': NotificationModel.NotificationSource.SYSTEM,
-                'notification_type': NotificationModel.NotificationTypes.WARNING,
-                'message_type': NotificationModel.NotificationMessageType.LOG_SIZE_EXCEEDED,
-                'message_data': {
-                    'size_mib': f'{total_mib:.2f}',
-                    'threshold_mib': threshold_mib,
-                },
+        notify_operational_issue(
+            'LOG_SIZE_EXCEEDED',
+            NotificationModel.NotificationMessageType.LOG_SIZE_EXCEEDED,
+            NotificationModel.NotificationTypes.WARNING,
+            {
+                'size_mib': f'{total_mib:.2f}',
+                'threshold_mib': threshold_mib,
             },
+            strict=True,
+            require_enabled=False,
         )
-        if created:
-            new_status, _ = NotificationStatus.objects.get_or_create(status=NotificationStatus.StatusChoices.NEW)
-            notification.statuses.add(new_status)
-        elif NotificationStatus.StatusChoices.SOLVED in set(notification.statuses.values_list('status', flat=True)):
-            notification.statuses.remove(*notification.statuses.filter(status=NotificationStatus.StatusChoices.SOLVED))
-            new_status, _ = NotificationStatus.objects.get_or_create(status=NotificationStatus.StatusChoices.NEW)
-            notification.statuses.add(new_status)
         self.stdout.write(self.style.WARNING(f'Log data size: {total_mib:.2f} MiB exceeds {threshold_mib:g} MiB.'))
 
     @staticmethod

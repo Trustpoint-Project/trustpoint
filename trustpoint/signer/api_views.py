@@ -11,16 +11,20 @@ from typing import Any, ClassVar
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.hazmat.primitives.asymmetric.utils import Prehashed
+from django.db import transaction
 from drf_spectacular.utils import (
     OpenApiResponse,
     extend_schema,
 )
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import BasePermission
 from rest_framework.request import Request
 from rest_framework.response import Response
 
+from management.models.audit_log import AuditLog
+from pki.models.certificate import CertificateModel
 from signer.models import SignedMessageModel, SignerModel
 from signer.serializers import (
     SignedMessageSerializer,
@@ -78,8 +82,14 @@ class SignerViewSet(LoggerMixin, viewsets.ReadOnlyModelViewSet[SignerModel]):
         hash_value = serializer.validated_data['hash_value']
 
         try:
-            signer = SignerModel.objects.get(id=signer_id)
+            signer = SignerModel.objects.get(id=signer_id, is_active=True)
 
+            certificate = signer.credential.certificate
+            if certificate is None or certificate.certificate_status != CertificateModel.CertificateStatus.OK:
+                return Response(
+                    {'error': "The signer's certificate is not valid for signing."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             hash_algorithm_name = signer.hash_algorithm
 
             hash_bytes = bytes.fromhex(hash_value)
@@ -98,10 +108,17 @@ class SignerViewSet(LoggerMixin, viewsets.ReadOnlyModelViewSet[SignerModel]):
                 return Response({'error': 'Unsupported key algorithm'}, status=status.HTTP_400_BAD_REQUEST)
 
             signature_hex = signature.hex()
-
-            signed_message = SignedMessageModel.objects.create(
-                signer=signer, hash_value=hash_value, signature=signature_hex
-            )
+            actor = request.user if request.user.is_authenticated else None
+            with transaction.atomic():
+                signed_message = SignedMessageModel.objects.create(
+                    signer=signer, hash_value=hash_value, signature=signature_hex
+                )
+                AuditLog.create_entry(
+                    operation_type=AuditLog.OperationType.HASH_SIGNED,
+                    target=signer,
+                    target_display=f'Signer: {signer}',
+                    actor=actor,
+                )
 
             response_data = {
                 'signer_id': signer.id,
@@ -139,9 +156,8 @@ class SignerViewSet(LoggerMixin, viewsets.ReadOnlyModelViewSet[SignerModel]):
     @action(detail=True, methods=['get'], url_path='certificate')
     def get_certificate(self, _request: Request, pk: int | None = None) -> Response:
         """Get the signer's certificate in PEM format."""
+        signer = self.get_object()
         try:
-            signer = self.get_object()
-
             # Get certificate in PEM format
             certificate_pem = signer.credential.certificate_or_error.get_certificate_serializer().as_pem().decode()
 
@@ -156,9 +172,6 @@ class SignerViewSet(LoggerMixin, viewsets.ReadOnlyModelViewSet[SignerModel]):
                 status=status.HTTP_200_OK,
             )
 
-        except SignerModel.DoesNotExist:
-            self.logger.exception('Signer with ID %d not found', pk)
-            return Response({'error': f'Signer with ID {pk} does not exist'}, status=status.HTTP_404_NOT_FOUND)
         except Exception:
             self.logger.exception('Failed to retrieve certificate for signer %s', pk)
             return Response({'error': 'Failed to retrieve certificate'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -181,6 +194,7 @@ class SignedMessageViewSet(viewsets.ReadOnlyModelViewSet[SignedMessageModel]):
     queryset = SignedMessageModel.objects.all().order_by('-created_at')
     serializer_class = SignedMessageSerializer
     permission_classes = (CanReadSignedMessages,)
+    pagination_class = PageNumberPagination
     filterset_fields: ClassVar[list[str]] = ['signer']
 
     @extend_schema(

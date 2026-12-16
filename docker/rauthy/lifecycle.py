@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from http import HTTPStatus
 from http.client import HTTPException, HTTPSConnection
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 logger = logging.getLogger(__name__)
 
@@ -70,30 +70,44 @@ def reconcile(
     trustpoint_peer: tuple[str, ssl.SSLContext],
 ) -> None:
     """Send fresh observations for linked active subjects of the configured demo provider."""
-    status, data = request(url, trustpoint_peer)
-    subjects = data.get('subjects')
-    if status != HTTPStatus.OK or data.get('issuer') != issuer or not isinstance(subjects, list):
-        msg = 'Unexpected Trustpoint lifecycle response.'
-        raise ValueError(msg)
     failures = 0
-    for subject in subjects:
-        try:
-            observed_at = datetime.now(UTC).isoformat()
-            access = read_user(issuer, subject, rauthy_peer)
-            status, _ = request(
-                url,
-                trustpoint_peer,
-                {
-                    'issuer': issuer,
-                    'sub': subject,
-                    'observed_at': observed_at,
-                    **access,
-                },
-            )
-            if status != HTTPStatus.NO_CONTENT:
+    page_url = url
+    previous_cursor = None
+    while page_url:
+        status, data = request(page_url, trustpoint_peer)
+        subjects = data.get('subjects')
+        if status != HTTPStatus.OK or data.get('issuer') != issuer or not isinstance(subjects, list):
+            msg = 'Unexpected Trustpoint lifecycle response.'
+            raise ValueError(msg)
+        for subject in subjects:
+            try:
+                observed_at = datetime.now(UTC).isoformat()
+                access = read_user(issuer, subject, rauthy_peer)
+                status, _ = request(
+                    url,
+                    trustpoint_peer,
+                    {
+                        'issuer': issuer,
+                        'sub': subject,
+                        'observed_at': observed_at,
+                        **access,
+                    },
+                )
+                if status != HTTPStatus.NO_CONTENT:
+                    failures += 1
+            except (OSError, ValueError, HTTPException, TypeError):
                 failures += 1
-        except (OSError, ValueError, HTTPException, TypeError):
-            failures += 1
+        cursor = data.get('next_after')
+        if cursor is None:
+            break
+        if not isinstance(cursor, str) or not cursor or cursor == previous_cursor:
+            msg = 'Invalid Trustpoint lifecycle continuation cursor.'
+            raise ValueError(msg)
+        parsed = urlsplit(url)
+        query = dict(parse_qsl(parsed.query))
+        query['after'] = cursor
+        page_url = urlunsplit(parsed._replace(query=urlencode(query)))
+        previous_cursor = cursor
     if failures:
         logger.warning('Could not reconcile %d active Trustpoint subject(s).', failures)
 

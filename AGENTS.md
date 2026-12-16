@@ -95,3 +95,29 @@ uv run trustpoint/manage.py makemigrations --check --dry-run
 - Documentation builds are strict. Install the docs group first
   (`uv sync --locked --group docs`), then run `uv run sphinx-build -b html -n -W
   --keep-going docs/source docs/build/html`; warnings fail the build.
+
+## Deliberate decisions
+
+These look wrong at first glance and are not. They come up in reviews and
+audits; do not "fix" them without changing the trust model and its tests.
+
+- **Outbound CMP uses `verify=False`**
+  (`trustpoint/request/clients/cmp_client.py`, `send_pki_message`). Only
+  PBM (shared-secret MAC) protected upstream CMP is supported. The shared
+  secret is the MAC key and is never transmitted, and every response is
+  authenticated by verifying the HMAC over the protected header and body and by
+  binding it to the request (transactionID, nonces, certReqId). CMP message
+  protection is the trust boundary; TLS is transport only, so the configured
+  CMP truststore is not used to authenticate the peer. A network attacker can
+  block or corrupt traffic and cause a failed enrollment, but cannot forge an
+  accepted response.
+
+- **Workflow webhooks may target private networks**
+  (`trustpoint/util/validation.py`, `validate_webhook_url`). Workflow authors
+  hold `manage_workflows` and are expected to deliver to internal services; the
+  demo stack posts to `webhook-echo`. Loopback, link-local, CGNAT, multicast,
+  reserved and documentation ranges are rejected, and RFC 1918 plus IPv6 ULA
+  ranges are allowed by design. Do not "fix" this by blocking private ranges
+  without providing an explicit allowlist for internal endpoints.
+
+

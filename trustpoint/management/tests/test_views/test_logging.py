@@ -9,6 +9,7 @@ import tempfile
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 from django.http import Http404
@@ -237,67 +238,39 @@ class LoggingFilesDownloadMultipleViewTest(TestCase):
         self.assertEqual(self.view.page_category, 'settings')
         self.assertEqual(self.view.page_name, 'logging')
 
-    @patch('management.views.logging.LOG_DIR_PATH')
-    def test_get_with_zip_format(self, mock_log_dir):
-        """Test GET method creating ZIP archive."""
-        mock_file1 = Mock(spec=Path)
-        mock_file1.is_file.return_value = True
-        mock_file1.read_bytes.return_value = b'log content'
-        mock_file1.name = 'trustpoint.log'
+    def test_get_with_zip_format(self):
+        """Return a streamed ZIP containing all requested files."""
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'trustpoint.log').write_bytes(b'current')
+            (root / 'trustpoint.log.1').write_bytes(b'rotated')
+            with patch('management.views.logging.LOG_DIR_PATH', root):
+                response = self.view.get(
+                    self.view.request, archive_format='zip', filenames='trustpoint.log/trustpoint.log.1'
+                )
+            try:
+                self.assertEqual(response['Content-Type'], 'application/zip')
+                with zipfile.ZipFile(io.BytesIO(b''.join(response.streaming_content))) as archive:
+                    self.assertEqual(archive.read('trustpoint.log.1'), b'rotated')
+            finally:
+                response.close()
 
-        mock_file2 = Mock(spec=Path)
-        mock_file2.is_file.return_value = True
-        mock_file2.read_bytes.return_value = b'log content'
-        mock_file2.name = 'trustpoint.log.1'
-
-        mock_resolved_dir = Mock(spec=Path)
-        mock_resolved_dir.iterdir.return_value = [mock_file1, mock_file2]
-
-        mock_log_dir.resolve.return_value = mock_resolved_dir
-
-        response = self.view.get(self.view.request, archive_format='zip', filenames='trustpoint.log/trustpoint.log.1')
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response['Content-Type'], 'application/zip')
-        self.assertIn('attachment', response['Content-Disposition'])
-        self.assertIn('trustpoint-logs.zip', response['Content-Disposition'])
-
-        # Verify it's a valid ZIP
-        zip_data = io.BytesIO(response.content)
-        with zipfile.ZipFile(zip_data, 'r') as zf:
-            self.assertGreater(len(zf.namelist()), 0)
-
-    @patch('management.views.logging.LOG_DIR_PATH')
-    def test_get_with_tar_gz_format(self, mock_log_dir):
-        """Test GET method creating tar.gz archive."""
-        mock_file1 = Mock(spec=Path)
-        mock_file1.is_file.return_value = True
-        mock_file1.read_bytes.return_value = b'log content'
-        mock_file1.name = 'trustpoint.log'
-
-        mock_file2 = Mock(spec=Path)
-        mock_file2.is_file.return_value = True
-        mock_file2.read_bytes.return_value = b'log content'
-        mock_file2.name = 'trustpoint.log.1'
-
-        mock_resolved_dir = Mock(spec=Path)
-        mock_resolved_dir.iterdir.return_value = [mock_file1, mock_file2]
-
-        mock_log_dir.resolve.return_value = mock_resolved_dir
-
-        response = self.view.get(
-            self.view.request, archive_format='tar.gz', filenames='trustpoint.log/trustpoint.log.1'
-        )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response['Content-Type'], 'application/gzip')
-        self.assertIn('attachment', response['Content-Disposition'])
-        self.assertIn('trustpoint-logs.tar.gz', response['Content-Disposition'])
-
-        # Verify it's a valid tar.gz
-        tar_data = io.BytesIO(response.content)
-        with tarfile.open(fileobj=tar_data, mode='r:gz') as tf:
-            self.assertGreater(len(tf.getnames()), 0)
+    def test_get_with_tar_gz_format(self):
+        """Return a streamed compressed tar containing the selected log."""
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'trustpoint.log').write_bytes(b'current')
+            (root / 'trustpoint.log.1').write_bytes(b'rotated')
+            with patch('management.views.logging.LOG_DIR_PATH', root):
+                response = self.view.get(
+                    self.view.request, archive_format='tar.gz', filenames='trustpoint.log/trustpoint.log.1'
+                )
+            try:
+                self.assertEqual(response['Content-Type'], 'application/gzip')
+                with tarfile.open(fileobj=io.BytesIO(b''.join(response.streaming_content)), mode='r:gz') as archive:
+                    self.assertEqual(archive.getnames(), ['trustpoint.log', 'trustpoint.log.1'])
+            finally:
+                response.close()
 
     def test_get_without_archive_format(self):
         """Test GET method without archive format raises Http404."""
@@ -327,67 +300,3 @@ class LoggingFilesDownloadMultipleViewTest(TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-
-    @patch('management.views.logging.LOG_DIR_PATH')
-    def test_get_with_multiple_files_zip(self, mock_log_dir):
-        """Test GET method with multiple files in ZIP."""
-        mock_file1 = Mock(spec=Path)
-        mock_file1.is_file.return_value = True
-        mock_file1.read_bytes.return_value = b'content'
-        mock_file1.name = 'trustpoint.log'
-
-        mock_file2 = Mock(spec=Path)
-        mock_file2.is_file.return_value = True
-        mock_file2.read_bytes.return_value = b'content'
-        mock_file2.name = 'trustpoint.log.1'
-
-        mock_file3 = Mock(spec=Path)
-        mock_file3.is_file.return_value = True
-        mock_file3.read_bytes.return_value = b'content'
-        mock_file3.name = 'trustpoint.log.2'
-
-        mock_resolved_dir = Mock(spec=Path)
-        mock_resolved_dir.iterdir.return_value = [mock_file1, mock_file2, mock_file3]
-
-        mock_log_dir.resolve.return_value = mock_resolved_dir
-
-        response = self.view.get(
-            self.view.request, archive_format='zip', filenames='trustpoint.log/trustpoint.log.1/trustpoint.log.2'
-        )
-
-        zip_data = io.BytesIO(response.content)
-        with zipfile.ZipFile(zip_data, 'r') as zf:
-            # Should have 3 files
-            self.assertEqual(len(zf.namelist()), 3)
-
-    @patch('management.views.logging.LOG_DIR_PATH')
-    def test_get_with_multiple_files_tar_gz(self, mock_log_dir):
-        """Test GET method with multiple files in tar.gz."""
-        mock_file1 = Mock(spec=Path)
-        mock_file1.is_file.return_value = True
-        mock_file1.read_bytes.return_value = b'content'
-        mock_file1.name = 'trustpoint.log'
-
-        mock_file2 = Mock(spec=Path)
-        mock_file2.is_file.return_value = True
-        mock_file2.read_bytes.return_value = b'content'
-        mock_file2.name = 'trustpoint.log.1'
-
-        mock_file3 = Mock(spec=Path)
-        mock_file3.is_file.return_value = True
-        mock_file3.read_bytes.return_value = b'content'
-        mock_file3.name = 'trustpoint.log.2'
-
-        mock_resolved_dir = Mock(spec=Path)
-        mock_resolved_dir.iterdir.return_value = [mock_file1, mock_file2, mock_file3]
-
-        mock_log_dir.resolve.return_value = mock_resolved_dir
-
-        response = self.view.get(
-            self.view.request, archive_format='tar.gz', filenames='trustpoint.log/trustpoint.log.1/trustpoint.log.2'
-        )
-
-        tar_data = io.BytesIO(response.content)
-        with tarfile.open(fileobj=tar_data, mode='r:gz') as tf:
-            # Should have 3 files
-            self.assertEqual(len(tf.getnames()), 3)

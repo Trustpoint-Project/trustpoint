@@ -334,6 +334,7 @@ def test_est_ra_preserves_response_intermediate_and_saves_verified_path(trusted)
             )
         ),
     )
+    response.iter_content.return_value = [response.content]
     with (
         patch('request.clients.est_client.requests.post', return_value=response),
         patch(f'{PATCH_BASE}.CredentialSaver') as saver,

@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import datetime as dt
 from typing import ClassVar
 
 from django.apps import apps
@@ -14,6 +13,8 @@ from django.db import models
 from django.utils.translation import gettext_lazy as _
 from django_stubs_ext.db.models import TypedModelMeta
 from trustpoint_core.oid import NamedCurve
+
+from pki.models.certificate import CertificateModel
 
 
 class TraceabilityCredentialModel(models.Model):
@@ -131,8 +132,7 @@ class TraceabilityCredentialModel(models.Model):
         certificate = generation.credential.certificate
         if certificate is None:
             return False
-        now = dt.datetime.now(dt.UTC)
-        return certificate.not_valid_before <= now <= certificate.not_valid_after
+        return certificate.certificate_status == CertificateModel.CertificateStatus.OK
 
     def delete(self, *_args: object, **_kwargs: object) -> tuple[int, dict[str, int]]:
         """Prevent deletion so historical signing identities remain available."""

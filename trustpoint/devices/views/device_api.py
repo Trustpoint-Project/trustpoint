@@ -8,6 +8,7 @@ from typing import Any, ClassVar
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy
 from django_filters.rest_framework import DjangoFilterBackend
@@ -28,6 +29,7 @@ from devices.models import (
 )
 from devices.secrets import assign_secret
 from devices.serializers import DeviceInventorySerializer, DeviceSerializer, SecretReplacementSerializer
+from management.security_change_audit import audit_security_change, security_change
 from users.permissions import AppPermissions
 
 DeviceWithoutDomainErrorMsg = gettext_lazy('Device does not have an associated domain.')
@@ -115,6 +117,22 @@ class DeviceViewSet(viewsets.ModelViewSet[DeviceModel]):
     """
 
     permission_classes = (CanManageDevices,)
+
+    @transaction.atomic
+    def perform_create(self, serializer: Any) -> None:
+        """Create the device and its audit entry atomically."""
+        target = serializer.save()
+        audit_security_change(target=target, actor=self.request.user, before=None, action='created')
+
+    def perform_update(self, serializer: Any) -> None:
+        """Audit the device field change together with the save."""
+        with security_change(target=serializer.instance, actor=self.request.user):
+            serializer.save()
+
+    def perform_destroy(self, instance: Any) -> None:
+        """Delete the device and record its prior state atomically."""
+        with security_change(target=instance, actor=self.request.user, action='deleted'):
+            instance.delete()
 
     @action(detail=True, methods=['post'], url_path='change-secret')
     def change_secret(self, request: Request, pk: str | None = None) -> Response:

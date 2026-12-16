@@ -27,9 +27,10 @@ from management.models import (
     NotificationMessageModel,
     NotificationModel,
     NotificationStatus,
+    OidcAuthenticationConfig,
     PasswordPolicy,
 )
-from mcp_api.constants import MAX_PAGE_OFFSET, MAX_REQUEST_BYTES
+from mcp_api.constants import MAX_REQUEST_BYTES
 from mcp_api.models import McpOAuthClient, McpServerConfig, McpUserRevocation
 from mcp_api.revocation import is_token_revoked
 from pki.models import CertificateModel, RevokedCertificateModel
@@ -42,9 +43,9 @@ ISSUER = 'https://testserver'
 
 
 @pytest.fixture(autouse=True)
-def mcp_settings(settings: Any) -> None:
+def mcp_settings(settings: Any, tmp_path: Any) -> None:
     """Use a deterministic deployment URL independent of the developer host."""
-    cache.clear()
+    settings.CACHES = {'default': {**settings.CACHES['default'], 'LOCATION': str(tmp_path / 'mcp-cache')}}
     settings.TRUSTPOINT_MCP_RESOURCE_URL = RESOURCE
     settings.TRUSTPOINT_OAUTH_ISSUER = ISSUER
     settings.TRUSTPOINT_MCP_RATE_PER_MINUTE = 1000
@@ -609,8 +610,8 @@ def test_protocol_errors_and_origin_validation(client: Any, enabled_config: McpS
             'method': 'tools/call',
             'params': {'name': 'list_certificates', 'arguments': {'offset': 10**9}},
         },
-    ).json()['result']['structuredContent']
-    assert capped['offset'] == MAX_PAGE_OFFSET
+    ).json()
+    assert capped['error']['code'] == -32602
 
 
 def test_tool_argument_format_is_enforced(client: Any, enabled_config: McpServerConfig) -> None:
@@ -1091,16 +1092,16 @@ def test_log_redaction_masks_pins_passphrases_and_lowercase_keys() -> None:
     assert _redact('private key material') == '[redacted private key material]'
 
 
-def test_source_address_trusts_configured_proxy(settings: Any) -> None:
+def test_client_address_trusts_configured_proxy(settings: Any) -> None:
     from django.test import RequestFactory  # noqa: PLC0415
 
-    from mcp_api.config import source_address  # noqa: PLC0415
+    from util.client_address import client_address  # noqa: PLC0415
 
     settings.TRUSTPOINT_TRUSTED_PROXY_IPS = ('10.0.0.5',)
     proxied = RequestFactory().get('/', REMOTE_ADDR='10.0.0.5', HTTP_X_REAL_IP='198.51.100.7')
     direct = RequestFactory().get('/', REMOTE_ADDR='203.0.113.9', HTTP_X_REAL_IP='198.51.100.7')
-    assert source_address(proxied) == '198.51.100.7'
-    assert source_address(direct) == '203.0.113.9'
+    assert client_address(proxied) == '198.51.100.7'
+    assert client_address(direct) == '203.0.113.9'
 
 
 def test_human_authorization_code_flow_issues_bound_tokens(client: Any, enabled_config: McpServerConfig) -> None:
@@ -1147,6 +1148,36 @@ def test_human_authorization_code_flow_issues_bound_tokens(client: Any, enabled_
     user.set_password('changed-pw')
     user.save(update_fields=['password'])
     assert _mcp(client, refreshed_access, {'jsonrpc': '2.0', 'id': 3, 'method': 'ping'}).status_code == 401
+
+
+def test_administrator_sso_policy_blocks_mcp_tokens_refresh_and_authorization(
+    client: Any, enabled_config: McpServerConfig
+) -> None:
+    """Human MCP grants obey the administrator single sign-on requirement like REST tokens."""
+    role = _role(BuiltinRole.ADMIN.value, {'access_mcp'})
+    admin = TrustpointUser.objects.create_user(
+        username='mcp-local-admin',
+        password='pw',
+        account_type=TrustpointUser.AccountType.HUMAN,
+        role=role,
+    )
+    client.force_login(admin)
+    registered = _register_client(client)
+    verifier, challenge = _pkce()
+    params = _authorization_params(registered['client_id'], challenge)
+    code = _approve(client, params)
+    body = _exchange(client, code, registered['client_id'], verifier).json()
+    assert _mcp(client, body['access_token'], {'jsonrpc': '2.0', 'id': 1, 'method': 'ping'}).status_code == 200
+
+    OidcAuthenticationConfig.objects.create(
+        pk=1,
+        require_sso_for_admins=True,
+        local_emergency_account='breakglass',
+    )
+
+    assert _mcp(client, body['access_token'], {'jsonrpc': '2.0', 'id': 2, 'method': 'ping'}).status_code == 401
+    assert _refresh(client, body['refresh_token']).status_code == 400
+    assert client.get('/oauth/authorize', params).status_code in {302, 403}
 
 
 def test_forced_password_change_blocks_existing_mcp_token_and_refresh(

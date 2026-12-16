@@ -3,6 +3,7 @@
 
 """Tests for the redesigned fresh-install wizard views."""
 
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -89,7 +90,8 @@ class FreshInstallSummaryBackendConfigurationTests(TestCase):
         profile = CryptoProviderProfileModel.objects.get(active=True)
         software_config = CryptoProviderSoftwareConfigModel.objects.get(profile=profile)
         self.assertEqual(profile.backend_kind, BackendKind.SOFTWARE)
-        self.assertEqual(software_config.encryption_source, SoftwareKeyEncryptionSource.DEV_PLAINTEXT)
+        self.assertEqual(software_config.encryption_source, SoftwareKeyEncryptionSource.FILE)
+        self.assertEqual(software_config.encryption_source_ref, os.environ['TRUSTPOINT_SOFTWARE_KEK_FILE'])
 
     @override_settings(DEVELOPMENT_ENV=True)
     def test_configure_app_secret_backend_creates_software_backend(self) -> None:

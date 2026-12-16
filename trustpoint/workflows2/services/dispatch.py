@@ -149,12 +149,12 @@ class WorkflowDispatchService:
             heartbeat_enabled=False,
         )
 
-        started = time.monotonic()
+        deadline = time.monotonic() + MAX_INLINE_DRAIN_SECONDS
         for i in range(max_ticks):
-            if time.monotonic() - started >= MAX_INLINE_DRAIN_SECONDS:
+            if time.monotonic() >= deadline:
                 return
             try:
-                stats = worker.tick(run_id=run_id)
+                stats = worker.tick(run_id=run_id, deadline=deadline)
             except OperationalError as e:
                 msg = str(e).lower()
                 if connection.vendor == 'sqlite' and 'database is locked' in msg:
@@ -193,7 +193,7 @@ class WorkflowDispatchService:
                     run = Workflow2Run.objects.get(id=run_id)
                     self.runtime.recompute_run_status(run)
 
-    def drain_pending_jobs_if_inline(
+    def drain_pending_jobs_if_inline(  # noqa: PLR0913 - Scope, limits and manual override for the same dispatcher
         self,
         *,
         run_id: str | None = None,
@@ -201,9 +201,10 @@ class WorkflowDispatchService:
         max_jobs: int = 50,
         raise_on_limit: bool = True,
         min_age_seconds: int = 0,
+        force: bool = False,
     ) -> bool:
         """Drain pending worker jobs when the current execution mode routes work inline."""
-        if not self.runs_inline():
+        if not force and not self.runs_inline():
             return False
         if not self._has_pending_inline_backlog(min_age_seconds=min_age_seconds):
             return False
@@ -264,6 +265,10 @@ class WorkflowDispatchService:
         existing = list(Workflow2Instance.objects.filter(run=run).order_by('created_at'))
         if existing:
             self.runtime.recompute_run_status(run)
+            # A retried request is the only event in an inline deployment, so it
+            # must pick up jobs a previous drain left behind at its time cap.
+            if self.runs_inline():
+                self.drain_pending_jobs_if_inline(run_id=str(run.id))
             return run, existing
 
         defs = self._select_definitions(
@@ -328,8 +333,8 @@ class WorkflowDispatchService:
 
         return DispatchOutcome(status='running', run=run, instances=instances)
 
-    def continue_instance(self, *, instance: Workflow2Instance) -> Workflow2Job:
-        """Queue the next job for an existing instance and apply normal dispatch policy."""
+    def continue_instance(self, *, instance: Workflow2Instance, drain: bool = True) -> Workflow2Job:
+        """Queue the next job and, unless a caller defers it, apply the normal dispatch policy."""
         job, _created = Workflow2Job.get_or_create_active(
             instance=instance,
             kind=Workflow2Job.KIND_RUN,
@@ -341,7 +346,8 @@ class WorkflowDispatchService:
             run = Workflow2Run.objects.get(id=run_id)
             self.runtime.recompute_run_status(run)
 
-        self.drain_pending_jobs_if_inline(run_id=str(run_id) if run_id else None)
+        if drain:
+            self.drain_pending_jobs_if_inline(run_id=str(run_id) if run_id else None)
 
         return job
 
@@ -501,13 +507,13 @@ class WorkflowDispatchService:
 
         ca_ids = ir_sources.get('ca_ids') or []
         domain_ids = ir_sources.get('domain_ids') or []
-        device_ids = ir_sources.get('device_ids') or []
+        device_ids = {str(x).strip() for x in (ir_sources.get('device_ids') or []) if not isinstance(x, bool)}
 
         if source.ca_id is not None and source.ca_id in ca_ids:
             return True
         if source.domain_id is not None and source.domain_id in domain_ids:
             return True
-        return source.device_id is not None and source.device_id in device_ids
+        return source.device_id is not None and str(source.device_id) in device_ids
 
     @transaction.atomic
     def _create_instance(

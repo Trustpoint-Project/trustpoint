@@ -25,6 +25,8 @@ from pki.util.certificate_request import build_request_data
 from request.request_context import CmpCertificateRequestContext, EstCertificateRequestContext
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from cryptography import x509
 
     from pki.models.cert_profile import CertificateProfileModel
@@ -39,7 +41,7 @@ def _attach_certificate(
     leaf: x509.Certificate,
     issuer_chain_leaf_first: list[x509.Certificate],
 ) -> None:
-    """Attach an issued leaf and root-first issuer chain to a pending credential."""
+    """Attach an issued leaf and issuer-first chain to a pending credential."""
     pending = CredentialModel.objects.select_for_update().get(pk=credential.pk)
     if pending.certificate_id is not None:
         msg = 'This credential already has a certificate.'
@@ -55,8 +57,8 @@ def _attach_certificate(
         credential=pending,
         defaults={'certificate': leaf_model, 'is_primary': True},
     )
-    # Chain entries are stored root-first, matching the existing external-CSR finalize.
-    for order, issuer in enumerate(reversed(issuer_chain_leaf_first)):
+    # Chain entries are stored issuer-first, matching the other credential writers.
+    for order, issuer in enumerate(issuer_chain_leaf_first):
         CertificateChainOrderModel.objects.create(
             credential=pending,
             certificate=CertificateModel.save_certificate(issuer),
@@ -99,6 +101,8 @@ def issue_tls_server_remote(
     cert_profile: CertificateProfileModel,
     content: dict[str, Any],
     ca: CaModel,
+    *,
+    on_issued: Callable[[], None] | None = None,
 ) -> CredentialModel:
     """Request a TLS server certificate from an external management CA acting as RA."""
     config = ca.no_onboarding_config
@@ -126,4 +130,8 @@ def issue_tls_server_remote(
         msg = f'Management CA type {ca.get_ca_type_display()} cannot issue TLS certificates.'
         raise ValueError(msg)
 
-    return finalize_tls_server_enrollment(credential, issued_cert, list(extra_certs), anchors)
+    with transaction.atomic():
+        result = finalize_tls_server_enrollment(credential, issued_cert, list(extra_certs), anchors)
+        if on_issued is not None:
+            on_issued()
+        return result

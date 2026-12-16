@@ -143,15 +143,19 @@ def expire_confirmation(transaction_pk: int, *, now: datetime | None = None) -> 
         return True
 
 
-def expire_due_confirmations() -> int:
-    """Sweep expired confirmations; failed rejections remain eligible for retry."""
+def expire_due_confirmations(*, limit: int = 100) -> int:
+    """Sweep expired confirmations; failed rejections remain eligible for retry.
+
+    Each due row can revoke a certificate and write audit entries, so a backlog
+    is processed in bounded batches instead of overrunning the task timeout.
+    """
     now = timezone.now()
     transaction_pks = CmpTransactionModel.objects.filter(
         status=CmpTransactionModel.Status.ISSUED,
         implicit_confirm=False,
         confirmed_at__isnull=True,
         confirmation_deadline__lte=now,
-    ).values_list('pk', flat=True)
+    ).values_list('pk', flat=True)[:limit]
     expired = 0
     for transaction_pk in transaction_pks.iterator():
         try:

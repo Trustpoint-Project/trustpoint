@@ -110,8 +110,12 @@ def issuing_ca_status_and_suites(now: datetime, expiry_days: int) -> tuple[dict[
         CaModel.CaTypeChoice.REMOTE_EST_RA,
         CaModel.CaTypeChoice.REMOTE_CMP_RA,
     )
-    cas = CaModel.objects.exclude(ca_type__in=excluded_types).select_related(
-        'credential__certificate__revoked_certificate',
+    cas = (
+        CaModel.objects.filter(ca_role=CaModel.CaRole.ISSUING)
+        .exclude(ca_type__in=excluded_types)
+        .select_related(
+            'credential__certificate__revoked_certificate',
+        )
     )
     status = dict.fromkeys(
         ('active', 'expiring', 'expired', 'revoked', 'not_yet_valid', 'disabled', 'no_certificate'),
@@ -144,7 +148,7 @@ def issuing_ca_status_and_suites(now: datetime, expiry_days: int) -> tuple[dict[
 
 def issuing_ca_type_counts() -> dict[str, int]:
     """Count configured CA types including RA modes, excluding keyless anchors."""
-    qs = CaModel.objects.exclude(ca_type=CaModel.CaTypeChoice.KEYLESS)
+    qs = CaModel.objects.filter(ca_role=CaModel.CaRole.ISSUING).exclude(ca_type=CaModel.CaTypeChoice.KEYLESS)
     return {
         str(label): qs.filter(ca_type=value).count()
         for value, label in CaModel.CaTypeChoice.choices
@@ -154,17 +158,21 @@ def issuing_ca_type_counts() -> dict[str, int]:
 
 def issuing_ca_crl_summary(now: datetime) -> dict[str, int]:
     """Summarize active CRL freshness without verifying publication reachability."""
-    cas = CaModel.objects.exclude(
-        ca_type__in=(
-            CaModel.CaTypeChoice.KEYLESS,
-            CaModel.CaTypeChoice.REMOTE_EST_RA,
-            CaModel.CaTypeChoice.REMOTE_CMP_RA,
+    cas = (
+        CaModel.objects.filter(ca_role=CaModel.CaRole.ISSUING)
+        .exclude(
+            ca_type__in=(
+                CaModel.CaTypeChoice.KEYLESS,
+                CaModel.CaTypeChoice.REMOTE_EST_RA,
+                CaModel.CaTypeChoice.REMOTE_CMP_RA,
+            )
         )
-    ).prefetch_related(
-        Prefetch(
-            'crls',
-            queryset=CrlModel.objects.filter(is_active=True).only('ca_id', 'this_update', 'next_update'),
-            to_attr='active_crls',
+        .prefetch_related(
+            Prefetch(
+                'crls',
+                queryset=CrlModel.objects.filter(is_active=True).only('ca_id', 'this_update', 'next_update'),
+                to_attr='active_crls',
+            )
         )
     )
     result = {'current': 0, 'expired': 0, 'not_yet_valid': 0, 'missing': 0}

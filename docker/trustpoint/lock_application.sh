@@ -12,6 +12,7 @@ chmod -R a+rX,go-w "$APP_DIR"
 for directory in \
     "$APP_DIR/trustpoint/media" \
     "$APP_DIR/trustpoint/collected_static" \
+    "$APP_DIR/trustpoint/var/cache" \
     "$APP_DIR/docker/trustpoint/nginx/tls" \
     "$APP_DIR/docs/build"
 do

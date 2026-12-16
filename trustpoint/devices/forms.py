@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import secrets
-import string
 from typing import TYPE_CHECKING, Any, cast, override
 
 from crispy_bootstrap5.bootstrap5 import Field
@@ -70,7 +69,6 @@ class SwitchCheckboxSelectMultiple(forms.CheckboxSelectMultiple):
 
 PASSWORD_MIN_LENGTH = 12
 OTP_SPLIT_PARTS = 2
-ALLOWED_CHARS = allowed_chars = string.ascii_letters + string.digits
 
 
 ONBOARDING_PROTOCOLS_ALLOWED_FOR_FORMS = [
@@ -105,30 +103,15 @@ def _get_permitted_onboarding_protocols(
     protocol_choices = protocol_choices or ONBOARDING_PROTOCOLS_ALLOWED_FOR_FORMS
 
     try:
-        cfg: SecurityConfig = SecurityConfig.objects.get()
-        permitted: list[int] = cfg.permitted_onboarding_protocols or []
-    except SecurityConfig.DoesNotExist:
+        cfg = SecurityConfig.get_single()
+    except (SecurityConfig.DoesNotExist, SecurityConfig.MultipleObjectsReturned):
         return protocol_choices
-    except SecurityConfig.MultipleObjectsReturned:
-        cfg = SecurityConfig.objects.first()  # type: ignore[assignment]
-        permitted = cfg.permitted_onboarding_protocols or [] if cfg else []
+    permitted: list[int] = cfg.permitted_onboarding_protocols or []
 
     if not permitted:
         return []
 
     return [(proto_value, proto_label) for proto_value, proto_label in protocol_choices if proto_value in permitted]
-
-
-def _get_secret(number_of_symbols: int = 16) -> str:
-    """Generates a secret with the number of symbols provided.
-
-    Args:
-        number_of_symbols: Number of symbols of the generated secret. Defaults to 16.
-
-    Returns:
-        The generated secret.
-    """
-    return ''.join(secrets.choice(allowed_chars) for _ in range(number_of_symbols))
 
 
 class CredentialDownloadForm(forms.Form):
@@ -1051,6 +1034,13 @@ class ClmDeviceNameValidationMixin(forms.Form):
         return common_name
 
 
+def _validate_clm_protocols(device: DeviceModel) -> None:
+    try:
+        PermittedProtocolsAuthorization().check(device)
+    except ValueError as exc:
+        raise forms.ValidationError(str(exc)) from exc
+
+
 class ClmDeviceModelOnboardingForm(ClmDeviceNameValidationMixin):
     """CLM Device Model form for devices that use onboarding."""
 
@@ -1150,6 +1140,7 @@ class ClmDeviceModelOnboardingForm(ClmDeviceNameValidationMixin):
             if self.cleaned_data['pki_protocol_rest'] is True:
                 self.instance.onboarding_config.add_pki_protocol(OnboardingPkiProtocol.REST)
 
+            _validate_clm_protocols(self.instance)
             self.instance.onboarding_config.full_clean()
             self.instance.onboarding_config.save()
             self.instance.full_clean()
@@ -1303,6 +1294,7 @@ class ClmDeviceModelOpcUaGdsPushOnboardingForm(forms.Form):
             if self.cleaned_data['pki_protocol_opc_gds_push'] is True:
                 self.instance.onboarding_config.add_pki_protocol(OnboardingPkiProtocol.OPC_GDS_PUSH)
 
+            _validate_clm_protocols(self.instance)
             self.instance.onboarding_config.full_clean()
             self.instance.onboarding_config.save()
             self.instance.opc_ua_gds_push_config.full_clean()
@@ -1359,7 +1351,7 @@ class ClmDeviceModelNoOnboardingForm(ClmDeviceNameValidationMixin):
         super().__init__(*args, **kwargs)
 
     @transaction.atomic
-    def save(self) -> None:  # noqa: C901
+    def save(self) -> None:
         """Saves the changes to DB."""
         if not self.instance.no_onboarding_config:
             err_msg = _('Expected DeviceModel that is configured to use onboarding.')
@@ -1393,18 +1385,27 @@ class ClmDeviceModelNoOnboardingForm(ClmDeviceNameValidationMixin):
 
         est_enabled = self.cleaned_data['pki_protocol_est'] is True
         rest_enabled = self.cleaned_data['pki_protocol_rest'] is True
-        if self.cleaned_data['pki_protocol_scep'] is True:
-            self.instance.no_onboarding_config.add_pki_protocol(NoOnboardingPkiProtocol.SCEP)
-            if not self.instance.no_onboarding_config.scep_challenge:
-                prepare_secret(self.instance.no_onboarding_config, 'scep_challenge')
+        self._configure_scep(self.instance.no_onboarding_config)
         if not est_enabled and not rest_enabled:
             self.instance.no_onboarding_config.est_password = ''
 
+        _validate_clm_protocols(self.instance)
         self.instance.no_onboarding_config.full_clean()
         self.instance.no_onboarding_config.save()
         self.instance.full_clean()
         self.instance.save()
         audit_assignments(self.instance.no_onboarding_config, device=self.instance, actor=self.actor)
+
+    def _configure_scep(self, config: NoOnboardingConfigModel) -> None:
+        if self.cleaned_data['pki_protocol_scep'] is True:
+            config.add_pki_protocol(NoOnboardingPkiProtocol.SCEP)
+            if config.scep_challenge_state() in {'none', 'expired'}:
+                prepare_secret(config, 'scep_challenge')
+        else:
+            config.scep_challenge = ''
+            config.scep_challenge_digest = ''
+            config.scep_challenge_expires_at = None
+            config.scep_challenge_consumed_at = None
 
 
 class OpcUaGdsPushTruststoreAssociationForm(forms.Form):
@@ -1447,6 +1448,8 @@ class OpcUaGdsPushTruststoreAssociationForm(forms.Form):
 
 class ClmAgentDeviceForm(ClmDeviceNameValidationMixin):
     """CLM form for agent devices."""
+
+    actor: Any = None
 
     common_name = forms.CharField(max_length=100, validators=[UniqueNameValidator()])
     serial_number = forms.CharField(max_length=100, required=False)
@@ -1521,12 +1524,15 @@ class ClmAgentDeviceForm(ClmDeviceNameValidationMixin):
                 not self.instance.onboarding_config.est_password
                 and self.instance.onboarding_config.onboarding_status != OnboardingStatus.ONBOARDED
             ):
-                self.instance.onboarding_config.est_password = _get_secret()
+                prepare_secret(self.instance.onboarding_config, 'est_password')
 
+            _validate_clm_protocols(self.instance)
             self.instance.onboarding_config.full_clean()
             self.instance.onboarding_config.save()
             self.instance.full_clean()
             self.instance.save()
+
+            audit_assignments(self.instance.onboarding_config, device=self.instance, actor=self.actor)
 
             # Update TrustpointAgent fields if this device has an agent
             from agents.models import TrustpointAgent  # noqa: PLC0415

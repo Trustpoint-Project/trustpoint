@@ -12,6 +12,7 @@ from django.db import transaction
 from cmp.models import CmpTransactionModel
 from request.cmp_transaction_state import CmpTransactionState
 from request.request_context import BaseRequestContext, CmpPollRequestContext
+from request.security_hardening import process_certificate_operation_atomically
 from request.workflows2_handler import Workflow2CertificateRequestHandler
 from trustpoint.logger import LoggerMixin
 from workflows2.models import Workflow2Run
@@ -82,7 +83,8 @@ class CmpPollProcessor(AbstractOperationProcessor, LoggerMixin):
 
         replay_context = CmpCertificateRequestProcessor.build_replay_context(transaction_record, context)
         try:
-            CertificateIssueProcessor().process_operation(replay_context)
+            with transaction.atomic():
+                process_certificate_operation_atomically(replay_context, CertificateIssueProcessor())
         except Exception:  # noqa: BLE001
             context.cmp_transaction = self._mark_failed(
                 transaction_record.pk,

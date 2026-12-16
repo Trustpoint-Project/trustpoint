@@ -880,6 +880,8 @@ class NoOnboardingEstWebUiStrategy(HelpPageStrategy):
 class NoOnboardingCmpWebUiStrategy(HelpPageStrategy):
     """Manual device WebUI configuration for existing CMP enrollment."""
 
+    shows_enrollment_secret = True
+
     @override
     def build_sections(self, help_context: HelpContext) -> tuple[list[HelpSection], str]:
         device = help_context.get_device_or_http_404()
@@ -1124,6 +1126,10 @@ class DownloadScepConfigView(
     model = DeviceModel
     http_method_names = ('get',)
     permission_required = AppPermissions.MANAGE_DEVICES
+
+    def has_permission(self) -> bool:
+        """Require both device management and credential-download permission."""
+        return super().has_permission() and self.request.user.has_perm(AppPermissions.DOWNLOAD_CREDENTIALS)
 
     @staticmethod
     def _validate_config_value(value: str) -> str:
@@ -2967,8 +2973,10 @@ class AokiEstIDevIDStrategy(HelpPageStrategy):
         )
 
 
-class AokiHelpView(PageContextMixin, TemplateView):
+class AokiHelpView(UserPermissionRequiredMixin, PageContextMixin, TemplateView):
     """Shared page construction for AOKI IDevID enrollment help."""
+
+    permission_required = AppPermissions.VIEW_HELP_PAGES
 
     template_name = 'help/help_page.html'
     http_method_names = ('get',)
@@ -3329,9 +3337,14 @@ class AgentSetupProfileDownloadView(UserPermissionRequiredMixin, PageContextMixi
             raise Http404(_('TLS trust store root certificate is missing.'))
         tls_cert_pem: str = root_cert_model.get_certificate_serializer().as_pem().decode('utf-8')
 
-        host_ip = request.GET.get('host_ip', '127.0.0.1')
-        https_port = request.META.get('HTTP_X_FORWARDED_PORT', getattr(settings, 'TP_HTTPS_PORT', '443'))
-        host_base = f'https://{host_ip}:{https_port}' if str(https_port) != '443' else f'https://{host_ip}'
+        try:
+            host_address = ipaddress.ip_address(str(request.GET.get('host_ip', '127.0.0.1')).strip())
+        except ValueError as exc:
+            raise Http404(_('The host IP address is invalid.')) from exc
+        host_ip = str(host_address)
+        https_port = str(getattr(settings, 'TP_HTTPS_PORT', '443'))
+        host_literal = f'[{host_ip}]' if isinstance(host_address, ipaddress.IPv6Address) else host_ip
+        host_base = f'https://{host_literal}:{https_port}' if https_port != '443' else f'https://{host_literal}'
         domain_name: str = device.domain.unique_name
         enroll_path = f'/rest/{domain_name}/domain_credential/enroll/'
 
@@ -3375,8 +3388,10 @@ class AgentSetupProfileDownloadView(UserPermissionRequiredMixin, PageContextMixi
         )
 
 
-class AgentSetupScriptDownloadView(PageContextMixin, DetailView[DeviceModel]):
+class AgentSetupScriptDownloadView(UserPermissionRequiredMixin, PageContextMixin, DetailView[DeviceModel]):
     """Serve the agent.py script as a file download."""
+
+    permission_required = AppPermissions.DOWNLOAD_CREDENTIALS
 
     http_method_names = ('get',)
     model = DeviceModel
@@ -3387,6 +3402,7 @@ class AgentSetupScriptDownloadView(PageContextMixin, DetailView[DeviceModel]):
     def get(self, request: Any, *args: Any, **kwargs: Any) -> HttpResponse:
         """Return the agent.py script as a file download."""
         del request, args, kwargs
+        self.get_object()
         script_path = Path(__file__).parent.parent / 'agents' / 'examples' / 'agent.py'
 
         with script_path.open(mode='rb') as fh:

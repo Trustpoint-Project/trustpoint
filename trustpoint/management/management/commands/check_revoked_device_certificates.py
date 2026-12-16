@@ -12,8 +12,7 @@ from django.utils import timezone
 
 from devices.models import DeviceModel
 from management.models import NotificationModel, NotificationStatus
-
-new_status, created = NotificationStatus.objects.get_or_create(status='NEW')
+from management.notifications import create_open_notification, resolve_stale_events
 
 
 class Command(BaseCommand):
@@ -38,26 +37,33 @@ class Command(BaseCommand):
 
     def _check_revoked_device_certificates(self) -> None:
         """Task to create a warning notification if a device has a revoked certificate."""
+        new_status, _ = NotificationStatus.objects.get_or_create(status='NEW')
         # Find devices that have at least one revoked certificate
-        devices_with_revoked_certs = DeviceModel.objects.filter(
-            issued_credentials__credential__certificate__revoked_certificate__isnull=False,
-        ).distinct().select_related('domain')
+        devices_with_revoked_certs = (
+            DeviceModel.objects.filter(
+                issued_credentials__credential__certificate__revoked_certificate__isnull=False,
+            )
+            .distinct()
+            .select_related('domain')
+        )
+        active_events: set[str] = set()
 
         for device in devices_with_revoked_certs:
             event = f'DEVICE_CERT_REVOKED_{device.pk}'
-            if not NotificationModel.objects.filter(event=event, device=device).exists():
-                device_name = device.common_name
+            active_events.add(event)
+            device_name = device.common_name
 
-                message_data = {'device': device_name}
+            message_data = {'device': device_name}
 
-                notification = NotificationModel.objects.create(
-                    domain=device.domain,
-                    device=device,
-                    created_at=timezone.now(),
-                    notification_source=NotificationModel.NotificationSource.DEVICE,
-                    notification_type=NotificationModel.NotificationTypes.WARNING,
-                    message_type=NotificationModel.NotificationMessageType.DEVICE_CERT_REVOKED,
-                    event=event,
-                    message_data=message_data,
-                )
-                notification.statuses.add(new_status)
+            create_open_notification(
+                identity={'event': event, 'device': device},
+                new_status=new_status,
+                domain=device.domain,
+                created_at=timezone.now(),
+                notification_source=NotificationModel.NotificationSource.DEVICE,
+                notification_type=NotificationModel.NotificationTypes.WARNING,
+                message_type=NotificationModel.NotificationMessageType.DEVICE_CERT_REVOKED,
+                message_data=message_data,
+            )
+
+        resolve_stale_events(prefix='DEVICE_CERT_REVOKED_', active_events=active_events)

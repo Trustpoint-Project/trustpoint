@@ -453,12 +453,17 @@ def verify_evidence_package(  # noqa: C901, PLR0912, PLR0915 - one linear verifi
         if payload is None:
             findings.append(_finding('INVALID_CHECKPOINT', None, 'A checkpoint payload is malformed.'))
             continue
-        if payload['checkpoint_number'] != expected_number:
+        expected = (
+            expected_number
+            if complete_chain
+            else (latest_number + 1 if latest_number is not None else payload['checkpoint_number'])
+        )
+        if payload['checkpoint_number'] != expected:
             findings.append(
                 _finding(
                     'CHECKPOINT_GAP',
                     payload['last_sequence'],
-                    f'Expected checkpoint {expected_number}, found {payload["checkpoint_number"]}.',
+                    f'Expected checkpoint {expected}, found {payload["checkpoint_number"]}.',
                 )
             )
         if payload['previous_checkpoint_hash'] != previous_checkpoint_hash and complete_chain:

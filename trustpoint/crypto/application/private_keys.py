@@ -17,7 +17,7 @@ except ImportError:
 from crypto.application.service import TrustpointCryptoBackend
 from crypto.domain.algorithms import HashAlgorithmName, KeyAlgorithm, SignatureAlgorithm
 from crypto.domain.policies import KeyPolicy, SigningExecutionMode
-from crypto.domain.specs import SignRequest
+from crypto.domain.specs import DecryptRequest, RsaPadding, SignRequest
 
 if TYPE_CHECKING:
     from cryptography.hazmat.primitives.hashes import HashAlgorithm
@@ -100,9 +100,15 @@ class ManagedRSAPrivateKey(rsa.RSAPrivateKey):
         return self.public_key().key_size
 
     def decrypt(self, ciphertext: bytes, padding_algorithm: padding.AsymmetricPadding) -> bytes:
-        """Decrypt is intentionally unavailable for managed signing keys."""
-        msg = 'Managed Trustpoint RSA keys do not expose decrypt operations.'
-        raise NotImplementedError(msg)
+        """Decrypt ciphertext through the configured backend."""
+        if not isinstance(padding_algorithm, padding.PKCS1v15):
+            msg = 'Managed RSA keys only support PKCS#1 v1.5 decryption.'
+            raise NotImplementedError(msg)
+        return self._crypto_backend.decrypt(
+            key=self._key_ref,
+            ciphertext=bytes(ciphertext),
+            request=DecryptRequest(padding=RsaPadding.PKCS1V15),
+        )
 
     def private_numbers(self) -> rsa.RSAPrivateNumbers:
         """Private key material is intentionally non-exportable."""
@@ -278,11 +284,14 @@ class ManagedMLDSAPrivateKey:
         """Return the managed key public key."""
         if self._public_key is None:
             public_key = self._crypto_backend.get_public_key(self._key_ref)
-            if mldsa and not isinstance(public_key, (
-                mldsa.MLDSA44PublicKey,
-                mldsa.MLDSA65PublicKey,
-                mldsa.MLDSA87PublicKey,
-            )):
+            if mldsa and not isinstance(
+                public_key,
+                (
+                    mldsa.MLDSA44PublicKey,
+                    mldsa.MLDSA65PublicKey,
+                    mldsa.MLDSA87PublicKey,
+                ),
+            ):
                 msg = f'Managed key {self._key_ref.alias!r} resolved to a non-ML-DSA public key.'
                 raise TypeError(msg)
             self._public_key = public_key
@@ -325,7 +334,6 @@ if mldsa:
                 raise TypeError(msg)
             return public_key
 
-
     class ManagedMLDSA65PrivateKey(ManagedMLDSAPrivateKey, mldsa.MLDSA65PrivateKey):
         """Cryptography-compatible managed facade for ML-DSA-65 keys."""
 
@@ -336,7 +344,6 @@ if mldsa:
                 msg = f'Managed key {self.managed_key_ref.alias!r} resolved to a non-ML-DSA-65 public key.'
                 raise TypeError(msg)
             return public_key
-
 
     class ManagedMLDSA87PrivateKey(ManagedMLDSAPrivateKey, mldsa.MLDSA87PrivateKey):
         """Cryptography-compatible managed facade for ML-DSA-87 keys."""

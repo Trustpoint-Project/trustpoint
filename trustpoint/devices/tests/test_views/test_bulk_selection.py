@@ -3,6 +3,8 @@
 
 """Regression tests for device selection shared by bulk delete and revoke views."""
 
+from unittest.mock import patch
+
 import pytest
 from django.contrib.messages import get_messages
 from django.contrib.messages.storage.fallback import FallbackStorage
@@ -53,4 +55,31 @@ def test_bulk_selection_keeps_action_specific_validation_messages(view_type, act
     assert view._set_queryset(view.request) == 'devices:devices'
     assert [str(message) for message in get_messages(view.request)] == [
         f'Please select the devices you would like to {action}.'
+    ]
+
+
+def test_bulk_selection_get_annotates_credential_count(device_instance):
+    """Confirmation rows avoid one count query per selected device."""
+    device = device_instance['device']
+    view = selection_view(AbstractBulkDeleteView, str(device.pk))
+    assert view._set_queryset(view.request) is None
+    selected = view.get_queryset().get(pk=device.pk)
+    assert selected.domain_id == device.domain_id
+    assert selected.issued_credential_count == device.issued_credentials.count()
+
+
+def test_bulk_delete_blocks_devices_with_remote_credentials(device_instance):
+    """Devices with remote RA credentials are rejected before deletion starts."""
+    device = device_instance['device']
+    request = RequestFactory().post('/', {'pks': str(device.pk)})
+    request.session = {}
+    request._messages = FallbackStorage(request)
+    view = AbstractBulkDeleteView()
+    view.setup(request)
+    with patch.object(view, 'remote_credential_device_names', return_value=[device.common_name]):
+        response = view.post(request)
+    assert response.status_code == 302
+    assert DeviceModel.objects.filter(pk=device.pk).exists()
+    assert [str(message) for message in get_messages(request)] == [
+        f'Cannot delete devices with remote RA credentials: {device.common_name}.'
     ]

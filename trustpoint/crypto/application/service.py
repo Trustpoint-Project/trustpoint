@@ -21,6 +21,7 @@ from crypto.adapters.software.backend import SoftwareBackend
 from crypto.adapters.software.bindings import SoftwareManagedKeyBinding
 from crypto.application.audit import (
     audit_crypto_backend_operation,
+    decrypt_request_audit_details,
     key_policy_audit_details,
     key_spec_audit_details,
     sign_request_audit_details,
@@ -50,7 +51,7 @@ from trustpoint.logger import LoggerMixin
 if TYPE_CHECKING:
     from crypto.application.provider_backend import ManagedKeyBackendAdapter
     from crypto.domain.algorithms import SupportedPublicKey
-    from crypto.domain.specs import KeySpec, SignRequest
+    from crypto.domain.specs import DecryptRequest, KeySpec, SignRequest
 
 
 class TrustpointCryptoBackend(LoggerMixin):
@@ -431,6 +432,56 @@ class TrustpointCryptoBackend(LoggerMixin):
                 details=details,
             )
             return signature
+
+    def decrypt(self, *, key: ManagedKeyRef, ciphertext: bytes, request: DecryptRequest) -> bytes:
+        """Decrypt bytes with an active managed key."""
+        managed_key = self._load_managed_key(key)
+        self._require_active_managed_key(managed_key, operation='decryption')
+        started_at = perf_counter()
+        details = decrypt_request_audit_details(request, data_length=len(ciphertext))
+        try:
+            policy = KeyPolicy(
+                usages=frozenset(KeyUsage(usage) for usage in managed_key.policy_snapshot.get('usages', ())),
+            )
+            if not policy.can_decrypt:
+                msg = 'The managed key policy does not allow decryption.'
+                raise ProviderConfigurationError(msg)
+            binding = self._managed_key_repository.build_backend_binding(managed_key)
+            if isinstance(binding, ProtectedImportManagedKeyBinding):
+                plaintext = self._protected_import_operations.decrypt(
+                    key=binding, ciphertext=ciphertext, request=request
+                )
+            else:
+                adapter = self._build_adapter(managed_key.provider_profile)
+                try:
+                    plaintext = adapter.decrypt(key=binding, ciphertext=ciphertext, request=request)
+                finally:
+                    adapter.close()
+        except (CryptoError, DatabaseError, DjangoValidationError, RuntimeError, TypeError, ValueError) as exc:
+            audit_crypto_backend_operation(
+                operation='decrypt',
+                target=managed_key,
+                target_display=self._managed_key_target_display(managed_key),
+                started_at=started_at,
+                status='error',
+                profile=managed_key.provider_profile,
+                managed_key=managed_key,
+                details=details,
+                error=exc,
+            )
+            raise
+        else:
+            audit_crypto_backend_operation(
+                operation='decrypt',
+                target=managed_key,
+                target_display=self._managed_key_target_display(managed_key),
+                started_at=started_at,
+                status='success',
+                profile=managed_key.provider_profile,
+                managed_key=managed_key,
+                details=details,
+            )
+            return plaintext
 
     def destroy_managed_key(self, key: ManagedKeyRef) -> None:
         """Destroy an unreferenced managed key in the backend and remove its binding record."""

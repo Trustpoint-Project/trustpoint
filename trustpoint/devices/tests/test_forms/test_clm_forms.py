@@ -23,6 +23,15 @@ from devices.models import (
 )
 
 
+from management.models import SecurityConfig
+
+
+@pytest.fixture(autouse=True)
+def _protocol_policy(db):
+    policy, _ = SecurityConfig.objects.get_or_create(pk=1, security_mode=SecurityConfig.SecurityModeChoices.LAB)
+    policy.apply_security_settings()
+
+
 @pytest.mark.parametrize(
     'form_type', [ClmDeviceModelOnboardingForm, ClmDeviceModelNoOnboardingForm, ClmAgentDeviceForm]
 )
@@ -440,6 +449,33 @@ class TestClmDeviceModelNoOnboardingForm:
         assert device.no_onboarding_config.has_pki_protocol(NoOnboardingPkiProtocol.CMP_SHARED_SECRET)
         assert device.no_onboarding_config.has_pki_protocol(NoOnboardingPkiProtocol.EST_USERNAME_PASSWORD)
         assert device.no_onboarding_config.has_pki_protocol(NoOnboardingPkiProtocol.MANUAL)
+
+    def test_disabling_and_reenabling_scep_replaces_consumed_challenge(self, device_instance: dict[str, Any]) -> None:
+        """A consumed SCEP authorization is retired on disable and replaced on re-enable."""
+        device = device_instance['device']
+        domain = device_instance['domain']
+        config = device.no_onboarding_config
+        config.set_pki_protocols([NoOnboardingPkiProtocol.SCEP])
+        config.save()
+        old_challenge = config.provision_scep_challenge()
+        assert config.consume_scep_challenge()
+
+        base = {'common_name': device.common_name, 'serial_number': device.serial_number, 'domain': domain.pk}
+        disable = ClmDeviceModelNoOnboardingForm(data={**base, 'pki_protocol_manual': True}, instance=device)
+        assert disable.is_valid()
+        disable.save()
+        config.refresh_from_db()
+        assert config.scep_challenge == ''
+        assert config.scep_challenge_digest == ''
+        assert config.scep_challenge_expires_at is None
+        assert config.scep_challenge_consumed_at is None
+
+        enable = ClmDeviceModelNoOnboardingForm(data={**base, 'pki_protocol_scep': True}, instance=device)
+        assert enable.is_valid()
+        enable.save()
+        config.refresh_from_db()
+        assert config.scep_challenge != old_challenge
+        assert config.scep_challenge_state() == 'active'
 
     def test_save_without_no_onboarding_config_raises_error(self, device_instance_onboarding: dict[str, Any]) -> None:
         """Test save() raises ValidationError when device has no no_onboarding_config."""

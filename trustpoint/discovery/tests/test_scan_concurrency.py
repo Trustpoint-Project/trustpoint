@@ -61,7 +61,8 @@ def test_another_connection_can_observe_and_cancel_running_worker():
             connections.close_all()
 
     with patch('discovery.tasks.OTScanner') as scanner, ThreadPoolExecutor(max_workers=1) as pool:
-        scanner.return_value.scan_network.side_effect = scan
+        scanner.return_value.failed_hosts = 0
+        scanner.return_value.iter_scan_results.side_effect = scan
         worker = pool.submit(work)
         try:
             assert scanning.wait(timeout=10)

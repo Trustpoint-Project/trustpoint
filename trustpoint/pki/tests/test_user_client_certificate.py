@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from django.core.exceptions import ValidationError
-from django.test import SimpleTestCase
+from django.test import TestCase
 from django.utils import timezone
 from trustpoint_core.crypto_types import PrivateKey
 
@@ -30,7 +30,7 @@ except ImportError:
     mldsa = None  # type: ignore[assignment]
 
 
-class UserClientCertificateCreationTest(SimpleTestCase):
+class UserClientCertificateCreationTest(TestCase):
     """Verify the identity binding and TLS-client constraints of generated certificates."""
 
     @staticmethod
@@ -300,6 +300,24 @@ class UserClientCertificateCreationTest(SimpleTestCase):
             account_type=TrustpointUser.AccountType.HUMAN,
             is_active=True,
         )
+
+    def test_management_issuance_enforces_active_maximum_validity(self) -> None:
+        """Existing profiles cannot sign management certificates beyond the active limit."""
+        from management.models import SecurityConfig  # noqa: PLC0415
+
+        SecurityConfig.objects.update_or_create(pk=1, defaults={'max_cert_validity_days': 30})
+        issuer_certificate, issuer_key = self.create_issuer(valid_for=timedelta(days=365))
+        _user, issuing_ca = self.patch_dependencies(issuer_certificate, issuer_key)
+        key = ec.generate_private_key(ec.SECP256R1())
+        csr = (
+            x509.CertificateSigningRequestBuilder()
+            .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'too-long')]))
+            .sign(key, hashes.SHA256())
+        )
+        profile = CertificateProfileModel(profile_json={'validity': {'days': 365}})
+
+        with pytest.raises(ValidationError, match='exceeds the maximum'):
+            sign_certificate_request(csr, profile, issuing_ca)
 
     def test_missing_management_issuing_ca_is_rejected(self) -> None:
         user = SimpleNamespace(

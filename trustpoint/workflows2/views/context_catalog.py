@@ -8,15 +8,18 @@ from __future__ import annotations
 
 from typing import Any
 
-from django.contrib.auth.mixins import LoginRequiredMixin
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.views import View
 
+from trustpoint.views.base import UserPermissionRequiredMixin
+from users.permissions import AppPermissions
 from workflows2.catalog.build import build_context_catalog
 
 
-class ContextCatalogView(LoginRequiredMixin, View):
+class ContextCatalogView(UserPermissionRequiredMixin, View):
     """Return the frontend catalog as JSON."""
+
+    permission_required = AppPermissions.MANAGE_WORKFLOWS
 
     def get(self, _request: HttpRequest, *_args: Any, **_kwargs: Any) -> HttpResponse:
         """Return the Workflow 2 context catalog."""

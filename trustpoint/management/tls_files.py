@@ -20,6 +20,7 @@ def write_tls_pem_files(credential: CredentialModel, *, key_path: Path, cert_pat
     chain_pem = credential.get_certificate_chain_serializer().as_pem().decode()
 
     key_path.write_text(private_key_pem)
+    key_path.chmod(0o600)
     cert_path.write_text(certificate_pem)
     if chain_pem.strip():
         chain_path.write_text(chain_pem)

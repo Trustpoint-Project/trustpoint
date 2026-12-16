@@ -382,16 +382,76 @@ def test_cmp_certificate_request_processor_persists_failed_issuance_outcome(
         'request.operation_processor.cmp_certificate_request.CertificateIssueProcessor.process_operation',
         side_effect=issue_side_effect,
     ) as issue:
+        CmpCertificateRequestProcessor().process_operation(context)
         if issue_side_effect is not None:
-            with pytest.raises(RuntimeError, match='issue failed'):
-                CmpCertificateRequestProcessor().process_operation(context)
-        else:
-            CmpCertificateRequestProcessor().process_operation(context)
+            assert context.error_details
 
     transaction_record = CmpTransactionModel.objects.get(transaction_id=context.cmp_transaction.transaction_id)
     assert transaction_record.status == CmpTransactionModel.Status.FAILED
     assert 'failed while issuing' in transaction_record.detail or 'without issuing' in transaction_record.detail
     issue.assert_called_once_with(context)
+
+
+@pytest.mark.django_db
+def test_cmp_failed_issuance_persists_through_atomic_wrapper() -> None:
+    """The outer issuance transaction commits only the failed transaction state."""
+    from request.security_hardening import process_certificate_operation_atomically
+
+    context = CmpCertificateRequestContext(
+        raw_message=Mock(body=b'cmp-ir-request'),
+        protocol='cmp',
+        operation='initialization',
+        domain_str='test-domain',
+        cmp_body_type='ir',
+        cmp_transaction_id='atomic-failure',
+    )
+    with patch(
+        'request.operation_processor.cmp_certificate_request.CertificateIssueProcessor.process_operation',
+        side_effect=RuntimeError('issue failed'),
+    ):
+        process_certificate_operation_atomically(context, CmpCertificateRequestProcessor())
+
+    transaction_record = CmpTransactionModel.objects.get(transaction_id='atomic-failure')
+    assert transaction_record.status == CmpTransactionModel.Status.FAILED
+    assert context.error_details
+
+
+@pytest.mark.django_db(transaction=True)
+def test_cmp_remote_ra_issuance_does_not_hold_transaction_across_upstream_http() -> None:
+    """Remote CMP RA issuance must release the DB transaction before calling upstream."""
+    from django.db import connection
+
+    from pki.models import CaModel
+
+    remote_ca = Mock(ca_type=CaModel.CaTypeChoice.REMOTE_CMP_RA)
+    context = CmpCertificateRequestContext(
+        raw_message=Mock(body=b'cmp-cr-request'),
+        protocol='cmp',
+        operation='certification',
+        cmp_body_type='cr',
+        cmp_transaction_id='remote-ra',
+        domain=Mock(issuing_ca=remote_ca),
+    )
+    processor = CmpCertificateRequestProcessor()
+    atomic_states: list[bool] = []
+
+    def issue(ctx: CmpCertificateRequestContext) -> None:
+        atomic_states.append(connection.in_atomic_block)
+        ctx.issued_certificate = Mock()
+
+    with (
+        patch.object(processor, '_get_existing_transaction', return_value=None),
+        patch.object(processor, '_create_processing_transaction', return_value=(Mock(pk=1), True)),
+        patch.object(processor, 'mark_transaction_issued', return_value=Mock()) as mark_issued,
+        patch(
+            'request.operation_processor.cmp_certificate_request.CertificateIssueProcessor.process_operation',
+            side_effect=issue,
+        ),
+    ):
+        processor.process_operation(context)
+
+    assert atomic_states == [False]
+    mark_issued.assert_called_once()
 
 
 @pytest.mark.django_db
@@ -429,8 +489,8 @@ def test_cmp_transaction_state_syncs_cancelled_workflow_runs() -> None:
 
 
 @pytest.mark.django_db
-def test_cmp_transaction_state_syncs_rejected_approval_even_when_run_status_is_finished() -> None:
-    """A rejected approval must reject the CMP transaction even if the run itself ended finished."""
+def test_cmp_finished_run_can_continue_after_historical_rejection() -> None:
+    """The terminal workflow result takes precedence over an earlier rejected approval."""
     run = Workflow2Run.objects.create(
         trigger_on='cmp.certification',
         event_json={'x': 1},
@@ -474,7 +534,7 @@ def test_cmp_transaction_state_syncs_rejected_approval_even_when_run_status_is_f
     CmpTransactionState.sync_from_workflow2_run(run=run)
 
     transaction_record.refresh_from_db()
-    assert transaction_record.status == CmpTransactionModel.Status.REJECTED
+    assert transaction_record.status == CmpTransactionModel.Status.PROCESSING
 
 
 @pytest.mark.django_db

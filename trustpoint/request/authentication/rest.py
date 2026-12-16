@@ -3,7 +3,6 @@
 
 """Provides the 'RestAuthentication' class using the Composite pattern for modular REST authentication."""
 
-
 from request.request_context import BaseRequestContext, RestBaseRequestContext
 
 from .base import (
@@ -12,6 +11,21 @@ from .base import (
     DevicePasswordAuthentication,
     ReenrollmentAuthentication,
 )
+
+
+class RestReenrollmentAuthentication(ReenrollmentAuthentication):
+    """Authenticate an existing application credential only for explicit re-enrollment.
+
+    Initial enrollment must present a domain credential. Otherwise an application
+    certificate could obtain the domain-credential profile and become enrollment
+    authority for the device.
+    """
+
+    def authenticate(self, context: BaseRequestContext) -> None:
+        """Skip application-credential identity outside re-enrollment."""
+        if context.operation != 'reenroll':
+            return
+        super().authenticate(context)
 
 
 class RestUsernamePasswordAuthentication(DevicePasswordAuthentication):
@@ -46,6 +60,6 @@ class RestAuthentication(CompositeAuthentication):
     def __init__(self) -> None:
         """Initialize the REST authenticator with a set of authentication methods."""
         super().__init__()
-        self.add(ReenrollmentAuthentication())
+        self.add(RestReenrollmentAuthentication())
         self.add(RestUsernamePasswordAuthentication())
         self.add(ClientCertificateAuthentication())

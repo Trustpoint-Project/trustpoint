@@ -13,11 +13,15 @@ from urllib.parse import urlencode
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login
+from django.contrib.sessions.backends.db import SessionStore
+from django.contrib.sessions.models import Session
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.http import Http404, HttpResponse, HttpResponseRedirect, QueryDict
 from django.shortcuts import redirect, resolve_url
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.crypto import constant_time_compare
 from django.utils.decorators import method_decorator
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext as _
@@ -30,16 +34,21 @@ from users import audit, oidc
 from users.authentication import (
     OIDC_BROWSER_SESSION_KEY,
     OIDC_CONFIGURATION_SESSION_KEY,
+    OIDC_ERROR_SESSION_KEY,
     OIDC_REAUTHENTICATION_KEY,
     OIDC_ROLE_SESSION_KEY,
 )
 from users.oidc_sessions import LOGIN_TIMEOUT_SECONDS, authorize_browser_session, revoke_provider_sessions
+from util.client_address import client_address
+from util.rate_limit import increment_counter_below
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
 
 OIDC_SESSION_KEY = 'oidc_login_requests'
-PENDING_LOGIN_LIMIT = 3
+OIDC_FLOW_COOKIE_PREFIX = 'trustpoint_oidc_'
+OIDC_STATE_LENGTH = 32
+OIDC_LOGIN_RATE_PER_MINUTE = 60
 MAX_LOGOUT_BODY_BYTES = 16_384
 
 
@@ -59,13 +68,25 @@ class OidcLoginView(View):
         config = OidcAuthenticationConfig.enabled_configs().defer('client_secret').first()
         if config is None:
             raise Http404
+        minute = int(timezone.now().timestamp()) // 60
+        if not increment_counter_below(
+            f'oidc-login:{client_address(request)}:{minute}',
+            OIDC_LOGIN_RATE_PER_MINUTE,
+        ):
+            return HttpResponse(_('Too many sign-in attempts. Try again later.'), status=429)
+        Session.objects.filter(expire_date__lte=timezone.now()).delete()
         try:
             metadata = oidc.discover(config.issuer)
         except oidc.OidcError as exc:
             messages.error(request, str(exc))
+            request.session[OIDC_ERROR_SESSION_KEY] = True
             return redirect('users:login')
 
-        state = secrets.token_urlsafe(32)
+        flow = SessionStore()
+        flow.set_expiry(LOGIN_TIMEOUT_SECONDS)
+        flow.create()
+        state = str(flow.session_key)
+        browser_proof = secrets.token_urlsafe(32)
         nonce = secrets.token_urlsafe(32)
         code_verifier = secrets.token_urlsafe(64)
         now = timezone.now().timestamp()
@@ -77,10 +98,7 @@ class OidcLoginView(View):
         ):
             next_url = ''
         redirect_uri = request.build_absolute_uri(reverse('users:oidc_callback'))
-        pending = request.session.get(OIDC_SESSION_KEY)
-        if not isinstance(pending, dict):
-            pending = {}
-        pending[state] = {
+        flow[OIDC_SESSION_KEY] = {
             'issuer': config.issuer,
             'client_id': config.client_id,
             'state': state,
@@ -90,19 +108,10 @@ class OidcLoginView(View):
             'next': next_url,
             'started_at': now,
             'expected_identity': expected_identity,
+            'browser_proof': browser_proof,
         }
-        # A second tab must not cancel an attempt already in flight.
-        for stale_state, entry in list(pending.items()):
-            if (
-                not isinstance(entry, dict)
-                or not isinstance(entry.get('started_at'), (float, int))
-                or now - entry['started_at'] >= LOGIN_TIMEOUT_SECONDS
-            ):
-                del pending[stale_state]
-        for stale_state in list(pending)[:-PENDING_LOGIN_LIMIT]:
-            del pending[stale_state]
-        request.session[OIDC_SESSION_KEY] = pending
-        return HttpResponseRedirect(
+        flow.save()
+        response = HttpResponseRedirect(
             oidc.authorization_url(
                 config,
                 metadata,
@@ -112,6 +121,18 @@ class OidcLoginView(View):
                 code_verifier=code_verifier,
             )
         )
+
+        callback_path = reverse('users:oidc_callback')
+        response.set_cookie(
+            f'{OIDC_FLOW_COOKIE_PREFIX}{state}',
+            browser_proof,
+            max_age=LOGIN_TIMEOUT_SECONDS,
+            secure=request.is_secure(),
+            httponly=True,
+            samesite='Lax',
+            path=callback_path,
+        )
+        return response
 
 
 @method_decorator(never_cache, name='dispatch')
@@ -123,8 +144,7 @@ class OidcCallbackView(View):
     def get(self, request: HttpRequest) -> HttpResponse:  # noqa: C901, PLR0911 - one early exit per invalid response
         """Complete the flow only for the session that started it."""
         state = request.GET.get('state', '')
-        pending_requests = request.session.get(OIDC_SESSION_KEY)
-        pending = pending_requests.get(state) if isinstance(pending_requests, dict) else None
+        pending = self._consume(request, state)
         started = pending.get('started_at') if isinstance(pending, dict) else None
         if (
             not isinstance(pending, dict)
@@ -133,7 +153,6 @@ class OidcCallbackView(View):
             or not 0 <= timezone.now().timestamp() - started < LOGIN_TIMEOUT_SECONDS
         ):
             return self._fail(request, _('The sign-in request has expired. Try again.'))
-        self._consume(request, state)
         next_url = str(pending.get('next') or '')
         expected_identity = pending.get('expected_identity')
         try:
@@ -201,21 +220,45 @@ class OidcCallbackView(View):
         return redirect(next_url)
 
     @staticmethod
-    def _consume(request: HttpRequest, state: str) -> None:
-        """Drop the used attempt and keep other tabs' attempts in flight."""
+    def _consume(request: HttpRequest, state: str) -> object:
+        """Consume this browser's request once without changing other pending requests."""
+        browser_proof = request.COOKIES.get(f'{OIDC_FLOW_COOKIE_PREFIX}{state}')
+        if browser_proof and len(state) == OIDC_STATE_LENGTH and state.isascii() and state.isalnum():
+            with transaction.atomic():
+                flow = (
+                    Session.objects.select_for_update()
+                    .filter(
+                        session_key=state,
+                        expire_date__gt=timezone.now(),
+                    )
+                    .first()
+                )
+                if flow is not None:
+                    pending = flow.get_decoded().get(OIDC_SESSION_KEY)
+                    if isinstance(pending, dict) and constant_time_compare(
+                        browser_proof,
+                        str(pending.get('browser_proof', '')),
+                    ):
+                        flow.delete()
+                        return pending
+            return None
+
+        # Accept requests issued under the previous session layout during upgrades.
         pending_requests = request.session.get(OIDC_SESSION_KEY)
-        if not isinstance(pending_requests, dict):
-            return
-        pending_requests.pop(state, None)
+        if not isinstance(pending_requests, dict) or state not in pending_requests:
+            return None
+        pending = pending_requests.pop(state)
         if pending_requests:
             request.session[OIDC_SESSION_KEY] = pending_requests
         else:
             del request.session[OIDC_SESSION_KEY]
+        return pending
 
     @staticmethod
     def _fail(request: HttpRequest, message: str, next_url: str = '') -> HttpResponse:
         """Show a safe error on the login page without revealing provider details."""
         messages.error(request, message)
+        request.session[OIDC_ERROR_SESSION_KEY] = True
         login_url = reverse('users:login')
         if next_url and url_has_allowed_host_and_scheme(
             next_url,

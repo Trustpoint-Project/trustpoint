@@ -12,6 +12,44 @@ from django.db import models, transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy
 
+from setup_wizard.bootstrap_secret import decrypt_bootstrap_secret, encrypt_bootstrap_secret
+
+
+class EncryptedBootstrapSecretField(models.TextField[str, str]):
+    """TextField that encrypts non-empty secret values at rest."""
+
+    description = 'Encrypted bootstrap secret'
+
+    def get_prep_value(self, value: Any) -> str | None:
+        """Encrypt the value before it is persisted."""
+        prepared = super().get_prep_value(value)
+        if prepared is None:
+            return None
+        if prepared == '':
+            return ''
+        return encrypt_bootstrap_secret(str(prepared))
+
+    def from_db_value(self, value: Any, expression: Any, connection: Any) -> Any:
+        """Decrypt a persisted value when loading a model instance."""
+        del expression, connection
+        if value is None:
+            return value
+        return decrypt_bootstrap_secret(str(value))
+
+    def to_python(self, value: Any) -> Any:
+        """Accept plaintext or encrypted values at the boundary."""
+        if isinstance(value, str):
+            return decrypt_bootstrap_secret(value)
+        return value
+
+    def value_to_string(self, obj: Any) -> str:
+        """Serialize ciphertext so dumpdata does not expose the password."""
+        value = self.value_from_object(obj)
+        if value is None:
+            return ''
+        prepared = self.get_prep_value(value)
+        return prepared if prepared is not None else ''
+
 
 def default_tls_ipv4_addresses() -> list[str]:
     """Default IPv4 SAN values for the fresh-install TLS step."""
@@ -231,6 +269,7 @@ class SetupWizardConfigModel(models.Model):
         blank=True,
         help_text='Timestamp when the staged backup archive was restored into the target database.',
     )
+    restore_backup_target = models.JSONField(default=list, blank=True)
     restore_backup_restore_error = models.TextField(
         blank=True,
         default='',
@@ -291,8 +330,7 @@ class SetupWizardConfigModel(models.Model):
         default='admin',
         help_text='Operational PostgreSQL user name.',
     )
-    operational_db_password = models.CharField(
-        max_length=256,
+    operational_db_password = EncryptedBootstrapSecretField(
         blank=True,
         default='',
         help_text='Operational PostgreSQL password.',

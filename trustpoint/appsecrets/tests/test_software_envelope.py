@@ -16,6 +16,7 @@ from appsecrets.service import (
     SOFTWARE_DEK_PREFIX,
     AppSecretConfigurationError,
     SoftwareAppSecretService,
+    _encrypted_data_exists,
     clear_app_secret_cache,
     decrypt_app_secret,
     encrypt_app_secret,
@@ -58,11 +59,20 @@ def test_field_roundtrip_and_persisted_ciphertext():
     assert field.from_db_value(encoded, None, connection) == 'protected field'
 
 
+def test_encrypted_data_detection_covers_non_credential_fields() -> None:
+    """Every encrypted model field blocks accidental DEK reinitialization."""
+    from management.models.audit_forwarding import AuditForwardingConfig  # noqa: PLC0415
+
+    assert not _encrypted_data_exists()
+    AuditForwardingConfig.objects.create(authorization_header='Bearer existing-secret')
+    assert _encrypted_data_exists()
+
+
 def test_warm_field_decryption_uses_joined_configuration_reads(settings, django_assert_num_queries):
-    """Cached decryption still validates current state without separate queries for related rows."""
+    """Cached decryption validates current state with one joined read per field."""
     settings.TRUSTPOINT_AUTO_CONFIGURE_LOCAL_SOFTWARE_BACKEND = False
     ciphertext = encrypt_app_secret('protected field')
-    with django_assert_num_queries(20):
+    with django_assert_num_queries(10):
         for _ in range(10):
             assert decrypt_app_secret(ciphertext) == 'protected field'
 
@@ -175,6 +185,7 @@ def test_errors_and_logs_never_contain_key_material(fresh_service, caplog, capsy
     path = os.environ['TRUSTPOINT_SOFTWARE_KEK_FILE']
     with open(path) as stream:
         material = stream.read()
+    clear_app_secret_cache()
     with patch('appsecrets.service.Path.open', side_effect=PermissionError('denied')):
         with pytest.raises(AppSecretConfigurationError) as exception:
             fresh_service.require_dek()
@@ -185,3 +196,22 @@ def test_errors_and_logs_never_contain_key_material(fresh_service, caplog, capsy
 def test_first_dek_does_not_query_absent_bootstrap_table(fresh_service):
     with patch.object(connection.introspection, 'table_names', return_value=[]):
         assert len(fresh_service.require_dek()) == 32
+
+
+def test_existing_ciphertext_never_triggers_a_new_dek(fresh_service):
+    """A partial restore that lost the app-secret tables fails closed."""
+    from pki.models import CredentialModel
+
+    ciphertext = fresh_service.encrypt_text('existing protected value')
+    CredentialModel.objects.create(
+        credential_type=CredentialModel.CredentialTypeChoice.ISSUED_CREDENTIAL,
+        private_key=ciphertext,
+    )
+    AppSecretSoftwareConfigModel.objects.update(wrapped_dek=None)
+    AppSecretBackendModel.objects.update(dek_initialized=False)
+    clear_app_secret_cache()
+
+    with pytest.raises(AppSecretConfigurationError, match='no key was generated'):
+        SoftwareAppSecretService(AppSecretSoftwareConfigModel.objects.get()).ensure_backend_ready()
+
+    assert AppSecretSoftwareConfigModel.objects.get().wrapped_dek is None

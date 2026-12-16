@@ -7,6 +7,7 @@ import socket
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 
+from management.models import SecurityConfig
 from request.authentication import CmpAuthentication
 from request.authorization import CmpAuthorization
 from request.request_validator.http_req import CmpHttpRequestValidator
@@ -28,6 +29,7 @@ from trustpoint.logger import LoggerMixin
 class TestCMPHelper(LoggerMixin):
     def test_cmp_no_onboarding_shared_secret_auth(self, cmp_device_without_onboarding) -> None:
         """Test client certificate validation when the request does not contain the 'HTTP_SSL_CLIENT_CERT' header."""
+        SecurityConfig.objects.create()
         device = cmp_device_without_onboarding.get('device')
 
         domain_str = device.domain.unique_name
@@ -112,6 +114,7 @@ class TestCMPHelper(LoggerMixin):
         self, domain_credential_cmp_onboarding, rsa_private_key
     ) -> None:
         """Test CMP client certificate authentication for a device WITH onboarding."""
+        SecurityConfig.objects.create()
         device = domain_credential_cmp_onboarding.get('device')
         domain_credential = domain_credential_cmp_onboarding.get('domain_credential')
 

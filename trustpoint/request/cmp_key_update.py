@@ -12,6 +12,7 @@ from pyasn1.codec.der import decoder, encoder  # type: ignore[import-untyped]
 from pyasn1_modules import rfc4211  # type: ignore[import-untyped]
 
 from cmp.util import NameParser
+from pki.services.ca_rollover import CaRolloverService
 from request.message_parser.rfc9480 import build_pki_message_spec
 
 if TYPE_CHECKING:
@@ -29,12 +30,9 @@ def validate_key_update_identity(
     if certificate is None or context.domain is None:
         msg = 'CMP key update requires an authenticated certificate and domain.'
         raise ValueError(msg)
-    ca = context.domain.get_issuing_ca_or_value_error()
-    credential = ca.get_credential()
-    if credential is None:
-        msg = 'CMP key update requires the addressed CA certificate.'
+    if not CaRolloverService.is_certificate_issued_by_domain_or_rollover_ca(context.domain, certificate):
+        msg = 'CMP key update certificate was not issued by a valid domain CA.'
         raise ValueError(msg)
-    certificate.verify_directly_issued_by(credential.get_certificate())
 
     builder = context.cert_requested_profile_validated if profile_validated else context.cert_requested
     if not isinstance(builder, x509.CertificateBuilder):

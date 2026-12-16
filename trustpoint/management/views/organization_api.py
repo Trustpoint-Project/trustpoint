@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, cast
 
+from django.db import transaction
 from drf_spectacular.utils import extend_schema
 from rest_framework import filters, viewsets
 from rest_framework.permissions import BasePermission
@@ -54,16 +55,19 @@ class OrganizationViewSet(viewsets.ModelViewSet[OrganizationModel]):
             details={'action': action},
         )
 
+    @transaction.atomic
     def perform_create(self, serializer: BaseSerializer[OrganizationModel]) -> None:
         """Store the organization and record the change."""
         super().perform_create(serializer)
         self._audit(cast('OrganizationModel', serializer.instance), 'created')
 
+    @transaction.atomic
     def perform_update(self, serializer: BaseSerializer[OrganizationModel]) -> None:
         """Store the change and record it."""
         super().perform_update(serializer)
         self._audit(cast('OrganizationModel', serializer.instance), 'updated')
 
+    @transaction.atomic
     def perform_destroy(self, instance: OrganizationModel) -> None:
         """Delete the organization and record it; users and domains keep working without one."""
         target_pk = instance.pk

@@ -365,8 +365,10 @@ class DevIdRegistrationHelpView(DevIdRegistrationDetailView):
         )
 
 
-class DomainDetailView(DetailView[DomainModel]):
+class DomainDetailView(UserPermissionRequiredMixin, DetailView[DomainModel]):
     """View to display details of a Domain."""
+
+    permission_required = AppPermissions.VIEW_HELP_PAGES
 
     model = DomainModel
     template_name = 'help/domain_detail.html'
@@ -475,8 +477,10 @@ class DomainHelpView(DomainDetailView):
         )
 
 
-class CredentialDetailView[CredentialT: IssuedCredentialModel](DetailView[CredentialT]):
+class CredentialDetailView[CredentialT: IssuedCredentialModel](UserPermissionRequiredMixin, DetailView[CredentialT]):
     """Build device, domain, and help-section context for either credential type."""
+
+    permission_required = AppPermissions.VIEW_HELP_PAGES
 
     page_name = PKI_PAGE_DOMAIN_SUBCATEGORY
     strategy: HelpPageStrategy
@@ -558,8 +562,10 @@ class IssuedCredentialHelpView(IssuedCredentialDetailView):
     keygen_file_name = 'app_cert'
 
 
-class CaDetailView(DetailView[CaModel]):
+class CaDetailView(UserPermissionRequiredMixin, DetailView[CaModel]):
     """View to display details of a CA."""
+
+    permission_required = AppPermissions.VIEW_HELP_PAGES
 
     model = CaModel
     template_name = 'help/ca_detail.html'

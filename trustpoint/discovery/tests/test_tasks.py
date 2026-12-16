@@ -12,7 +12,7 @@ from django_q.exceptions import TimeoutException
 from django_q.models import OrmQ
 
 from discovery.models import DiscoveredDevice, DiscoveryPort, DiscoveryScan
-from discovery.services import SCAN_RUN_TIMEOUT_SECONDS, SCAN_TIMEOUT_SECONDS, ScanManager
+from discovery.services import SCAN_RUN_TIMEOUT_SECONDS, ScanManager
 from discovery.tasks import run_scan
 from pki.models import CertificateModel
 
@@ -40,6 +40,8 @@ def test_scan_reservation_enqueues_only_once():
         'stop_pending': False,
         'start_ip': '192.168.1.1',
         'end_ip': '192.168.1.100',
+        'outcome': '',
+        'failed_hosts': 0,
     }
 
 
@@ -50,9 +52,9 @@ def test_enqueue_failure_rolls_back_reservation():
     assert not DiscoveryScan.objects.filter(is_running=True).exists()
 
 
-def test_queued_scan_expires_when_worker_never_starts():
-    """A lost queue entry must not block discovery forever."""
-    claim_age = timedelta(seconds=SCAN_TIMEOUT_SECONDS + 11)
+def test_queued_scan_survives_worker_backlog():
+    """Waiting in the queue does not consume any execution time."""
+    claim_age = timedelta(minutes=30)
     DiscoveryScan.objects.create(
         pk=1,
         is_running=True,
@@ -60,7 +62,7 @@ def test_queued_scan_expires_when_worker_never_starts():
         started_at=None,
     )
 
-    assert ScanManager.get_state()['scan_running'] is False
+    assert ScanManager.get_state()['scan_running'] is True
 
 
 def test_cancel_queued_scan_does_not_cancel_newer_scan(queued_scan):
@@ -85,7 +87,8 @@ def test_scan_task_persists_inventory_and_cannot_run_twice(queued_scan):
         return [{'ip': '192.168.1.50', 'hostname': 'plc', 'ports': [443], 'ssl_info': {'ssl_open': True}}]
 
     with patch('discovery.tasks.OTScanner') as scanner:
-        scanner.return_value.scan_network.side_effect = scan
+        scanner.return_value.failed_hosts = 0
+        scanner.return_value.iter_scan_results.side_effect = scan
         run_scan(str(queued_scan.scan_id))
         run_scan(str(queued_scan.scan_id))
     scanner.assert_called_once_with(target_ports=[443])
@@ -104,7 +107,8 @@ def test_running_scan_observes_shared_cancellation_and_skips_results(queued_scan
         return [{'ip': '192.168.1.50', 'ports': [443], 'ssl_info': {}}]
 
     with patch('discovery.tasks.OTScanner') as scanner:
-        scanner.return_value.scan_network.side_effect = scan
+        scanner.return_value.failed_hosts = 0
+        scanner.return_value.iter_scan_results.side_effect = scan
         run_scan(str(queued_scan.scan_id))
     assert not DiscoveredDevice.objects.exists()
     assert not ScanManager.get_state()['scan_running']
@@ -123,7 +127,8 @@ def test_certificate_object_is_saved_and_removed_from_json(queued_scan):
         patch('discovery.tasks.CertificateModel.save_certificate', return_value=saved_certificate) as save,
         patch('discovery.tasks._flush_batch') as flush,
     ):
-        scanner.return_value.scan_network.return_value = [result]
+        scanner.return_value.failed_hosts = 0
+        scanner.return_value.iter_scan_results.return_value = [result]
         run_scan(str(queued_scan.scan_id))
     save.assert_called_once_with(sentinel.cert)
     written = flush.call_args.args[0][0]
@@ -140,7 +145,8 @@ def test_certificate_save_failure_does_not_lose_discovered_device(queued_scan):
         patch('discovery.tasks.OTScanner') as scanner,
         patch('discovery.tasks.CertificateModel.save_certificate', side_effect=fail),
     ):
-        scanner.return_value.scan_network.return_value = [
+        scanner.return_value.failed_hosts = 0
+        scanner.return_value.iter_scan_results.return_value = [
             {
                 'ip': '192.168.1.60',
                 'ports': [443],
@@ -154,10 +160,28 @@ def test_certificate_save_failure_does_not_lose_discovered_device(queued_scan):
     assert not ScanManager.get_state()['scan_running']
 
 
+def test_timeout_keeps_completed_scan_results(queued_scan):
+    """The first completed observation is durable even if later probes time out."""
+
+    def scan(_start, _end, *, should_stop):
+        assert not should_stop()
+        yield {'ip': '192.168.1.50', 'ports': [443], 'ssl_info': {}}
+        raise TimeoutException('Task timed out')
+
+    with patch('discovery.tasks.OTScanner') as scanner:
+        scanner.return_value.iter_scan_results.side_effect = scan
+        with pytest.raises(TimeoutException):
+            run_scan(str(queued_scan.scan_id))
+
+    assert DiscoveredDevice.objects.filter(ip_address='192.168.1.50', open_ports=[443]).exists()
+    assert ScanManager.get_state()['outcome'] == 'Failed'
+
+
 @pytest.mark.parametrize('error', [RuntimeError('Scanner failed'), TimeoutException('Task timed out')])
 def test_task_failure_releases_scan_state(queued_scan, error):
     with patch('discovery.tasks.OTScanner') as scanner:
-        scanner.return_value.scan_network.side_effect = error
+        scanner.return_value.failed_hosts = 0
+        scanner.return_value.iter_scan_results.side_effect = error
         with pytest.raises(type(error)):
             run_scan(str(queued_scan.scan_id))
     assert not ScanManager.get_state()['scan_running']
@@ -177,3 +201,37 @@ def test_dead_worker_state_expires_and_stale_job_cannot_release_new_scan(queued_
 def test_stop_when_idle_does_not_leave_stopping_status():
     ScanManager.request_stop()
     assert not ScanManager.get_state()['stop_pending']
+
+
+def test_rescan_preserves_values_a_failed_probe_did_not_observe():
+    """A temporary DNS or TLS failure must not erase learned inventory data."""
+    from discovery.tasks import _flush_batch
+    from pki.util.x509 import CertificateGenerator
+
+    root, _key = CertificateGenerator.create_root_ca('Discovery Root')
+    certificate = CertificateModel.save_certificate(root)
+    DiscoveredDevice.objects.create(
+        ip_address='10.0.0.5',
+        hostname='plc-5',
+        open_ports=[443],
+        ssl_info={'ssl_open': True},
+        certificate_record=certificate,
+    )
+
+    _flush_batch(
+        [
+            DiscoveredDevice(
+                ip_address='10.0.0.5',
+                hostname='',
+                open_ports=[],
+                ssl_info={},
+                certificate_record=None,
+            )
+        ]
+    )
+
+    device = DiscoveredDevice.objects.get(ip_address='10.0.0.5')
+    assert device.hostname == 'plc-5'
+    assert device.ssl_info == {'ssl_open': True}
+    assert device.certificate_record_id == certificate.pk
+    assert device.open_ports == [443]

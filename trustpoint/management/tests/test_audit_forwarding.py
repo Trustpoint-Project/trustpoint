@@ -235,3 +235,18 @@ def test_blank_token_keeps_the_stored_value() -> None:
 
     assert response.status_code == 302
     assert AuditForwardingConfig.get().authorization_header == 'stored'
+
+
+def test_stale_in_memory_cursor_cannot_move_backwards(config: AuditForwardingConfig) -> None:
+    """A slow run with an old cursor must not overwrite a newer cursor."""
+    add_entries(config, FORWARDED_COUNT)
+    stale = AuditForwardingConfig.objects.get(pk=config.pk)
+    AuditForwardingConfig.objects.filter(pk=config.pk).update(last_forwarded_sequence=FORWARDED_COUNT)
+    stale.last_forwarded_sequence = 0
+    adapter = FakeAdapter()
+
+    forwarded = forward_pending_events(stale, adapter)
+
+    assert forwarded == 0
+    assert adapter.requests == []
+    assert AuditForwardingConfig.objects.get(pk=config.pk).last_forwarded_sequence == FORWARDED_COUNT

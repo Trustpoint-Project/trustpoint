@@ -320,3 +320,13 @@ def test_invalid_configuration_cannot_start_confirmation(pending_confirmation, s
     settings.TRUSTPOINT_CMP_CONFIRMATION_TIMEOUT_POLICY = policy
     with pytest.raises(ImproperlyConfigured):
         CmpTransactionState.mark_issued(record.pk, context)
+
+
+def test_due_sweep_respects_the_batch_limit(pending_confirmation):
+    """A large backlog is drained in batches, not one unbounded sweep."""
+    record, _context = pending_confirmation
+    _make_due(record)
+
+    assert expire_due_confirmations(limit=0) == 0
+    assert expire_due_confirmations(limit=1) == 1
+    assert expire_due_confirmations(limit=1) == 0

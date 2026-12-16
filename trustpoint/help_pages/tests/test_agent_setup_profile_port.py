@@ -16,10 +16,10 @@ from help_pages.devices_help_views import AgentSetupProfileDownloadView
     'configured_port, forwarded_port, expected_url',
     [
         ('8443', None, 'https://192.0.2.10:8443'),
-        ('8443', '9443', 'https://192.0.2.10:9443'),
+        ('8443', '9443', 'https://192.0.2.10:8443'),
         ('443', None, 'https://192.0.2.10'),
         (443, None, 'https://192.0.2.10'),
-        ('8443', '443', 'https://192.0.2.10'),
+        ('8443', '443', 'https://192.0.2.10:8443'),
     ],
 )
 def test_agent_setup_profile_uses_https_port(

@@ -37,6 +37,7 @@ from trustpoint.settings import UIConfig
 from trustpoint.views.base import (
     ContextDataMixin,
     SortableTableMixin,
+    UserPermissionRequiredMixin,
 )
 from users.permissions import AppPermissions
 
@@ -53,10 +54,14 @@ class CertProfileContextMixin(ContextDataMixin):
 
 
 class CertProfileTableView(
-    CertProfileContextMixin, SortableTableMixin[CertificateProfileModel], ListView[CertificateProfileModel]
+    UserPermissionRequiredMixin,
+    CertProfileContextMixin,
+    SortableTableMixin[CertificateProfileModel],
+    ListView[CertificateProfileModel],
 ):
     """Certificate Profile Table View."""
 
+    permission_required = AppPermissions.MANAGE_CERTIFICATE_PROFILES
     model = CertificateProfileModel
     template_name = 'pki/cert_profiles/cert_profiles.html'  # Template file
     context_object_name = 'cert_profiles'
@@ -65,10 +70,14 @@ class CertProfileTableView(
 
 
 class CertProfileConfigView(
-    LoggerMixin, CertProfileContextMixin, UpdateView[CertificateProfileModel, CertProfileConfigForm]
+    UserPermissionRequiredMixin,
+    LoggerMixin,
+    CertProfileContextMixin,
+    UpdateView[CertificateProfileModel, CertProfileConfigForm],
 ):
     """View to display the details of and edit a Certificate Profile."""
 
+    permission_required = AppPermissions.MANAGE_CERTIFICATE_PROFILES
     http_method_names = ('get', 'post')
 
     model = CertificateProfileModel

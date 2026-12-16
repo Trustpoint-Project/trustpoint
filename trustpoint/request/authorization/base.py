@@ -13,7 +13,7 @@ from cryptography.x509.base import CertificateBuilder
 
 from aoki.views import AokiServiceMixin
 from management.models import SecurityConfig
-from pki.models import IssuedCredentialModel
+from pki.models import IssuedCredentialModel, RemoteIssuedCredentialModel
 from pki.models.cert_profile import CertificateProfileModel
 from pki.security_policy import (
     CryptographicPolicy,
@@ -206,8 +206,15 @@ class OnboardingDomainCredentialAuthorization(AuthorizationComponent, LoggerMixi
             issued_credential_type=IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL,
             credential__certificate__isnull=False,
         ).select_related('credential__certificate')
+        remote_domain_creds = RemoteIssuedCredentialModel.objects.filter(
+            device=device,
+            issued_credential_type=RemoteIssuedCredentialModel.RemoteIssuedCredentialType.DOMAIN_CREDENTIAL,
+            credential__certificate__isnull=False,
+        ).select_related('credential__certificate')
 
-        has_valid = any(cred.is_valid_domain_credential()[0] for cred in domain_creds)
+        has_valid = any(cred.is_valid_domain_credential()[0] for cred in domain_creds) or any(
+            cred.is_valid_domain_credential()[0] for cred in remote_domain_creds
+        )
 
         if not has_valid:
             error_message = (
@@ -275,13 +282,11 @@ class SecurityConfigAuthorization(AuthorizationComponent, LoggerMixin):
         )
 
         try:
-            cfg: SecurityConfig = SecurityConfig.objects.get()
-        except SecurityConfig.DoesNotExist:
-            self.logger.warning('SecurityConfigAuthorization: no SecurityConfig row found; skipping checks.')
-            return
-        except SecurityConfig.MultipleObjectsReturned:
-            cfg = SecurityConfig.objects.first()  # type: ignore[assignment]
-            self.logger.warning('SecurityConfigAuthorization: multiple SecurityConfig rows found; using first.')
+            cfg = SecurityConfig.get_single()
+        except (SecurityConfig.DoesNotExist, SecurityConfig.MultipleObjectsReturned) as exc:
+            msg = 'Exactly one security policy is required to authorize certificate requests.'
+            self.logger.warning('SecurityConfigAuthorization: %s', msg)
+            raise ValueError(msg) from exc
 
         policy = CryptographicPolicy.from_config(cfg)
         key = self._get_public_key(csr) if csr is not None else None
@@ -297,7 +302,11 @@ class SecurityConfigAuthorization(AuthorizationComponent, LoggerMixin):
             if isinstance(profile_validated, (x509.CertificateSigningRequest, CertificateBuilder))
             else csr
         )
-        self._check_ca_issuance(ca_check_target, cfg)
+        self._check_ca_issuance(
+            ca_check_target,
+            cfg,
+            allow_ca_certificate_request=context.allow_ca_certificate_request,
+        )
 
     @staticmethod
     def _get_public_key(req: _CertRequest) -> object | None:
@@ -336,16 +345,24 @@ class SecurityConfigAuthorization(AuthorizationComponent, LoggerMixin):
         self,
         csr: _CertRequest | None,
         cfg: SecurityConfig,
+        *,
+        allow_ca_certificate_request: bool = False,
     ) -> None:
-        """Reject CA certificate requests when :attr:`SecurityConfig.allow_ca_issuance` is ``False``."""
-        if cfg.allow_ca_issuance or csr is None:
+        """Reject CA requests unless both the security policy and request context allow them."""
+        if csr is None:
             return
 
         for ext in self._get_extensions(csr):
-            if isinstance(ext.value, x509.BasicConstraints) and ext.value.ca:
+            if not (isinstance(ext.value, x509.BasicConstraints) and ext.value.ca):
+                continue
+            if not cfg.allow_ca_issuance:
                 msg = (
                     'CA certificate issuance (BasicConstraints ca=True) is not permitted by the active security policy.'
                 )
+                self.logger.warning('SecurityConfigAuthorization: %s', msg)
+                raise ValueError(msg)
+            if not allow_ca_certificate_request:
+                msg = 'CA certificate requests are not permitted for this request.'
                 self.logger.warning('SecurityConfigAuthorization: %s', msg)
                 raise ValueError(msg)
 

@@ -45,11 +45,7 @@ class Command(BaseCommand):
         elif all_cas:
             self._generate_crls_for_all_enabled()
         else:
-            self.stdout.write(
-                self.style.WARNING(
-                    _('Please specify --ca-id <id> or --all')
-                )
-            )
+            self.stdout.write(self.style.WARNING(_('Please specify --ca-id <id> or --all')))
 
     def _generate_crl_for_ca(self, ca_id: int) -> None:
         """Generate CRL for a specific CA."""
@@ -57,9 +53,7 @@ class Command(BaseCommand):
             ca = CaModel.objects.get(pk=ca_id)
             self.stdout.write(f'Generating CRL for CA: {ca.unique_name}')
             generate_crl_for_ca(ca_id)
-            self.stdout.write(
-                self.style.SUCCESS(f'CRL generated successfully for CA: {ca.unique_name}')
-            )
+            self.stdout.write(self.style.SUCCESS(f'CRL generated successfully for CA: {ca.unique_name}'))
         except CaModel.DoesNotExist as exc:
             msg = f'CA with ID {ca_id} does not exist'
             raise CommandError(msg) from exc
@@ -72,21 +66,20 @@ class Command(BaseCommand):
         cas = CaModel.objects.filter(crl_cycle_enabled=True)
 
         if not cas.exists():
-            self.stdout.write(
-                self.style.WARNING(_('No CAs with enabled CRL cycles found'))
-            )
+            self.stdout.write(self.style.WARNING(_('No CAs with enabled CRL cycles found')))
             return
 
         self.stdout.write(f'Found {cas.count()} CA(s) with enabled CRL cycles')
 
+        failures = 0
         for ca in cas:
             try:
                 self.stdout.write(f'Generating CRL for CA: {ca.unique_name}')
                 generate_crl_for_ca(ca.id)
-                self.stdout.write(
-                    self.style.SUCCESS(f'✓ {ca.unique_name}')
-                )
+                self.stdout.write(self.style.SUCCESS(f'✓ {ca.unique_name}'))
             except Exception as exc:  # noqa: BLE001  # one CA failing must not stop the rest of the run
-                self.stdout.write(
-                    self.style.ERROR(f'✗ {ca.unique_name}: {exc}')
-                )
+                failures += 1
+                self.stderr.write(self.style.ERROR(f'✗ {ca.unique_name}: {exc}'))
+        if failures:
+            msg = f'CRL generation failed for {failures} CA(s).'
+            raise CommandError(msg)

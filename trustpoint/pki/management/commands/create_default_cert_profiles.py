@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from pydantic import ValidationError
 
 from pki.models.cert_profile import CertificateProfileModel
@@ -26,6 +26,7 @@ class Command(BaseCommand):
         self.stdout.write(f'Loading default certificate profiles from: {default_profiles_path}')
         profile_files = default_profiles_path.glob('*.json')
 
+        failures = 0
         for profile_file in profile_files:
             unique_name = profile_file.stem
             with profile_file.open('r', encoding='utf-8') as f:
@@ -38,6 +39,7 @@ class Command(BaseCommand):
                 display_name = profile_dict.get('display_name', '')
                 credential_type = profile_dict.get('credential_type', 'application')
             except (ValidationError, ValueError) as e:
+                failures += 1
                 self.stderr.write(f'Invalid JSON certificate profile in {profile_file}: {e}')
                 continue
 
@@ -59,3 +61,7 @@ class Command(BaseCommand):
                 self.stdout.write(self.style.SUCCESS(f'Created certificate profile: {unique_name}'))
             else:
                 self.stdout.write(f'Certificate profile already exists: {unique_name}')
+
+        if failures:
+            msg = f'Could not load {failures} default certificate profile(s).'
+            raise CommandError(msg)

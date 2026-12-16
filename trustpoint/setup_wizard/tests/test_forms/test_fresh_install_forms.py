@@ -11,6 +11,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from setup_wizard.forms import (
     MAX_PKCS12_UPLOAD_BYTES,
     FreshInstallBackendConfigModelForm,
+    FreshInstallDatabaseModelForm,
     FreshInstallTlsConfigForm,
     RestoreBackupImportForm,
 )
@@ -73,12 +74,14 @@ class TestValidateDnsName:
     def test_invalid_label_with_leading_hyphen_raises(self) -> None:
         """Labels starting with a hyphen fail validation."""
         from django.forms import ValidationError
+
         with pytest.raises(ValidationError):
             FreshInstallTlsConfigForm._validate_dns_name('-invalid.com')
 
     def test_empty_string_raises(self) -> None:
         """Empty string fails validation."""
         from django.forms import ValidationError
+
         with pytest.raises(ValidationError):
             FreshInstallTlsConfigForm._validate_dns_name('')
 
@@ -472,3 +475,28 @@ class TestRestoreBackupImportFormPassword:
         form = self._make_form('valid-password')
         assert form.is_valid(), form.errors
         assert form.cleaned_data['backup_archive_password'] == 'valid-password'  # noqa: S105 - test password value.
+
+
+class TestFreshInstallDatabaseModelFormPassword:
+    """The database step must not erase an already stored password on re-submission."""
+
+    def test_blank_password_preserves_stored_value(self) -> None:
+        config = SetupWizardConfigModel.get_singleton()
+        config.operational_db_password = 'stored-password'
+        config.save()
+        form = FreshInstallDatabaseModelForm(
+            data={
+                'operational_db_host': 'postgres.test',
+                'operational_db_port': '5432',
+                'operational_db_name': 'trustpoint',
+                'operational_db_user': 'trustpoint',
+                'operational_db_password': '',
+            },
+            instance=config,
+        )
+
+        assert form.is_valid(), form.errors
+        assert form.cleaned_data['operational_db_password'] == 'stored-password'
+        form.save()
+        config.refresh_from_db()
+        assert config.operational_db_password == 'stored-password'

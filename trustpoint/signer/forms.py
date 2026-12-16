@@ -33,7 +33,7 @@ from pki.key_types import SIGNER_KEY_TYPE_CHOICES, key_spec_for_key_type
 from pki.models.certificate import CertificateModel
 from pki.services.credential_upload import parse_pkcs12
 from pki.services.key_generation import supported_key_type_choices
-from signer.models import SignerModel
+from signer.models import SIGNER_NAME_MAX_LENGTH, SignerModel
 from trustpoint.logger import LoggerMixin
 from util.field import UniqueNameValidator, get_certificate_name
 
@@ -77,12 +77,10 @@ class SignerAddMethodSelectForm(forms.Form):
 class SignerGenerateForm(LoggerMixin, forms.Form):
     """Form for generating a backend-managed signer."""
 
-    KEY_TYPE_CHOICES: ClassVar[list[tuple[str, str]]] = [
-        (value, _(label)) for value, label in SIGNER_KEY_TYPE_CHOICES
-    ]
+    KEY_TYPE_CHOICES: ClassVar[list[tuple[str, str]]] = [(value, _(label)) for value, label in SIGNER_KEY_TYPE_CHOICES]
 
     unique_name = forms.CharField(
-        max_length=256,
+        max_length=SIGNER_NAME_MAX_LENGTH,
         label=_('Unique Name'),
         widget=forms.TextInput(attrs={'autocomplete': 'nope'}),
         required=True,
@@ -113,6 +111,8 @@ class SignerGenerateForm(LoggerMixin, forms.Form):
     def clean_unique_name(self) -> str:
         """Validate unique signer names."""
         unique_name = cast('str', self.cleaned_data['unique_name']).strip()
+        if len(unique_name) > SIGNER_NAME_MAX_LENGTH:
+            raise ValidationError(_('Signer names must be at most 30 characters.'))
         if SignerModel.objects.filter(unique_name=unique_name).exists():
             error_message = _('Unique name is already taken. Choose another one.')
             raise ValidationError(error_message)
@@ -129,11 +129,12 @@ class SignerGenerateForm(LoggerMixin, forms.Form):
             self.add_error('key_type', _('The active crypto backend does not support this signer key type.'))
         return cleaned_data
 
-    def save(self) -> SignerModel:
+    def save(self, *, actor: Any = None) -> SignerModel:
         """Generate and persist the backend-managed signer."""
         self.created_signer = SignerModel.create_backend_managed_signer(
             unique_name=self.cleaned_data['unique_name'],
             key_spec=self._key_spec_for_key_type(self.cleaned_data['key_type']),
+            actor=actor,
         )
         return self.created_signer
 
@@ -151,11 +152,12 @@ class SignerAddFileTypeSelectForm(forms.Form):
         required=True,
     )
 
+
 class SignerAddFileImportPkcs12Form(LoggerMixin, forms.Form):
     """Form for importing an Signer using a PKCS#12 file."""
 
     unique_name = forms.CharField(
-        max_length=256,
+        max_length=SIGNER_NAME_MAX_LENGTH,
         label=_('[Optional] Unique Name'),
         widget=forms.TextInput(attrs={'autocomplete': 'nope'}),
         required=False,
@@ -173,6 +175,8 @@ class SignerAddFileImportPkcs12Form(LoggerMixin, forms.Form):
     def clean_unique_name(self) -> str:
         """Validates the unique name to ensure it is not already in use."""
         unique_name = self.cleaned_data['unique_name']
+        if len(unique_name) > SIGNER_NAME_MAX_LENGTH:
+            raise ValidationError(_('Signer names must be at most 30 characters.'))
         if SignerModel.objects.filter(unique_name=unique_name).exists():
             error_message = 'Unique name is already taken. Choose another one.'
             raise ValidationError(error_message)
@@ -185,7 +189,7 @@ class SignerAddFileImportPkcs12Form(LoggerMixin, forms.Form):
     def clean(self) -> None:
         """Cleans and validates the entire form."""
         cleaned_data = super().clean()
-        if not cleaned_data:
+        if self.errors or not cleaned_data:
             self._raise_validation_error('No data was provided.')
 
         pkcs12_raw, pkcs12_password = self._validate_pkcs12_file(cleaned_data)
@@ -193,22 +197,21 @@ class SignerAddFileImportPkcs12Form(LoggerMixin, forms.Form):
         if credential_serializer.certificate is None:
             self._raise_validation_error('No certificate found in PKCS#12 file.')
         self._validate_certificate(credential_serializer.certificate)
-        self._save_signer(cleaned_data, credential_serializer)
+        self._prepare_signer(cleaned_data, credential_serializer)
 
     def _validate_pkcs12_file(self, cleaned_data: dict[str, Any]) -> tuple[bytes, bytes | None]:
         """Read bounded PKCS#12 data while preserving signer validation messages."""
         error_message = _('Error reading PKCS#12 file or password.')
         raw = read_pkcs12_upload(
-            cleaned_data.get('pkcs12_file'), read_message=error_message, read_error_code=None,
+            cleaned_data.get('pkcs12_file'),
+            read_message=error_message,
+            read_error_code=None,
         )
         password = encode_credential_password(cleaned_data.get('pkcs12_password'), error_message=error_message)
         return raw, password
 
     def _process_pkcs12_file(
-        self,
-        pkcs12_raw: bytes,
-        pkcs12_password: bytes | None,
-        unique_name: str | None
+        self, pkcs12_raw: bytes, pkcs12_password: bytes | None, unique_name: str | None
     ) -> CredentialSerializer:
         """Processes the PKCS#12 file and returns a credential serializer."""
         try:
@@ -231,29 +234,26 @@ class SignerAddFileImportPkcs12Form(LoggerMixin, forms.Form):
         """Validates the certificate for required extensions."""
         validate_signing_certificate(cert_crypto)
 
-    def _save_signer(self, cleaned_data: dict[str, Any], credential_serializer: CredentialSerializer) -> None:
-        """Saves the signer to the database."""
+    def _prepare_signer(self, cleaned_data: dict[str, Any], credential_serializer: CredentialSerializer) -> None:
+        """Resolve the signer name and retain the validated credential."""
         if credential_serializer.certificate is None:
             self._raise_validation_error('Certificate is missing from credential serializer.')
         unique_name = cleaned_data.get('unique_name') or get_certificate_name(credential_serializer.certificate)
 
+        if len(unique_name) > SIGNER_NAME_MAX_LENGTH:
+            raise ValidationError(_('Signer names must be at most 30 characters.'))
         if SignerModel.objects.filter(unique_name=unique_name).exists():
             self._raise_validation_error('Unique name is already taken. Choose another one.')
 
-        try:
-            self.created_signer = SignerModel.create_new_signer(
-                unique_name=unique_name,
-                credential_serializer=credential_serializer,
-            )
-        except Exception:  # noqa: BLE001
-            self._raise_validation_error('Failed to process the Signer. Please see logs for further details.')
+        cleaned_data['unique_name'] = unique_name
+        cleaned_data['credential_serializer'] = credential_serializer
 
 
 class SignerAddFileImportSeparateFilesForm(LoggerMixin, forms.Form):
     """Form for importing a Signer using separate files."""
 
     unique_name = forms.CharField(
-        max_length=256,
+        max_length=SIGNER_NAME_MAX_LENGTH,
         label=_('[Optional] Unique Name'),
         widget=forms.TextInput(attrs={'autocomplete': 'nope'}),
         required=False,
@@ -297,8 +297,7 @@ class SignerAddFileImportSeparateFilesForm(LoggerMixin, forms.Form):
             if issuing_ca_qs.exists():
                 issuing_ca_in_db = issuing_ca_qs[0]
                 err_msg = (
-                    f'Signer {issuing_ca_in_db.unique_name} is already configured '
-                    'with the same Signer certificate.'
+                    f'Signer {issuing_ca_in_db.unique_name} is already configured with the same Signer certificate.'
                 )
                 raise ValidationError(err_msg)
 
@@ -319,13 +318,13 @@ class SignerAddFileImportSeparateFilesForm(LoggerMixin, forms.Form):
         """Cleans and validates the form data."""
         try:
             cleaned_data = super().clean()
-            if not cleaned_data:
+            if self.errors or not cleaned_data:
                 return
 
             self._validate_required_fields(cleaned_data)
             credential_serializer = self._create_credential_serializer(cleaned_data)
             self._validate_credential_serializer(credential_serializer)
-            self._save_signer(cleaned_data, credential_serializer)
+            self._prepare_signer(cleaned_data, credential_serializer)
         except ValidationError:
             raise
         except Exception as exception:
@@ -368,19 +367,19 @@ class SignerAddFileImportSeparateFilesForm(LoggerMixin, forms.Form):
             location=private_key_location,
         )
 
-    def _save_signer(self, cleaned_data: dict[str, Any], credential_serializer: CredentialSerializer) -> None:
-        """Saves the signer to the database."""
+    def _prepare_signer(self, cleaned_data: dict[str, Any], credential_serializer: CredentialSerializer) -> None:
+        """Resolve the signer name and retain the validated credential."""
         if credential_serializer.certificate is None:
             self._raise_validation_error('Certificate is missing from credential serializer.')
         unique_name = cleaned_data.get('unique_name') or get_certificate_name(credential_serializer.certificate)  # type: ignore[arg-type]
 
+        if len(unique_name) > SIGNER_NAME_MAX_LENGTH:
+            raise ValidationError(_('Signer names must be at most 30 characters.'))
         if SignerModel.objects.filter(unique_name=unique_name).exists():
             self._raise_validation_error('Unique name is already taken. Choose another one.')
 
-        self.created_signer = SignerModel.create_new_signer(
-            unique_name=unique_name,
-            credential_serializer=credential_serializer,
-        )
+        cleaned_data['unique_name'] = unique_name
+        cleaned_data['credential_serializer'] = credential_serializer
 
 
 class SignHashForm(LoggerMixin, forms.Form):
@@ -410,6 +409,10 @@ class SignHashForm(LoggerMixin, forms.Form):
         if not signer or not hash_value:
             return cleaned_data
 
+        certificate = signer.credential.certificate
+        if certificate is None or certificate.certificate_status != CertificateModel.CertificateStatus.OK:
+            raise ValidationError({'signer': _("The signer's certificate is not valid for signing.")})
+
         hash_value = hash_value.replace(' ', '').replace('\n', '').replace('\r', '')
         hash_value = hash_value.replace(':', '').replace('-', '')
 
@@ -419,29 +422,13 @@ class SignHashForm(LoggerMixin, forms.Form):
         try:
             bytes.fromhex(hash_value)
         except ValueError as e:
-            raise ValidationError({
-                'hash_value': _('Invalid hash format. Please provide a valid hexadecimal string.')
-            }) from e
+            raise ValidationError(
+                {'hash_value': _('Invalid hash format. Please provide a valid hexadecimal string.')}
+            ) from e
 
-        hash_algorithm = signer.hash_algorithm
-        expected_lengths = {
-            'SHA1': 40,      # 160 bits = 20 bytes = 40 hex chars
-            'SHA224': 56,    # 224 bits = 28 bytes = 56 hex chars
-            'SHA256': 64,    # 256 bits = 32 bytes = 64 hex chars
-            'SHA384': 96,    # 384 bits = 48 bytes = 96 hex chars
-            'SHA512': 128,   # 512 bits = 64 bytes = 128 hex chars
-        }
-
-        expected_length = expected_lengths.get(hash_algorithm)
-        if expected_length and len(hash_value) != expected_length:
-            raise ValidationError({
-                'hash_value': _('Hash value length mismatch. The selected signer uses %(algorithm)s '
-                               'which expects %(expected)d hexadecimal characters, but got %(actual)d.') % {
-                    'algorithm': hash_algorithm,
-                    'expected': expected_length,
-                    'actual': len(hash_value)
-                }
-            })
+        algorithm = signer.credential.hash_algorithm
+        if algorithm is None or len(bytes.fromhex(hash_value)) != algorithm.digest_size:
+            raise ValidationError({'hash_value': _('The digest length does not match the signer hash algorithm.')})
 
         cleaned_data['hash_value'] = hash_value.lower()
         return cleaned_data

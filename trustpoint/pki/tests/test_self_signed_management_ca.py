@@ -27,7 +27,7 @@ pytestmark = pytest.mark.django_db
 @pytest.fixture(autouse=True)
 def _profiles() -> None:
     call_command('create_default_cert_profiles')
-    SecurityConfig.objects.create(auto_gen_pki=True, allow_self_signed_ca_creation=True)
+    SecurityConfig.objects.create(auto_gen_pki=True, allow_self_signed_ca_creation=True, allow_self_signed_ca=True)
 
 
 @pytest.fixture

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from itertools import count
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from cryptography import x509
@@ -16,7 +17,6 @@ from django.db import models, transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django_q.models import Schedule
-from django_q.tasks import schedule
 from trustpoint_core import oid
 
 from pki.models.certificate import CertificateModel, RevokedCertificateModel
@@ -27,6 +27,7 @@ from pki.util.signature_suite import format_signature_suite
 from trustpoint.logger import LoggerMixin
 from util.db import CustomDeleteActionModel
 from util.field import UniqueNameValidator
+from util.scheduling import upsert_schedule
 
 if TYPE_CHECKING:
     import datetime as dt
@@ -234,6 +235,13 @@ class CaModel(LoggerMixin, CustomDeleteActionModel):
         help_text=_('Timestamp when the last CRL generation task was started'),
     )
 
+    last_crl_number = models.PositiveBigIntegerField(
+        _('Last Issued CRL Number'),
+        default=0,
+        editable=False,
+        help_text=_('High-water mark so deleting a CRL cannot reuse its number'),
+    )
+
     auto_crl_on_revocation_enabled = models.BooleanField(
         _('Auto-Generate CRL on Revocation'),
         default=True,
@@ -378,6 +386,15 @@ class CaModel(LoggerMixin, CustomDeleteActionModel):
 
         ca_chain.reverse()
         return ca_chain
+
+    @classmethod
+    def queryset_with_crl_summary(cls) -> QuerySet[CaModel]:
+        """Return CAs annotated with active-CRL existence and timestamp."""
+        active = CrlModel.objects.filter(ca=models.OuterRef('pk'), is_active=True)
+        return cls.objects.annotate(
+            has_active_crl=models.Exists(active),
+            active_crl_this_update=models.Subquery(active.order_by('-this_update').values('this_update')[:1]),
+        )
 
     @property
     def last_crl_issued_at(self) -> dt.datetime | None:
@@ -669,16 +686,27 @@ class CaModel(LoggerMixin, CustomDeleteActionModel):
         """
         chain = issuing_ca.get_hierarchy_path()
         cert_models = [ca.ca_certificate_model for ca in chain]
-        truststore = TruststoreModel.objects.create(
-            unique_name=f'{issuing_ca.unique_name}_chain',
-            intended_usage=TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN,
-        )
+        max_length = int(TruststoreModel._meta.get_field('unique_name').max_length or 100)  # noqa: SLF001 - Django model metadata
+        name = f'{issuing_ca.unique_name}_chain'
+        if len(name) > max_length:
+            suffix = f'_{issuing_ca.pk}_chain'
+            name = f'{issuing_ca.unique_name[: max_length - len(suffix)]}{suffix}'
+        for index in count(1):
+            truststore, created = TruststoreModel.objects.get_or_create(
+                unique_name=name,
+                defaults={'intended_usage': TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN},
+            )
+            if created:
+                break
+            suffix = f'_{issuing_ca.pk}_{index}_chain'
+            name = f'{issuing_ca.unique_name[: max_length - len(suffix)]}{suffix}'
         for idx, cert in enumerate(cert_models):
             if cert:  # Only add non-None certificates
                 TruststoreOrderModel.objects.create(order=idx, certificate=cert, trust_store=truststore)
         return truststore
 
     @classmethod
+    @transaction.atomic
     def create_new_issuing_ca(
         cls,
         credential_serializer: CredentialSerializer,
@@ -875,6 +903,36 @@ class CaModel(LoggerMixin, CustomDeleteActionModel):
             return None
         return active_crl.get_crl_as_crypto()
 
+    def _upsert_crl_schedule(
+        self,
+        *,
+        name: str,
+        schedule_type: str,
+        next_run: dt.datetime,
+        minutes: int | None = None,
+        repeats: int = -1,
+    ) -> None:
+        """Create or replace one named CRL schedule, even on SQLite.
+
+        ``django_q.schedule`` checks for the name and then inserts, which races
+        under concurrent revocations. SQLite also ignores ``select_for_update``
+        and has no unique constraint on the name, so collapse any duplicates
+        once the upsert has finished.
+        """
+        upsert_schedule(
+            name=name,
+            func='pki.tasks.generate_crl_for_ca',
+            defaults={
+                'args': (self.pk,),
+                # The scheduler lifts this out of the task keyword arguments.
+                'kwargs': {'q_options': {'ack_failure': True, 'timeout': 600}},
+                'schedule_type': schedule_type,
+                'minutes': minutes,
+                'repeats': repeats,
+                'next_run': next_run,
+            },
+        )
+
     @transaction.atomic
     def schedule_next_crl_generation(self, *, post_revocation_crl: bool = False) -> None:
         """Schedule the next CRL generation task for this CA using Django-Q2.
@@ -891,32 +949,25 @@ class CaModel(LoggerMixin, CustomDeleteActionModel):
 
         type(self).objects.select_for_update().get(pk=self.pk)
         base_name = f'crl_gen_{self.pk}'
-        q_options = {'ack_failure': True, 'timeout': 600}
 
         if post_revocation_crl:
             # Keep the normal repeating cycle; replace the pending one-shot refresh.
             Schedule.objects.filter(name=f'{base_name}_now').delete()
-            schedule(
-                'pki.tasks.generate_crl_for_ca',
-                self.id,
+            self._upsert_crl_schedule(
+                name=f'{base_name}_now',
                 schedule_type=Schedule.ONCE,
                 next_run=scheduled_time,
-                name=f'{base_name}_now',
-                q_options=q_options,
             )
         else:
             # A repeating schedule survives a crash or timeout; a one-shot chain does not.
             # Match task arguments to replace legacy name-based schedules safely too.
             Schedule.objects.filter(func='pki.tasks.generate_crl_for_ca', args=str((self.pk,))).delete()
-            schedule(
-                'pki.tasks.generate_crl_for_ca',
-                self.id,
+            self._upsert_crl_schedule(
+                name=base_name,
                 schedule_type=Schedule.MINUTES,
                 minutes=max(1, round(float(self.crl_cycle_interval_hours) * 60)),
                 repeats=-1,
                 next_run=scheduled_time,
-                name=base_name,
-                q_options=q_options,
             )
 
         self.last_crl_generation_started_at = scheduled_time
@@ -1046,8 +1097,15 @@ class CaModel(LoggerMixin, CustomDeleteActionModel):
             exc_msg = f'Cannot delete the CA {self} because it has issued unexpired certificate(s).'
             raise ValidationError(exc_msg)
 
+    def clear_crl_schedules(self) -> None:
+        """Remove the repeating and pending one-shot CRL generation schedules."""
+        base_name = f'crl_gen_{self.pk}'
+        Schedule.objects.filter(models.Q(name=base_name) | models.Q(name=f'{base_name}_now')).delete()
+        Schedule.objects.filter(func='pki.tasks.generate_crl_for_ca', args=str((self.pk,))).delete()
+
     def post_delete(self) -> None:
         """Deletes the underlying credential or certificate after deleting this CA."""
+        self.clear_crl_schedules()
         if self.is_keyless_ca:
             self.logger.debug('Deleting certificate of keyless CA %s', self)
             if self.certificate:

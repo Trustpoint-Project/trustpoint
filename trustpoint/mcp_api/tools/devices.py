@@ -8,14 +8,15 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING, Any
 
-from django.db.models import Count, Prefetch, Q, QuerySet
+from django.db.models import Count, OuterRef, Prefetch, Q, QuerySet, Subquery, Value
+from django.db.models.functions import Coalesce
 from django.utils.translation import gettext as _
 
 from devices.models import DeviceModel
 from mcp_api.registry import Tool, ToolError, register_tool
 from mcp_api.tools.common import PAGING_PROPERTIES, apply_ordering, certificate_summary, iso, page_args, page_result
 from onboarding.enums import OnboardingProtocol, OnboardingStatus
-from pki.models import CertificateModel, IssuedCredentialModel
+from pki.models import CertificateModel, CredentialModel
 from users.permissions import AppPermissions
 
 if TYPE_CHECKING:
@@ -46,8 +47,18 @@ def _device_summary(device: DeviceModel) -> dict[str, Any]:
 
 
 def _device_queryset() -> QuerySet[DeviceModel]:
+    certificates = (
+        CertificateModel.objects.filter(
+            Q(credential__issued_credential__device=OuterRef('pk'))
+            | Q(credential__remote_issued_credential__device=OuterRef('pk'))
+        )
+        .order_by()
+        .annotate(group=Value(1))
+        .values('group')
+        .annotate(total=Count('pk', distinct=True))
+    )
     return DeviceModel.objects.select_related('domain', 'onboarding_config').annotate(
-        certificate_count=Count('issued_credentials__credential__certificates', distinct=True)
+        certificate_count=Coalesce(Subquery(certificates.values('total')[:1]), 0)
     )
 
 
@@ -91,24 +102,31 @@ def list_device_certificates(_user: TrustpointUser, arguments: dict[str, Any]) -
     limit, offset = page_args(arguments)
     device = _find_device(str(arguments['identifier']))
     queryset = (
-        IssuedCredentialModel.objects.filter(device=device)
-        .select_related('certificate_profile', 'domain')
+        CredentialModel.objects.filter(Q(issued_credential__device=device) | Q(remote_issued_credential__device=device))
+        .select_related(
+            'issued_credential__certificate_profile',
+            'issued_credential__domain',
+            'remote_issued_credential__certificate_profile',
+            'remote_issued_credential__domain',
+        )
         .prefetch_related(
             Prefetch(
-                'credential__certificates',
+                'certificates',
                 queryset=CertificateModel.objects.select_related('revoked_certificate', 'basic_constraints_extension')
                 .prefetch_related('issuer')
                 .order_by('-created_at')[: MAX_CERTIFICATES_PER_CREDENTIAL + 1],
                 to_attr='mcp_certificates',
             )
         )
-        .order_by('-created_at')
+        .order_by('-created_at', '-pk')
     )
     total = queryset.count()
     credentials: list[dict[str, Any]] = []
-    for issued in queryset[offset : offset + limit]:
+    for credential in queryset[offset : offset + limit]:
+        issued = getattr(credential, 'issued_credential', None) or credential.remote_issued_credential
+        profile = issued.certificate_profile
         certificates = []
-        all_certificates = getattr(issued.credential, 'mcp_certificates', [])
+        all_certificates = getattr(credential, 'mcp_certificates', [])
         for certificate in all_certificates[:MAX_CERTIFICATES_PER_CREDENTIAL]:
             summary = certificate_summary(certificate, include_owner=False)
             summary['device'] = device.common_name
@@ -119,9 +137,8 @@ def list_device_certificates(_user: TrustpointUser, arguments: dict[str, Any]) -
             {
                 'credential_id': issued.pk,
                 'common_name': issued.common_name,
-                'credential_type': str(issued.IssuedCredentialType(issued.issued_credential_type).label),
-                'certificate_profile': issued.certificate_profile.display_name
-                or issued.certificate_profile.unique_name,
+                'credential_type': str(issued.get_issued_credential_type_display()),
+                'certificate_profile': (profile.display_name or profile.unique_name) if profile is not None else None,
                 'domain': issued.domain.unique_name if issued.domain is not None else None,
                 'created_at': iso(issued.created_at),
                 'certificates': certificates,

@@ -14,6 +14,7 @@ from django.contrib.auth.middleware import AuthenticationMiddleware
 from django.contrib.auth.models import Group
 from django.contrib.auth.views import redirect_to_login
 from django.core.exceptions import ValidationError
+from django.http import JsonResponse
 from django.shortcuts import redirect, resolve_url
 from django.urls import reverse
 from django.utils import timezone, translation
@@ -46,6 +47,18 @@ API_PATH_PREFIXES = ('/api/', '/mcp', '/.well-known/oauth-')
 def _is_api_request(path: str) -> bool:
     """Return whether a request authenticates without the browser session."""
     return path.startswith(API_PATH_PREFIXES)
+
+
+def _is_navigation_request(request: HttpRequest) -> bool:
+    """Return whether a request is a top-level browser navigation.
+
+    Fetch and XHR always send an ``Accept`` header, so an absent header counts as
+    a navigation for the few clients that omit it.
+    """
+    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        return False
+    accept = request.headers.get('Accept', '')
+    return 'text/html' in accept if accept else True
 
 
 if TYPE_CHECKING:
@@ -138,11 +151,14 @@ class TrustpointAuthenticationMiddleware(AuthenticationMiddleware):
         """Require a new provider decision without replaying a request with side effects."""
         login_path = reverse('users:login')
         path = request.path_info
-        resume = not _is_api_request(path) and not path.startswith(login_path) and path != reverse('users:logout')
-        renew = resume and request.method == 'GET' and not IdleSessionTimeoutMiddleware.is_expired(request, now)
-        logout(request)
-        if not resume:
+        if _is_api_request(path) or path.startswith(login_path) or path == reverse('users:logout'):
+            logout(request)
             return None
+        if not _is_navigation_request(request):
+            # A background poll must not end the session; the next page load renews it.
+            return JsonResponse({'error': 'reauthentication required'}, status=401)
+        renew = request.method == 'GET' and not IdleSessionTimeoutMiddleware.is_expired(request, now)
+        logout(request)
         if request.method != 'GET':
             return redirect(f'{login_path}?oidc_retry=1')
         if renew:
@@ -292,6 +308,7 @@ class PasswordChangeRequiredMiddleware:
             not _is_api_request(request.path_info)
             and request.user.is_authenticated
             and request.session.get(BACKEND_SESSION_KEY) != OIDC_BACKEND
+            and request.user.has_usable_password()
             and (
                 getattr(request.user, 'must_change_password', False)
                 or (
@@ -299,8 +316,9 @@ class PasswordChangeRequiredMiddleware:
                     and request.user.password_is_expired()
                 )
             )
-            and not request.session.get('password_change_current_session')
             and request.path != reverse('users:password-change-required')
+            and request.path != reverse('users:logout')
+            and not request.path.startswith('/static/')
         ):
             return redirect(reverse('users:password-change-required'))
         return self.get_response(request)

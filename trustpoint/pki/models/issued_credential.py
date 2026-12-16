@@ -169,28 +169,13 @@ class IssuedCredentialModel(CustomDeleteActionModel):
 
     @staticmethod
     def get_credential_for_serial_number(
-        domain: DomainModel, device: DeviceModel, serial_number: str
+        domain: DomainModel, device: DeviceModel, serial_number: str, *, issuer_bytes: str | None = None
     ) -> IssuedCredentialModel:
-        """Retrieve an IssuedCredentialModel instance for the given X.509 serial number within the specified domain.
-
-        Raises: DoesNotExist if no matching issued credential is found.
-        """
-        from pki.models.credential import CredentialModel  # noqa: PLC0415
-
-        credential_obj = CredentialModel.objects.filter(certificates__serial_number=serial_number).first()
-        if not credential_obj:
-            error_message = f'No credential found for certificate with serial {serial_number}'
-            raise IssuedCredentialModel.DoesNotExist(error_message)
-
-        try:
-            issued_credential = IssuedCredentialModel.objects.get(
-                credential=credential_obj, domain=domain, device=device
-            )
-        except IssuedCredentialModel.DoesNotExist:
-            error_message = f'No issued credential found for certificate with serial {serial_number}'
-            raise IssuedCredentialModel.DoesNotExist(error_message) from None
-
-        return issued_credential
+        """Return the unambiguous credential for a certificate in the given device and domain."""
+        filters = {'credential__certificates__serial_number': serial_number}
+        if issuer_bytes is not None:
+            filters['credential__certificates__issuer_public_bytes'] = issuer_bytes
+        return IssuedCredentialModel.objects.filter(domain=domain, device=device, **filters).distinct().get()
 
 
 class RemoteIssuedCredentialModel(CustomDeleteActionModel):
@@ -323,23 +308,13 @@ class RemoteIssuedCredentialModel(CustomDeleteActionModel):
 
     @staticmethod
     def get_credential_for_serial_number(
-        domain: DomainModel, device: DeviceModel, serial_number: str
+        domain: DomainModel, device: DeviceModel, serial_number: str, *, issuer_bytes: str | None = None
     ) -> RemoteIssuedCredentialModel:
-        """Return the remote credential for a serial number within the given device and domain."""
-        from pki.models.credential import CredentialModel  # noqa: PLC0415
-
-        credential_obj = CredentialModel.objects.filter(certificates__serial_number=serial_number).first()
-        if not credential_obj:
-            error_message = f'No credential found for certificate with serial {serial_number}'
-            raise RemoteIssuedCredentialModel.DoesNotExist(error_message)
-
-        remote_credential = RemoteIssuedCredentialModel.objects.filter(
-            credential=credential_obj, domain=domain, device=device
-        ).first()
-        if remote_credential is None:
-            error_message = f'No remote issued credential found for certificate with serial {serial_number}'
-            raise RemoteIssuedCredentialModel.DoesNotExist(error_message)
-        return remote_credential
+        """Return the unambiguous credential for a certificate in the given device and domain."""
+        filters = {'credential__certificates__serial_number': serial_number}
+        if issuer_bytes is not None:
+            filters['credential__certificates__issuer_public_bytes'] = issuer_bytes
+        return RemoteIssuedCredentialModel.objects.filter(domain=domain, device=device, **filters).distinct().get()
 
     @classmethod
     def create_imported_dev_owner_id(
@@ -348,34 +323,14 @@ class RemoteIssuedCredentialModel(CustomDeleteActionModel):
         credential_serializer: CredentialSerializer,
     ) -> RemoteIssuedCredentialModel:
         """Store an imported DevOwnerID and its IDevID SAN references."""
-        from cryptography import x509  # noqa: PLC0415
-
         from pki.models.credential import CredentialModel, IDevIDReferenceModel  # noqa: PLC0415
         from util.field import get_certificate_name  # noqa: PLC0415
 
-        # Extract the IDevID references from the SAN of the DevOwnerID certificate
-        # Reference URI format: 'dev-owner:<IDevID_Subj_SN>.<IDevID_x509_SN>.<IDevID_SHA256_Fingerpr>'
-        idevid_refs: set[str] = set()
         owner_cert = credential_serializer.certificate
-        if not owner_cert:
+        if owner_cert is None:
             err_msg = _('The provided credential is not a valid DevOwnerID; it does not contain a certificate.')
             raise ValidationError(err_msg)
-        try:
-            san_extension = owner_cert.extensions.get_extension_for_class(x509.SubjectAlternativeName)
-        except x509.ExtensionNotFound as e:
-            err_msg = _('The provided certificate is not a valid DevOwnerID; it does not contain a SAN extension.')
-            raise ValidationError(err_msg) from e
-
-        for san in san_extension.value:
-            if isinstance(san, x509.UniformResourceIdentifier) and san.value.startswith('dev-owner:'):
-                idevid_refs.add(san.value)
-        if not idevid_refs:
-            raise ValidationError(
-                _(
-                    'The provided certificate is not a valid DevOwnerID; '
-                    'it does not contain a valid IDevID reference in the SAN.'
-                )
-            )
+        idevid_refs = cls.owner_id_references(owner_cert)
 
         if not common_name:
             common_name = get_certificate_name(owner_cert) or ''
@@ -402,6 +357,33 @@ class RemoteIssuedCredentialModel(CustomDeleteActionModel):
 
         return dev_owner_id
 
+    @staticmethod
+    def owner_id_references(owner_cert: x509.Certificate) -> set[str]:
+        """Validate a DevOwnerID certificate and return its IDevID SAN references."""
+        from cryptography import x509  # noqa: PLC0415
+
+        # Extract the IDevID references from the SAN of the DevOwnerID certificate
+        # Reference URI format: 'dev-owner:<IDevID_Subj_SN>.<IDevID_x509_SN>.<IDevID_SHA256_Fingerpr>'
+        idevid_refs: set[str] = set()
+        try:
+            san_extension = owner_cert.extensions.get_extension_for_class(x509.SubjectAlternativeName)
+        except x509.ExtensionNotFound as e:
+            err_msg = _('The provided certificate is not a valid DevOwnerID; it does not contain a SAN extension.')
+            raise ValidationError(err_msg) from e
+
+        for san in san_extension.value:
+            if isinstance(san, x509.UniformResourceIdentifier) and san.value.startswith('dev-owner:'):
+                idevid_refs.add(san.value)
+        if not idevid_refs:
+            raise ValidationError(
+                _(
+                    'The provided certificate is not a valid DevOwnerID; '
+                    'it does not contain a valid IDevID reference in the SAN.'
+                )
+            )
+
+        return idevid_refs
+
 
 IssuedCredentialLike = IssuedCredentialModel | RemoteIssuedCredentialModel
 
@@ -419,15 +401,26 @@ def get_credential_for_certificate(cert: x509.Certificate) -> IssuedCredentialLi
 
 
 def get_credential_for_serial_number(
-    domain: DomainModel, device: DeviceModel, serial_number: str
+    domain: DomainModel, device: DeviceModel, serial_number: str, *, issuer_bytes: str | None = None
 ) -> IssuedCredentialLike:
-    """Return the local or remote credential for a serial number within a device and domain."""
+    """Return a single matching credential across local and upstream issuance."""
+    matches: list[IssuedCredentialLike] = []
     for model in (IssuedCredentialModel, RemoteIssuedCredentialModel):
         try:
-            return model.get_credential_for_serial_number(domain, device, serial_number)
+            if issuer_bytes is None:
+                matches.append(model.get_credential_for_serial_number(domain, device, serial_number))
+            else:
+                matches.append(
+                    model.get_credential_for_serial_number(domain, device, serial_number, issuer_bytes=issuer_bytes)
+                )
         except model.DoesNotExist:
             continue
-    msg = f'No issued credential found for certificate with serial {serial_number}'
+        except model.MultipleObjectsReturned as exc:
+            msg = 'More than one issued credential matches this certificate.'
+            raise IssuedCredentialModel.DoesNotExist(msg) from exc
+    if len(matches) == 1:
+        return matches[0]
+    msg = f'No unambiguous issued credential found for certificate with serial {serial_number}'
     raise IssuedCredentialModel.DoesNotExist(msg)
 
 

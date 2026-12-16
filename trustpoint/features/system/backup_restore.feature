@@ -12,7 +12,7 @@ Feature: Backup management
     When the admin opens the backup management page
     Then the response status code is 200
 
-  Scenario: Trigger a local database backup
-    When the admin creates a local database backup
+  Scenario: Queue a local database backup
+    When the admin requests a local database backup
     Then the response status code is 200
-    And the backup service was invoked
+    And a local backup job was queued

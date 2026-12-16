@@ -6,14 +6,10 @@
 # ruff: noqa: INP001, T201
 
 import argparse
-from importlib.util import find_spec
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-YASG_SPEC = find_spec('drf_yasg')
-assert YASG_SPEC, 'Install the locked runtime dependencies'
-assert YASG_SPEC.origin
-SOURCE = Path(YASG_SPEC.origin).parent / 'static/drf-yasg/redoc'
+SOURCE = ROOT / 'trustpoint/static/vendor/redoc'
 DESTINATION = ROOT / 'trustpoint/static/js/redoc-csp.min.js'
 
 
@@ -22,7 +18,7 @@ def build(*, check: bool) -> None:
     content = (SOURCE / 'redoc.min.js').read_text()
     changes = {
         'r.nc=void 0': 'r.nc=document.currentScript.nonce',
-        'https://cdn.redoc.ly/redoc/logo-mini.svg': '/static/drf-yasg/redoc/redoc-logo.png',
+        'https://cdn.redoc.ly/redoc/logo-mini.svg': '/static/vendor/redoc/redoc-logo.png',
     }
     for original, replacement in changes.items():
         assert content.count(original) == 1, f'Upstream ReDoc changed: review {original}'
@@ -36,7 +32,7 @@ def build(*, check: bool) -> None:
             assert destination.read_text() == value, f'Stale ReDoc asset: {destination}'
         else:
             destination.write_text(value)
-    print('ReDoc CSP asset matches installed drf-yasg' if check else 'Built ReDoc CSP asset')
+    print('ReDoc CSP asset matches the vendored source' if check else 'Built ReDoc CSP asset')
 
 
 if __name__ == '__main__':

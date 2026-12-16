@@ -9,7 +9,9 @@ import asyncio
 import logging
 import time
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
+from asgiref.sync import async_to_sync
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -22,6 +24,9 @@ from management.models.notifications import NotificationModel
 from management.notifications import notify_operational_issue, resolve_operational_issue
 from onboarding.enums import OnboardingStatus
 from request.gds_push import GdsPushError, GdsPushService
+
+if TYPE_CHECKING:
+    from pki.models import IssuedCredentialModel
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +113,34 @@ def _run_combined_update(service: GdsPushService, attempts: int = 2) -> tuple[bo
     return success, message, certificate
 
 
-def perform_gds_push_update(device_id: int) -> None:  # noqa: C901
+def _report_periodic_push_failure(device: DeviceModel, message: str) -> None:
+    notify_operational_issue(
+        f'GDS_PUSH_RECONCILIATION_FAILED_{device.pk}',
+        NotificationModel.NotificationMessageType.GDS_PUSH_FAILED,
+        NotificationModel.NotificationTypes.WARNING,
+        {'device': device.common_name, 'error_message': message[:255]},
+        device=device,
+    )
+
+
+@transaction.atomic
+def _retry_busy_gds_push(device_id: int, *, renew_identity: bool) -> None:
+    """Replace a consumed one-off schedule only if the saved cycle is still due."""
+    config = OpcUaGdsPushConfig.objects.select_for_update().filter(device_id=device_id).first()
+    if config is None:
+        return
+    delay = timedelta(minutes=1)
+    if renew_identity:
+        due = config.opc_gds_push_domain_credential_next_renewal_at
+        if config.opc_gds_push_enable_domain_credential_renewal and (due is None or due <= timezone.now()):
+            config.schedule_next_gds_push_domain_credential_renewal(retry_delay=delay)
+    else:
+        due = config.opc_gds_push_last_update_scheduled_at
+        if config.opc_gds_push_enable_periodic_update and (due is None or due <= timezone.now()):
+            config.schedule_next_gds_push_update(retry_delay=delay)
+
+
+def perform_gds_push_update(device_id: int) -> None:  # noqa: C901, PLR0915
     """Perform a periodic GDS Push server certificate and trustlist update for a device.
 
     This function is executed by Django-Q2 as a background task.
@@ -130,26 +162,28 @@ def perform_gds_push_update(device_id: int) -> None:  # noqa: C901
 
     logger.info('Starting periodic GDS Push update for device: %s', device.common_name)
 
-    with transaction.atomic():
-        config = OpcUaGdsPushConfig.objects.select_for_update().filter(device=device).first()
-        if (
-            device.device_type != DeviceModel.DeviceType.OPC_UA_GDS_PUSH
-            or config is None
-            or not config.opc_gds_push_enable_periodic_update
-        ):
-            logger.info('Periodic GDS Push update disabled for device %s, skipping execution', device.common_name)
-            return
-        next_run = config.opc_gds_push_last_update_scheduled_at
-        if next_run is not None and next_run > timezone.now():
-            return
-        # Reserve the next cycle before external I/O so stale or duplicate jobs cannot run it again.
-        config.schedule_next_gds_push_update()
-
-    if not (owner_token := _acquire_device_lock(device_id)):
-        logger.warning('GDS Push operation already running for device %s; skipping this cycle', device.common_name)
+    owner_token = _acquire_device_lock(device_id)
+    if owner_token is None:
+        logger.info('GDS Push operation already running for device %s; retrying when due', device.common_name)
+        _retry_busy_gds_push(device_id, renew_identity=False)
         return
 
     try:
+        with transaction.atomic():
+            config = OpcUaGdsPushConfig.objects.select_for_update().filter(device=device).first()
+            if (
+                device.device_type != DeviceModel.DeviceType.OPC_UA_GDS_PUSH
+                or config is None
+                or not config.opc_gds_push_enable_periodic_update
+            ):
+                logger.info('Periodic GDS Push update disabled for device %s, skipping execution', device.common_name)
+                return
+            next_run = config.opc_gds_push_last_update_scheduled_at
+            if next_run is not None and next_run > timezone.now():
+                return
+            # Reserve the next cycle before external I/O so stale or duplicate jobs cannot run it again.
+            config.schedule_next_gds_push_update()
+
         try:
             service = GdsPushService(device=device)
             try:
@@ -162,17 +196,21 @@ def perform_gds_push_update(device_id: int) -> None:  # noqa: C901
                 if success:
                     logger.info('GDS Push reconciliation succeeded for device %s: %s', device.common_name, message)
                     _record_gds_push_audit(device, None, 'success', message)
+                    resolve_operational_issue(f'GDS_PUSH_RECONCILIATION_FAILED_{device.pk}')
                     if certificate_bytes and device.onboarding_config is not None:
                         device.onboarding_config.onboarding_status = OnboardingStatus.ONBOARDED
                         device.onboarding_config.save(update_fields=['onboarding_status'])
                 else:
                     logger.warning('GDS Push reconciliation failed for device %s: %s', device.common_name, message)
                     _record_gds_push_audit(device, None, 'failed', message)
+                    _report_periodic_push_failure(device, message)
             except GdsPushError as exc:
                 logger.exception('GDS Push error during reconciliation for device %s', device.common_name)
                 _record_gds_push_audit(device, None, 'failed', str(exc))
+                _report_periodic_push_failure(device, str(exc))
         except Exception:
             logger.exception('Unexpected error during GDS Push update for device %s', device.common_name)
+            _report_periodic_push_failure(device, 'Periodic reconciliation failed unexpectedly.')
             # Preserve queue retries without overwriting renewal settings saved during device I/O.
             OpcUaGdsPushConfig.objects.filter(
                 pk=config.pk,
@@ -458,41 +496,50 @@ def refresh_gds_push_certificate_inventory(device_id: int, initiated_by_id: int 
 
 def perform_gds_push_domain_credential_renewal(device_id: int) -> None:
     """Renew the local GDS identity and schedule its next independent renewal cycle."""
-    with transaction.atomic():
-        device = DeviceModel.objects.select_for_update().filter(pk=device_id).first()
-        if device is None:
-            logger.info('Device %s was deleted; skipping domain credential renewal', device_id)
-            return
-        if (
-            device.device_type != DeviceModel.DeviceType.OPC_UA_GDS_PUSH
-            or not hasattr(device, 'opc_ua_gds_push_config')
-            or not device.opc_ua_gds_push_config.opc_gds_push_enable_domain_credential_renewal
-        ):
-            return
-        config = device.opc_ua_gds_push_config
-        next_run = config.opc_gds_push_domain_credential_next_renewal_at
-        if next_run is not None and next_run > timezone.now():
-            # A queued task may belong to settings that have since been replaced.
-            return
-        # Reserve this cycle before releasing the row lock so two workers cannot renew twice.
-        config.opc_gds_push_domain_credential_next_renewal_at = timezone.now() + timedelta(
-            hours=config.opc_gds_push_domain_credential_renewal_interval
-        )
-        config.save(update_fields=['opc_gds_push_domain_credential_next_renewal_at'])
+    initial_device = DeviceModel.objects.filter(pk=device_id).first()
+    if initial_device is None:
+        logger.info('Device %s was deleted; skipping domain credential renewal', device_id)
+        return
+    if (
+        initial_device.device_type != DeviceModel.DeviceType.OPC_UA_GDS_PUSH
+        or not hasattr(initial_device, 'opc_ua_gds_push_config')
+        or not initial_device.opc_ua_gds_push_config.opc_gds_push_enable_domain_credential_renewal
+    ):
+        return
 
     owner_token = _acquire_device_lock(device_id)
     if owner_token is None:
-        logger.warning('GDS Push operation already running for device %s; skipping credential renewal', device_id)
-        # Re-arm the one-off task; otherwise a single collision stops all future renewals.
-        config.schedule_next_gds_push_domain_credential_renewal()
+        logger.info('GDS Push operation already running for device %s; retrying credential renewal', device_id)
+        _retry_busy_gds_push(device_id, renew_identity=True)
         return
 
     try:
+        with transaction.atomic():
+            device = DeviceModel.objects.select_for_update().filter(pk=device_id).first()
+            if device is None:
+                logger.info('Device %s was deleted; skipping domain credential renewal', device_id)
+                return
+            if (
+                device.device_type != DeviceModel.DeviceType.OPC_UA_GDS_PUSH
+                or not hasattr(device, 'opc_ua_gds_push_config')
+                or not device.opc_ua_gds_push_config.opc_gds_push_enable_domain_credential_renewal
+            ):
+                return
+            config = device.opc_ua_gds_push_config
+            next_run = config.opc_gds_push_domain_credential_next_renewal_at
+            if next_run is not None and next_run > timezone.now():
+                # A queued task may belong to settings that have since been replaced.
+                return
+            # Reserve this cycle before releasing the row lock so two workers cannot renew twice.
+            config.schedule_next_gds_push_domain_credential_renewal()
+
         try:
             # shortcut: the replacement is verified over the network inside the atomic renewal;
             # move issuance/verification/revocation into separate transactions if lock time becomes an issue.
-            def verify_replacement(_replacement: object) -> tuple[bool, str]:
-                return asyncio.run(GdsPushService(device=device).verify_connection())
+            def verify_replacement(replacement: IssuedCredentialModel) -> tuple[bool, str]:
+                service = GdsPushService(device=device)
+                service.domain_credential = replacement
+                return async_to_sync(service.verify_connection)()
 
             with transaction.atomic():
                 replacement = renew_gds_push_domain_credential(device, verify=verify_replacement)
@@ -507,8 +554,8 @@ def perform_gds_push_domain_credential_renewal(device_id: int) -> None:
                 {'device': device.common_name, 'error_message': str(exc)[:500]},
                 device=device,
             )
+            config.schedule_next_gds_push_domain_credential_renewal(retry_delay=timedelta(hours=1))
         else:
             resolve_operational_issue(f'GDS_PUSH_DOMAIN_CREDENTIAL_RENEWAL_FAILED_{device_id}')
-        config.schedule_next_gds_push_domain_credential_renewal()
     finally:
         _release_device_lock(device_id, owner_token)

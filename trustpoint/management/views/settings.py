@@ -45,7 +45,7 @@ from management.models import (
 from management.models.workflows2 import WorkflowExecutionConfig
 from management.security.features import AutoGenPkiFeature
 from management.security.mixins import SecurityLevelMixin
-from management.security_change_audit import security_change
+from management.security_change_audit import record_operational_settings_change, security_change
 from mcp_api.audit import record_mcp_event
 from mcp_api.auth import is_admin_user
 from mcp_api.config import (
@@ -367,6 +367,19 @@ class SettingsFormViewMixin[
         return context
 
 
+def save_account_security_policy(form: AccountSecurityConfigForm, request: HttpRequest) -> None:
+    """Save and audit account security settings in a single transaction."""
+    with transaction.atomic():
+        config = form.save()
+        if form.changed_data:
+            record_operational_settings_change(
+                target=config,
+                actor=request.user,
+                action='account_security_policy_updated',
+                details={'fields': form.changed_data},
+            )
+
+
 class SettingsTabView(UserPermissionRequiredMixin, TemplateView):
     """Main settings view with tab interface."""
 
@@ -527,7 +540,7 @@ class SettingsTabView(UserPermissionRequiredMixin, TemplateView):
         """Handle Account Security settings updates."""
         form = AccountSecurityConfigForm(request.POST, instance=AccountSecurityConfig.get())
         if form.is_valid():
-            form.save()
+            save_account_security_policy(form, request)
             messages.success(request, _('Account security settings saved.'))
             return redirect(f'{reverse_lazy("management:settings")}?tab=account-security')
 
@@ -544,6 +557,12 @@ class SettingsTabView(UserPermissionRequiredMixin, TemplateView):
         if smtp_email_form.is_valid():
             smtp_config = smtp_email_form.save()
             smtp_config.apply_to_django_settings()
+            record_operational_settings_change(
+                target=smtp_config,
+                actor=request.user if request.user.is_authenticated else None,
+                action='saved',
+                details={'fields': sorted(smtp_email_form.changed_data)},
+            )
             messages.success(request, _('SMTP email settings saved.'))
             return redirect(f'{reverse_lazy("management:settings")}?tab=smtp-email')
 
@@ -640,9 +659,10 @@ class SettingsTabView(UserPermissionRequiredMixin, TemplateView):
         return self.render_to_response(context)
 
 
-class SecuritySettingsView(SettingsFormViewMixin[SecurityConfigForm]):
+class SecuritySettingsView(UserPermissionRequiredMixin, SettingsFormViewMixin[SecurityConfigForm]):
     """View for managing security settings."""
 
+    permission_required = AppPermissions.MANAGE_SECURITY_CONFIGURATION
     template_name = 'management/includes/security_configuration.html'
     form_class = SecurityConfigForm
     setting_type = 'security'
@@ -745,9 +765,10 @@ class SecuritySettingsView(SettingsFormViewMixin[SecurityConfigForm]):
         return context
 
 
-class LoggingSettingsView(SettingsFormViewMixin[LoggingConfigForm]):
+class LoggingSettingsView(UserPermissionRequiredMixin, SettingsFormViewMixin[LoggingConfigForm]):
     """View for managing logging settings."""
 
+    permission_required = AppPermissions.MANAGE_SYSTEM_CONFIGURATION
     template_name = 'management/includes/log_configuration.html'
     form_class = LoggingConfigForm
     setting_type = 'log'
@@ -780,6 +801,15 @@ class LoggingSettingsView(SettingsFormViewMixin[LoggingConfigForm]):
                 'crypto_backend_audit_enabled': crypto_backend_audit_enabled,
             },
         )
+        record_operational_settings_change(
+            target=LoggingConfig.objects.get(id=1),
+            actor=self.request.user if self.request.user.is_authenticated else None,
+            action='saved',
+            details={
+                'log_level': level,
+                'crypto_backend_audit_enabled': crypto_backend_audit_enabled,
+            },
+        )
 
         self.logger.info('Log level successfully changed to: %s', level)
         messages.success(self.request, _('Log level changed to %(level)s') % {'level': level})
@@ -794,9 +824,10 @@ class LoggingSettingsView(SettingsFormViewMixin[LoggingConfigForm]):
         return context
 
 
-class NotificationSettingsView(SettingsFormViewMixin[NotificationConfigForm]):
+class NotificationSettingsView(UserPermissionRequiredMixin, SettingsFormViewMixin[NotificationConfigForm]):
     """View for managing notification settings."""
 
+    permission_required = AppPermissions.MANAGE_SYSTEM_CONFIGURATION
     template_name = 'management/includes/notification_configuration.html'
     form_class = NotificationConfigForm
     setting_type = 'notifications'
@@ -814,11 +845,17 @@ class NotificationSettingsView(SettingsFormViewMixin[NotificationConfigForm]):
             raise PermissionDenied
 
         notification_config = form.instance
-        was_enabled = notification_config.enabled
+        was_enabled = NotificationConfig.objects.values_list('enabled', flat=True).get(pk=notification_config.pk)
 
         form.save()
         notification_config.refresh_from_db()
         cleaned_enabled = notification_config.enabled
+        record_operational_settings_change(
+            target=notification_config,
+            actor=self.request.user if self.request.user.is_authenticated else None,
+            action='saved',
+            details={'enabled': cleaned_enabled, 'changed_fields': sorted(form.changed_data)},
+        )
 
         if cleaned_enabled:
             needs_init = not notification_config.notification_cycle_enabled or not was_enabled
@@ -880,7 +917,7 @@ class AccountSecuritySettingsView(UserPermissionRequiredMixin, FormView[AccountS
 
     def form_valid(self, form: AccountSecurityConfigForm) -> HttpResponse:
         """Persist a validated policy."""
-        form.save()
+        save_account_security_policy(form, self.request)
         messages.success(self.request, _('Account security settings saved.'))
         return super().form_valid(form)
 
@@ -943,6 +980,12 @@ class ChangeLogLevelView(View):
 
         if form.is_valid():
             form.save()
+            record_operational_settings_change(
+                target=LoggingConfig.objects.get(id=1),
+                actor=request.user if request.user.is_authenticated else None,
+                action='saved',
+                details={'changed_fields': sorted(form.changed_data)},
+            )
             messages.success(request, _('Log level updated successfully.'))
         else:
             messages.error(request, _('Invalid log level.'))

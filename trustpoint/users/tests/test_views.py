@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import datetime
 from unittest.mock import Mock, patch
 
+from django.contrib import messages
 from django.contrib.auth import BACKEND_SESSION_KEY, get_user_model
 from django.contrib.auth.models import Group, Permission
 from django.contrib.messages.storage.fallback import FallbackStorage
@@ -144,6 +145,12 @@ class TrustpointProfileViewTest(TestCase):
 
     def test_saving_simplified_view_mode_redirects_to_user_dashboard(self) -> None:
         """Saving Simplified View applies it immediately for the current user."""
+        self.user.user_permissions.set(
+            Permission.objects.filter(
+                content_type__app_label='users',
+                codename__in=('manage_domains', 'manage_devices'),
+            )
+        )
         self.client.force_login(self.user)
 
         response = self.client.post(
@@ -170,6 +177,12 @@ class TrustpointProfileViewTest(TestCase):
 
     def test_login_routes_simplified_user_to_simplified_view(self) -> None:
         """Login enters the user-aware dashboard selector for simplified users."""
+        self.user.user_permissions.set(
+            Permission.objects.filter(
+                content_type__app_label='users',
+                codename__in=('manage_domains', 'manage_devices'),
+            )
+        )
         self.user.view_mode = User.ViewModeChoices.SIMPLIFIED
         self.user.save(update_fields=['view_mode'])
 
@@ -404,6 +417,23 @@ class TrustpointLoginViewTest(TestCase):
         mock_get_messages.assert_called_once_with(request)
         self.assertEqual(response.status_code, 200)
 
+    @patch('users.views.LoginView.get')
+    def test_get_keeps_oidc_errors_while_draining_stale_messages(self, mock_super_get: Mock) -> None:
+        """An identity-provider error must survive the login page's message drain."""
+        mock_super_get.return_value = Mock(status_code=200)
+        request = self.factory.get(self.login_url)
+        request.user = Mock()
+        self._attach_messages(request)
+        request.session['oidc_login_error'] = True
+        messages.error(request, 'provider down')
+        messages.success(request, 'old banner')
+        view = TrustpointLoginView()
+        view.setup(request)
+
+        view.get(request)
+
+        assert 'provider down' in [message.message for message in messages.get_messages(request)]
+
     @patch('users.views.messages.get_messages')
     @patch('users.views.LoginView.post')
     def test_post_clears_messages_and_delegates(self, mock_super_post: Mock, mock_get_messages: Mock) -> None:
@@ -608,13 +638,27 @@ class UserOTPRecoveryCodeTest(TestCase):
         assert UserOTPRecoveryCode.objects.filter(device=self.device, used_at__isnull=False).count() == 1
 
     def test_reset_otp_deletes_device_and_recovery_codes(self) -> None:
-        """Resetting an authenticator removes both the device and all recovery-code records."""
+        """Resetting an authenticator removes the device and recovery codes after re-authentication."""
         self.device.generate_recovery_codes()
         recovery_ids = list(self.device.recovery_codes.values_list('pk', flat=True))
         self.client.force_login(self.user)
 
-        response = self.client.post(reverse('users:profile_reset_otp'))
+        response = self.client.post(
+            reverse('users:profile_reset_otp'),
+            {'current_password': 'StrongPass123!'},
+        )
 
         self.assertRedirects(response, reverse('users:profile'), fetch_redirect_response=False)
         assert not UserOTPDevice.objects.filter(pk=self.device.pk).exists()
         assert not UserOTPRecoveryCode.objects.filter(pk__in=recovery_ids).exists()
+
+    def test_reset_otp_requires_reauthentication(self) -> None:
+        """A live session without password or OTP proof must not remove the second factor."""
+        self.device.generate_recovery_codes()
+        self.client.force_login(self.user)
+
+        response = self.client.post(reverse('users:profile_reset_otp'), {'current_password': 'wrong-password'})
+
+        assert response.status_code == 200
+        assert UserOTPDevice.objects.filter(pk=self.device.pk).exists()
+        assert UserOTPRecoveryCode.objects.filter(device=self.device).exists()

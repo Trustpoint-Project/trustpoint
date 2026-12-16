@@ -7,6 +7,7 @@ import datetime as dt
 import tarfile
 import zipfile
 from contextlib import ExitStack
+from copy import copy
 from pathlib import Path
 from shutil import copyfileobj
 from tempfile import TemporaryFile
@@ -17,12 +18,15 @@ from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.core.management import call_command
-from django.core.management.base import CommandError
+from django.db import DatabaseError, transaction
 from django.http import FileResponse, Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect
-from django.urls import reverse_lazy
+from django.urls import reverse, reverse_lazy
+from django.utils import timezone
 from django.views.generic import ListView, View
 from django_filters.rest_framework import DjangoFilterBackend
+from django_q.models import Task
+from django_q.tasks import async_task
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import filters, status, viewsets
@@ -32,11 +36,14 @@ from rest_framework.permissions import BasePermission
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from management.backup_artifacts import backup_manifest_path
+from management.backup_artifacts import BackupManifestError, backup_manifest_path, load_backup_manifest
 from management.forms import BackupOptionsForm
 from management.models import BackupOptions, NotificationModel
+from management.models.audit_log import AuditLog
+from management.models.backup import BackupJob
 from management.notifications import notify_operational_issue, resolve_operational_issue
-from management.serializer.backup import BackupFileSerializer, BackupSerializer
+from management.security_change_audit import record_operational_settings_change
+from management.serializer.backup import BackupFileSerializer, BackupJobSerializer, BackupSerializer
 from trustpoint.logger import LoggerMixin
 from trustpoint.views.base import SortableTableFromListMixin, UserPermissionRequiredMixin
 from users.permissions import AppPermissions
@@ -45,7 +52,7 @@ from util.sftp import SftpClient, SftpError
 
 def _safe_backup_file_path(backup_dir: Path, filename: str) -> Path | None:
     """Return a backup file path only for plain filenames inside the backup directory."""
-    if Path(filename).name != filename:
+    if Path(filename).name != filename or filename.startswith('.'):
         return None
 
     path = backup_dir / filename
@@ -73,9 +80,16 @@ def get_backup_file_data(filename: str) -> dict[str, Any]:
     file_path = _safe_backup_file_path(backup_dir, filename)
     if file_path is None:
         return {}
-    stat = file_path.stat()
-    created_dt = dt.datetime.fromtimestamp(stat.st_ctime, dt.UTC)
+    try:
+        stat = file_path.stat()
+    except FileNotFoundError:
+        return {}
     modified_dt = dt.datetime.fromtimestamp(stat.st_mtime, dt.UTC)
+    try:
+        created_at = load_backup_manifest(file_path).created_at
+        created_dt = dt.datetime.fromisoformat(created_at).astimezone(dt.UTC) if created_at else modified_dt
+    except (BackupManifestError, OSError, TypeError, ValueError):
+        created_dt = modified_dt
     size_kb = stat.st_size / 1024
     return {
         'filename': filename,
@@ -101,6 +115,95 @@ def create_db_backup() -> str:
     timestamp = dt.datetime.now(dt.UTC).strftime('%Y-%m-%d_%H-%M-%S')
     filename = f'backup_{timestamp}_{uuid4().hex}.dump.gz'
     call_command('trustpointbackup', filename=filename)
+    return filename
+
+
+BACKUP_JOB_FUNCTION = 'management.views.backup.run_backup'
+BACKUP_JOB_RETENTION = dt.timedelta(days=7)
+
+
+@transaction.atomic
+def queue_backup(*, upload: bool = False) -> str:
+    """Record accepted work in the same transaction as the ORM queue message."""
+    BackupJob.objects.filter(created_at__lt=timezone.now() - BACKUP_JOB_RETENTION).delete()
+    task_id = str(
+        async_task(
+            BACKUP_JOB_FUNCTION,
+            upload=upload,
+            timeout=900,
+            ack_failure=True,
+            hook='management.views.backup.record_backup_result',
+        )
+    )
+    BackupJob.objects.get_or_create(pk=task_id)
+    return task_id
+
+
+def record_backup_result(task: Task) -> None:
+    """Retain the result when Django-Q later prunes its history."""
+    BackupJob.objects.update_or_create(
+        pk=task.pk,
+        defaults={'succeeded': task.success, 'filename': str(task.result) if task.success else ''},
+    )
+
+
+def _backup_job(task_id: str) -> dict[str, Any]:
+    job = BackupJob.objects.filter(pk=task_id, created_at__gte=timezone.now() - BACKUP_JOB_RETENTION).first()
+    if job is None:
+        legacy_task = Task.objects.filter(
+            pk=task_id,
+            func=BACKUP_JOB_FUNCTION,
+            stopped__gte=timezone.now() - BACKUP_JOB_RETENTION,
+        ).first()
+        if legacy_task is None:
+            msg = 'Backup job not found.'
+            raise Http404(msg)
+        if legacy_task.success:
+            return {'job_id': task_id, 'status': 'complete', 'filename': legacy_task.result}
+        return {'job_id': task_id, 'status': 'failed'}
+    if job.succeeded is None:
+        return {'job_id': task_id, 'status': 'pending'}
+    if job.succeeded:
+        return {'job_id': task_id, 'status': 'complete', 'filename': job.filename}
+    return {'job_id': task_id, 'status': 'failed'}
+
+
+def run_backup(*, upload: bool) -> str:
+    """Create the local artifact and optionally publish it to the configured SFTP server."""
+    filename = create_db_backup()
+    if not upload:
+        return filename
+    try:
+        options = BackupOptions.objects.get(pk=1, enable_sftp_storage=True)
+        client = SftpClient(
+            overrides={
+                'host': options.host,
+                'host_key': options.host_key,
+                'port': options.port,
+                'user': options.user,
+                'auth_method': options.auth_method,
+                'password': options.password or '',
+                'private_key': options.private_key or '',
+                'key_passphrase': options.key_passphrase or '',
+                'remote_directory': options.remote_directory or '',
+            }
+        )
+        payload = settings.BACKUP_FILE_PATH / filename
+        manifest = backup_manifest_path(payload)
+        remote_directory = client.remote_directory or ''
+        remote_prefix = f'{remote_directory.rstrip("/")}/' if remote_directory else ''
+        # A visible payload marks completion. Publish it only after its manifest.
+        client.upload_file(manifest, f'{remote_prefix}{manifest.name}')
+        client.upload_file(payload, f'{remote_prefix}{filename}')
+    except (BackupOptions.DoesNotExist, SftpError):
+        notify_operational_issue(
+            'BACKUP_UPLOAD_FAILED',
+            NotificationModel.NotificationMessageType.BACKUP_FAILED,
+            NotificationModel.NotificationTypes.CRITICAL,
+            {'stage': 'SFTP backup upload'},
+        )
+        raise
+    resolve_operational_issue('BACKUP_UPLOAD_FAILED')
     return filename
 
 
@@ -135,7 +238,7 @@ class BackupManageView(UserPermissionRequiredMixin, SortableTableFromListMixin, 
         except (FileNotFoundError, NotADirectoryError):
             return []
         backups = [f for f in files if f.startswith('backup_') and f.endswith('.dump.gz')]
-        data: list[dict[str, Any]] = [get_backup_file_data(f) for f in backups]
+        data = [entry for filename in backups if (entry := get_backup_file_data(filename))]
         data = self._sort_list_of_dicts(data, self.request.GET.get('sort', self.default_sort_param))
         self.object_list = data
         return data
@@ -147,6 +250,11 @@ class BackupManageView(UserPermissionRequiredMixin, SortableTableFromListMixin, 
         context['backup_options_form'] = BackupOptionsForm(instance=instance)
         # Check if settings have been saved (not default values)
         context['has_saved_settings'] = instance.enable_sftp_storage and bool(instance.host) and bool(instance.user)
+        if task_id := self.request.session.get('backup_job'):
+            try:
+                context['backup_job'] = _backup_job(task_id)
+            except Http404:
+                self.request.session.pop('backup_job', None)
         return context
 
     def post(self, request: Any, *_args: Any, **_kwargs: Any) -> HttpResponse:
@@ -171,99 +279,22 @@ class BackupManageView(UserPermissionRequiredMixin, SortableTableFromListMixin, 
 
         return redirect(self.success_url)
 
-    @staticmethod
-    def _remote_backup_path(remote_directory: str, filename: str) -> str:
-        """Build the remote path for a backup artifact."""
-        if remote_directory.endswith('/'):
-            return f'{remote_directory}{filename}'
-        if remote_directory:
-            return f'{remote_directory}/{filename}'
-        return filename
+    def _handle_create_local_backup(self, request: HttpRequest) -> HttpResponse:
+        """Queue a local database backup."""
+        return self._queue_backup(request, upload=False)
 
-    def _handle_create_local_backup(self, request: Any) -> HttpResponse:
-        """Create a new backup file locally only."""
+    def _handle_create_sftp_backup(self, request: HttpRequest) -> HttpResponse:
+        """Queue a database backup and off-site upload."""
+        return self._queue_backup(request, upload=True)
+
+    def _queue_backup(self, request: HttpRequest, *, upload: bool) -> HttpResponse:
         try:
-            filename = create_db_backup()
-            msg = f'Database backup created locally: {filename}'
-            self.logger.info(msg)
-            messages.success(request, msg)
-        except (OSError, CommandError) as exc:
-            err_msg = f'Error creating database backup: {exc}'
-            self.logger.exception(err_msg)
-            messages.error(request, err_msg)
-        return redirect(self.success_url)
-
-    def _handle_create_sftp_backup(self, request: Any) -> HttpResponse:
-        """Create a new backup file and upload it via SFTP."""
-        try:
-            filename = create_db_backup()
-            msg = f'Database backup created: {filename}'
-            self.logger.info(msg)
-            messages.success(request, msg)
-        except (OSError, CommandError) as exc:
-            err_msg = f'Error creating database backup: {exc}'
-            self.logger.exception(err_msg)
-            messages.error(request, err_msg)
-            return redirect(self.success_url)
-
-        try:
-            opts = BackupOptions.objects.get(pk=1)
-        except BackupOptions.DoesNotExist:
-            warn_msg = 'Backup created locally; no SFTP settings found.'
-            self.logger.warning(warn_msg)
-            messages.warning(request, warn_msg)
-            return redirect(self.success_url)
-
-        overrides = {
-            'host': opts.host,
-            'host_key': opts.host_key,
-            'port': opts.port,
-            'user': opts.user,
-            'auth_method': opts.auth_method,
-            'password': opts.password or '',
-            'private_key': opts.private_key or '',
-            'key_passphrase': opts.key_passphrase or '',
-            'remote_directory': opts.remote_directory or '',
-        }
-
-        try:
-            client = SftpClient(overrides=overrides)
-        except SftpError as exc:
-            err_msg = f'Failed to create SFTP client: {exc}'
-            self.logger.exception(err_msg)
-            messages.error(request, err_msg)
-            notify_operational_issue(
-                'BACKUP_UPLOAD_FAILED',
-                NotificationModel.NotificationMessageType.BACKUP_FAILED,
-                NotificationModel.NotificationTypes.CRITICAL,
-                {'stage': 'SFTP backup upload'},
-            )
-            return redirect(self.success_url)
-
-        local_file = settings.BACKUP_FILE_PATH / filename
-        rd = client.remote_directory or ''
-        remote_path = self._remote_backup_path(rd, filename)
-
-        try:
-            client.upload_file(local_file, remote_path)
-            manifest_file = backup_manifest_path(local_file)
-            if manifest_file.is_file():
-                client.upload_file(manifest_file, self._remote_backup_path(rd, manifest_file.name))
-            msg = f'Uploaded {filename} via SFTP to {remote_path}.'
-            self.logger.info(msg)
-            messages.success(request, msg)
-            resolve_operational_issue('BACKUP_UPLOAD_FAILED')
-        except SftpError as exc:
-            err_msg = f'Backup created locally; SFTP upload failed: {exc}'
-            self.logger.exception(err_msg)
-            messages.error(request, err_msg)
-            notify_operational_issue(
-                'BACKUP_UPLOAD_FAILED',
-                NotificationModel.NotificationMessageType.BACKUP_FAILED,
-                NotificationModel.NotificationTypes.CRITICAL,
-                {'stage': 'SFTP backup upload'},
-            )
-
+            request.session['backup_job'] = queue_backup(upload=upload)
+        except (DatabaseError, OSError):
+            self.logger.exception('Could not queue backup')
+            messages.error(request, 'Could not queue the backup.')
+        else:
+            messages.info(request, 'Backup queued.')
         return redirect(self.success_url)
 
     def _handle_test_sftp(self, request: Any) -> HttpResponse:
@@ -309,7 +340,14 @@ class BackupManageView(UserPermissionRequiredMixin, SortableTableFromListMixin, 
         instance, _ = BackupOptions.objects.get_or_create(pk=1)
         form = BackupOptionsForm(request.POST, instance=instance)
         if form.is_valid():
-            form.save()
+            with transaction.atomic():
+                saved = form.save()
+                record_operational_settings_change(
+                    target=saved,
+                    actor=request.user if request.user.is_authenticated else None,
+                    action='saved',
+                    details={'changed_fields': sorted(form.changed_data)},
+                )
             msg = 'Backup settings saved successfully.'
             self.logger.info(msg)
             messages.success(request, msg)
@@ -333,7 +371,16 @@ class BackupManageView(UserPermissionRequiredMixin, SortableTableFromListMixin, 
 
     def _handle_reset_settings(self, request: Any) -> HttpResponse:
         """Logic for resetting (deleting) backup/SFTP settings."""
-        BackupOptions.objects.filter(pk=1).delete()
+        instance = BackupOptions.objects.filter(pk=1).first()
+        audit_target = copy(instance) if instance is not None else None
+        with transaction.atomic():
+            BackupOptions.objects.filter(pk=1).delete()
+            if audit_target is not None:
+                record_operational_settings_change(
+                    target=audit_target,
+                    actor=request.user if request.user.is_authenticated else None,
+                    action='reset',
+                )
         msg = 'Backup settings have been reset.'
         self.logger.warning(msg)
         messages.warning(request, msg)
@@ -532,17 +579,31 @@ class BackupFilesDeleteMultipleView(UserPermissionRequiredMixin, View, LoggerMix
                 self.logger.warning(warn_msg)
                 errors.append(fname)
                 continue
+            staged = path.with_name(f'.deleting-{uuid4().hex}-{path.name}')
             try:
-                path.unlink()
-                manifest_path = backup_manifest_path(path)
-                if manifest_path.is_file():
-                    manifest_path.unlink()
-                info = f'Deleted backup file: {fname}'
-                self.logger.info(info)
-                deleted.append(fname)
-            except OSError as exc:
-                err_msg = f'Error deleting backup file {fname}: {exc}'
-                self.logger.exception(err_msg)
+                with transaction.atomic():
+                    AuditLog.create_entry(
+                        operation_type=AuditLog.OperationType.MODEL_DELETED,
+                        target=BackupOptions(pk=1),
+                        target_display=f'Backup file: {fname}',
+                        actor=request.user,
+                        details={'action': 'backup_file_deleted', 'filename': fname},
+                    )
+                    path.rename(staged)
+            except Exception:
+                if staged.exists():
+                    staged.rename(path)
+                self.logger.exception('Error deleting backup file %s', fname)
+                errors.append(fname)
+                continue
+
+            deleted.append(fname)
+            try:
+                staged.unlink(missing_ok=True)
+                backup_manifest_path(path).unlink(missing_ok=True)
+                path.with_name(f'{path.name}.metadata').unlink(missing_ok=True)
+            except OSError:
+                self.logger.exception('Could not clean up deleted backup file %s', fname)
                 errors.append(fname)
 
         if deleted:
@@ -590,11 +651,7 @@ class BackupViewSet(viewsets.ReadOnlyModelViewSet[Any]):
 
 @extend_schema(tags=['Backup'])
 class BackupFileViewSet(LoggerMixin, viewsets.GenericViewSet[Any]):
-    """Create, list and download database backup artifacts.
-
-    Backup creation runs the same command as the management page and blocks until the dump is written; a large
-    database keeps the request open for as long as the dump takes.
-    """
+    """Queue backups and list or download completed artifacts."""
 
     permission_classes: ClassVar = [CanManageBackup]  # type: ignore[misc]
     pagination_class: ClassVar = PageNumberPagination  # type: ignore[misc]
@@ -635,29 +692,31 @@ class BackupFileViewSet(LoggerMixin, viewsets.GenericViewSet[Any]):
 
     @extend_schema(
         request=None,
-        responses={201: BackupFileSerializer, 500: None},
-        description=(
-            'Create a database backup with the same command the management page uses. The request blocks until '
-            "the dump is written and returns the new file's metadata."
-        ),
+        responses={202: BackupJobSerializer, 503: None},
+        description='Queue a backup and return its job status URL in the Location header.',
     )
     def create(self, _request: Request) -> Response:
-        """Create a backup and return its metadata."""
+        """Queue a backup job."""
         try:
-            filename = create_db_backup()
-        except (OSError, CommandError):
-            self.logger.exception('Database backup creation failed.')
-            return Response(
-                {'detail': 'Backup failed. Check the server log for details.'},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
-        entry = get_backup_file_data(filename)
-        if not entry:
-            return Response(
-                {'detail': 'The backup command finished without writing a file.'},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
-        return Response(BackupFileSerializer(entry).data, status=status.HTTP_201_CREATED)
+            task_id = queue_backup()
+        except (DatabaseError, OSError):
+            self.logger.exception('Could not queue the backup.')
+            return Response({'detail': 'Could not queue the backup.'}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        location = reverse('backup-file-job-status', kwargs={'job_id': task_id})
+        return Response(
+            {'job_id': task_id, 'status': 'pending'},
+            status=status.HTTP_202_ACCEPTED,
+            headers={'Location': location},
+        )
+
+    @extend_schema(
+        responses={200: BackupJobSerializer, 404: None},
+        description='Read the status of an accepted backup job.',
+    )
+    @action(detail=False, methods=['get'], url_path=r'jobs/(?P<job_id>[a-f0-9]{32})', url_name='job-status')
+    def job_status(self, _request: Request, job_id: str) -> Response:
+        """Show the current state of a queued backup."""
+        return Response(_backup_job(job_id))
 
     @extend_schema(
         responses={(200, 'application/octet-stream'): OpenApiTypes.BINARY, 404: None},

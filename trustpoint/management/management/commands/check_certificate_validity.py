@@ -20,6 +20,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from management.models import NotificationConfig, NotificationModel, NotificationStatus
+from management.notifications import create_open_notification
 from pki.models import CertificateModel, IssuedCredentialModel
 
 
@@ -33,6 +34,7 @@ class Command(BaseCommand):
 
     _existing_notifications: set[tuple[str, int, int | None]]
     _domains_by_certificate: dict[int, int]
+    _open_expiring_warnings: set[tuple[int, int | None]]
 
     def handle(self, *args: Any, **kwargs: dict[str, Any]) -> None:  # noqa: ARG002
         """Entrypoint for the command.Args.
@@ -73,7 +75,14 @@ class Command(BaseCommand):
             NotificationModel.objects.filter(
                 event__in=('CERTIFICATE_EXPIRING', 'CERTIFICATE_EXPIRED'),
                 certificate__isnull=False,
-            ).values_list('event', 'certificate_id', 'domain_id')
+            )
+            .exclude(statuses__status=NotificationStatus.StatusChoices.SOLVED)
+            .values_list('event', 'certificate_id', 'domain_id')
+        )
+        self._open_expiring_warnings = set(
+            NotificationModel.objects.filter(event='CERTIFICATE_EXPIRING', certificate__isnull=False)
+            .exclude(statuses__status=NotificationStatus.StatusChoices.SOLVED)
+            .values_list('certificate_id', 'domain_id')
         )
         self._domains_by_certificate = dict(
             IssuedCredentialModel.objects.filter(
@@ -159,36 +168,40 @@ class Command(BaseCommand):
             )
 
         issued_credential_domain_id = self._domains_by_certificate.get(certificate.pk)
-        if event == 'CERTIFICATE_EXPIRED':
+        if (
+            event == 'CERTIFICATE_EXPIRED'
+            and (certificate.pk, issued_credential_domain_id) in self._open_expiring_warnings
+        ):
             self._solve_expiring_alert(certificate, issued_credential_domain_id)
         key: tuple[str, int, int | None]
 
         if issued_credential_domain_id is not None:
             key = (event, certificate.pk, issued_credential_domain_id)
             if key not in self._existing_notifications:
-                notification = NotificationModel.objects.create(
-                    domain_id=issued_credential_domain_id,
-                    certificate=certificate,
+                create_open_notification(
+                    identity={
+                        'event': event,
+                        'certificate': certificate,
+                        'domain_id': issued_credential_domain_id,
+                    },
+                    new_status=new_status,
                     created_at=timezone.now(),
                     notification_source=NotificationModel.NotificationSource.CERTIFICATE,
                     notification_type=notification_type,
                     message_type=message_type,
-                    event=event,
                     message_data=message_data,
                 )
-                notification.statuses.add(new_status)
                 self._existing_notifications.add(key)
         else:
             key = (event, certificate.pk, None)
             if key not in self._existing_notifications:
-                notification = NotificationModel.objects.create(
-                    certificate=certificate,
+                create_open_notification(
+                    identity={'event': event, 'certificate': certificate, 'domain_id': None},
+                    new_status=new_status,
                     created_at=timezone.now(),
                     notification_source=NotificationModel.NotificationSource.CERTIFICATE,
                     notification_type=notification_type,
                     message_type=message_type,
-                    event=event,
                     message_data=message_data,
                 )
-                notification.statuses.add(new_status)
                 self._existing_notifications.add(key)

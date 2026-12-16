@@ -471,7 +471,8 @@ class AgentAssignedProfile(models.Model):
         target = not_after - timedelta(days=max(int(self.renewal_threshold_days), 1))
         if target <= current_time:
             # A threshold at or above the certificate lifetime would otherwise renew on every poll.
-            return current_time + timedelta(days=1)
+            remaining = not_after - current_time
+            return current_time + min(timedelta(days=1), max(remaining / 2, timedelta(0)))
         return target
 
     def clean(self) -> None:

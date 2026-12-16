@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 
 import pytest
 from django.contrib.auth.models import Group
@@ -72,6 +73,16 @@ def test_lifecycle_observation(  # noqa: PLR0913 - request cases and Django fixt
     url = reverse('users:oidc_lifecycle')
     listing = client.get(url, secure=True, headers={'Authorization': f'Bearer {TOKEN}'})
     assert listing.json() == {'issuer': ISSUER, 'subjects': ['alice:id', 'bob:id']}
+    with patch('users.oidc_lifecycle.SUBJECT_PAGE_SIZE', 1):
+        first = client.get(url, secure=True, headers={'Authorization': f'Bearer {TOKEN}'}).json()
+        assert first == {'issuer': ISSUER, 'subjects': ['alice:id'], 'next_after': 'alice:id'}
+        second = client.get(
+            url,
+            {'after': first['next_after']},
+            secure=True,
+            headers={'Authorization': f'Bearer {TOKEN}'},
+        ).json()
+        assert second == {'issuer': ISSUER, 'subjects': ['bob:id']}
     insecure = client.get(url, headers={'Authorization': f'Bearer {TOKEN}'})
     assert insecure.status_code == HTTPStatus.FORBIDDEN
     payload = {'issuer': ISSUER, 'sub': 'alice:id', 'observed_at': timezone.now().isoformat(), 'active': True}

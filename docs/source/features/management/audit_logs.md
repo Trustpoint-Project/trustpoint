@@ -386,3 +386,21 @@ their dedicated operation types and owners.
 `MODEL_CREATED`, `MODEL_UPDATED`, and `MODEL_DELETED` remain available as legacy
 filter choices for historical rows. New production writers use specific types.
 Existing audit history is preserved by the operation-choice migration.
+
+## Retention and sizing
+
+Audit events are never deleted. Plan for the table and every database backup to
+grow for the life of the installation:
+
+- Each credential issuance, renewal, revocation, GDS Push update, sign-in, MCP
+  call and configuration change appends one row. A plant with 1,000 devices
+  renewing daily and hourly GDS Push updates adds roughly 1,000-25,000 rows per
+  day.
+- Rows carry structured `details`; the large request payload of a CMP
+  transaction is trimmed separately after the CMP retention window, but audit
+  rows are not.
+- Browser verification and the evidence export are limited to 10,000 events per
+  request. Use `manage.py verify_audit_log` for the full chain, and export
+  filtered ranges if you need a file larger than that.
+- Size database backups for the full history, and retain signed checkpoints
+  outside Trustpoint if you need tamper evidence beyond the database.

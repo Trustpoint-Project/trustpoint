@@ -76,6 +76,32 @@ class TestAuditLogViewSet:
         assert response.data['target_display'] == f'External: {user}'
         assert response.data['details'] == {}
 
+    def test_oversized_details_are_rejected(self, api_client: APIClient, user: TrustpointUser) -> None:
+        """A payload that would be hashed under the global lock stays bounded."""
+        api_client.force_authenticate(user=user)
+        response = api_client.post(
+            reverse('audit-log-list'),
+            {'details': {'blob': 'x' * (20 * 1024)}},
+            format='json',
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not AuditLog.objects.exists()
+
+    def test_deeply_nested_details_are_rejected(self, api_client: APIClient, user: TrustpointUser) -> None:
+        """Nesting is bounded so hashing stays predictable."""
+        api_client.force_authenticate(user=user)
+        nested: dict[str, object] = {}
+        cursor = nested
+        for _ in range(10):
+            child: dict[str, object] = {}
+            cursor['child'] = child
+            cursor = child
+
+        response = api_client.post(reverse('audit-log-list'), {'details': nested}, format='json')
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not AuditLog.objects.exists()
+
     def test_details_must_be_an_object(self, api_client: APIClient, user: TrustpointUser) -> None:
         """A non-object JSON payload is rejected before touching the chain."""
         api_client.force_authenticate(user=user)
