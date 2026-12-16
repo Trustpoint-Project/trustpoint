@@ -11,6 +11,7 @@ import pytest
 from cryptography import x509
 from django.core.exceptions import ValidationError
 from django_q.models import Schedule
+from django.utils import timezone
 from trustpoint_core import oid
 
 from pki.models import CaModel
@@ -287,6 +288,54 @@ class TestCaCrlHelpers:
 
         assert root_ca.crl_number == first + 1
 
+    def test_deleting_the_newest_crl_does_not_reuse_its_number(self, ca_hierarchy: dict[str, Any]) -> None:
+        """The CRL number stays monotonic even after the newest CRL is deleted."""
+        root_ca = ca_hierarchy['root_ca']
+        root_ca.issue_crl()
+        root_ca.issue_crl()
+        newest = root_ca.get_latest_crl()
+        assert newest is not None
+        newest_number = newest.crl_number
+        newest.delete()
+
+        root_ca.issue_crl()
+
+        latest = root_ca.get_latest_crl()
+        assert latest is not None
+        assert latest.crl_number == newest_number + 1
+
+    def test_deleting_an_imported_crl_keeps_its_number_reserved(self, ca_hierarchy: dict[str, Any]) -> None:
+        """Reserve the highest published number even if another tool signed the CRL."""
+        from pki.util.crl import generate_empty_crl
+
+        ca = ca_hierarchy['root_ca']
+        ca.import_crl(generate_empty_crl(ca_hierarchy['root_cert'], ca_hierarchy['root_key'], crl_number=27)).delete()
+        assert ca.issue_crl()
+        assert ca.crl_number == 28
+
+    def test_delta_crl_cannot_replace_the_active_full_list(self, ca_hierarchy: dict[str, Any]) -> None:
+        """A valid signature does not make an incomplete list suitable for publishing."""
+        from datetime import timedelta
+
+        from cryptography.hazmat.primitives import hashes, serialization
+
+        ca = ca_hierarchy['root_ca']
+        assert ca.issue_crl()
+        active = ca.get_active_crl()
+        now = timezone.now()
+        builder = (
+            x509.CertificateRevocationListBuilder()
+            .issuer_name(ca_hierarchy['root_cert'].subject)
+            .last_update(now)
+            .next_update(now + timedelta(days=1))
+            .add_extension(x509.CRLNumber(50), critical=False)
+            .add_extension(x509.DeltaCRLIndicator(1), critical=True)
+        )
+        delta = builder.sign(ca_hierarchy['root_key'], hashes.SHA256()).public_bytes(serialization.Encoding.PEM)
+        with pytest.raises(ValidationError, match='delta CRL'):
+            ca.import_crl(delta.decode('ascii'))
+        assert ca.get_active_crl() == active
+
     def test_keyless_ca_cannot_issue_a_crl(self) -> None:
         """A keyless CA has no signing key and cannot issue CRLs."""
         certificate, _ = CertificateGenerator.create_root_ca('Keyless CRL CA')
@@ -332,6 +381,24 @@ class TestCaCrlScheduling:
         schedules = Schedule.objects.filter(name__startswith=f'crl_gen_{root_ca.pk}')
         assert schedules.count() == 1
         assert root_ca.last_crl_generation_started_at is not None
+
+    def test_duplicate_one_shot_schedules_are_collapsed(self, ca_hierarchy: dict[str, Any]) -> None:
+        """SQLite can hold two rows with one name; a reschedule keeps only the newest."""
+        root_ca = ca_hierarchy['root_ca']
+        root_ca.crl_cycle_enabled = False
+        name = f'crl_gen_{root_ca.pk}_now'
+        for _ in range(2):
+            Schedule.objects.create(
+                name=name,
+                func='pki.tasks.generate_crl_for_ca',
+                args=str((root_ca.pk,)),
+                schedule_type='O',
+                next_run=timezone.now(),
+            )
+
+        root_ca.schedule_next_crl_generation(post_revocation_crl=True)
+
+        assert Schedule.objects.filter(name=name).count() == 1
 
     def test_post_revocation_schedule_bypasses_the_cycle_flag(self, ca_hierarchy: dict[str, Any]) -> None:
         """A post-revocation CRL is scheduled even when the cycle is off."""

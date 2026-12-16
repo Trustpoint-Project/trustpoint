@@ -19,11 +19,13 @@ from devices.models import DeviceModel
 from devices.secrets import remember_secret
 from onboarding.models import (
     NoOnboardingConfigModel,
+    NoOnboardingPkiProtocol,
     OnboardingConfigModel,
     OnboardingPkiProtocol,
     OnboardingProtocol,
 )
 from pki.models import IssuedCredentialModel
+from pki.services.ca_rollover import CaRolloverService
 from pki.util.idevid import IDevIDAuthenticationError, IDevIDAuthenticator
 from request import cert_conf
 from request.request_context import (
@@ -262,6 +264,15 @@ class CmpSharedSecretAuthentication(CmpAuthenticationBase):
             self.logger.warning(
                 'Device %s (ID: %s) has no CMP shared secret configured', device.common_name, sender_kid
             )
+            self._raise_cmp_error(error_message)
+
+        if isinstance(device_config, OnboardingConfigModel):
+            protocol_enabled = device_config.has_pki_protocol(OnboardingPkiProtocol.CMP)
+        else:
+            protocol_enabled = device_config.has_pki_protocol(NoOnboardingPkiProtocol.CMP_SHARED_SECRET)
+        if not protocol_enabled:
+            error_message = 'CMP shared secret authentication failed: CMP is not enabled for this device.'
+            self.logger.warning('Device %s (ID: %s) does not have CMP enabled', device.common_name, sender_kid)
             self._raise_cmp_error(error_message)
 
         if isinstance(device_config, OnboardingConfigModel) and device_config.is_credential_expired():
@@ -626,15 +637,6 @@ class CmpSignatureBasedCertificationAuthentication(CmpAuthenticationBase):
             self.logger.warning('CMP signature-based certification failed', extra={'error_message': err_msg})
             self._raise_value_error(err_msg)
 
-        # Verify certificate was issued by domain's issuing CA
-        issuing_ca_credential = device.domain.get_issuing_ca_or_value_error().get_credential()
-        if not issuing_ca_credential:
-            err_msg = 'Issuing CA does not have a credential'
-            self.logger.warning('CMP signature-based certification failed', extra={'error_message': err_msg})
-            self._raise_value_error(err_msg)
-        issuing_ca_cert = issuing_ca_credential.get_certificate()
-        cmp_signer_cert.verify_directly_issued_by(issuing_ca_cert)
-
         # Device configuration validation
         if not device.onboarding_config:
             error_message = 'The corresponding device is not configured to use the onboarding mechanism.'
@@ -650,6 +652,11 @@ class CmpSignatureBasedCertificationAuthentication(CmpAuthenticationBase):
                 },
             )
             self._raise_value_error(error_message)
+
+        if not CaRolloverService.is_certificate_issued_by_domain_or_rollover_ca(device.domain, cmp_signer_cert):
+            err_msg = 'CMP signer certificate was not issued by a valid domain CA'
+            self.logger.warning('CMP signature-based certification failed', extra={'error_message': err_msg})
+            self._raise_value_error(err_msg)
 
 
 class CmpSignatureBasedRevocationAuthentication(CmpAuthenticationBase):

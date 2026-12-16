@@ -19,6 +19,7 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from management.models import NotificationConfig, NotificationModel, NotificationStatus
+from management.notifications import create_open_notification, resolve_stale_events
 from signer.models import SignerModel
 
 
@@ -51,6 +52,7 @@ class Command(BaseCommand):
         expiring_threshold = current_time + timedelta(days=config.cert_expiry_warning_days)
 
         self._new_status, _ = NotificationStatus.objects.get_or_create(status='NEW')
+        active_events: set[str] = set()
 
         for signer in SignerModel.objects.filter(is_active=True).select_related('credential'):
             cert_model = signer.credential.certificate_or_error
@@ -60,6 +62,7 @@ class Command(BaseCommand):
                 continue
 
             if not_valid_after <= current_time:
+                active_events.add(f'SIGNER_KEY_EXPIRED_{signer.pk}')
                 self._create_notification(
                     signer=signer,
                     event=f'SIGNER_KEY_EXPIRED_{signer.pk}',
@@ -68,6 +71,7 @@ class Command(BaseCommand):
                     not_valid_after=not_valid_after,
                 )
             elif not_valid_after <= expiring_threshold:
+                active_events.add(f'SIGNER_KEY_EXPIRING_{signer.pk}')
                 self._create_notification(
                     signer=signer,
                     event=f'SIGNER_KEY_EXPIRING_{signer.pk}',
@@ -75,6 +79,8 @@ class Command(BaseCommand):
                     message_type=NotificationModel.NotificationMessageType.SIGNER_KEY_EXPIRING,
                     not_valid_after=not_valid_after,
                 )
+
+        resolve_stale_events(prefix='SIGNER_KEY_', active_events=active_events)
 
     def _create_notification(
         self,
@@ -95,20 +101,17 @@ class Command(BaseCommand):
             message_type: The notification message type enum value.
             not_valid_after: The certificate expiry datetime.
         """
-        if NotificationModel.objects.filter(event=event).exists():
-            return
-
         message_data = {
             'signer_name': signer.unique_name,
             'not_valid_after': not_valid_after.strftime('%Y-%m-%d %H:%M:%S'),
         }
 
-        notification = NotificationModel.objects.create(
+        create_open_notification(
+            identity={'event': event},
+            new_status=self._new_status,
             created_at=timezone.now(),
             notification_source=NotificationModel.NotificationSource.SYSTEM,
             notification_type=notification_type,
             message_type=message_type,
-            event=event,
             message_data=message_data,
         )
-        notification.statuses.add(self._new_status)

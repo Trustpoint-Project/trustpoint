@@ -144,11 +144,31 @@ class TestIssuingCaCertificateValidation:
         with pytest.raises(ValidationError, match=message):
             IssuingCaImportMixin()._validate_ca_certificate(certificate)
 
-    def test_chain_verification_is_skipped_without_chain(self) -> None:
-        """Self-signed imports without a chain skip path verification."""
-        root, _ = _ca_pair('Skip Root')
+    def test_self_signed_import_without_chain_passes_the_self_signed_check(self) -> None:
+        """A self-signed CA without a chain is verified against itself."""
+        root, _ = _ca_pair('Self Signed Root')
 
         assert IssuingCaImportMixin()._verify_ca_cert_with_chain(root, []) is None
+
+    def test_non_self_signed_ca_without_chain_is_rejected(self) -> None:
+        """An unanchored intermediate must not be imported as a CA."""
+        root, root_key = _ca_pair('Issuer Root')
+        key = ec.generate_private_key(ec.SECP256R1())
+        name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, 'Unanchored Intermediate')])
+        intermediate = (
+            x509.CertificateBuilder()
+            .subject_name(name)
+            .issuer_name(root.subject)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(root.not_valid_before_utc)
+            .not_valid_after(root.not_valid_after_utc)
+            .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+            .sign(root_key, root.signature_hash_algorithm)
+        )
+
+        with pytest.raises(ValidationError, match='verification failed'):
+            IssuingCaImportMixin()._verify_ca_cert_with_chain(intermediate, [])
 
     def test_mismatched_key_and_certificate_are_rejected(self) -> None:
         """A private key that does not match the certificate is rejected."""
@@ -175,7 +195,8 @@ class TestIssuingCaPkcs12Import:
         )
 
         assert form.is_valid(), form.errors
-        ca = CaModel.objects.get(unique_name='p12-ca')
+        ca = form.save()
+        assert ca.unique_name == 'p12-ca'
         assert ca.credential is not None
         assert ca.chain_truststore is not None
         assert ca.no_onboarding_config is not None
@@ -203,6 +224,7 @@ class TestIssuingCaPkcs12Import:
         )
 
         assert form.is_valid(), form.errors
+        form.save()
         assert CaModel.objects.filter(unique_name='unlock-ca').exists()
 
     def test_name_is_derived_from_certificate_when_omitted(self) -> None:
@@ -214,6 +236,7 @@ class TestIssuingCaPkcs12Import:
         )
 
         assert form.is_valid(), form.errors
+        form.save()
         assert CaModel.objects.count() == 1
 
     def test_duplicate_certificate_is_rejected(self) -> None:
@@ -225,6 +248,7 @@ class TestIssuingCaPkcs12Import:
             files={'pkcs12_file': SimpleUploadedFile('ca.p12', container)},
         )
         assert first.is_valid(), first.errors
+        first.save()
 
         second = IssuingCaAddFileImportPkcs12Form(
             data={'unique_name': 'dup-two'},
@@ -237,10 +261,12 @@ class TestIssuingCaPkcs12Import:
     def test_duplicate_unique_name_is_rejected(self) -> None:
         """An already used CA name is rejected."""
         first_cert, first_key = _ca_pair('First CA')
-        assert IssuingCaAddFileImportPkcs12Form(
+        first = IssuingCaAddFileImportPkcs12Form(
             data={'unique_name': 'taken-ca'},
             files={'pkcs12_file': SimpleUploadedFile('ca.p12', _pkcs12_bytes(first_cert, first_key))},
-        ).is_valid()
+        )
+        assert first.is_valid()
+        first.save()
 
         second_cert, second_key = _ca_pair('Second CA')
         form = IssuingCaAddFileImportPkcs12Form(
@@ -289,6 +315,7 @@ class TestIssuingCaSeparateFilesImport:
         )
 
         assert form.is_valid(), form.errors
+        form.save()
         assert CaModel.objects.filter(unique_name='separate-ca').exists()
 
     def test_encrypted_key_is_accepted_with_password(self) -> None:
@@ -397,7 +424,8 @@ class TestIssuingCaSeparateFilesImport:
         )
 
         assert form.is_valid(), form.errors
-        ca = CaModel.objects.get(unique_name='chain-ca')
+        ca = form.save()
+        assert ca.unique_name == 'chain-ca'
         assert ca.chain_truststore is not None
 
     def test_chain_creates_ca_hierarchy_for_imported_issuing_ca(self) -> None:
@@ -423,7 +451,8 @@ class TestIssuingCaSeparateFilesImport:
         )
 
         assert form.is_valid(), form.errors
-        imported_ca = CaModel.objects.get(unique_name='import-tree-ca')
+        imported_ca = form.save()
+        assert imported_ca.unique_name == 'import-tree-ca'
         root_ca = CaModel.objects.get(certificate__common_name='Import Tree Root')
         intermediate_ca = CaModel.objects.get(certificate__common_name='Import Tree Intermediate')
         assert root_ca.parent_ca is None

@@ -10,7 +10,8 @@ import pytest
 from cryptography.hazmat.primitives.serialization.pkcs7 import load_der_pkcs7_certificates
 from django.test import RequestFactory
 
-from pki.models.ca_rollover import CaRolloverState
+from pki.models.ca import CaModel
+from pki.models.ca_rollover import CaRolloverModel, CaRolloverState, CaRolloverStrategyType
 from pki.models.domain import DomainModel
 from pki.util.x509 import CertificateGenerator
 from request.request_context import EstCertificateRequestContext
@@ -544,7 +545,7 @@ def test_est_cacerts_view_get_success(
     mock_get_ca_chain.return_value = mock_chain_serializer
 
     mock_extract_domain.return_value = (mock_domain, None)
-    mock_rollover_service.get_active_rollover.return_value = None
+    mock_rollover_service.get_rollovers_distributing_trust.return_value = {}
 
     view = EstCACertsView.as_view()
     request = request_factory.get('/est/cacerts/test_domain')
@@ -622,7 +623,7 @@ def test_est_cacerts_view_get_base64_line_wrapping(
     mock_get_ca_chain.return_value = mock_chain_serializer
 
     mock_extract_domain.return_value = (mock_domain, None)
-    mock_rollover_service.get_active_rollover.return_value = None
+    mock_rollover_service.get_rollovers_distributing_trust.return_value = {}
 
     view = EstCACertsView.as_view()
     request = request_factory.get('/est/cacerts/test_domain')
@@ -667,7 +668,7 @@ def test_est_cacerts_view_get_headers_removed(mock_rollover_service, mock_get_ca
     mock_chain_serializer.as_pkcs7_der.return_value = pkcs7_der
     mock_get_ca_chain.return_value = mock_chain_serializer
 
-    mock_rollover_service.get_active_rollover.return_value = None
+    mock_rollover_service.get_rollovers_distributing_trust.return_value = {}
 
     # Patch to add headers to LoggedHttpResponse
     with patch.object(DomainModel.objects, 'get', return_value=mock_domain):
@@ -702,7 +703,8 @@ def test_default_cacerts_publishes_active_chains(client, domain_instance, suffix
     assert response['Content-Type'] == 'application/pkcs7-mime'
     assert 'Location' not in response
     assert load_der_pkcs7_certificates(base64.b64decode(response.content)) == [domain_instance['cert']]
-    assert {call.args[0].unique_name for call in get_chain.call_args_list} == {domain.unique_name, 'shared-ca'}
+    assert get_chain.call_count == 1
+    assert get_chain.call_args.args[0].issuing_ca_id == domain.issuing_ca_id
 
 
 def test_default_cacerts_without_active_ca(client):
@@ -713,15 +715,21 @@ def test_default_cacerts_without_active_ca(client):
     assert b'No CA certificates are available.' in response.content
 
 
-def test_default_cacerts_includes_prepared_rollover(client, domain_instance, rsa_private_key):
-    """Publish the next CA chain alongside the current chain during preparation."""
+@pytest.mark.parametrize('state', [CaRolloverState.PREPARATION, CaRolloverState.TRANSITION])
+@pytest.mark.parametrize('domain_specific', [False, True])
+def test_cacerts_includes_rollover_chain(client, domain_instance, rsa_private_key, state, domain_specific):
+    """Both bundles publish the replacement CA until cutover is complete."""
     next_cert, _ = CertificateGenerator.create_root_ca(cn='Next Root', private_key=rsa_private_key)
-    rollover = Mock(state=CaRolloverState.PREPARATION)
-    rollover.new_issuing_ca.credential.get_certificate.return_value = next_cert
-    rollover.new_issuing_ca.credential.get_certificate_chain.return_value = []
-    prepared = {domain_instance['domain'].issuing_ca_id: rollover}
-    with patch('est.views.CaRolloverService.get_prepared_rollovers', return_value=prepared):
-        response = client.get('/.well-known/est/cacerts')
+    next_ca = CaModel.create_keyless_ca('next-root', next_cert)
+    domain = domain_instance['domain']
+    CaRolloverModel.objects.create(
+        old_issuing_ca=domain.issuing_ca,
+        new_issuing_ca=next_ca,
+        state=state,
+        strategy_type=CaRolloverStrategyType.IMPORT_CA,
+    )
+    path = f'/.well-known/est/{domain.unique_name}/cacerts' if domain_specific else '/.well-known/est/cacerts'
+    response = client.get(path)
 
     assert response.status_code == 200
     assert set(load_der_pkcs7_certificates(base64.b64decode(response.content))) == {

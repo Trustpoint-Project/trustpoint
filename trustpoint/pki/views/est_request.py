@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
 from uuid import uuid4
 
 from django.contrib import messages
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.serializers.json import DjangoJSONEncoder
 from django.forms import Form
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseBase
@@ -49,6 +49,7 @@ from request.clients import EstClientError
 from request.request_context import EstCertificateRequestContext
 from shared.views import FormErrorMessageMixin
 from trustpoint.logger import LoggerMixin
+from users.permissions import AppPermissions
 
 if TYPE_CHECKING:
     from cryptography import x509
@@ -238,13 +239,15 @@ class CertificateTruststoreAssociationView(CertificateRequestWizardView[Certific
     def post(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
         """Route trust store import submissions through the existing import form."""
         if 'trust_store_file' in request.FILES or request.POST.get('import_truststore'):
+            if not request.user.has_perm(AppPermissions.MANAGE_TRUSTSTORES):
+                raise PermissionDenied
             import_form = TruststoreAddForm(
                 request.POST,
                 request.FILES,
                 pinned_intended_usage=self.truststore_intended_usage,
             )
             if import_form.is_valid():
-                truststore = import_form.cleaned_data['truststore']
+                truststore = import_form.save(actor=request.user)
                 return redirect(
                     reverse(self.truststore_url_name, kwargs={'pk': self.credential.pk})
                     + f'?truststore_id={truststore.pk}'
@@ -425,7 +428,7 @@ class CertificateRequestCertView(CertificateRequestStateMixin, LoggerMixin, Deta
             self.logger.exception('Client error during certificate enrollment')
             messages.error(request, _('Enrollment failed: {error}').format(error=exc))
             return redirect(self.request_cert_url_name, pk=credential.pk)
-        except (ValueError, KeyError, ProfileValidationError, CryptoError) as exc:
+        except (ValueError, KeyError, ProfileValidationError, CryptoError, ValidationError) as exc:
             self.logger.exception('Failed to enroll certificate')
             messages.error(request, _('The certificate request could not be completed: {error}').format(error=exc))
             return redirect(self.edit_url_name, pk=credential.pk)

@@ -16,13 +16,13 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, OperationalError, transaction
 from django.utils import timezone
 from django_q.models import Schedule
-from django_q.tasks import schedule
 
 from management.models.audit_log import GENESIS_HASH, AuditLog
 from management.models.audit_signing import AuditLogCheckpoint, AuditSigningConfig
 from management.models.traceability import TraceabilityCredentialModel
 from management.services.traceability_signing import TraceabilityCredentialService
 from util.audit_log_export import canonical_json
+from util.scheduling import upsert_schedule
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -350,13 +350,15 @@ def sync_signing_schedule(*, enabled: bool, time_interval_minutes: int | None) -
                 next_run = max(next_run, latest.signed_at + timedelta(minutes=interval_minutes))
             Schedule.objects.filter(name=SCHEDULE_NAME).delete()
             if enabled:
-                schedule(
-                    'management.tasks.sign_audit_checkpoint',
+                upsert_schedule(
                     name=SCHEDULE_NAME,
-                    schedule_type=Schedule.MINUTES,
-                    minutes=interval_minutes,
-                    next_run=next_run,
-                    repeats=-1,
+                    func='management.tasks.sign_audit_checkpoint',
+                    defaults={
+                        'schedule_type': Schedule.MINUTES,
+                        'minutes': interval_minutes,
+                        'next_run': next_run,
+                        'repeats': -1,
+                    },
                 )
     except (OperationalError, RuntimeError, ValueError):
         logger.warning('Could not synchronize the audit checkpoint retry schedule.', exc_info=True)

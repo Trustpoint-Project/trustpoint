@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import pytest
+from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
 from django.urls import reverse
@@ -85,3 +86,19 @@ class TestOrganizationApi:
         response = api_client.get(reverse('organization-list'))
 
         assert response.status_code == status.HTTP_403_FORBIDDEN
+
+
+@pytest.mark.django_db
+def test_audit_failure_rolls_back_the_organization(superuser_client: APIClient) -> None:
+    """A failed audit append must not leave an unaudited organisation behind."""
+    superuser_client.raise_request_exception = False
+
+    with patch('management.views.organization_api.AuditLog.create_entry', side_effect=RuntimeError('audit down')):
+        response = superuser_client.post(
+            reverse('organization-list'),
+            {'name': 'Lost GmbH', 'organization': 'Lost GmbH'},
+            format='json',
+        )
+
+    assert response.status_code == 500
+    assert not OrganizationModel.objects.filter(name='Lost GmbH').exists()

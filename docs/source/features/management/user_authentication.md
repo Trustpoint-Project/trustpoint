@@ -142,7 +142,9 @@ including Admin. Restrict network access and rotate it like an administrator
 credential.
 
 - **GET** returns the enabled `issuer` and the `subjects` of linked active human
-  users. Polling connectors can use this list to limit directory lookups.
+  users, up to 200 per page. When the response includes `next_after`, send that
+  value as the URL-encoded `after` query parameter to fetch the next page. A
+  response without `next_after` marks the end of the list.
 - **POST** accepts JSON with the exact `issuer`, the user's `sub`, a boolean
   `active`, and an ISO 8601 `observed_at` with a time zone. Use the time the
   lookup began or the event occurred. Trustpoint accepts observations up to five

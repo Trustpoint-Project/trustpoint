@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import datetime as dt
+from functools import cached_property
 from typing import TYPE_CHECKING, Any, ClassVar, Never
 
 from cryptography import x509
@@ -17,8 +19,6 @@ from trustpoint.logger import LoggerMixin
 from util.db import CustomDeleteActionModel
 
 if TYPE_CHECKING:
-    import datetime as dt
-
     from pki.models import CaModel
 
 
@@ -98,6 +98,45 @@ class CrlModel(LoggerMixin, CustomDeleteActionModel):
         """Raises a ValidationError indicating an invalid CRL signature."""
         raise ValidationError(_('The CRL signature is invalid. This CRL was not signed by this CA.'))
 
+    @staticmethod
+    def _require_active_crl_current(next_update: dt.datetime | None, this_update: dt.datetime | None) -> None:
+        """Refuse to make an expired or future-dated CRL the active one."""
+        now = timezone.now()
+        if next_update is not None and next_update <= now:
+            msg = _('The imported CRL has already expired and cannot be active.')
+            raise ValidationError(msg)
+        if this_update is not None and this_update > now + dt.timedelta(minutes=5):
+            msg = _('The imported CRL has a future thisUpdate and cannot be active.')
+            raise ValidationError(msg)
+
+    @classmethod
+    def _validate_active_import(
+        cls,
+        ca: CaModel,
+        crl: x509.CertificateRevocationList,
+        this_update: dt.datetime,
+        next_update: dt.datetime | None,
+        crl_number: int | None,
+    ) -> None:
+        """Check dates, scope and number before replacing the published list."""
+        cls._require_active_crl_current(next_update, this_update)
+        if any(isinstance(extension.value, x509.DeltaCRLIndicator) for extension in crl.extensions):
+            raise ValidationError(_('A delta CRL cannot be published as the active CRL.'))
+        if any(
+            isinstance(extension.value, x509.IssuingDistributionPoint) and extension.value.indirect_crl
+            for extension in crl.extensions
+        ):
+            raise ValidationError(_('An indirect CRL cannot be published as the active CRL.'))
+        active = cls.objects.filter(ca=ca, is_active=True).order_by('-this_update').first()
+        if crl_number is not None and crl_number < ca.last_crl_number:
+            raise ValidationError(_('The imported CRL number is older than the active CRL number for this CA.'))
+        if active is not None and (
+            this_update < active.this_update
+            or (crl_number is not None and active.crl_number is not None and crl_number < active.crl_number)
+        ):
+            msg = _('The imported CRL is older than the active CRL for this CA.')
+            raise ValidationError(msg)
+
     @classmethod
     @transaction.atomic
     def create_from_pem(
@@ -154,13 +193,8 @@ class CrlModel(LoggerMixin, CustomDeleteActionModel):
             next_update = this_update + next_update_delta
 
         if set_active and ca is not None:
-            active = cls.objects.select_for_update().filter(ca=ca, is_active=True).order_by('-this_update').first()
-            if active is not None and (
-                this_update < active.this_update
-                or (crl_number is not None and active.crl_number is not None and crl_number < active.crl_number)
-            ):
-                msg = _('The imported CRL is older than the active CRL for this CA.')
-                raise ValidationError(msg)
+            ca = type(ca).objects.select_for_update().get(pk=ca.pk)
+            cls._validate_active_import(ca, crl, this_update, next_update, crl_number)
 
         crl_model = cls(
             ca=ca,
@@ -171,8 +205,15 @@ class CrlModel(LoggerMixin, CustomDeleteActionModel):
             is_active=set_active if ca is not None else False,
         )
         crl_model.save()
+        if set_active and ca is not None and crl_number is not None:
+            type(ca).objects.filter(pk=ca.pk, last_crl_number__lt=crl_number).update(last_crl_number=crl_number)
 
         return crl_model
+
+    @cached_property
+    def parsed_crl(self) -> x509.CertificateRevocationList:
+        """Reuse the parsed contents when serializing several fields of this CRL."""
+        return self.get_crl_as_crypto()
 
     def get_crl_as_crypto(self) -> x509.CertificateRevocationList:
         """Returns the CRL as a cryptography CertificateRevocationList object.

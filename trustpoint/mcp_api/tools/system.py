@@ -226,8 +226,14 @@ def get_recent_logs(_user: TrustpointUser, arguments: dict[str, Any]) -> dict[st
                 current['message'] = f'{current["message"]}\n{_redact(line)[:room]}'
     if current is not None:
         all_entries.append(current)
-    entries = [entry for entry in all_entries if not level or entry['level'] == level][-limit:]
-    return {'entries': entries, 'count': len(entries), 'limit': limit, 'truncated': truncated}
+    matching_entries = [entry for entry in all_entries if not level or entry['level'] == level]
+    entries = matching_entries[-limit:]
+    return {
+        'entries': entries,
+        'count': len(entries),
+        'limit': limit,
+        'truncated': truncated or len(matching_entries) > limit,
+    }
 
 
 register_tool(

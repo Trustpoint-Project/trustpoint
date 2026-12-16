@@ -8,7 +8,12 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
+import tarfile
+import zipfile
+from contextlib import ExitStack
+from functools import lru_cache
 from pathlib import Path
+from tempfile import TemporaryFile
 from typing import TYPE_CHECKING, Any
 
 from django.http import FileResponse, Http404, HttpResponse
@@ -29,7 +34,6 @@ from trustpoint.page_context import PageContextMixin
 from trustpoint.settings import DATE_FORMAT, LOG_DIR_PATH
 from trustpoint.views.base import SortableTableFromListMixin, UserPermissionRequiredMixin
 from users.permissions import AppPermissions
-from util.archives import archive_named_files
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
@@ -125,6 +129,34 @@ def language(request: HttpRequest) -> HttpResponse:
 # ------------------------------------------------------- Logging ------------------------------------------------------
 
 
+@lru_cache(maxsize=256)
+def _read_log_date_range(
+    log_file_path: str,
+    _mtime_ns: int,
+    _size: int,
+) -> tuple[dt.datetime | None, dt.datetime | None]:
+    """Read one log file version once; the mtime and size are the cache key."""
+    date_regex = re.compile(r'\b\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\b')
+    with Path(log_file_path).open('rb') as log_file:
+        head = log_file.read(_LOG_DATE_SCAN_BYTES).decode('utf-8', errors='backslashreplace')
+        log_file.seek(0, os.SEEK_END)
+        size = log_file.tell()
+        if size > _LOG_DATE_SCAN_BYTES:
+            log_file.seek(-_LOG_DATE_SCAN_BYTES, os.SEEK_END)
+            tail = log_file.read().decode('utf-8', errors='backslashreplace')
+        else:
+            tail = head
+
+    head_matches = date_regex.findall(head)
+    tail_matches = date_regex.findall(tail) or head_matches
+    if not head_matches and not tail_matches:
+        return None, None
+
+    first_date = dt.datetime.strptime(head_matches[0], DATE_FORMAT).replace(tzinfo=dt.UTC) if head_matches else None
+    last_date = dt.datetime.strptime(tail_matches[-1], DATE_FORMAT).replace(tzinfo=dt.UTC) if tail_matches else None
+    return first_date, last_date
+
+
 class LoggingFilesTableView(  # type: ignore[misc]
     UserPermissionRequiredMixin,
     PageContextMixin,
@@ -139,7 +171,7 @@ class LoggingFilesTableView(  # type: ignore[misc]
     template_name = 'management/logging/logging_files.html'
     context_object_name = 'log_files'
     default_sort_param = '-updated_at'
-    paginate_by = None
+    paginate_by = 50
     permission_required = AppPermissions.VIEW_SYSTEM_LOGS
 
     page_category = 'management'
@@ -149,25 +181,11 @@ class LoggingFilesTableView(  # type: ignore[misc]
     def _get_first_and_last_entry_date(
         log_file_path: Path,
     ) -> tuple[dt.datetime | None, dt.datetime | None]:
-        date_regex = re.compile(r'\b\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\b')
-        with log_file_path.open('rb') as log_file:
-            head = log_file.read(_LOG_DATE_SCAN_BYTES).decode('utf-8', errors='backslashreplace')
-            log_file.seek(0, os.SEEK_END)
-            size = log_file.tell()
-            if size > _LOG_DATE_SCAN_BYTES:
-                log_file.seek(-_LOG_DATE_SCAN_BYTES, os.SEEK_END)
-                tail = log_file.read().decode('utf-8', errors='backslashreplace')
-            else:
-                tail = head
-
-        head_matches = date_regex.findall(head)
-        tail_matches = date_regex.findall(tail) or head_matches
-        if not head_matches and not tail_matches:
+        try:
+            stat = log_file_path.stat()
+        except OSError:
             return None, None
-
-        first_date = dt.datetime.strptime(head_matches[0], DATE_FORMAT).replace(tzinfo=dt.UTC) if head_matches else None
-        last_date = dt.datetime.strptime(tail_matches[-1], DATE_FORMAT).replace(tzinfo=dt.UTC) if tail_matches else None
-        return first_date, last_date
+        return _read_log_date_range(str(log_file_path), stat.st_mtime_ns, stat.st_size)
 
     def get_queryset(self) -> list[dict[str, str | dt.datetime | None]]:  # type: ignore[override]
         """Gets a queryset of all valid Trustpoint log files in the log directory."""
@@ -263,7 +281,7 @@ class LoggingFilesDownloadMultipleView(UserPermissionRequiredMixin, PageContextM
     page_name = 'logging'
 
     @classmethod
-    def get(cls, *_args: Any, **kwargs: Any) -> HttpResponse:
+    def get(cls, *_args: Any, **kwargs: Any) -> FileResponse:
         """The HTTP GET method for the view."""
         archive_format = kwargs.get('archive_format')
         filenames = kwargs.get('filenames')
@@ -288,24 +306,38 @@ class LoggingFilesDownloadMultipleView(UserPermissionRequiredMixin, PageContextM
                 exc_msg = f'Invalid filename: {filename}'
                 raise Http404(exc_msg) from exc
 
-        file_collection = [(filename, resolved_path.read_bytes()) for filename, resolved_path in valid_log_files]
-
         selected_format = ArchiveFormat.ZIP if archive_format == 'zip' else ArchiveFormat.TAR_GZ
-        archive_bytes = archive_named_files(file_collection, selected_format)
-        response = HttpResponse(archive_bytes, content_type=selected_format.mime_type)
-        response['Content-Disposition'] = f'attachment; filename=trustpoint-logs{selected_format.file_extension}'
-        return response
+        with ExitStack() as stack:
+            output = stack.enter_context(TemporaryFile())
+            if selected_format == ArchiveFormat.ZIP:
+                with zipfile.ZipFile(output, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+                    for filename, path in valid_log_files:
+                        archive.write(path, arcname=filename)
+            else:
+                with tarfile.open(fileobj=output, mode='w:gz') as archive_tar:
+                    for filename, path in valid_log_files:
+                        archive_tar.add(path, arcname=filename)
+            output.seek(0)
+            response = FileResponse(
+                output,
+                as_attachment=True,
+                filename=f'trustpoint-logs{selected_format.file_extension}',
+                content_type=selected_format.mime_type,
+            )
+            stack.pop_all()  # FileResponse now owns the file.
+            return response
 
 
 class CanManageLogging(BasePermission):
-    """Allow only users permitted to manage logging settings."""
+    """Enforce dedicated log access permissions for the API."""
 
-    def has_permission(self, request: Request, _view: Any) -> bool:
-        """Check if the user has permission to manage logging settings."""
+    def has_permission(self, request: Request, view: Any) -> bool:
+        """Require log access and management permission for deletion."""
         return bool(
             request.user
             and request.user.is_authenticated
-            and request.user.has_perm(AppPermissions.MANAGE_SYSTEM_CONFIGURATION)
+            and request.user.has_perm(AppPermissions.VIEW_SYSTEM_LOGS)
+            and (view.action != 'delete' or request.user.has_perm(AppPermissions.MANAGE_SYSTEM_CONFIGURATION))
         )
 
 
@@ -354,13 +386,18 @@ class LoggingViewSet(viewsets.GenericViewSet[Any]):
         if not file_name:
             return Response({'error': "Missing 'file_name' path parameter"}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Prevent path traversal
-        safe_file_name = Path(file_name)
-        file_path = LOG_DIR_PATH / safe_file_name
+        if not _LOG_FILENAME_RE.match(file_name):
+            return Response({'error': 'Invalid file name'}, status=status.HTTP_400_BAD_REQUEST)
+
+        log_root = LOG_DIR_PATH.resolve()
+        file_path = (log_root / Path(file_name).name).resolve()
+        if log_root not in file_path.parents:
+            return Response({'error': 'Invalid file name'}, status=status.HTTP_400_BAD_REQUEST)
+
         if not file_path.exists() or not file_path.is_file():
             return Response({'error': 'File not found'}, status=status.HTTP_404_NOT_FOUND)
 
-        return FileResponse(file_path.open('rb'), as_attachment=True, filename=file_name)
+        return FileResponse(file_path.open('rb'), as_attachment=True, filename=file_path.name)
 
     @action(detail=False, methods=['delete'], url_path=r'delete/(?P<file_name>[^/]+)')
     def delete(self, _request: Request, file_name: str) -> Response:

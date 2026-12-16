@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING, Any
 
 from django.contrib import messages
@@ -18,7 +19,13 @@ from management.models.workflows2 import WorkflowExecutionConfig
 from trustpoint.page_context import PageContextMixin
 from workflows2.engine.executor import WorkflowExecutor
 from workflows2.models import Workflow2Approval, Workflow2Instance, Workflow2Job, Workflow2StepRun
+from workflows2.services.dispatch import (
+    INLINE_WORKER_LEASE_SECONDS,
+    MAX_INLINE_DRAIN_SECONDS,
+    WorkflowDispatchService,
+)
 from workflows2.services.instances import (
+    NOT_CANCELLABLE,
     NOT_RESUMABLE,
     NOT_STOPPABLE,
     RESUMED_INLINE,
@@ -28,6 +35,7 @@ from workflows2.services.instances import (
 )
 from workflows2.services.runtime import WorkflowRuntimeService
 from workflows2.services.transitions import WorkflowInstanceTransitionService, save_instance_status
+from workflows2.services.worker import Workflow2DbWorker
 from workflows2.views.definitions import WF2DefPermReqMixin
 from workflows2.views.presentation import (
     compact_value,
@@ -191,6 +199,8 @@ class Workflow2InstanceDetailView(WF2DefPermReqMixin, PageContextMixin, LoginReq
         cfg_mode = _display_execution_mode(str(cfg.mode).lower())
         inline_skipped_statuses = {
             *WorkflowInstanceTransitionService.TERMINAL_STATUSES,
+            Workflow2Instance.STATUS_QUEUED,
+            Workflow2Instance.STATUS_RUNNING,
             Workflow2Instance.STATUS_AWAITING,
             Workflow2Instance.STATUS_PAUSED,
             Workflow2Instance.STATUS_ERROR,
@@ -237,18 +247,41 @@ class Workflow2InstanceRunInlineView(WF2DefPermReqMixin, LoginRequiredMixin, Vie
             messages.info(request, _('Inline execution is already handled by the workflow execution mode.'))
             return redirect('workflows2:instances-detail', instance_id=instance_id)
 
-        executor = WorkflowExecutor()
-        runtime = WorkflowRuntimeService(executor=executor)
-
         try:
+            dispatch = WorkflowDispatchService()
             with transaction.atomic():
                 inst = Workflow2Instance.objects.select_for_update().get(id=instance_id)
-                if WorkflowInstanceTransitionService.is_resumable(inst.status):
-                    WorkflowInstanceTransitionService.mark_queued(inst)
-                    save_instance_status(inst)
+                if inst.status in {Workflow2Instance.STATUS_QUEUED, Workflow2Instance.STATUS_RUNNING}:
+                    messages.info(
+                        request,
+                        _('A queued or running instance is advanced by the worker and cannot run inline.'),
+                    )
+                    return redirect('workflows2:instances-detail', instance_id=instance_id)
+                if not WorkflowInstanceTransitionService.is_resumable(inst.status):
+                    messages.info(request, _('Only errored or paused instances can run inline.'))
+                    return redirect('workflows2:instances-detail', instance_id=instance_id)
+                Workflow2Job.fail_running_for_resume(inst)
+                WorkflowInstanceTransitionService.mark_queued(inst)
+                save_instance_status(inst)
+                dispatch.continue_instance(instance=inst, drain=False)
 
-            inst = Workflow2Instance.objects.get(id=instance_id)
-            runtime.run_instance(inst)
+            worker = Workflow2DbWorker(
+                runtime=WorkflowRuntimeService(executor=WorkflowExecutor(inline=True)),
+                worker_id='inline-instance-worker',
+                lease_seconds=INLINE_WORKER_LEASE_SECONDS,
+                batch_limit=1,
+                heartbeat_enabled=False,
+            )
+            deadline = time.monotonic() + MAX_INLINE_DRAIN_SECONDS
+            for _tick in range(200):
+                if time.monotonic() >= deadline:
+                    break
+                stats = worker.tick(instance_id=instance_id, deadline=deadline)
+                if stats.claimed == 0:
+                    break
+                current = Workflow2Instance.objects.get(id=instance_id)
+                if current.status not in {Workflow2Instance.STATUS_QUEUED, Workflow2Instance.STATUS_RUNNING}:
+                    break
             messages.success(request, _('Instance executed inline.'))
         except Exception as e:  # noqa: BLE001
             messages.error(
@@ -265,8 +298,10 @@ class Workflow2InstanceCancelView(WF2DefPermReqMixin, LoginRequiredMixin, View):
     def post(self, request: HttpRequest, instance_id: UUID) -> HttpResponse:
         """Cancel the selected instance."""
         get_object_or_404(Workflow2Instance, id=instance_id)
-        cancel_instance(instance_id)
-        messages.success(request, _('Instance cancelled.'))
+        if cancel_instance(instance_id) == NOT_CANCELLABLE:
+            messages.info(request, _('Only an instance that has not ended can be cancelled.'))
+        else:
+            messages.success(request, _('Instance cancelled.'))
         return redirect('workflows2:instances-detail', instance_id=instance_id)
 
 

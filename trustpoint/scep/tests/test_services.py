@@ -12,6 +12,7 @@ import pytest
 from crypto.application.private_keys import generate_managed_signing_private_key
 from crypto.domain.specs import RsaKeySpec
 from django.test import Client
+from management.models import SecurityConfig
 from pki.models import CaModel
 from pki.util.x509 import CertificateGenerator
 
@@ -119,6 +120,21 @@ def test_self_signed_ca_is_supported(rsa_env: ScepEnv) -> None:
     ca.save(update_fields=['ca_type'])
     assert services.get_local_issuing_ca(rsa_env.domain) == ca
     assert services.ensure_server_credential(rsa_env.domain) is not None
+
+
+def test_server_credential_is_backend_managed_and_obeys_security_policy(rsa_env: ScepEnv) -> None:
+    """Provisioning uses the configured crypto backend and the active key and lifetime policy."""
+    policy = SecurityConfig.get_single()
+    policy.rsa_minimum_key_size = 3072
+    policy.max_cert_validity_days = 30
+    policy.save(update_fields=['rsa_minimum_key_size', 'max_cert_validity_days'])
+
+    credential = services.provision_server_credential(rsa_env.domain)
+    certificate = credential.get_certificate()
+    assert credential.private_key == ''
+    assert credential.managed_private_key is not None
+    assert certificate.public_key().key_size == 3072
+    assert certificate.not_valid_after_utc - certificate.not_valid_before_utc <= dt.timedelta(days=30)
 
 
 def test_valid_credential_does_not_take_the_domain_lock(rsa_env: ScepEnv) -> None:

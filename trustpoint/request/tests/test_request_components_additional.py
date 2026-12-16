@@ -248,23 +248,32 @@ def test_cmp_poll_requires_transaction_and_correct_context() -> None:
 
 def test_transaction_state_terminal_transitions_and_pending_details() -> None:
     transaction = CmpTransactionModel.objects.create(
-        transaction_id='state-test', operation='initialization', request_body_type='ir',
+        transaction_id='state-test',
+        operation='initialization',
+        request_body_type='ir',
         status=CmpTransactionModel.Status.WAITING,
     )
-    rejected = CmpTransactionState.mark_terminal_from_run_status(
-        transaction.pk, run_status='rejected'
-    )
+    rejected = CmpTransactionState.mark_terminal_from_run_status(transaction.pk, run_status='rejected')
     assert rejected.status == CmpTransactionModel.Status.REJECTED
     assert rejected.backend == CmpTransactionModel.Backend.NONE
-    assert CmpTransactionState._detail_for_pending_run_status('awaiting') == 'Enrollment request pending workflow approval.'
-    assert CmpTransactionState._detail_for_pending_run_status('running') == 'Enrollment request pending workflow processing.'
+    assert (
+        CmpTransactionState._detail_for_pending_run_status('awaiting')
+        == 'Enrollment request pending workflow approval.'
+    )
+    assert (
+        CmpTransactionState._detail_for_pending_run_status('running')
+        == 'Enrollment request pending workflow processing.'
+    )
     with pytest.raises(ValueError, match='requires a reject or fail'):
         CmpTransactionState.mark_terminal_from_request_decision(transaction.pk, request_decision=Mock())
 
 
 def test_operation_processor_selects_processors_and_preserves_cmp_error() -> None:
     context = CmpCertificateRequestContext()
-    with patch('request.operation_processor.general.CmpCertificateRequestProcessor.process_operation', side_effect=ValueError('invalid')):
+    with patch(
+        'request.operation_processor.general.CmpCertificateRequestProcessor.process_operation',
+        side_effect=ValueError('invalid'),
+    ):
         with pytest.raises(ValueError, match='invalid'):
             OperationProcessor().process_operation(context)
     assert context.http_response_status == 500
@@ -293,9 +302,12 @@ def test_transaction_responder_resolves_sender_kid_and_unknown_operations() -> N
     empty_kid = CmpTransactionResponder._build_sender_kid(None)
     assert bytes(empty_kid) == b''
     context = CmpCertificateRequestContext(operation='unsupported', domain=None)
-    assert CmpTransactionResponder._build_transaction_result_message(
-        context=context, issued_cert=None, status=2, status_text='denied'
-    ) is None
+    assert (
+        CmpTransactionResponder._build_transaction_result_message(
+            context=context, issued_cert=None, status=2, status_text='denied'
+        )
+        is None
+    )
     assert CmpTransactionResponder.respond_if_needed(BaseRequestContext()) is False
     assert CmpTransactionResponder.respond_if_needed(CmpCertificateRequestContext()) is False
 
@@ -319,11 +331,15 @@ def test_cmp_error_response_type_and_missing_context() -> None:
 
 def test_cmp_poll_response_builder_creates_pollrep_without_issuer() -> None:
     context = CmpPollRequestContext(
-        parsed_message=Mock(), poll_cert_req_id=4, domain=None,
+        parsed_message=Mock(),
+        poll_cert_req_id=4,
+        domain=None,
     )
     with patch.object(CmpTransactionResponder, '_build_response_message_header', return_value=rfc4210.PKIHeader()):
         response = CmpTransactionResponder._build_pollrep_message(
-            context=context, detail='awaiting approval', check_after_seconds=9,
+            context=context,
+            detail='awaiting approval',
+            check_after_seconds=9,
         )
     assert response['body'].getName() == 'pollRep'
     poll_content = response['body']['pollRep']
@@ -340,7 +356,10 @@ def test_cmp_header_validation_checks_version_lengths_and_implicit_confirm() -> 
         'senderNonce': Mock(asOctets=Mock(return_value=b'cd')),
     }
     message = MagicMock()
-    message.__getitem__.side_effect = lambda key: {'header': header, 'body': Mock(getName=Mock(return_value='certConf'))}[key]
+    message.__getitem__.side_effect = lambda key: {
+        'header': header,
+        'body': Mock(getName=Mock(return_value='certConf')),
+    }[key]
     validator._check_header(message)
     with pytest.raises(ValueError, match='pvno fail'):
         header['pvno'] = 9
@@ -387,9 +406,10 @@ def test_cmp_header_validation_tracks_implicit_confirm_and_skips_prohibited_bodi
     for body_name, operation in (('certConf', 'certification'), ('pollReq', 'initialization'), ('ir', 'other')):
         skipped = CmpBaseRequestContext(operation=operation, implicit_confirm=True)
         skipped_message = MagicMock()
-        skipped_message.__getitem__.side_effect = lambda key, body_name=body_name: (
-            {'body': Mock(getName=Mock(return_value=body_name)), 'header': header}[key]
-        )
+        skipped_message.__getitem__.side_effect = lambda key, body_name=body_name: {
+            'body': Mock(getName=Mock(return_value=body_name)),
+            'header': header,
+        }[key]
         validator._check_implicit_confirm(skipped, skipped_message)
         assert skipped.implicit_confirm is True
 
@@ -398,8 +418,10 @@ def test_cmp_pki_message_parsing_extracts_extra_certs_and_wraps_failures() -> No
     _, certificate, _ = certificate_and_csr()
     parser = CmpPkiMessageParsing()
     context = CmpBaseRequestContext(parsed_message={'extraCerts': [Mock(), Mock()]})
-    with patch('request.message_parser.cmp.der_encoder.encode', side_effect=[b'signer', b'intermediate']), \
-         patch('request.message_parser.cmp.x509.load_der_x509_certificate', side_effect=[certificate, certificate]):
+    with (
+        patch('request.message_parser.cmp.der_encoder.encode', side_effect=[b'signer', b'intermediate']),
+        patch('request.message_parser.cmp.x509.load_der_x509_certificate', side_effect=[certificate, certificate]),
+    ):
         parser._extract_signer_certificate(context)
     assert context.client_certificate is certificate
     assert context.client_intermediate_certificate == [certificate]
@@ -548,7 +570,9 @@ def test_cmp_revocation_body_validation_rejects_missing_details_and_parses_reaso
 
     details = MagicMock()
     details.__getitem__.side_effect = lambda key: Mock(hasValue=Mock(return_value=False))
-    request.__getitem__.side_effect = lambda key: details if key == 'certDetails' else Mock(hasValue=Mock(return_value=False))
+    request.__getitem__.side_effect = lambda key: (
+        details if key == 'certDetails' else Mock(hasValue=Mock(return_value=False))
+    )
     with pytest.raises(ValueError, match='serialNumber must be present'):
         validator.parse_rr_body(CmpRevocationRequestContext(), body)
 
@@ -561,10 +585,10 @@ def test_cmp_revocation_body_validation_rejects_missing_details_and_parses_reaso
     }[key]
     crl_details = MagicMock(hasValue=Mock(return_value=True))
     crl_details.__getitem__.return_value = reason_extension
-    details.__getitem__.side_effect = lambda key: serial if key == 'serialNumber' else Mock(hasValue=Mock(return_value=True))
-    request.__getitem__.side_effect = lambda key: (
-        details if key == 'certDetails' else crl_details
+    details.__getitem__.side_effect = lambda key: (
+        serial if key == 'serialNumber' else Mock(hasValue=Mock(return_value=False))
     )
+    request.__getitem__.side_effect = lambda key: details if key == 'certDetails' else crl_details
     with patch('request.message_parser.cmp.der_decoder.decode', side_effect=ValueError('bad reason')):
         with pytest.raises(ValueError, match='bad reason'):
             validator.parse_rr_body(CmpRevocationRequestContext(), body)
@@ -587,9 +611,7 @@ def test_cmp_certconf_validation_rejects_missing_fields_and_hash_algorithm() -> 
     with pytest.raises(ValueError, match='Unsupported certConf hashAlg OID'):
         validator.parse_certconf_body(CmpCertConfRequestContext(), body)
 
-    hash_alg.__getitem__.return_value = Mock(
-        prettyPrint=Mock(return_value='1.3.14.3.2.26')
-    )
+    hash_alg.__getitem__.return_value = Mock(prettyPrint=Mock(return_value='1.3.14.3.2.26'))
     with pytest.raises(ValueError, match='not permitted'):
         validator.parse_certconf_body(CmpCertConfRequestContext(), body)
 
@@ -608,9 +630,7 @@ def test_cmp_body_validation_dispatches_real_typed_body_and_rejects_mismatch() -
     message['body']['certConf'][0]['certHash'] = b'hash'
     message['body']['certConf'][0]['certReqId'] = 0
     with patch.object(CmpCertConfBodyValidation, '_parse_cert_hash_algorithm_oid', return_value=None):
-        result = CmpBodyValidation().parse(
-            CmpBaseRequestContext(operation='certconf', parsed_message=message)
-        )
+        result = CmpBodyValidation().parse(CmpBaseRequestContext(operation='certconf', parsed_message=message))
     assert isinstance(result, CmpCertConfRequestContext)
     assert result.cmp_body_type == 'certConf'
     assert result.cert_hash == b'hash'
@@ -619,9 +639,7 @@ def test_cmp_body_validation_dispatches_real_typed_body_and_rejects_mismatch() -
     wrong = rfc4210.PKIMessage()
     wrong['body']['rr']
     with pytest.raises(ValueError, match='Expected CMP certConf body'):
-        CmpBodyValidation().parse(
-            CmpBaseRequestContext(operation='certconf', parsed_message=wrong)
-        )
+        CmpBodyValidation().parse(CmpBaseRequestContext(operation='certconf', parsed_message=wrong))
 
 
 def test_cmp_response_header_and_implicit_confirm_are_typed() -> None:
@@ -631,9 +649,9 @@ def test_cmp_response_header_and_implicit_confirm_are_typed() -> None:
     incoming['header']['transactionID'] = b'ab'
     incoming['header']['senderNonce'] = b'cd'
     header = CmpMessageResponder._build_response_message_header(
-        incoming, rfc2459.KeyIdentifier(b'kid').subtype(
-            explicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatSimple, 2)
-        ), certificate,
+        incoming,
+        rfc2459.KeyIdentifier(b'kid').subtype(explicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatSimple, 2)),
+        certificate,
     )
     assert int(header['pvno']) == 2
     assert bytes(header['transactionID']) == b'ab'
@@ -653,18 +671,30 @@ def test_cmp_response_builders_assemble_real_certificate_messages() -> None:
     credential.get_certificate_chain.return_value = []
     parsed_message = MagicMock()
     parsed_message.__getitem__.side_effect = lambda name: {
-        'header': {'sender': rfc4210.PKIHeader()['sender'], 'transactionID': univ.OctetString(b'ab'),
-                   'senderNonce': univ.OctetString(b'cd'), 'protectionAlg': rfc4210.PKIHeader()['protectionAlg'],
-                   'generalInfo': rfc4210.PKIHeader()['generalInfo']},
+        'header': {
+            'sender': rfc4210.PKIHeader()['sender'],
+            'transactionID': univ.OctetString(b'ab'),
+            'senderNonce': univ.OctetString(b'cd'),
+            'protectionAlg': rfc4210.PKIHeader()['protectionAlg'],
+            'generalInfo': rfc4210.PKIHeader()['generalInfo'],
+        },
     }[name]
     header = rfc4210.PKIHeader()
     sender_kid = rfc2459.KeyIdentifier(b'kid')
     with patch.object(CmpMessageResponder, '_build_response_message_header', return_value=header):
         ip = CmpInitializationResponder._build_base_ip_message(
-            parsed_message, certificate, credential, sender_kid, context=None,
+            parsed_message,
+            certificate,
+            credential,
+            sender_kid,
+            context=None,
         )
         cp = CmpCertificationResponder._build_base_cp_message(
-            parsed_message, certificate, credential, sender_kid, context=None,
+            parsed_message,
+            certificate,
+            credential,
+            sender_kid,
+            context=None,
         )
         rp = CmpRevocationResponder._build_base_rp_message(parsed_message, credential, sender_kid)
     assert ip['body'].getName() == 'ip' and len(ip['extraCerts']) == 1
@@ -696,9 +726,12 @@ def test_cmp_message_responder_dispatches_typed_responses_and_fallback() -> None
     for context, body_name in cases:
         context.parsed_message = _cmp_message()
         context.issuer_credential = credential
-        with patch.object(CmpMessageResponder, '_sign_pki_message', side_effect=lambda pki_message, context: pki_message):
+        with patch.object(
+            CmpMessageResponder, '_sign_pki_message', side_effect=lambda pki_message, context: pki_message
+        ):
             CmpMessageResponder.build_response(context)
         from pyasn1.codec.der.decoder import decode
+
         response, _ = decode(context.http_response_content, asn1Spec=rfc4210.PKIMessage())
         assert response['body'].getName() == body_name
         assert context.http_response_status == 200
@@ -720,7 +753,9 @@ def test_cmp_message_responder_dispatches_typed_responses_and_fallback() -> None
         (CmpPkiConfResponder, BaseRequestContext(), 'CmpPkiConfResponder requires'),
     ],
 )
-def test_cmp_responders_reject_wrong_context(responder: type[object], context: BaseRequestContext, message: str) -> None:
+def test_cmp_responders_reject_wrong_context(
+    responder: type[object], context: BaseRequestContext, message: str
+) -> None:
     with pytest.raises(TypeError, match=message):
         responder.build_response(context)  # type: ignore[attr-defined]
 
@@ -743,12 +778,17 @@ def test_cmp_initialization_owner_and_implicit_confirm_onboard_device(
     issuer = Mock(pk=1, get_certificate=Mock(return_value=certificate), get_certificate_chain=Mock(return_value=[]))
     owner = Mock(pk=2, get_certificate=Mock(return_value=certificate), get_certificate_chain=Mock(return_value=[]))
     context = CmpCertificateRequestContext(
-        parsed_message=_cmp_message(), issued_certificate=certificate, issuer_credential=issuer,
-        owner_credential=owner, implicit_confirm=True, device=device,
+        parsed_message=_cmp_message(),
+        issued_certificate=certificate,
+        issuer_credential=issuer,
+        owner_credential=owner,
+        implicit_confirm=True,
+        device=device,
     )
     with patch.object(CmpMessageResponder, '_sign_pki_message', side_effect=lambda pki_message, context: pki_message):
         CmpInitializationResponder.build_response(context)
     from pyasn1.codec.der.decoder import decode
+
     response, _ = decode(context.http_response_content, asn1Spec=rfc4210.PKIMessage())
     assert response['body'].getName() == 'ip'
     assert response['header']['generalInfo'][0]['infoType'].prettyPrint() == '1.3.6.1.5.5.7.4.13'
@@ -764,7 +804,9 @@ def test_cmp_pki_conf_credential_resolution_errors() -> None:
     context = CmpCertConfRequestContext(parsed_message=_cmp_message())
     with pytest.raises(ValueError, match='Cannot determine issuing CA credential'):
         CmpPkiConfResponder.build_response(context)
-    context.domain = Mock(issuing_ca=Mock(get_credential=Mock(return_value=None), get_certificate=Mock(return_value=None)))
+    context.domain = Mock(
+        issuing_ca=Mock(get_credential=Mock(return_value=None), get_certificate=Mock(return_value=None))
+    )
     with pytest.raises(ValueError, match='has no credential'):
         CmpPkiConfResponder.build_response(context)
 
@@ -774,12 +816,18 @@ def test_cmp_pki_conf_acceptance_onboards_and_builds_null_body() -> None:
     device = Mock(onboarding_config=Mock())
     credential = Mock(get_certificate=Mock(return_value=certificate))
     context = CmpCertConfRequestContext(
-        parsed_message=_cmp_message(), issuer_credential=credential, device=device, cert_conf_status=0,
+        parsed_message=_cmp_message(),
+        issuer_credential=credential,
+        device=device,
+        cert_conf_status=0,
     )
-    with patch.object(CmpMessageResponder, '_sign_pki_message', side_effect=lambda pki_message, context: pki_message), \
-            patch('request.message_responder.cmp.retire_onboarding_secrets') as retire:
+    with (
+        patch.object(CmpMessageResponder, '_sign_pki_message', side_effect=lambda pki_message, context: pki_message),
+        patch('request.message_responder.cmp.retire_onboarding_secrets') as retire,
+    ):
         CmpPkiConfResponder.build_response(context)
     from pyasn1.codec.der.decoder import decode
+
     response, _ = decode(context.http_response_content, asn1Spec=rfc4210.PKIMessage())
     assert response['body'].getName() == 'pkiconf'
     retire.assert_called_once_with(device.onboarding_config)
@@ -787,14 +835,14 @@ def test_cmp_pki_conf_acceptance_onboards_and_builds_null_body() -> None:
 
 def test_cmp_error_base_contains_rejection_and_fail_info() -> None:
     context = CmpBaseRequestContext(
-        parsed_message=_cmp_message(), error_details='bad request', error_code=PKIFailureInfo.SYSTEM_FAILURE,
+        parsed_message=_cmp_message(),
+        error_details='bad request',
+        error_code=PKIFailureInfo.SYSTEM_FAILURE,
     )
     response = CmpErrorMessageResponder._build_base_err_message(
         context.parsed_message,
         None,
-        rfc2459.KeyIdentifier(b'').subtype(
-            explicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatSimple, 2)
-        ),
+        rfc2459.KeyIdentifier(b'').subtype(explicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatSimple, 2)),
         context,
     )
     status = response['body']['error']['pKIStatusInfo']
@@ -808,12 +856,17 @@ def test_cmp_error_base_contains_rejection_and_fail_info() -> None:
 def test_cmp_transaction_result_message_selects_operation_builder(operation: str) -> None:
     context = CmpCertificateRequestContext(operation=operation, parsed_message=_cmp_message())
     issuer = Mock()
-    with patch.object(CmpTransactionResponder, '_resolve_issuer_credential', return_value=issuer), \
-            patch.object(CmpTransactionResponder, '_build_sender_kid', return_value=Mock()), \
-            patch.object(CmpInitializationResponder, '_build_base_ip_message', return_value='ip') as ip_builder, \
-            patch.object(CmpCertificationResponder, '_build_base_cp_message', return_value='cp') as cp_builder:
+    with (
+        patch.object(CmpTransactionResponder, '_resolve_issuer_credential', return_value=issuer),
+        patch.object(CmpTransactionResponder, '_build_sender_kid', return_value=Mock()),
+        patch.object(CmpInitializationResponder, '_build_base_ip_message', return_value='ip') as ip_builder,
+        patch.object(CmpCertificationResponder, '_build_base_cp_message', return_value='cp') as cp_builder,
+    ):
         result = CmpTransactionResponder._build_transaction_result_message(
-            context=context, issued_cert=None, status=2, status_text='failed',
+            context=context,
+            issued_cert=None,
+            status=2,
+            status_text='failed',
         )
     assert result == ('ip' if operation == 'initialization' else 'cp')
     (ip_builder if operation == 'initialization' else cp_builder).assert_called_once()
@@ -823,8 +876,10 @@ def test_cmp_transaction_protection_selects_shared_secret_or_signature() -> None
     message = rfc4210.PKIMessage()
     shared = CmpCertificateRequestContext(cmp_shared_secret='secret')
     signed = CmpCertificateRequestContext()
-    with patch.object(CmpTransactionResponder, '_add_protection_shared_secret', return_value='mac') as mac, \
-            patch.object(CmpTransactionResponder, '_sign_pki_message', return_value='signature') as signature:
+    with (
+        patch.object(CmpTransactionResponder, '_add_protection_shared_secret', return_value='mac') as mac,
+        patch.object(CmpTransactionResponder, '_sign_pki_message', return_value='signature') as signature,
+    ):
         assert CmpTransactionResponder._protect_pki_message(message, context=shared) == 'mac'
         assert CmpTransactionResponder._protect_pki_message(message, context=signed) == 'signature'
     mac.assert_called_once()

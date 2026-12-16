@@ -153,11 +153,18 @@ class OwnerCredentialFileImportSerializer(serializers.Serializer[Any]):
         common_name = self._resolve_common_name(certificate_serializer)
 
         attrs['_common_name'] = common_name
-        attrs['_credential_serializer'] = CredentialSerializer.from_serializers(
+        credential_serializer = CredentialSerializer.from_serializers(
             private_key_serializer=private_key_serializer,
             certificate_serializer=certificate_serializer,
             certificate_collection_serializer=chain_serializer,
         )
+        certificate = credential_serializer.certificate
+        private_key = credential_serializer.private_key
+        if certificate is None or private_key is None or private_key.public_key() != certificate.public_key():
+            raise serializers.ValidationError(
+                {'private_key_file': 'The provided private key does not match the DevOwnerID certificate.'}
+            )
+        attrs['_credential_serializer'] = credential_serializer
         return attrs
 
     def create(self, validated_data: dict[str, Any]) -> RemoteIssuedCredentialModel:
@@ -211,6 +218,9 @@ class CertificateIssuanceContentSerializer(serializers.Serializer[Any]):
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         """Normalize editable SAN content and return field-level errors for malformed identities."""
         errors = {}
+        components = [attrs.get(field) for field in ('days', 'hours', 'minutes', 'seconds')]
+        if any(value is not None for value in components) and not any(components):
+            errors['days'] = 'The requested certificate validity must be positive.'
         for field in SAN_FIELDS:
             if field not in attrs:
                 continue

@@ -39,6 +39,18 @@ def test_secure_cookie_defaults_follow_container_mode():
     assert settings.CSRF_COOKIE_SECURE is settings.DOCKER_CONTAINER
 
 
+def test_secure_cookies_can_be_forced_for_a_native_tls_deployment(monkeypatch):
+    """A native install behind TLS can mark the cookies Secure."""
+    monkeypatch.setenv('TRUSTPOINT_SECURE_COOKIES', '1')
+    try:
+        reloaded = importlib.reload(settings)
+        assert reloaded.SESSION_COOKIE_SECURE is True
+        assert reloaded.CSRF_COOKIE_SECURE is True
+    finally:
+        monkeypatch.delenv('TRUSTPOINT_SECURE_COOKIES', raising=False)
+        importlib.reload(settings)
+
+
 def test_debug_setting(monkeypatch):
     """Ensure DEBUG is off unless explicitly requested."""
     monkeypatch.delenv('TRUSTPOINT_DEBUG', raising=False)

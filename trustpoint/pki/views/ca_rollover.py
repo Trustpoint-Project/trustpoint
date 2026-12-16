@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.translation import gettext as _
@@ -25,6 +25,7 @@ from pki.rollover.import_ca import ImportCaRolloverForm, SeparateFilesCaRollover
 from pki.rollover.registry import rollover_registry
 from pki.services.ca_rollover import CaRolloverError, CaRolloverService
 from pki.views.est_request import CertificateRequestStateMixin
+from trustpoint.views.base import UserPermissionRequiredMixin
 from users.permissions import AppPermissions
 
 if TYPE_CHECKING:
@@ -49,6 +50,8 @@ def _get_local_issuing_ca(pk: int) -> CaModel:
     }
     if issuing_ca.ca_type not in local_types:
         raise PermissionDenied
+    if getattr(issuing_ca, 'ca_role', CaModel.CaRole.ISSUING) != CaModel.CaRole.ISSUING:
+        raise PermissionDenied
     return issuing_ca
 
 
@@ -60,9 +63,10 @@ def _ensure_rollover_can_start(issuing_ca: CaModel) -> None:
         raise PermissionDenied
 
 
-class RolloverMethodSelectView(LoginRequiredMixin, View):
+class RolloverMethodSelectView(UserPermissionRequiredMixin, LoginRequiredMixin, View):
     """Select how a replacement credential should be acquired."""
 
+    permission_required = AppPermissions.MANAGE_CAS
     template_name = 'pki/issuing_cas/rollover/method_select.html'
 
     def get(self, request: HttpRequest, pk: int) -> HttpResponse:
@@ -145,9 +149,10 @@ def _store_rollover_request_state(request: HttpRequest, form: Any, rollover: CaR
     request.session[f'{session_scope}_{credential.pk}'] = CertificateRequestStateMixin._protect_state(state)  # noqa: SLF001
 
 
-class RolloverCredentialView(LoginRequiredMixin, View):
+class RolloverCredentialView(UserPermissionRequiredMixin, LoginRequiredMixin, View):
     """Create a pending replacement CA using a shared acquisition form."""
 
+    permission_required = AppPermissions.MANAGE_CAS
     form_class: Any
     template_name = 'pki/issuing_cas/rollover/credential_form.html'
     strategy_type: CaRolloverStrategyType
@@ -159,6 +164,7 @@ class RolloverCredentialView(LoginRequiredMixin, View):
         _ensure_rollover_can_start(issuing_ca)
         return render(request, self.template_name, {'issuing_ca': issuing_ca, 'form': self.form_class()})
 
+    @transaction.atomic
     def post(self, request: HttpRequest, pk: int) -> HttpResponse:
         """Validate and persist a pending rollover credential."""
         if not request.user.has_perm(AppPermissions.MANAGE_CAS):
@@ -175,9 +181,15 @@ class RolloverCredentialView(LoginRequiredMixin, View):
                 form=form,
                 initiated_by=request.user if request.user.is_authenticated else None,
             )
-        except CaRolloverError as exc:
+        except (CaRolloverError, ValidationError) as exc:
             form.add_error(None, str(exc))
             return render(request, self.template_name, {'issuing_ca': issuing_ca, 'form': form})
+        AuditLog.create_entry(
+            operation_type=AuditLog.OperationType.CA_ROLLOVER_PLANNED,
+            target=rollover,
+            target_display=f'CA Rollover: {issuing_ca.unique_name} → {rollover.new_issuing_ca}',
+            actor=request.user if request.user.is_authenticated else None,
+        )
         messages.success(request, _('Pending CA rollover credential created.'))
         if self.request_protocol and getattr(form, 'credential', None) is not None:
             _store_rollover_request_state(request, form, rollover, self.request_protocol)
@@ -220,9 +232,12 @@ class RolloverRequestCmpView(RolloverCredentialView):
     request_protocol = 'cmp'
 
 
-class PlanRolloverView(LoginRequiredMixin, View):
+class PlanRolloverView(UserPermissionRequiredMixin, LoginRequiredMixin, View):
     """Handle POST to plan a new CA rollover from the Issuing CA config page."""
 
+    permission_required = AppPermissions.MANAGE_CAS
+
+    @transaction.atomic
     def post(self, request: HttpRequest, pk: int) -> HttpResponse:
         """Plan a new rollover for the given Issuing CA."""
         if not request.user.has_perm(AppPermissions.MANAGE_CAS):
@@ -270,15 +285,16 @@ class PlanRolloverView(LoginRequiredMixin, View):
                 target_display=f'CA Rollover: {issuing_ca.unique_name} → {rollover.new_issuing_ca}',
                 actor=actor,
             )
-        except CaRolloverError as exc:
+        except (CaRolloverError, ValidationError) as exc:
             messages.error(request, str(exc))
 
         return redirect('pki:issuing_cas-config', pk=pk)
 
 
-class RolloverActionView(LoginRequiredMixin, View):
+class RolloverActionView(UserPermissionRequiredMixin, LoginRequiredMixin, View):
     """Confirm and execute a rollover action with shared permission and audit handling."""
 
+    permission_required = AppPermissions.MANAGE_CAS
     template_name: ClassVar[str]
     success_message: ClassVar[StrPromise]
     operation_type: ClassVar[AuditLog.OperationType]

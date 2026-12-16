@@ -874,7 +874,7 @@ def process_certificate_operation_atomically(
     processor: CertificateOperationProcessor,
 ) -> None:
     """Run issuance and post-issuance validation in one database transaction."""
-    issuing_ca = context.domain.issuing_ca if context.domain is not None else None
+    issuing_ca = getattr(context.domain, 'issuing_ca', None) if context.domain is not None else None
     if issuing_ca is not None and issuing_ca.ca_type in {
         CaModel.CaTypeChoice.REMOTE_EST_RA,
         CaModel.CaTypeChoice.REMOTE_CMP_RA,

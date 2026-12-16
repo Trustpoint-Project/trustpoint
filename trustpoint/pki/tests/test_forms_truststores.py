@@ -95,6 +95,7 @@ class TestTruststoreAddFormValidation:
             'intended_usage': TruststoreModel.IntendedUsage.GENERIC.value,
             'trust_store_file': Unreadable(),
         }
+        form._errors = {}
         with pytest.raises(ValidationError, match='Unexpected error'):
             form.clean()
 
@@ -106,6 +107,7 @@ class TestTruststoreAddFormValidation:
             'intended_usage': TruststoreModel.IntendedUsage.GENERIC.value,
             'trust_store_file': None,
         }
+        form._errors = {}
         with pytest.raises(ValidationError, match='required'):
             form.clean()
 
@@ -118,7 +120,7 @@ class TestTruststoreAddFormValidation:
         )
 
         assert form.is_valid(), form.errors
-        truststore = form.cleaned_data['truststore']
+        truststore = form.save(actor=None)
         assert truststore.number_of_certificates == 1
         assert truststore.unique_name
 
@@ -147,6 +149,7 @@ class TestTruststoreAddFormValidation:
             files={'trust_store_file': SimpleUploadedFile('ts.pem', _pem(root))},
         )
         assert first.is_valid(), first.errors
+        first.save(actor=None)
 
         second = TruststoreAddForm(
             data={'intended_usage': TruststoreModel.IntendedUsage.GENERIC.value},
@@ -228,7 +231,7 @@ class TestValidateAndCreateCaChain:
         )
 
         assert form.is_valid(), form.errors
-        truststore = form.cleaned_data['truststore']
+        truststore = form.save(actor=None)
         order = list(
             TruststoreOrderModel.objects.filter(trust_store=truststore)
             .order_by('order')

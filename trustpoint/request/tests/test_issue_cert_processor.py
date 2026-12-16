@@ -231,6 +231,34 @@ def test_remote_certificate_issue_checks_domain_before_forwarding(
 
 
 @pytest.mark.parametrize(
+    ('ca_type', 'protocol'),
+    [
+        (CaModel.CaTypeChoice.REMOTE_EST_RA, 'est'),
+        (CaModel.CaTypeChoice.REMOTE_CMP_RA, 'cmp'),
+    ],
+)
+def test_remote_certificate_issue_rejects_deactivated_issuing_ca(
+    ca_type: str,
+    protocol: str,
+    device_instance: dict[str, object],
+) -> None:
+    """Deactivating a remote RA CA must stop forwarding enrollment requests."""
+    _, _, csr = certificate_and_csr()
+    issuing_ca = Mock(ca_type=ca_type, is_active=False)
+    domain = Mock(issuing_ca=issuing_ca, is_active=True, unique_name='remote-domain')
+    context = CmpCertificateRequestContext(
+        device=device_instance['device'],
+        domain=domain,
+        cert_requested=csr,
+    )
+
+    with patch.object(RemoteCaCertificateIssueProcessor, f'_process_{protocol}_enrollment') as forward:
+        with pytest.raises(ValueError, match='not active'):
+            RemoteCaCertificateIssueProcessor(ca_type=protocol).process_operation(context)
+        forward.assert_not_called()
+
+
+@pytest.mark.parametrize(
     ('attribute', 'message'),
     [
         ('remote_host', 'Remote EST host'),

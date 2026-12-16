@@ -15,11 +15,18 @@ from trustpoint_core.serializer import CredentialSerializer
 from aoki.tests.client import AokiClient, AokiClientOwnerIdCertVerificationError
 from aoki.views import AokiServiceMixin
 from est.tests.client import ESTClient
+from management.models import SecurityConfig
 from pki.models import RemoteIssuedCredentialModel
 from pki.models.credential import CredentialModel, IDevIDReferenceModel
 from pki.util.x509 import CertificateGenerator
 from request.message_responder.est import EstCertificateMessageResponder
 from request.request_context import EstCertificateRequestContext
+
+
+@pytest.fixture(autouse=True)
+def allow_imported_owner_private_keys() -> None:
+    """Permit imported DevOwnerID keys in AOKI regression fixtures."""
+    SecurityConfig.objects.get_or_create(pk=1, defaults={'allow_imported_private_keys': True})
 
 
 def owner_certificate(ca, key, references):

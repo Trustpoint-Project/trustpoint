@@ -10,10 +10,12 @@ from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.hazmat.primitives.asymmetric.utils import Prehashed
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
 from django.db.models import ProtectedError, QuerySet
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse_lazy
+from django.utils.decorators import method_decorator
 from django.utils.translation import gettext as _
 from django.views import View
 from django.views.generic import DetailView, ListView
@@ -42,9 +44,12 @@ class SignerContextMixin(ContextDataMixin):
     context_page_name = 'signer'
 
 
-class SignerTableView(SignerContextMixin, SortableTableMixin[SignerModel], ListView[SignerModel]):
+class SignerTableView(
+    UserPermissionRequiredMixin, SignerContextMixin, SortableTableMixin[SignerModel], ListView[SignerModel]
+):
     """Signer Table View."""
 
+    permission_required = AppPermissions.MANAGE_SIGNER
     model = SignerModel
     template_name = 'signer/signers.html'
     context_object_name = 'signers'
@@ -52,9 +57,10 @@ class SignerTableView(SignerContextMixin, SortableTableMixin[SignerModel], ListV
     default_sort_param = 'unique_name'
 
 
-class SignerAddMethodSelectView(SignerContextMixin, FormView[SignerAddMethodSelectForm]):
+class SignerAddMethodSelectView(UserPermissionRequiredMixin, SignerContextMixin, FormView[SignerAddMethodSelectForm]):
     """View to select the method to add a Signer."""
 
+    permission_required = AppPermissions.MANAGE_SIGNER
     template_name = 'signer/add/method_select.html'
     form_class = SignerAddMethodSelectForm
 
@@ -74,9 +80,10 @@ class SignerAddMethodSelectView(SignerContextMixin, FormView[SignerAddMethodSele
         return HttpResponseRedirect(reverse_lazy('signer:signer-add-method_select'))
 
 
-class SignerGenerateView(SignerContextMixin, FormView[SignerGenerateForm]):
+class SignerGenerateView(UserPermissionRequiredMixin, SignerContextMixin, FormView[SignerGenerateForm]):
     """View to generate a Signer with the configured crypto backend."""
 
+    permission_required = AppPermissions.MANAGE_SIGNER
     template_name = 'signer/add/generate.html'
     form_class = SignerGenerateForm
     success_url = reverse_lazy('signer:signer_list')
@@ -85,16 +92,9 @@ class SignerGenerateView(SignerContextMixin, FormView[SignerGenerateForm]):
         """Generate the signer and create an audit-log entry."""
         if not self.request.user.has_perm(AppPermissions.MANAGE_SIGNER):
             raise PermissionDenied
-        signer = form.save()
         user = getattr(self.request, 'user', None)
         actor = user if user is not None and user.is_authenticated else None
-
-        AuditLog.create_entry(
-            operation_type=AuditLog.OperationType.SIGNER_ADDED,
-            target=signer,
-            target_display=f'Signer: {signer.unique_name}',
-            actor=actor,
-        )
+        signer = form.save(actor=actor)
         messages.success(
             self.request,
             _('Successfully generated Signer {name}.').format(name=signer.unique_name),
@@ -102,9 +102,12 @@ class SignerGenerateView(SignerContextMixin, FormView[SignerGenerateForm]):
         return super().form_valid(form)
 
 
-class SignerAddFileImportFileTypeSelectView(SignerContextMixin, FormView[SignerAddFileTypeSelectForm]):
+class SignerAddFileImportFileTypeSelectView(
+    UserPermissionRequiredMixin, SignerContextMixin, FormView[SignerAddFileTypeSelectForm]
+):
     """View to select the file type when importing a Signer."""
 
+    permission_required = AppPermissions.MANAGE_SIGNER
     template_name = 'signer/add/file_type_select.html'
     form_class = SignerAddFileTypeSelectForm
 
@@ -124,12 +127,14 @@ class SignerAddFileImportFileTypeSelectView(SignerContextMixin, FormView[SignerA
         return HttpResponseRedirect(reverse_lazy('signer:signer-add-file_import-file_type_select'))
 
 
+@method_decorator(transaction.atomic, name='dispatch')
 class SignerFileImportView(
     UserPermissionRequiredMixin,
     SignerContextMixin,
+    LoggerMixin,
     FormView[SignerAddFileImportPkcs12Form | SignerAddFileImportSeparateFilesForm],
 ):
-    """Audit an imported signer and return to the signer list."""
+    """Import and audit a signer before returning to the signer list."""
 
     template_name = 'signer/add/file_import.html'
     success_url = reverse_lazy('signer:signer_list')
@@ -137,7 +142,16 @@ class SignerFileImportView(
 
     def form_valid(self, form: SignerAddFileImportPkcs12Form | SignerAddFileImportSeparateFilesForm) -> HttpResponse:
         """Handle the case where the form is valid."""
-        signer = form.created_signer
+        try:
+            with transaction.atomic():
+                signer = SignerModel.create_new_signer(
+                    unique_name=form.cleaned_data['unique_name'],
+                    credential_serializer=form.cleaned_data['credential_serializer'],
+                )
+        except Exception:
+            self.logger.exception('Could not import signer.')
+            form.add_error(None, _('Failed to process the signer.'))
+            return self.form_invalid(form)
         user = getattr(self.request, 'user', None)
         actor = user if user is not None and user.is_authenticated else None
 
@@ -166,9 +180,10 @@ class SignerAddFileImportSeparateFilesView(SignerFileImportView):
     form_class = SignerAddFileImportSeparateFilesForm
 
 
-class SignerConfigView(LoggerMixin, SignerContextMixin, DetailView[SignerModel]):
+class SignerConfigView(UserPermissionRequiredMixin, LoggerMixin, SignerContextMixin, DetailView[SignerModel]):
     """View to display the details of a Signer."""
 
+    permission_required = AppPermissions.MANAGE_SIGNER
     http_method_names = ('get',)
 
     model = SignerModel
@@ -189,12 +204,14 @@ class SignerConfigView(LoggerMixin, SignerContextMixin, DetailView[SignerModel])
         return super().get_context_data(**kwargs)
 
 
-class SignedMessagesListView(SignerContextMixin, ListView[SignedMessageModel]):
+class SignedMessagesListView(UserPermissionRequiredMixin, SignerContextMixin, ListView[SignedMessageModel]):
     """View to display all signed messages by a specific Signer."""
 
+    permission_required = AppPermissions.MANAGE_SIGNER
     model = SignedMessageModel
     template_name = 'signer/signed_messages.html'
     context_object_name = 'signed_messages'
+    paginate_by = UIConfig.paginate_by
 
     def get_queryset(self) -> QuerySet[SignedMessageModel]:
         """Gets the required and filtered QuerySet.
@@ -204,7 +221,7 @@ class SignedMessagesListView(SignerContextMixin, ListView[SignedMessageModel]):
         """
         signer = get_object_or_404(SignerModel, pk=self.kwargs['pk'])
 
-        return SignedMessageModel.objects.filter(signer=signer).order_by('-created_at')
+        return SignedMessageModel.objects.filter(signer=signer).order_by('-created_at', '-pk')
 
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         """Adds the signer model object to the context.
@@ -220,9 +237,10 @@ class SignedMessagesListView(SignerContextMixin, ListView[SignedMessageModel]):
         return context
 
 
-class SignerBulkDeleteConfirmView(SignerContextMixin, BulkDeleteView):
+class SignerBulkDeleteConfirmView(UserPermissionRequiredMixin, SignerContextMixin, BulkDeleteView):
     """View to confirm the deletion of multiple Signers."""
 
+    permission_required = AppPermissions.MANAGE_SIGNER
     model = SignerModel
     success_url = reverse_lazy('signer:signer_list')
     ignore_url = reverse_lazy('signer:signer_list')
@@ -248,15 +266,16 @@ class SignerBulkDeleteConfirmView(SignerContextMixin, BulkDeleteView):
         actor = user if user is not None and user.is_authenticated else None
 
         try:
-            response = super().form_valid(form)
+            with transaction.atomic():
+                response = super().form_valid(form)
 
-            for signer in signers_to_delete:
-                AuditLog.create_entry(
-                    operation_type=AuditLog.OperationType.SIGNER_DELETED,
-                    target=signer,
-                    target_display=f'Signer: {signer}',
-                    actor=actor,
-                )
+                for signer in signers_to_delete:
+                    AuditLog.create_entry(
+                        operation_type=AuditLog.OperationType.SIGNER_DELETED,
+                        target=signer,
+                        target_display=f'Signer: {signer}',
+                        actor=actor,
+                    )
 
         except (ProtectedError, ValidationError):
             messages.error(
@@ -306,16 +325,16 @@ class SignHashView(UserPermissionRequiredMixin, LoggerMixin, SignerContextMixin,
 
             signature_hex = signature.hex()
 
-            SignedMessageModel.objects.create(signer=signer, hash_value=hash_value, signature=signature_hex)
-
             user = getattr(self.request, 'user', None)
             actor = user if user is not None and user.is_authenticated else None
-            AuditLog.create_entry(
-                operation_type=AuditLog.OperationType.HASH_SIGNED,
-                target=signer,
-                target_display=f'Signer: {signer}',
-                actor=actor,
-            )
+            with transaction.atomic():
+                SignedMessageModel.objects.create(signer=signer, hash_value=hash_value, signature=signature_hex)
+                AuditLog.create_entry(
+                    operation_type=AuditLog.OperationType.HASH_SIGNED,
+                    target=signer,
+                    target_display=f'Signer: {signer}',
+                    actor=actor,
+                )
 
             messages.success(
                 self.request,
@@ -337,9 +356,10 @@ class SignHashView(UserPermissionRequiredMixin, LoggerMixin, SignerContextMixin,
             return self.form_invalid(form)
 
 
-class SignHashSuccessView(SignerContextMixin, View):
+class SignHashSuccessView(UserPermissionRequiredMixin, SignerContextMixin, View):
     """View to display the signature result."""
 
+    permission_required = AppPermissions.MANAGE_SIGNER
     template_name = 'signer/sign_hash_success.html'
 
     def get(self, request: HttpRequest) -> HttpResponse:

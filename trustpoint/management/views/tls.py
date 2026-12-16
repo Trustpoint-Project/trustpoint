@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from copy import copy
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from django.contrib import messages
@@ -14,6 +15,7 @@ from django.db.models import ProtectedError
 from django.http import HttpResponseRedirect
 from django.shortcuts import redirect
 from django.urls import reverse, reverse_lazy
+from django.utils.decorators import method_decorator
 from django.utils.translation import gettext as _
 from django.views.generic import FormView, TemplateView, View
 from django_filters.rest_framework import DjangoFilterBackend
@@ -27,6 +29,7 @@ from management.management.commands.update_tls import Command as UpdateTlsComman
 from management.models import TlsSettings
 from management.models.audit_log import AuditLog
 from management.serializer.credential import CredentialSerializer
+from management.views.tls_external_csr import TLS_CSR_SCOPE
 from pki.models import CertificateModel, CredentialModel, GeneralNameIpAddress
 from pki.models.truststore import ActiveTrustpointTlsServerCredentialModel
 from setup_wizard.forms import StartupWizardTlsCertificateForm
@@ -124,10 +127,6 @@ class TlsView(LoggerMixin, TlsSettingsContextMixin, FormView[IPv4AddressForm]):
             credential__credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER
         )
 
-        self.logger.info('TLS certificates count: %s', tls_certificates.count())
-        for cert in tls_certificates:
-            self.logger.info('TLS cert: %s, pk: %s', cert.common_name, cert.pk)
-
         context.update(
             {
                 'certificate': certificate,
@@ -135,6 +134,11 @@ class TlsView(LoggerMixin, TlsSettingsContextMixin, FormView[IPv4AddressForm]):
                 'san_dns_names': san_dns_names,
                 'issuer_details': issuer_details,
                 'tls_certificates': tls_certificates,
+                'pending_external_requests': CredentialModel.objects.filter(
+                    credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER,
+                    certificate__isnull=True,
+                    managed_private_key__alias__startswith=f'{TLS_CSR_SCOPE}/',
+                ).order_by('pk'),
                 'tls_form': StartupWizardTlsCertificateForm(),
             }
         )
@@ -251,11 +255,7 @@ class GenerateTlsCertificateView(TlsSettingsContextMixin, LoggerMixin, FormView[
                 credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER,
             )
 
-            active_tls, _ = ActiveTrustpointTlsServerCredentialModel.objects.select_for_update().get_or_create(id=1)
-            active_tls.credential = trustpoint_tls_server_credential
-            active_tls.save()
-
-            messages.add_message(self.request, messages.SUCCESS, 'TLS-Server Credential generated successfully.')
+            messages.success(self.request, _('TLS server credential generated. Activate it to install it.'))
 
             actor = self.request.user if self.request.user.is_authenticated else None
             AuditLog.create_entry(
@@ -273,6 +273,7 @@ class GenerateTlsCertificateView(TlsSettingsContextMixin, LoggerMixin, FormView[
             return redirect('management:tls', permanent=False)
 
 
+@method_decorator(transaction.atomic, name='dispatch')
 class TlsAddFileImportPkcs12View(TlsSettingsContextMixin, FormView[TlsAddFileImportPkcs12Form], LoggerMixin):
     """View to import an TLS-Server Credential from a PKCS12 file."""
 
@@ -298,6 +299,7 @@ class TlsAddFileImportPkcs12View(TlsSettingsContextMixin, FormView[TlsAddFileImp
         return super().form_valid(form)
 
 
+@method_decorator(transaction.atomic, name='dispatch')
 class TlsAddFileImportSeparateFilesView(
     TlsSettingsContextMixin, FormView[TlsAddFileImportSeparateFilesForm], LoggerMixin
 ):
@@ -422,10 +424,15 @@ class ActivateTlsServerView(View, LoggerMixin):
                 certificate__id=cert_id,
                 credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER,
             )
+            if tls_certificate.certificate_or_error.certificate_status != CertificateModel.CertificateStatus.OK:
+                messages.error(request, _('Select a TLS certificate that is currently valid.'))
+                return redirect(reverse('management:tls'))
             self.logger.info('Found TLS credential: %s', tls_certificate.id)
 
             with transaction.atomic():
-                active_tls, _ = ActiveTrustpointTlsServerCredentialModel.objects.select_for_update().get_or_create(id=1)
+                active_tls, _created = (
+                    ActiveTrustpointTlsServerCredentialModel.objects.select_for_update().get_or_create(id=1)
+                )
                 active_tls.credential = tls_certificate
                 active_tls.save()
                 UpdateTlsCommand().handle()
@@ -484,9 +491,17 @@ class TlsViewSet(viewsets.ModelViewSet[Any]):
     search_fields: ClassVar = ['certificate__common_name']
     ordering_fields: ClassVar = ['created_at']
 
+    @transaction.atomic
     def perform_create(self, serializer: Any) -> None:
-        """Keep API-created credentials scoped to webserver TLS."""
-        serializer.save(credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER)
+        """Keep API-created credentials scoped to webserver TLS and audited."""
+        credential = serializer.save(credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER)
+        actor = self.request.user if self.request.user.is_authenticated else None
+        AuditLog.create_entry(
+            operation_type=AuditLog.OperationType.TLS_CERTIFICATE_CHANGED,
+            target=credential,
+            target_display=f'TLS Credential: {credential.pk} (API create)',
+            actor=actor,
+        )
 
     @transaction.atomic
     def perform_destroy(self, instance: CredentialModel) -> None:
@@ -495,4 +510,20 @@ class TlsViewSet(viewsets.ModelViewSet[Any]):
         if active is not None and active.credential_id == instance.pk:
             message = 'Cannot delete the active TLS credential.'
             raise ApiValidationError(message)
+        target = copy(instance)
+        certificate = instance.certificate
+        display = f'TLS Credential: {instance.pk} (API delete)'
+        actor = self.request.user if self.request.user.is_authenticated else None
         instance.delete()
+        if certificate is not None and not certificate.credential_set.exists():
+            try:
+                certificate.delete()
+            except ProtectedError as exc:
+                message = 'Cannot delete the TLS certificate because it is referenced by other objects.'
+                raise ApiValidationError(message) from exc
+        AuditLog.create_entry(
+            operation_type=AuditLog.OperationType.TLS_CERTIFICATE_DELETED,
+            target=target,
+            target_display=display,
+            actor=actor,
+        )

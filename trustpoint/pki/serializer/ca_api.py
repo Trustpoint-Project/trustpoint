@@ -5,6 +5,7 @@
 
 from typing import Any, ClassVar
 
+from cryptography import x509
 from rest_framework import serializers
 
 from pki.models import CaModel, CertificateModel, CrlModel
@@ -56,18 +57,14 @@ class CaCertificateSerializer(serializers.ModelSerializer[CertificateModel]):
         read_only_fields = fields
 
 
-class CrlSerializer(serializers.ModelSerializer[CrlModel]):
-    """CRL metadata and contents."""
-
-    revoked_serial_numbers = serializers.SerializerMethodField()
-    issuer = serializers.SerializerMethodField()
-    revoked_certificates = serializers.SerializerMethodField()
+class CrlSummarySerializer(serializers.ModelSerializer[CrlModel]):
+    """CRL metadata for the history list."""
 
     class Meta:
-        """CRLs are immutable after import or generation."""
+        """List only fields that do not require decoding the CRL."""
 
         model = CrlModel
-        fields = (
+        fields: tuple[str, ...] = (
             'id',
             'ca',
             'crl_number',
@@ -76,6 +73,22 @@ class CrlSerializer(serializers.ModelSerializer[CrlModel]):
             'is_active',
             'created_at',
             'updated_at',
+        )
+        read_only_fields = fields
+
+
+class CrlSerializer(CrlSummarySerializer):
+    """CRL metadata and contents."""
+
+    revoked_serial_numbers = serializers.SerializerMethodField()
+    issuer = serializers.SerializerMethodField()
+    revoked_certificates = serializers.SerializerMethodField()
+
+    class Meta(CrlSummarySerializer.Meta):
+        """CRLs are immutable after import or generation."""
+
+        fields = (
+            *CrlSummarySerializer.Meta.fields,
             'crl_pem',
             'revoked_serial_numbers',
             'issuer',
@@ -85,18 +98,16 @@ class CrlSerializer(serializers.ModelSerializer[CrlModel]):
 
     def get_revoked_serial_numbers(self, obj: CrlModel) -> list[str]:
         """Use hexadecimal strings so large certificate serials remain lossless in JSON."""
-        return [f'{number:X}' for number in sorted(obj.get_revoked_serial_numbers())]
+        return [f'{number:X}' for number in sorted({entry.serial_number for entry in obj.parsed_crl})]
 
     def get_issuer(self, obj: CrlModel) -> str:
         """Return the CRL issuer distinguished name."""
-        return obj.get_crl_as_crypto().issuer.rfc4514_string()
+        return obj.parsed_crl.issuer.rfc4514_string()
 
     def get_revoked_certificates(self, obj: CrlModel) -> list[dict[str, str | None]]:
         """Expose revocation timestamps and reasons without losing large serial numbers."""
-        from cryptography import x509  # noqa: PLC0415
-
         entries = []
-        for revoked in obj.get_crl_as_crypto():
+        for revoked in obj.parsed_crl:
             try:
                 reason = revoked.extensions.get_extension_for_class(x509.CRLReason).value.reason.name
             except x509.ExtensionNotFound:
@@ -210,10 +221,10 @@ class CaRolloverSerializer(serializers.ModelSerializer[CaRolloverModel]):
 
 
 class CaRolloverPlanSerializer(serializers.Serializer[Any]):
-    """Acquire replacement credentials using the same methods as the UI."""
+    """Import replacement CA credentials for a rollover."""
 
     old_issuing_ca = serializers.PrimaryKeyRelatedField(queryset=CaModel.objects.all())
-    method = serializers.ChoiceField(choices=['pkcs12', 'separate_files', 'est', 'cmp'])
+    method = serializers.ChoiceField(choices=['pkcs12', 'separate_files'])
     unique_name = serializers.CharField(required=False, allow_blank=True)
     pkcs12_file = serializers.FileField(required=False, write_only=True)
     pkcs12_password = serializers.CharField(required=False, allow_blank=True, write_only=True)
@@ -221,13 +232,6 @@ class CaRolloverPlanSerializer(serializers.Serializer[Any]):
     private_key_file_password = serializers.CharField(required=False, allow_blank=True, write_only=True)
     ca_certificate = serializers.FileField(required=False, write_only=True)
     ca_certificate_chain = serializers.FileField(required=False, write_only=True)
-    key_type = serializers.CharField(required=False)
-    remote_host = serializers.CharField(required=False)
-    remote_port = serializers.IntegerField(required=False, min_value=1, max_value=65535)
-    remote_path = serializers.CharField(required=False)
-    est_username = serializers.CharField(required=False, allow_blank=True)
-    est_password = serializers.CharField(required=False, allow_blank=True, write_only=True)
-    cmp_shared_secret = serializers.CharField(required=False, allow_blank=True, write_only=True)
     transition_scheduled_at = serializers.DateTimeField(required=False)
     notes = serializers.CharField(required=False, allow_blank=True)
 

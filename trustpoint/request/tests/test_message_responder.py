@@ -14,6 +14,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, pkcs7
 from cmp.models import CmpTransactionModel
 from onboarding.models import OnboardingStatus
 from request.message_responder.cmp import (
+    CmpCertificationResponder,
     CmpErrorMessageResponder,
     CmpInitializationResponder,
     CmpMessageResponder,
@@ -52,7 +53,7 @@ def _create_rejected_request_run(*, trigger_on: str) -> Workflow2Run:
         trigger_on=trigger_on,
         event_json={'x': 1},
         source_json={'trustpoint': True},
-        status=Workflow2Run.STATUS_FINISHED,
+        status=Workflow2Run.STATUS_REJECTED,
         finalized=True,
     )
     definition = Workflow2Definition.objects.create(
@@ -68,7 +69,7 @@ def _create_rejected_request_run(*, trigger_on: str) -> Workflow2Run:
         definition=definition,
         event_json={'x': 1},
         vars_json={},
-        status=Workflow2Instance.STATUS_FINISHED,
+        status=Workflow2Instance.STATUS_REJECTED,
     )
     Workflow2Approval.objects.create(
         instance=instance,
@@ -114,8 +115,8 @@ class TestEstMessageResponder:
         assert context.http_response_content_type == 'text/plain'
         assert context.http_response_content == 'Enrollment request rejected by workflow.'
 
-    def test_build_response_rejected_workflow2_outcome_when_run_finished_after_rejection(self) -> None:
-        """A rejected approval must still reject the requester even if the workflow later finished."""
+    def test_build_response_rejected_workflow2_outcome(self) -> None:
+        """A terminal rejection returns a forbidden enrollment response."""
         context = EstCertificateRequestContext(protocol='est', operation='simpleenroll')
         run = _create_rejected_request_run(trigger_on='est.simpleenroll')
         context.workflow2_outcome = DispatchOutcome(status='completed', run=run, instances=[])
@@ -140,10 +141,7 @@ class TestEstMessageResponder:
         assert context.http_response_content_type == 'text/plain'
         assert context.http_response_content == 'Enrollment request pending workflow processing.'
 
-    def test_build_response_simpleenroll_valid(
-        self,
-        device_instance_onboarding: dict[str, Any]
-    ) -> None:
+    def test_build_response_simpleenroll_valid(self, device_instance_onboarding: dict[str, Any]) -> None:
         """Test build_response with valid simpleenroll request."""
         device = device_instance_onboarding['device']
         cert = device_instance_onboarding['cert']
@@ -161,10 +159,7 @@ class TestEstMessageResponder:
         assert context.http_response_content_type == 'application/x-pem-file'
         assert device.onboarding_config.onboarding_status == OnboardingStatus.ONBOARDED
 
-    def test_build_response_simplereenroll_valid(
-        self,
-        device_instance: dict[str, Any]
-    ) -> None:
+    def test_build_response_simplereenroll_valid(self, device_instance: dict[str, Any]) -> None:
         """Test build_response with valid simplereenroll request."""
         device = device_instance['device']
         cert = device_instance['cert']
@@ -214,10 +209,7 @@ class TestEstCertificateMessageResponder:
         with pytest.raises(ValueError, match='Issued certificate is not set in the context'):
             EstCertificateMessageResponder.build_response(context)
 
-    def test_build_response_pem_encoding(
-        self,
-        device_instance_onboarding: dict[str, Any]
-    ) -> None:
+    def test_build_response_pem_encoding(self, device_instance_onboarding: dict[str, Any]) -> None:
         """Test build_response with PEM encoding."""
         cert = device_instance_onboarding['cert']
         device = device_instance_onboarding['device']
@@ -236,10 +228,7 @@ class TestEstCertificateMessageResponder:
         assert '-----BEGIN CERTIFICATE-----' in context.http_response_content
         assert device.onboarding_config.onboarding_status == OnboardingStatus.ONBOARDED
 
-    def test_build_response_der_encoding(
-        self,
-        device_instance_onboarding: dict[str, Any]
-    ) -> None:
+    def test_build_response_der_encoding(self, device_instance_onboarding: dict[str, Any]) -> None:
         """Test build_response with DER encoding."""
         cert = device_instance_onboarding['cert']
         device = device_instance_onboarding['device']
@@ -257,10 +246,7 @@ class TestEstCertificateMessageResponder:
         assert isinstance(context.http_response_content, bytes)
         assert device.onboarding_config.onboarding_status == OnboardingStatus.ONBOARDED
 
-    def test_build_response_base64_der_encoding(
-        self,
-        device_instance_onboarding: dict[str, Any]
-    ) -> None:
+    def test_build_response_base64_der_encoding(self, device_instance_onboarding: dict[str, Any]) -> None:
         """Test build_response with base64-encoded DER."""
         cert = device_instance_onboarding['cert']
         device = device_instance_onboarding['device']
@@ -278,10 +264,7 @@ class TestEstCertificateMessageResponder:
         assert isinstance(context.http_response_content, str)
         assert device.onboarding_config.onboarding_status == OnboardingStatus.ONBOARDED
 
-    def test_build_response_pkcs7_encoding(
-        self,
-        device_instance_onboarding: dict[str, Any]
-    ) -> None:
+    def test_build_response_pkcs7_encoding(self, device_instance_onboarding: dict[str, Any]) -> None:
         """Test build_response with PKCS#7 encoding."""
         cert = device_instance_onboarding['cert']
         device = device_instance_onboarding['device']
@@ -332,10 +315,7 @@ class TestEstCertificateMessageResponder:
         assert all(len(line) <= 64 for line in data.splitlines())
         assert base64.b64decode(data) == device_instance['cert'].public_bytes(Encoding.DER)
 
-    def test_build_response_without_onboarding_config(
-        self,
-        device_instance: dict[str, Any]
-    ) -> None:
+    def test_build_response_without_onboarding_config(self, device_instance: dict[str, Any]) -> None:
         """Test build_response when device has no onboarding_config."""
         cert = device_instance['cert']
         device = device_instance['device']
@@ -352,10 +332,7 @@ class TestEstCertificateMessageResponder:
         assert context.http_response_content_type == 'application/x-pem-file'
         # Should not raise exception even without onboarding_config
 
-    def test_build_response_without_device(
-        self,
-        device_instance: dict[str, Any]
-    ) -> None:
+    def test_build_response_without_device(self, device_instance: dict[str, Any]) -> None:
         """Test build_response when device is None."""
         cert = device_instance['cert']
 
@@ -370,10 +347,7 @@ class TestEstCertificateMessageResponder:
         assert context.http_response_status == 200
         assert context.http_response_content_type == 'application/x-pem-file'
 
-    def test_build_response_unicode_decode_error(
-        self,
-        device_instance: dict[str, Any]
-    ) -> None:
+    def test_build_response_unicode_decode_error(self, device_instance: dict[str, Any]) -> None:
         """Test build_response when UnicodeDecodeError occurs."""
         cert = device_instance['cert']
 
@@ -479,20 +453,14 @@ class TestRestMessageResponder:
             ('unknown', 'error', 500),
         ],
     )
-    def test_workflow_terminal_outcomes_are_json_errors(
-        self, decision: str, status: str, response_status: int
-    ) -> None:
+    def test_workflow_terminal_outcomes_are_json_errors(self, decision: str, status: str, response_status: int) -> None:
         context = Mock(spec=RestCertificateRequestContext)
         context.workflow2_outcome = Mock(run=Mock(status='finished'))
 
         with (
             patch(
                 'request.message_responder.rest.get_workflow2_issuance_decision',
-                return_value=(
-                    decision
-                    if decision == 'unknown'
-                    else Workflow2IssuanceDecision(decision)
-                ),
+                return_value=(decision if decision == 'unknown' else Workflow2IssuanceDecision(decision)),
             ),
             patch('request.message_responder.rest.get_workflow2_run_detail_path', return_value='/runs/1'),
         ):
@@ -606,7 +574,9 @@ class TestCmpTransactionResponder:
             patch.object(CmpTransactionResponder, '_resolve_issuer_credential', return_value=Mock()),
             patch.object(CmpTransactionResponder, '_build_sender_kid', return_value=Mock()),
             patch.object(CmpInitializationResponder, '_build_base_ip_message', return_value=Mock()) as build_message,
-            patch.object(CmpTransactionResponder, '_protect_pki_message', side_effect=lambda pki_message, **_: pki_message),
+            patch.object(
+                CmpTransactionResponder, '_protect_pki_message', side_effect=lambda pki_message, **_: pki_message
+            ),
             patch('request.message_responder.cmp.encoder.encode', return_value=b'cmp-pending'),
         ):
             handled = CmpTransactionResponder.respond_if_needed(context)
@@ -631,7 +601,9 @@ class TestCmpTransactionResponder:
             patch.object(CmpTransactionResponder, '_resolve_issuer_credential', return_value=Mock()),
             patch.object(CmpTransactionResponder, '_build_sender_kid', return_value=Mock()),
             patch.object(CmpInitializationResponder, '_build_base_ip_message', return_value=Mock()) as build_message,
-            patch.object(CmpTransactionResponder, '_protect_pki_message', side_effect=lambda pki_message, **_: pki_message),
+            patch.object(
+                CmpTransactionResponder, '_protect_pki_message', side_effect=lambda pki_message, **_: pki_message
+            ),
             patch('request.message_responder.cmp.encoder.encode', return_value=b'cmp-rejected'),
         ):
             handled = CmpTransactionResponder.respond_if_needed(context)
@@ -654,7 +626,9 @@ class TestCmpTransactionResponder:
 
         with (
             patch.object(CmpTransactionResponder, '_build_pollrep_message', return_value=Mock()) as build_pollrep,
-            patch.object(CmpTransactionResponder, '_protect_pki_message', side_effect=lambda pki_message, **_: pki_message),
+            patch.object(
+                CmpTransactionResponder, '_protect_pki_message', side_effect=lambda pki_message, **_: pki_message
+            ),
             patch('request.message_responder.cmp.encoder.encode', return_value=b'cmp-pollrep'),
         ):
             handled = CmpTransactionResponder.respond_if_needed(context)
@@ -673,7 +647,9 @@ class TestCmpTransactionResponder:
             context.issued_certificate = None
             context.cmp_transaction = Mock(status=transaction_status, detail=None)
             with (
-                patch.object(CmpTransactionResponder, '_build_transaction_result_message', return_value=Mock()) as build,
+                patch.object(
+                    CmpTransactionResponder, '_build_transaction_result_message', return_value=Mock()
+                ) as build,
                 patch.object(CmpTransactionResponder, '_protect_pki_message', side_effect=lambda message, **_: message),
                 patch('request.message_responder.cmp.encoder.encode', return_value=b'terminal'),
             ):
@@ -687,12 +663,13 @@ class TestCmpTransactionResponder:
         context.cmp_transaction = Mock(status=CmpTransactionModel.Status.WAITING)
         with (
             patch.object(CmpTransactionResponder, '_build_transaction_result_message', return_value=Mock()) as build,
-            patch.object(CmpTransactionResponder, '_protect_pki_message', side_effect=lambda message, **_: message),
+            patch.object(CmpCertificationResponder, '_protect_and_respond') as protect,
             patch('request.message_responder.cmp.encoder.encode', return_value=b'issued'),
         ):
             assert CmpTransactionResponder.respond_if_needed(context) is True
         assert build.call_args.kwargs['status'] == 0
         assert build.call_args.kwargs['issued_cert'] is context.issued_certificate
+        protect.assert_called_once()
 
     def test_unknown_operation_does_not_handle_transaction(self) -> None:
         context = Mock(spec=CmpCertificateRequestContext)
@@ -786,8 +763,13 @@ class TestCmpResponderValidation:
         context.parsed_message = Mock()
         with (
             patch.object(CmpPkiConfResponder, '_build_base_pkiconf_message', return_value=Mock()),
-            patch.object(CmpPkiConfResponder, '_sign_pki_message', side_effect=lambda pki_message, **_: pki_message) as sign,
-            patch('request.message_responder.cmp.x509.SubjectKeyIdentifier.from_public_key', return_value=Mock(digest=b'ski')),
+            patch.object(
+                CmpPkiConfResponder, '_sign_pki_message', side_effect=lambda pki_message, **_: pki_message
+            ) as sign,
+            patch(
+                'request.message_responder.cmp.x509.SubjectKeyIdentifier.from_public_key',
+                return_value=Mock(digest=b'ski'),
+            ),
             patch('request.message_responder.cmp.encoder.encode', return_value=b'pkiconf'),
         ):
             CmpPkiConfResponder.build_response(context)

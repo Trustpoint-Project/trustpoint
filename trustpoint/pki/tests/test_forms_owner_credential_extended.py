@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.serialization import pkcs12
 from django.core.files.uploadedfile import SimpleUploadedFile
 
+from management.models import SecurityConfig
 from pki.forms.owner_credential import (
     OwnerCredentialFileImportForm,
     OwnerCredentialOnboardingSetupForm,
@@ -29,6 +30,12 @@ pytestmark = pytest.mark.django_db
 
 TEST_KEY_PASSWORD = 'unit-test-secret-password'  # noqa: S105
 MAX_UPLOAD_BYTES = 1024 * 64
+
+
+@pytest.fixture(autouse=True)
+def allow_imported_owner_private_keys() -> None:
+    """Permit imported DevOwnerID keys in form tests."""
+    SecurityConfig.objects.get_or_create(pk=1, defaults={'allow_imported_private_keys': True})
 
 
 def _dev_owner_id_material() -> tuple[x509.Certificate, Any, x509.Certificate]:
@@ -75,7 +82,8 @@ class TestOwnerCredentialPkcs12ImportForm:
         )
 
         assert form.is_valid(), form.errors
-        assert form.cleaned_data['_dev_owner_id_credential'].common_name == 'FormDevOwnerID'
+        assert form.cleaned_data['common_name'] == 'FormDevOwnerID'
+        assert not RemoteIssuedCredentialModel.objects.exists()
 
 
 class TestOwnerCredentialFileImportForm:
@@ -86,9 +94,8 @@ class TestOwnerCredentialFileImportForm:
         form = OwnerCredentialFileImportForm(data={}, files=_import_files())
 
         assert form.is_valid(), form.errors
-        owner = form.cleaned_data['_dev_owner_id_credential']
-        assert isinstance(owner, RemoteIssuedCredentialModel)
-        assert owner.common_name == 'FormDevOwnerID'
+        assert form.cleaned_data['common_name'] == 'FormDevOwnerID'
+        assert not RemoteIssuedCredentialModel.objects.exists()
 
     def test_name_is_derived_from_certificate(self) -> None:
         """Without an explicit name the certificate subject is used."""
@@ -171,6 +178,10 @@ class TestOwnerCredentialFileImportForm:
             },
         )
         assert first.is_valid(), first.errors
+        RemoteIssuedCredentialModel.create_imported_dev_owner_id(
+            first.cleaned_data['common_name'],
+            first.cleaned_data['credential_serializer'],
+        )
 
         second = OwnerCredentialFileImportForm(
             data={},
@@ -234,8 +245,8 @@ class TestOwnerCredentialOnboardingSetupForm:
         )
 
         assert form.is_valid(), form.errors
-        truststore = form.cleaned_data['_truststore']
-        registration = form.cleaned_data['_dev_id_registration']
+        assert not TruststoreModel.objects.filter(intended_usage=TruststoreModel.IntendedUsage.IDEVID).exists()
+        truststore, registration = form.save()
         assert truststore.intended_usage == TruststoreModel.IntendedUsage.IDEVID
         assert registration.domain == domain
         assert registration.serial_number_pattern == '^SN-[0-9]+$'
@@ -250,6 +261,7 @@ class TestOwnerCredentialOnboardingSetupForm:
             owner_credential=owner,
         )
         assert first.is_valid(), first.errors
+        first.save()
 
         second = OwnerCredentialOnboardingSetupForm(
             data={'unique_name': 'anchor', 'domain': domain.pk, 'serial_number_pattern': '^B$'},
@@ -258,8 +270,9 @@ class TestOwnerCredentialOnboardingSetupForm:
         )
 
         assert second.is_valid(), second.errors
-        assert second.cleaned_data['_truststore'].unique_name == 'idevid-ts-anchor-1'
-        assert second.cleaned_data['_dev_id_registration'].unique_name == 'reg-anchor-1'
+        truststore, registration = second.save()
+        assert truststore.unique_name == 'idevid-ts-anchor-1'
+        assert registration.unique_name == 'reg-anchor-1'
 
     def test_malformed_truststore_file_is_rejected(
         self, owner: RemoteIssuedCredentialModel, domain: DomainModel

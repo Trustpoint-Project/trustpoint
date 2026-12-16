@@ -17,6 +17,7 @@ from pyasn1_modules import rfc4210  # type: ignore[import-untyped]
 from cmp.views import CmpRequestView
 from devices.models import DeviceModel, NoOnboardingConfigModel, NoOnboardingPkiProtocol
 from pki.models import RevokedCertificateModel
+from pki.models.credential import PrimaryCredentialCertificate
 from pki.tests.credential_helpers import issue_test_credential
 from request.authorization.cmp import CmpOperationAuthorization
 from request.operation_processor.general import OperationProcessor
@@ -664,6 +665,7 @@ class TestCmpRevocationRequestView:
             signer_cert=app_credential.credential.get_certificate(),
             serial_number=app_credential.credential.certificate.serial_number,
         )
+        context.cert_issuer_bytes = app_credential.credential.certificate.issuer_public_bytes
 
         CmpOperationAuthorization(['revocation']).authorize(context)
         OperationProcessor().process_operation(context)
@@ -723,6 +725,29 @@ class TestCmpRevocationRequestView:
         assert revoked is None, 'Revocation should fail for credentials belonging to another device.'
 
     @pytest.mark.django_db
+    def test_revoked_primary_does_not_block_revoking_history(self, domain_credential_cmp_onboarding) -> None:
+        """An active historical certificate can be revoked after its primary was revoked."""
+        device = domain_credential_cmp_onboarding['device']
+        domain_credential = domain_credential_cmp_onboarding['domain_credential']
+        primary = issue_test_credential(device, 'tls_client', common_name='Primary')
+        history = issue_test_credential(device, 'tls_client', common_name='History')
+        primary.revoke()
+        PrimaryCredentialCertificate.objects.bulk_create(
+            [
+                PrimaryCredentialCertificate(credential=primary.credential, certificate=history.credential.certificate),
+            ]
+        )
+        context = _build_revocation_context(
+            device=device,
+            signer_cert=domain_credential.credential.get_certificate(),
+            serial_number=primary.credential.certificate.serial_number,
+        )
+
+        CmpOperationAuthorization(['revocation']).authorize(context)
+        OperationProcessor().process_operation(context)
+
+        assert RevokedCertificateModel.objects.filter(certificate=history.credential.certificate).exists()
+
     def test_revoke_already_revoked(self, domain_credential_cmp_onboarding) -> None:
         """Test authenticated CMP RR fails if the certificate is already revoked."""
         device = domain_credential_cmp_onboarding['device']

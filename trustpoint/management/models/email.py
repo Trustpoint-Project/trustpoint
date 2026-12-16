@@ -19,8 +19,8 @@ from django.utils.translation import gettext_lazy as _
 from util.encrypted_fields import EncryptedTextField
 
 
-class _TestMailers(MailersHandler):
-    """Create a mailer for unsaved form values without changing global settings."""
+class _ConfigMailers(MailersHandler):
+    """Create a mailer from an explicit configuration without changing global settings."""
 
     def __init__(self, config: dict[str, Any]) -> None:
         self._config = config
@@ -119,9 +119,12 @@ class SmtpEmailConfig(models.Model):
         settings.DEFAULT_FROM_EMAIL = self.default_from_email
         settings.MAILERS = {**settings.MAILERS, 'default': self._mailer_config()}
 
+    def send_messages(self, messages: list[EmailMessage]) -> int:
+        """Deliver messages via a fresh mailer using this configuration."""
+        return int(_ConfigMailers(self._mailer_config()).default.send_messages(messages))
+
     def send_test_email(self, recipient: str) -> int:
         """Send a test email without changing the active mail configuration."""
-        connection = _TestMailers(self._mailer_config()).default
         message = EmailMessage(
             subject=_('Trustpoint SMTP test email'),
             body=_(
@@ -133,7 +136,7 @@ class SmtpEmailConfig(models.Model):
             from_email=self.default_from_email,
             to=[recipient],
         )
-        return int(connection.send_messages([message]))
+        return self.send_messages([message])
 
 
 def apply_saved_smtp_email_config() -> None:

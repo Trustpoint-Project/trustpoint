@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from asgiref.sync import sync_to_async
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from django.contrib.auth import get_user_model
@@ -25,8 +26,8 @@ from devices.tasks import (
     _release_device_lock,
     perform_gds_push_domain_credential_renewal,
 )
-from management.models import NotificationConfig, NotificationModel, NotificationStatus
-from pki.models import CredentialModel
+from management.models import NotificationConfig, NotificationModel, NotificationStatus, SecurityConfig
+from pki.models import CredentialModel, IssuedCredentialModel
 from pki.models.cert_profile import CertificateProfileModel
 from pki.models.certificate import RevokedCertificateModel
 from pki.models.truststore import ActiveTrustpointTlsServerCredentialModel
@@ -37,6 +38,7 @@ from setup_wizard.tls_credential import TlsServerCredentialGenerator
 def renewal_device(device_instance_onboarding, admin_client):
     from onboarding.models import OnboardingPkiProtocol, OnboardingProtocol
 
+    SecurityConfig.objects.get_or_create(pk=1)
     tls_credential = TlsServerCredentialGenerator(
         ipv4_addresses=[IPv4Address('192.0.2.10')],
         ipv6_addresses=[],
@@ -192,7 +194,14 @@ def test_task_renews_and_schedules_next_run(admin_client, renewal_device):
     )
     previous = device.issued_credentials.get()
     with patch('devices.tasks.GdsPushService') as service:
-        service.return_value.verify_connection = AsyncMock(return_value=(True, ''))
+
+        async def verify_replacement():
+            replacement = service.return_value.domain_credential
+            assert replacement.pk != previous.pk
+            assert await sync_to_async(IssuedCredentialModel.objects.filter(pk=replacement.pk).exists)()
+            return True, ''
+
+        service.return_value.verify_connection = AsyncMock(side_effect=verify_replacement)
         perform_gds_push_domain_credential_renewal(device.pk)
     device.refresh_from_db()
     assert device.issued_credentials.count() == 2
@@ -234,13 +243,13 @@ def test_failed_renewal_alerts_and_success_solves_the_alert(admin_client, renewa
     assert notification.statuses.filter(status=NotificationStatus.StatusChoices.SOLVED).exists()
 
 
-def test_busy_lock_reschedules_without_issuing(admin_client, renewal_device):
-    """A lock collision must not stop all future domain credential renewals."""
+def test_busy_lock_replaces_a_consumed_schedule(admin_client, renewal_device):
+    """A lock collision requeues the cycle after the scheduler consumes it."""
     device = renewal_device
     enable_renewal(admin_client, device)
-    OpcUaGdsPushConfig.objects.filter(device=device).update(
-        opc_gds_push_domain_credential_next_renewal_at=timezone.now() - timedelta(seconds=1)
-    )
+    overdue = timezone.now() - timedelta(seconds=1)
+    OpcUaGdsPushConfig.objects.filter(device=device).update(opc_gds_push_domain_credential_next_renewal_at=overdue)
+    Schedule.objects.filter(name=f'gds_push_domain_credential_renewal_{device.pk}').delete()
     token = _acquire_device_lock(device.pk)
     assert token is not None
     try:

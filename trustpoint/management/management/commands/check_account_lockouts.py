@@ -52,14 +52,11 @@ class Command(BaseCommand):
             )
             .values_list('event', flat=True)
         ):
+            suffix = event.removeprefix('ACCOUNT_LOCKED_')
+            if not suffix.isdigit():
+                continue
             with transaction.atomic():
-                user = (
-                    TrustpointUser.objects.select_for_update()
-                    .filter(
-                        pk=event.removeprefix('ACCOUNT_LOCKED_'),
-                    )
-                    .first()
-                )
+                user = TrustpointUser.objects.select_for_update().filter(pk=int(suffix)).first()
                 if user is None or (
                     not user.blocked_by_failed_logins
                     and (user.failed_login_locked_until is None or user.failed_login_locked_until <= now)

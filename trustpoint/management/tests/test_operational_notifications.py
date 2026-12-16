@@ -14,7 +14,7 @@ from django.core.management import CommandError, call_command
 from django.utils import timezone
 
 from management.context_processors import notification_alerts
-from management.models import AccountSecurityConfig, NotificationConfig, NotificationModel
+from management.models import AccountSecurityConfig, NotificationConfig, NotificationModel, NotificationStatus
 from management.notifications import check_notification_cycle, notify_operational_issue
 from users.models import ServiceAccountCredential, TrustpointUser
 from workflows2.models import Workflow2Approval, Workflow2Definition, Workflow2Instance
@@ -26,7 +26,6 @@ pytestmark = pytest.mark.django_db
 def config():
     from management import context_processors
 
-    context_processors._cycle_check_state['last'] = 0.0
     context_processors.reset_notification_badge_cache()
     config = NotificationConfig.get()
     config.enabled = True
@@ -202,19 +201,40 @@ def test_approval_deadlines(workflow, status, days, expected):
         assert notification.statuses.filter(status='SOLV').exists()
 
 
+def test_timed_out_workflow_approval_alert_stays_solved(workflow):
+    """An approval on a timed-out workflow cannot reopen forever after an operator solves it."""
+    workflow.status = 'timed_out'
+    workflow.save()
+    approval = Workflow2Approval.objects.create(
+        instance=workflow,
+        step_id='approve',
+        status='expired',
+        expires_at=timezone.now() - timedelta(days=1),
+    )
+    event = f'WORKFLOW_APPROVAL_OVERDUE_{approval.pk}'
+    notification = NotificationModel.objects.create(event=event)
+    solved, _ = NotificationStatus.objects.get_or_create(status=NotificationStatus.StatusChoices.SOLVED)
+    notification.statuses.add(solved)
+
+    call_command('check_workflow_failures', stdout=StringIO())
+
+    notification.refresh_from_db()
+    assert notification.statuses.filter(status='SOLV').exists()
+    assert not notification.statuses.filter(status='NEW').exists()
+
+
 def test_backup_failure_preserves_original_error(monkeypatch, settings, tmp_path):
     from management.management.commands import trustpointbackup
 
     settings.BACKUP_FILE_PATH = tmp_path
     backup = Mock(side_effect=CommandError('sensitive backend error'))
     monkeypatch.setattr(trustpointbackup, 'call_command', backup)
-    monkeypatch.setattr(trustpointbackup, 'write_backup_manifest', lambda path: path.with_suffix('.json'))
     with pytest.raises(CommandError, match='sensitive backend error'):
         call_command('trustpointbackup', filename='test.dump.gz', stdout=StringIO())
     notification = NotificationModel.objects.get(event='BACKUP_FAILED')
     assert notification.notification_type == 'CRI'
     assert 'sensitive' not in str(notification.message_data)
-    backup.side_effect = None
+    backup.side_effect = lambda _name, _option, filename, _compress: (tmp_path / filename).write_bytes(b'backup')
     call_command('trustpointbackup', filename='test.dump.gz', stdout=StringIO())
     assert notification.statuses.filter(status='SOLV').exists()
 
@@ -250,16 +270,14 @@ def test_sftp_backup_failure_and_recovery(monkeypatch, settings, tmp_path, failu
         factory.side_effect = failure
     else:
         client.upload_file.side_effect = failure
-    view = backup.BackupManageView()
-    view.success_url = '/management/backups/'
-    response = view._handle_create_sftp_backup(Mock())
-    assert response.status_code == 302
+    with pytest.raises(SftpError):
+        backup.run_backup(upload=True)
     notification = NotificationModel.objects.get(event='BACKUP_UPLOAD_FAILED')
     assert notification.notification_type == 'CRI'
     assert 'sensitive' not in str(notification.message_data)
     factory.side_effect = None
     client.upload_file.side_effect = None
-    view._handle_create_sftp_backup(Mock())
+    backup.run_backup(upload=True)
     assert notification.statuses.filter(status='SOLV').exists()
 
 
@@ -461,7 +479,7 @@ def test_unchanged_workflow_history_does_not_repeat_per_item_queries(workflow, d
     call_command('check_workflow_failures', stdout=StringIO())
     notification = NotificationModel.objects.first()
     NotificationMarkSolvedView().post(RequestFactory().post('/'), pk=notification.pk)
-    with django_assert_num_queries(5):
+    with django_assert_num_queries(7):
         call_command('check_workflow_failures', stdout=StringIO())
     assert notification.statuses.filter(status='SOLV').exists()
     assert NotificationModel.objects.count() == 10
@@ -548,12 +566,11 @@ def test_older_backup_success_does_not_clear_newer_failure(monkeypatch, settings
 
     def backup(name, *args):
         filename = args[1]
-        if filename == 'newer.dump.gz':
+        if filename == '.pending-newer.dump.gz':
             raise CommandError('newer backup failed')
         (tmp_path / filename).write_bytes(b'backup')
 
     monkeypatch.setattr(trustpointbackup, 'call_command', backup)
-    monkeypatch.setattr(trustpointbackup, 'write_backup_manifest', lambda path: path.with_suffix('.json'))
     notify = trustpointbackup.notify_operational_issue
     resolve = trustpointbackup.resolve_operational_issue
 

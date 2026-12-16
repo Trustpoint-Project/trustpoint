@@ -60,7 +60,7 @@ def test_form_uses_all_backend_choices() -> None:
 @pytest.mark.parametrize('key_type', ['RSA-2048', 'ECC-SECP384R1', 'MLDSA-44'])
 def test_creates_multiple_named_cas_without_domains(manage_cas_client: Client, key_type: str) -> None:
     """Repeated creation produces independent self-signed CAs with audits."""
-    SecurityConfig.objects.create(auto_gen_pki=True)
+    SecurityConfig.objects.create(auto_gen_pki=True, allow_self_signed_ca=True)
     for name in ['First CA', 'Second CA']:
         response = manage_cas_client.post(
             reverse('pki:issuing_cas-add-autogen'), {'unique_name': name, 'key_type': key_type}
@@ -90,7 +90,7 @@ def test_creates_multiple_named_cas_without_domains(manage_cas_client: Client, k
 )
 def test_rejects_invalid_input(manage_cas_client: Client, values: dict) -> None:
     """A name and a supported algorithm are required."""
-    SecurityConfig.objects.create(auto_gen_pki=True)
+    SecurityConfig.objects.create(auto_gen_pki=True, allow_self_signed_ca=True)
     response = manage_cas_client.post(reverse('pki:issuing_cas-add-autogen'), values)
     assert response.status_code == 200
     assert not CaModel.objects.exists()
@@ -107,7 +107,7 @@ def test_rejects_user_without_permission(manage_cas_client: Client) -> None:
 
 def test_rejects_duplicate_name(manage_cas_client: Client) -> None:
     """A duplicate submission cannot overwrite an existing CA or key."""
-    SecurityConfig.objects.create(auto_gen_pki=True)
+    SecurityConfig.objects.create(auto_gen_pki=True, allow_self_signed_ca=True)
     values = {'unique_name': 'Existing CA', 'key_type': 'RSA-2048'}
     url = reverse('pki:issuing_cas-add-autogen')
     assert manage_cas_client.post(url, values).status_code == 302

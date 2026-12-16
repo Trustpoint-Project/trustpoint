@@ -35,10 +35,15 @@ if TYPE_CHECKING:
 
 
 class AgentProfileDefinitionTableView(
-    AgentSecurityMixin, PageContextMixin, LoggerMixin, ListView[AgentProfileDefinition]
+    UserPermissionRequiredMixin,
+    AgentSecurityMixin,
+    PageContextMixin,
+    LoggerMixin,
+    ListView[AgentProfileDefinition],
 ):
     """View to list all Agent Profile Definitions."""
 
+    permission_required = AppPermissions.MANAGE_DEVICES
     http_method_names = ('get',)
     model = AgentProfileDefinition
     template_name = 'agents/profiles/list.html'
@@ -240,9 +245,12 @@ class AgentProfileDefinitionConfigView(
         return response
 
 
-class AgentProfileDefinitionBulkDeleteConfirmView(AgentSecurityMixin, PageContextMixin, BulkDeleteView):
+class AgentProfileDefinitionBulkDeleteConfirmView(
+    UserPermissionRequiredMixin, AgentSecurityMixin, PageContextMixin, BulkDeleteView
+):
     """View to confirm the deletion of multiple workflow definitions."""
 
+    permission_required = AppPermissions.MANAGE_DEVICES
     model = AgentProfileDefinition
     success_url = reverse_lazy('agents:profiles')
     ignore_url = reverse_lazy('agents:profiles')
@@ -380,10 +388,16 @@ class AgentContextMixin:
 
 
 class AgentAssignedProfileTableView(
-    AgentContextMixin, AgentSecurityMixin, PageContextMixin, LoggerMixin, ListView[AgentAssignedProfile]
+    UserPermissionRequiredMixin,
+    AgentContextMixin,
+    AgentSecurityMixin,
+    PageContextMixin,
+    LoggerMixin,
+    ListView[AgentAssignedProfile],
 ):
     """List all workflow profiles assigned to a specific 1-to-1 agent."""
 
+    permission_required = AppPermissions.MANAGE_DEVICES
     http_method_names: ClassVar[list[str]] = ['get']  # type: ignore[misc]
     template_name = 'agents/assigned_profiles/list.html'
     context_object_name = 'assigned_profiles'
@@ -403,10 +417,15 @@ class AgentAssignedProfileTableView(
 
 
 class AgentAssignedProfileCreateView(
-    AgentSecurityMixin, PageContextMixin, LoggerMixin, FormView[AgentAssignedProfileForm]
+    UserPermissionRequiredMixin,
+    AgentSecurityMixin,
+    PageContextMixin,
+    LoggerMixin,
+    FormView[AgentAssignedProfileForm],
 ):
     """Assign a new workflow profile to a 1-to-1 agent."""
 
+    permission_required = AppPermissions.MANAGE_DEVICES
     http_method_names: ClassVar[list[str]] = ['get', 'post']  # type: ignore[misc]
     template_name = 'agents/assigned_profiles/create.html'
     form_class = AgentAssignedProfileForm
@@ -473,6 +492,7 @@ class AgentAssignedProfileCreateView(
 
 
 class AgentAssignedProfileEditView(
+    UserPermissionRequiredMixin,
     AgentContextMixin,
     AgentSecurityMixin,
     PageContextMixin,
@@ -481,6 +501,7 @@ class AgentAssignedProfileEditView(
 ):
     """Edit an existing AgentAssignedProfile (renewal_threshold_days, subject, subject_alt_name)."""
 
+    permission_required = AppPermissions.MANAGE_DEVICES
     http_method_names: ClassVar[list[str]] = ['get', 'post']  # type: ignore[misc]
     template_name = 'agents/assigned_profiles/edit.html'
     form_class = AgentAssignedProfileEditForm
@@ -506,20 +527,26 @@ class AgentAssignedProfileEditView(
         if not self.request.user.has_perm(AppPermissions.MANAGE_DEVICES):
             raise PermissionDenied
         assignment: AgentAssignedProfile = form.save(commit=False)
-        if 'renewal_threshold_days' in form.changed_data:
+        changed = set(form.changed_data)
+        if 'renewal_threshold_days' in changed:
             assignment.next_certificate_update_scheduled = next_update_after_success(
                 assignment,
                 timezone.now(),
             )
+            changed.add('next_certificate_update_scheduled')
         with transaction.atomic():
-            assignment.save()
-            AuditLog.create_entry(
-                operation_type=AuditLog.OperationType.MODEL_UPDATED,
-                target=assignment,
-                target_display=(f'Agent Assignment: {assignment.agent.name} / {assignment.workflow_definition.name}'),
-                actor=self.request.user if self.request.user.is_authenticated else None,
-                details={'changed_fields': list(form.changed_data)},
-            )
+            if changed:
+                # Save only the edited columns so a stale claim or schedule cannot be written back.
+                assignment.save(update_fields=sorted(changed))
+                AuditLog.create_entry(
+                    operation_type=AuditLog.OperationType.MODEL_UPDATED,
+                    target=assignment,
+                    target_display=(
+                        f'Agent Assignment: {assignment.agent.name} / {assignment.workflow_definition.name}'
+                    ),
+                    actor=self.request.user if self.request.user.is_authenticated else None,
+                    details={'changed_fields': sorted(changed)},
+                )
         messages.success(
             self.request,
             f"Profile assignment '{assignment.workflow_definition.name}' updated successfully.",
@@ -527,9 +554,12 @@ class AgentAssignedProfileEditView(
         return HttpResponseRedirect(self.get_success_url())
 
 
-class AgentAssignedProfileDeleteView(AgentContextMixin, AgentSecurityMixin, PageContextMixin, BulkDeleteView):
+class AgentAssignedProfileDeleteView(
+    UserPermissionRequiredMixin, AgentContextMixin, AgentSecurityMixin, PageContextMixin, BulkDeleteView
+):
     """Confirm and execute bulk deletion of AgentAssignedProfile records."""
 
+    permission_required = AppPermissions.MANAGE_DEVICES
     model = AgentAssignedProfile
     template_name = 'agents/assigned_profiles/confirm_delete.html'
     context_object_name = 'assigned_profiles'

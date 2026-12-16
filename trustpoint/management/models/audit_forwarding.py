@@ -19,6 +19,8 @@ from util.encrypted_fields import EncryptedCharField
 class AuditForwardingConfig(models.Model):
     """Global configuration for one outbound audit event destination."""
 
+    MAX_TIMEOUT_SECONDS = 60
+
     enabled = models.BooleanField(
         verbose_name=_('Enable audit event forwarding'),
         default=False,
@@ -81,6 +83,8 @@ class AuditForwardingConfig(models.Model):
             raise ValidationError({'interval_minutes': _('Enter at least one minute.')})
         if self.timeout_seconds is None or self.timeout_seconds < 1:
             raise ValidationError({'timeout_seconds': _('Enter at least one second.')})
+        if self.timeout_seconds > self.MAX_TIMEOUT_SECONDS:
+            raise ValidationError({'timeout_seconds': _('Enter at most 60 seconds.')})
         if not self.enabled:
             return
         if not self.target_url:

@@ -72,11 +72,13 @@ MEDIA_URL = '/media/'
 
 # Throttle counters must be shared by all Gunicorn workers. The default
 # LocMemCache is per process, so configured DRF limits would be multiplied by
-# the worker count and reset on every restart.
+# the worker count and reset on every restart. Keep it outside MEDIA_ROOT so a
+# media-serving proxy rule or a debug media walk can never expose cache files.
+CACHE_DIR = BASE_DIR / Path('var/cache')
 CACHES = {
     'default': {
         'BACKEND': 'django.core.cache.backends.filebased.FileBasedCache',
-        'LOCATION': str(MEDIA_ROOT / 'cache'),
+        'LOCATION': str(CACHE_DIR),
         'TIMEOUT': 300,
     },
 }
@@ -204,8 +206,9 @@ TRUSTPOINT_DEVELOPMENT_SERVER = not DOCKER_CONTAINER and (
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
 # Docker serves the browser UI over TLS; direct local development supports HTTP.
-SESSION_COOKIE_SECURE = DOCKER_CONTAINER
-CSRF_COOKIE_SECURE = DOCKER_CONTAINER
+# Native deployments behind a TLS reverse proxy set TRUSTPOINT_SECURE_COOKIES=1.
+SESSION_COOKIE_SECURE = _env_bool('TRUSTPOINT_SECURE_COOKIES', default=DOCKER_CONTAINER)
+CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
 
 ALLOWED_HOSTS = ['localhost', '127.0.0.1', '[::1]']
 CSRF_TRUSTED_ORIGINS = ['http://localhost:8000', 'http://127.0.0.1:8000']
@@ -374,6 +377,7 @@ DATABASE_USER = (
     else os.environ.get('DATABASE_USER', 'admin')
 )
 _DATABASE_PASSWORD_FILE = os.getenv('DATABASE_PASSWORD_FILE')
+DATABASE_PASSWORD_CONFIGURED = bool(_DATABASE_PASSWORD_FILE or os.environ.get('DATABASE_PASSWORD'))
 if _DATABASE_PASSWORD_FILE:
     # An explicit mounted secret takes precedence over inherited development
     # defaults. A missing secret must stop startup rather than fall back.
@@ -529,9 +533,9 @@ INSTALLED_APPS = [
     'django_filters',
     'dbbackup',
     'rest_framework',
+    'rest_framework_simplejwt.token_blacklist',
     'drf_spectacular',
     'django_q',
-    'drf_yasg',
     'workflows2.apps.Workflows2Config',
 ]
 
@@ -710,6 +714,12 @@ if TRUSTPOINT_IS_BOOTSTRAP:
         }
     }
 elif TRUSTPOINT_OPERATIONAL_DATABASE == 'postgresql':
+    if not DATABASE_PASSWORD_CONFIGURED:
+        msg = (
+            'PostgreSQL requires DATABASE_PASSWORD or DATABASE_PASSWORD_FILE. '
+            'The development fallback password is not used for a configured database.'
+        )
+        raise RuntimeError(msg)
     DATABASES = {
         'default': {
             'ENGINE': DATABASE_ENGINE,
@@ -815,6 +825,9 @@ SIMPLE_JWT = {
     'USER_AUTHENTICATION_RULE': 'users.oauth2_views.api_user_authentication_rule',
     # Invalidate existing access/refresh tokens after a password change.
     'CHECK_REVOKE_TOKEN': True,
+    # Rotate REST refresh tokens and reject a replayed one.
+    'ROTATE_REFRESH_TOKENS': True,
+    'BLACKLIST_AFTER_ROTATION': True,
 }
 
 # Pagination is enabled per view while PAGE_SIZE is shared globally.
@@ -842,13 +855,14 @@ REST_FRAMEWORK = {
         'anon': os.getenv('TRUSTPOINT_ANON_RATE', '120/min'),
         'user': os.getenv('TRUSTPOINT_USER_RATE', '600/min'),
         'token': os.getenv('TRUSTPOINT_TOKEN_RATE', '10/min'),
+        'audit_ingest': os.getenv('TRUSTPOINT_AUDIT_INGEST_RATE', '60/min'),
     },
     'PAGE_SIZE': 100,
 }
 
 SPECTACULAR_SETTINGS = {
-    # Reuse the self-hosted distributions shipped by the installed drf-yasg.
-    'SWAGGER_UI_DIST': '/static/drf-yasg/swagger-ui-dist',
+    # Self-hosted Swagger UI bundle under the project's static directory.
+    'SWAGGER_UI_DIST': '/static/swagger-ui-dist',
     'SWAGGER_UI_FAVICON_HREF': '/static/img/trustpoint_favicon.png',
     'TITLE': 'Trustpoint APIs',
     'DESCRIPTION': 'API documentation for Trustpoint project',
@@ -867,7 +881,10 @@ Q_CLUSTER = {
     'workers': int(os.getenv('TRUSTPOINT_QCLUSTER_WORKERS', '2')),
     'recycle': 500,
     'timeout': 120,
-    'retry': 360,
+    # The ORM broker releases a dequeue lock after `retry` seconds, so it must
+    # exceed the longest per-task timeout (GDS Push: 900 s) or a running task is
+    # delivered again.
+    'retry': 1200,
     'queue_limit': 50,
     'bulk': 10,
     'orm': 'default',

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import ssl
 from threading import Event
 from unittest.mock import MagicMock, Mock, patch
 
@@ -76,13 +77,14 @@ class TestOTScanner:
         cert = Mock()
         cert.issuer = issuer
         cert.subject = subject
+        cert.verify_directly_issued_by.side_effect = ValueError
 
         with (
             patch('discovery.scanner.socket.create_connection', return_value=_context_manager(socket_mock)),
             patch('discovery.scanner.ssl.create_default_context', return_value=ssl_context),
             patch('discovery.scanner.x509.load_der_x509_certificate', return_value=cert),
         ):
-            result = scanner._get_ssl_info('192.168.10.2', 443)
+            result = scanner._get_ssl_info(socket_mock, '192.168.10.2')
 
         assert result == {
             'ssl_open': True,
@@ -91,6 +93,7 @@ class TestOTScanner:
             'issuer': 'CN=issuer',
             'subject': 'CN=subject',
         }
+        assert ssl_context.minimum_version == ssl.TLSVersion.TLSv1_2
         assert ssl_context.check_hostname is False
         assert ssl_context.verify_mode == 0
 
@@ -98,8 +101,10 @@ class TestOTScanner:
         """TLS probe failures should be reported as a closed SSL endpoint."""
         scanner = OTScanner(target_ports=[])
 
-        with patch('discovery.scanner.socket.create_connection', side_effect=OSError):
-            assert scanner._get_ssl_info('192.168.10.2', 443) == {'ssl_open': False}
+        context = Mock()
+        context.wrap_socket.side_effect = OSError
+        with patch('discovery.scanner.ssl.create_default_context', return_value=context):
+            assert scanner._get_ssl_info(Mock(), '192.168.10.2') == {'ssl_open': False}
 
     def test_scan_host_collects_open_ports_hostname_and_ssl_info(self) -> None:
         """Host scans should aggregate open ports and attach TLS metadata."""
@@ -129,7 +134,7 @@ class TestOTScanner:
             'ip': '192.168.10.20',
             'hostname': 'plc-01.local',
             'ports': [443, 502],
-            'ssl_info': {'ssl_open': True, 'subject': 'CN=device', 'issuer': 'CN=device'},
+            'ssl_info': {'endpoints': {'443': {'ssl_open': True, 'subject': 'CN=device', 'issuer': 'CN=device'}}},
         }
         assert mock_ssl_info.call_count == 2
         mock_hostname.assert_called_once_with('192.168.10.20')
@@ -143,6 +148,21 @@ class TestOTScanner:
 
         scanner.stop_requested.set()
         assert scanner._scan_host('192.168.10.20') is None
+
+    def test_scan_network_counts_timed_out_hosts_as_failed(self) -> None:
+        """An unreachable host must not look like a clean empty result."""
+        scanner = OTScanner(target_ports=[443])
+        with patch('discovery.scanner.socket.create_connection', side_effect=TimeoutError):
+            assert scanner.scan_network('192.168.10.20', '192.168.10.20') == []
+        assert scanner.failed_hosts == 1
+
+    def test_scan_network_does_not_count_refused_hosts_as_failed(self) -> None:
+        """A definitive connection refusal still reports the closed port."""
+        scanner = OTScanner(target_ports=[443])
+        with patch('discovery.scanner.socket.create_connection', side_effect=ConnectionRefusedError):
+            results = scanner.scan_network('192.168.10.20', '192.168.10.20')
+        assert results == [{'ip': '192.168.10.20', 'hostname': '', 'ports': [], 'ssl_info': {}, 'closed_ports': [443]}]
+        assert scanner.failed_hosts == 0
 
     def test_scan_network_collects_results_and_ignores_cancelled_or_failed_futures(self) -> None:
         """Network scans should keep successful results and skip cancelled or broken futures."""

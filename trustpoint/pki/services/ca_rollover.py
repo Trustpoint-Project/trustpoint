@@ -9,6 +9,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from cryptography import x509
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from django.db import IntegrityError, transaction
 from django.db.models import Q
@@ -82,6 +83,9 @@ class CaRolloverService:
         }
         if old_ca.ca_type not in local_types:
             msg = 'Only locally managed Issuing CAs can be rolled over.'
+            raise CaRolloverError(msg)
+        if old_ca.ca_role != CaModel.CaRole.ISSUING:
+            msg = 'Only CAs with the Issuing role can be rolled over.'
             raise CaRolloverError(msg)
 
         try:
@@ -303,22 +307,54 @@ class CaRolloverService:
         ).first()
 
     @staticmethod
-    def get_prepared_rollovers(issuing_ca_ids: set[int]) -> dict[int, CaRolloverModel]:
-        """Return prepared rollovers for many CAs in one query, keyed by old CA id."""
+    def get_acceptable_issuer_cas(domain: object) -> list[CaModel]:
+        """Return the domain CA plus old/new CAs from active or completed rollovers."""
+        issuing_ca = getattr(domain, 'issuing_ca', None)
+        if issuing_ca is None:
+            return []
+        cas: list[CaModel] = [issuing_ca]
+        rollover = CaRolloverService.get_active_rollover(issuing_ca)
+        if rollover is not None and rollover.new_issuing_ca is not None:
+            cas.append(rollover.new_issuing_ca)
+        completed_rollovers = (
+            CaRolloverModel.objects.filter(state=CaRolloverState.COMPLETED)
+            .filter(Q(old_issuing_ca=issuing_ca) | Q(new_issuing_ca=issuing_ca))
+            .select_related('old_issuing_ca', 'new_issuing_ca')
+        )
+        for completed in completed_rollovers:
+            cas.append(completed.old_issuing_ca)
+            if completed.new_issuing_ca is not None:
+                cas.append(completed.new_issuing_ca)
+        return list(dict.fromkeys(cas))
+
+    @staticmethod
+    def is_certificate_issued_by_domain_or_rollover_ca(domain: object, certificate: x509.Certificate) -> bool:
+        """Return whether a certificate was issued by the domain CA or a rollover CA."""
+        for ca in CaRolloverService.get_acceptable_issuer_cas(domain):
+            credential = ca.get_credential()
+            if credential is None:
+                continue
+            try:
+                certificate.verify_directly_issued_by(credential.get_certificate())
+            except (InvalidSignature, TypeError, ValueError):
+                continue
+            return True
+        return False
+
+    @staticmethod
+    def get_rollovers_distributing_trust(issuing_ca_ids: set[int]) -> dict[int, CaRolloverModel]:
+        """Return rollovers publishing both CA chains, keyed by old CA id."""
         if not issuing_ca_ids:
             return {}
-        prepared = (
+        rollovers = (
             CaRolloverModel.objects.filter(
                 old_issuing_ca_id__in=issuing_ca_ids,
-                state=CaRolloverState.PREPARATION,
+                state__in=(CaRolloverState.PREPARATION, CaRolloverState.TRANSITION),
             )
             .select_related('new_issuing_ca__credential')
             .order_by('pk')
         )
-        rollovers: dict[int, CaRolloverModel] = {}
-        for rollover in prepared:
-            rollovers.setdefault(rollover.old_issuing_ca_id, rollover)
-        return rollovers
+        return {rollover.old_issuing_ca_id: rollover for rollover in rollovers}
 
     @staticmethod
     def get_rollover_history(issuing_ca: CaModel) -> QuerySet[CaRolloverModel]:

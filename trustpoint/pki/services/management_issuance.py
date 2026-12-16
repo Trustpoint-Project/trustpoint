@@ -20,6 +20,7 @@ from pki.key_types import KEY_TYPE_CHOICES
 from pki.models import CaModel
 from pki.services.external_csr import external_csr_profile
 from pki.services.key_generation import supported_key_type_choices
+from pki.util.cert_profile import enforce_profile_validity
 from pki.util.cert_req_converter import JSONCertRequestConverter
 from pki.util.x509 import _unwrap_mldsa_managed_key, validate_certificate_signing_private_key
 
@@ -88,12 +89,14 @@ def sign_certificate_request(
         builder = builder.add_extension(extension.value, extension.critical)
 
     builder = JSONCertRequestConverter._validity_from_json(cert_profile.profile, builder)  # noqa: SLF001
-    return sign_certificate_builder(builder, issuing_ca)
+    return sign_certificate_builder(builder, issuing_ca, credential_type=cert_profile.credential_type)
 
 
-def sign_certificate_builder(
+def sign_certificate_builder(  # noqa: C901
     builder: x509.CertificateBuilder,
     issuing_ca: CaModel,
+    *,
+    credential_type: str = 'application',
 ) -> tuple[x509.Certificate, list[x509.Certificate]]:
     """Sign a prepared request, enforcing CA signing permissions and validity limits."""
     if issuing_ca.credential is None:
@@ -120,6 +123,10 @@ def sign_certificate_builder(
     not_after = min(not_after.replace(tzinfo=dt.UTC), ca_cert.not_valid_after_utc)
     if not_before > now or not_after <= now:
         raise ValidationError(_('The certificate request must produce a currently valid certificate.'))
+    try:
+        enforce_profile_validity({'not_before': not_before, 'not_after': not_after}, credential_type)
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
     builder = (
         x509.CertificateBuilder(
             subject_name=builder._subject_name,  # noqa: SLF001

@@ -10,6 +10,7 @@ import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.serialization import pkcs12
 from django.contrib.auth.models import Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
@@ -422,8 +423,6 @@ def test_est_ra_truststore_association_derives_leaf_from_chain(api, lab_config):
 
 def test_pkcs12_import_and_legacy_pem_import(api, ca, lab_config):
     """Both new PKCS#12 and existing PEM import contracts create real CAs."""
-    from cryptography.hazmat.primitives.serialization import pkcs12
-
     for method in ('pkcs12', 'pem'):
         cert, key = CertificateGenerator.create_root_ca(cn=f'Imported-{method}')
         if method == 'pkcs12':
@@ -444,6 +443,25 @@ def test_pkcs12_import_and_legacy_pem_import(api, ca, lab_config):
             response = api.post('/api/issuing-cas/', data, format='json')
         assert response.status_code == 201, response.data
         assert CaModel.objects.get(pk=response.data['id']).get_certificate().serial_number == cert.serial_number
+
+
+def test_pkcs12_save_failure_does_not_expose_exception_details(api, ca, lab_config):
+    """Unexpected save errors return a generic validation message."""
+    cert, key = CertificateGenerator.create_root_ca(cn='Imported-save-error')
+    data = {
+        'pkcs12_file': SimpleUploadedFile(
+            'ca.p12',
+            pkcs12.serialize_key_and_certificates(b'imported', key, cert, None, serialization.NoEncryption()),
+        )
+    }
+    with patch(
+        'pki.views.ca_api.IssuingCaAddFileImportPkcs12Form.save', side_effect=ValueError('secret credential path')
+    ):
+        response = api.post('/api/issuing-cas/import-pkcs12/', data)
+
+    assert response.status_code == 400
+    assert b'secret credential path' not in response.content
+    assert b'Unable to import the CA. Check the uploaded file and password.' in response.content
 
 
 def test_external_csr_and_certificate_import(api, ca, lab_config):
@@ -604,6 +622,7 @@ def test_upstream_ca_enrollment(api, ca, lab_config, protocol):
     upstream.assert_called_once()
     new_ca.refresh_from_db()
     assert new_ca.get_certificate().serial_number == cert.serial_number
+    assert new_ca.credential.get_certificate_chain() == [ca.get_certificate()]
     new_ca.credential.clean()
 
 

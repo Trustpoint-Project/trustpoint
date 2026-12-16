@@ -9,18 +9,23 @@ from typing import Any
 from uuid import uuid4
 
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
-from django_q.conf import Conf
 from django_q.tasks import async_task
 
-from discovery.models import DiscoveryScan
+from discovery.models import DiscoveryPort, DiscoveryScan
+from discovery.scanner import OTScanner
 
-SCAN_TIMEOUT_SECONDS = Conf.TIMEOUT if Conf.TIMEOUT and Conf.TIMEOUT > 0 else 120
-# shortcut: a fixed 30 min covers the documented 4096-host cap with the default
-# ports; a scan with dozens of custom ports needs a per-scan deadline.
 SCAN_RUN_TIMEOUT_SECONDS = 1800
 MAX_SCAN_HOSTS = 4096
+
+
+def validate_scan_size(host_count: int, port_count: int) -> None:
+    """Reserve time for connection and handshake timeouts plus result persistence."""
+    host_batches = (host_count + OTScanner.DEFAULT_WORKERS - 1) // OTScanner.DEFAULT_WORKERS
+    probe_seconds = host_batches * port_count * (2 * OTScanner.DEFAULT_TIMEOUT)
+    if probe_seconds > SCAN_RUN_TIMEOUT_SECONDS * 0.8:
+        msg = 'This address range and port list exceed the scan time limit. Narrow the address range.'
+        raise ValueError(msg)
 
 
 class ScanManager:
@@ -30,15 +35,13 @@ class ScanManager:
     def _expire_crashed_scan() -> None:
         # Django-Q kills timed-out workers; allow its termination buffer before releasing ownership.
         now = timezone.now()
-        queue_cutoff = now - timedelta(seconds=SCAN_TIMEOUT_SECONDS + 10)
         run_cutoff = now - timedelta(seconds=SCAN_RUN_TIMEOUT_SECONDS + 10)
-        DiscoveryScan.objects.filter(pk=1, is_running=True).filter(
-            Q(started_at__isnull=True, claimed_at__lte=queue_cutoff) | Q(started_at__lte=run_cutoff)
-        ).update(
+        DiscoveryScan.objects.filter(pk=1, is_running=True, started_at__lte=run_cutoff).update(
             is_running=False,
             stop_pending=False,
             claimed_at=None,
             started_at=None,
+            outcome=DiscoveryScan.Outcome.FAILED,
         )
 
     @classmethod
@@ -49,9 +52,11 @@ class ScanManager:
         if start > end:
             msg = 'The end address must not precede the start address.'
             raise ValueError(msg)
-        if int(end) - int(start) + 1 > MAX_SCAN_HOSTS:
+        host_count = int(end) - int(start) + 1
+        if host_count > MAX_SCAN_HOSTS:
             msg = f'A scan may cover at most {MAX_SCAN_HOSTS} addresses. Narrow the range.'
             raise ValueError(msg)
+        validate_scan_size(host_count, DiscoveryPort.objects.count())
         cls._expire_crashed_scan()
         DiscoveryScan.objects.get_or_create(pk=1)
         scan_id = uuid4()
@@ -63,6 +68,8 @@ class ScanManager:
             started_at=None,
             start_ip=str(start),
             end_ip=str(end),
+            outcome='',
+            failed_hosts=0,
         )
         if not claimed:
             return False
@@ -77,6 +84,7 @@ class ScanManager:
         DiscoveryScan.objects.filter(pk=1, is_running=True, started_at__isnull=True).update(
             is_running=False,
             stop_pending=False,
+            outcome=DiscoveryScan.Outcome.CANCELLED,
         )
 
     @classmethod
@@ -89,4 +97,6 @@ class ScanManager:
             'stop_pending': state.stop_pending,
             'start_ip': state.start_ip,
             'end_ip': state.end_ip,
+            'outcome': state.get_outcome_display(),
+            'failed_hosts': state.failed_hosts,
         }

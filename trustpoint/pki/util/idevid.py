@@ -6,13 +6,13 @@
 from __future__ import annotations
 
 import contextlib
-import re
 import secrets
 import uuid
 from typing import TYPE_CHECKING
 
 from cryptography import x509
 from cryptography.x509.verification import Criticality, ExtensionPolicy, PolicyBuilder, Store, VerificationError
+from django.core.exceptions import ValidationError
 
 from devices.models import DeviceModel
 from onboarding.models import (
@@ -22,11 +22,14 @@ from onboarding.models import (
     OnboardingStatus,
 )
 from pki.models import DevIdRegistration, DomainModel, TruststoreModel
+from pki.models.devid_registration import compile_serial_number_pattern
 from pki.util.x509 import NginxTLSClientCertExtractor
 from trustpoint.logger import LoggerMixin
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
+
+REGISTRATION_MATCH_TIMEOUT_SECONDS = 0.01
 
 
 class IDevIDAuthenticationError(Exception):
@@ -98,7 +101,7 @@ class IDevIDAuthenticator(LoggerMixin):
     def _get_matching_registrations(
         candidate_reg_strings: list[str], domain: DomainModel | None
     ) -> list[DevIdRegistration]:
-        """Get DevIdRegistration patters matching the given domain and serial number."""
+        """Get registration patterns matching the given domain and certificate identifiers."""
         domain_name = domain.unique_name if domain else 'Any'
         if domain:
             domain_registrations = DevIdRegistration.objects.filter(domain=domain)
@@ -108,11 +111,19 @@ class IDevIDAuthenticator(LoggerMixin):
             error_message = f'No registration patterns for requested domain {domain_name}.'
             raise IDevIDAuthenticationError(error_message)
 
-        matching_registrations = [
-            r
-            for r in domain_registrations
-            if any(re.fullmatch(r.serial_number_pattern, candidate) for candidate in candidate_reg_strings)
-        ]
+        matching_registrations = []
+        for registration in domain_registrations:
+            try:
+                pattern = compile_serial_number_pattern(registration.serial_number_pattern)
+                if any(
+                    pattern.fullmatch(candidate, timeout=REGISTRATION_MATCH_TIMEOUT_SECONDS)
+                    for candidate in candidate_reg_strings
+                ):
+                    matching_registrations.append(registration)
+            except ValidationError:
+                IDevIDAuthenticator.logger.warning('Skipping invalid DevID registration pattern %s.', registration.pk)
+            except TimeoutError:
+                IDevIDAuthenticator.logger.warning('DevID registration pattern %s timed out.', registration.pk)
         if not matching_registrations:
             error_message = (
                 f'No DevID registration pattern matching refs {candidate_reg_strings} '

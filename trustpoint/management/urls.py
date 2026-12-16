@@ -73,6 +73,11 @@ urlpatterns = [
         name='tls-external-csr-content',
     ),
     path('tls/add/external-csr/<int:pk>/', tls_external_csr.TlsExternalCsrView.as_view(), name='tls-external-csr'),
+    path(
+        'tls/add/external-csr/<int:pk>/cancel/',
+        tls_external_csr.TlsExternalCsrCancelView.as_view(),
+        name='tls-external-csr-cancel',
+    ),
     # TLS issuance: external EST and local Issuing CA
     path('tls/add/request-est/', tls_issuance.TlsAddRequestEstView.as_view(), name='tls-request-est'),
     path(

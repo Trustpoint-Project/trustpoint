@@ -127,3 +127,13 @@ class TestWorkflowInstanceApi:
         response = _client_with('approve_workflows').post(reverse('workflow2-instance-resume', args=[instance.pk]))
 
         assert response.status_code == status.HTTP_403_FORBIDDEN
+
+    def test_cancel_rejects_an_ended_instance(self, definition: Workflow2Definition) -> None:
+        """A finished instance keeps its final status and cannot be rewritten."""
+        instance = _instance(definition, Workflow2Instance.STATUS_APPROVED)
+
+        response = _client_with('manage_workflows').post(reverse('workflow2-instance-cancel', args=[instance.pk]))
+
+        assert response.status_code == status.HTTP_409_CONFLICT
+        instance.refresh_from_db()
+        assert instance.status == Workflow2Instance.STATUS_APPROVED

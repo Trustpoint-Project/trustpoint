@@ -14,7 +14,7 @@ from appsecrets.models import (
     AppSecretPkcs11ConfigModel,
     AppSecretSoftwareConfigModel,
 )
-from appsecrets.service import clear_app_secret_cache, get_app_secret_service
+from appsecrets.service import clear_app_secret_cache, get_app_secret_service, load_software_kek, software_kek_path
 from crypto.models import (
     BackendKind,
     CryptoProviderProfileModel,
@@ -61,14 +61,16 @@ class BackendConfigurationMixin:
 
     @classmethod
     def _configure_software_backend(cls) -> None:
-        """Configure the software backend for the operational instance."""
+        """Configure the software backend with the deployment's per-instance secret."""
+        # Resolve the secret before writing the config so a missing deployment secret fails here.
+        load_software_kek(allow_development_creation=True)
         profile = cls._activate_profile(
             backend_kind=BackendKind.SOFTWARE,
             default_name='trustpoint-software-demo-testing-backend',
         )
         defaults = {
-            'encryption_source': SoftwareKeyEncryptionSource.DEV_PLAINTEXT,
-            'encryption_source_ref': '',
+            'encryption_source': SoftwareKeyEncryptionSource.FILE,
+            'encryption_source_ref': software_kek_path(),
             'allow_exportable_private_keys': True,
         }
         config, created = CryptoProviderSoftwareConfigModel.objects.get_or_create(

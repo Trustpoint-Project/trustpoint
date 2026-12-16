@@ -37,6 +37,7 @@ OIDC_CONFIGURATION_SESSION_KEY = 'oidc_session_configuration'
 OIDC_BROWSER_SESSION_KEY = 'oidc_browser_session_id'
 OIDC_REAUTHENTICATION_KEY = 'oidc_reauthentication'
 OIDC_ROLE_SESSION_KEY = 'oidc_role_id'
+OIDC_ERROR_SESSION_KEY = 'oidc_login_error'
 CERTIFICATE_LOGIN_ERROR_SESSION_KEY = 'certificate_login_error'
 REJECTED_CERTIFICATE_SESSION_KEY = 'rejected_client_certificate'
 
@@ -195,6 +196,7 @@ class ClientCertificateBackend(ModelBackend):
             .filter(
                 enabled=True,
                 issuing_ca__ca_role=CaModel.CaRole.MANAGEMENT,
+                issuing_ca__is_active=True,
             )
             .first()
         )

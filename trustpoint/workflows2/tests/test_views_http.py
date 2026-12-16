@@ -609,6 +609,81 @@ workflow:
         self.assertEqual(run.status, Workflow2Run.STATUS_STOPPED)
         self.assertTrue(run.finalized)
 
+    def test_editor_escapes_author_controlled_ir_values(self) -> None:
+        """The compiled IR preview renders escaped JSON, not raw HTML."""
+        definition = self._store_definition()
+        definition.ir_json = {**definition.ir_json, 'evil': '</pre><meta http-equiv="refresh" content="0">'}
+        definition.save(update_fields=['ir_json'])
+        self.client.force_login(self.user)
+
+        response = self.client.get(reverse('workflows2:definitions_edit', args=[definition.pk]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(b'</pre><meta', response.content)
+        self.assertIn(b'&lt;/pre&gt;', response.content)
+
+    def test_approval_page_queues_expired_branches_without_running_them(self) -> None:
+        """A GET must not execute workflow timeout steps inline."""
+        from unittest.mock import patch
+
+        from workflows2.views.approvals import _expire_pending_approvals
+
+        with patch('workflows2.views.approvals.expire_pending_approvals') as expire:
+            _expire_pending_approvals()
+
+        expire.assert_called_once_with(drain_inline=False)
+
+    def test_inline_run_refuses_a_running_instance(self) -> None:
+        """A worker-owned instance must not be advanced a second time inline."""
+        cfg = WorkflowExecutionConfig.load()
+        cfg.mode = WorkflowExecutionConfig.Mode.AUTO
+        cfg.save()
+        definition = self._store_definition()
+        instance = Workflow2Instance.objects.create(
+            definition=definition,
+            event_json={},
+            status=Workflow2Instance.STATUS_RUNNING,
+            current_step='start',
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.post(reverse('workflows2:instances-run-inline', args=[instance.pk]))
+
+        self.assertEqual(response.status_code, 302)
+        instance.refresh_from_db()
+        self.assertEqual(instance.status, Workflow2Instance.STATUS_RUNNING)
+        self.assertEqual(instance.run_count, 0)
+        self.assertFalse(Workflow2StepRun.objects.filter(instance=instance).exists())
+
+    def test_run_inline_skips_a_running_instance(self) -> None:
+        """The run-level inline action must not run a worker-owned instance twice."""
+        cfg = WorkflowExecutionConfig.load()
+        cfg.mode = WorkflowExecutionConfig.Mode.AUTO
+        cfg.save()
+        definition = self._store_definition()
+        run = Workflow2Run.objects.create(
+            trigger_on='workflows2.test',
+            event_json={},
+            source_json={},
+            status=Workflow2Run.STATUS_RUNNING,
+        )
+        instance = Workflow2Instance.objects.create(
+            run=run,
+            definition=definition,
+            event_json={},
+            status=Workflow2Instance.STATUS_RUNNING,
+            current_step='start',
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.post(reverse('workflows2:runs-run-inline', args=[run.pk]))
+
+        self.assertEqual(response.status_code, 302)
+        instance.refresh_from_db()
+        self.assertEqual(instance.status, Workflow2Instance.STATUS_RUNNING)
+        self.assertEqual(instance.run_count, 0)
+        self.assertFalse(Workflow2StepRun.objects.filter(instance=instance).exists())
+
     def test_stop_and_cancel_unknown_instance_return_404(self) -> None:
         """A stale link to a deleted instance is a 404, not a server error."""
         self.client.force_login(self.user)

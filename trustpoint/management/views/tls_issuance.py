@@ -13,12 +13,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect
 from django.utils.translation import gettext as _
 from django.views.generic.detail import DetailView
 
 from crypto.domain.errors import CryptoError
 from management.forms import TlsAddRequestCmpForm, TlsAddRequestEstForm, TlsLocalCaSelectForm
+from management.models.audit_log import AuditLog
 from management.views.tls import TlsSettingsContextMixin
 from pki.key_types import TLS_KEY_TYPE_CHOICES
 from pki.models import CaModel, CredentialModel
@@ -53,6 +55,15 @@ TLS_SCOPE = 'management-tls-issuance'
 
 
 # ===== External EST enrollment ===============================================
+
+
+def _record_tls_issuance(credential: CredentialModel, request: HttpRequest, method: str) -> None:
+    AuditLog.create_entry(
+        operation_type=AuditLog.OperationType.TLS_CERTIFICATE_CHANGED,
+        target=credential,
+        target_display=f'TLS Credential: {credential.pk} ({method})',
+        actor=request.user if request.user.is_authenticated else None,
+    )
 
 
 class TlsAddRequestEstView(TlsSettingsContextMixin, EstRequestView):
@@ -105,8 +116,11 @@ class TlsRequestCertEstView(TlsSettingsContextMixin, EstRequestCertView):
         extra_certs: list[Any],
         truststore: Any,
     ) -> Any:
-        """Validate and attach the EST-issued TLS server certificate."""
-        return finalize_tls_server_enrollment(credential, issued_cert, extra_certs, truststore)
+        """Validate, attach and audit the EST-issued TLS server certificate."""
+        with transaction.atomic():
+            certificate = finalize_tls_server_enrollment(credential, issued_cert, extra_certs, truststore)
+            _record_tls_issuance(credential, self.request, 'EST')
+            return certificate
 
 
 # ===== External CMP enrollment ===============================================
@@ -168,8 +182,11 @@ class TlsRequestCertCmpView(TlsSettingsContextMixin, CmpRequestCertView):
         extra_certs: list[Any],
         truststore: Any,
     ) -> Any:
-        """Validate and attach the CMP-issued TLS server certificate."""
-        return finalize_tls_server_enrollment(credential, issued_cert, extra_certs, truststore)
+        """Validate, attach and audit the CMP-issued TLS server certificate."""
+        with transaction.atomic():
+            certificate = finalize_tls_server_enrollment(credential, issued_cert, extra_certs, truststore)
+            _record_tls_issuance(credential, self.request, 'CMP')
+            return certificate
 
 
 # ===== Management CA issuance ================================================
@@ -273,9 +290,17 @@ class TlsLocalCaRequestView(
             profile = get_object_or_404(CertificateProfileModel, pk=self.state.get('profile_pk'))
             issuing_ca = get_object_or_404(CaModel, pk=self.state['ca_pk'])
             if issuing_ca.is_issuing_ca:
-                issue_tls_server_local(credential, profile, content, issuing_ca)
+                with transaction.atomic():
+                    issue_tls_server_local(credential, profile, content, issuing_ca)
+                    _record_tls_issuance(credential, request, 'management CA')
             else:
-                issue_tls_server_remote(credential, profile, content, issuing_ca)
+                issue_tls_server_remote(
+                    credential,
+                    profile,
+                    content,
+                    issuing_ca,
+                    on_issued=lambda: _record_tls_issuance(credential, request, 'management CA'),
+                )
         except (
             ValidationError,
             ValueError,

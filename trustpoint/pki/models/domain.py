@@ -223,15 +223,14 @@ class DomainModel(models.Model):
         Returns:
             The requested CertificateProfileModel (if allowed).
         """
-        # try query from alias first
-        profile_qs = self.certificate_profiles.filter(alias=cert_profile_str)
-        if not profile_qs.exists():
-            # fall back to unique_name
-            profile_qs = self.certificate_profiles.filter(certificate_profile__unique_name=cert_profile_str)
-        if not profile_qs.exists():
+        relation = self.certificate_profiles.select_related('certificate_profile')
+        match = relation.filter(certificate_profile__unique_name=cert_profile_str).first()
+        if match is None:
+            match = relation.filter(alias=cert_profile_str).first()
+        if match is None:
             err_msg = f'Certificate profile "{cert_profile_str}" does not exist or not allowed in domain.'
             raise ValueError(err_msg)
-        return profile_qs.first().certificate_profile  # type: ignore[union-attr]
+        return match.certificate_profile
 
     def set_allowed_cert_profiles(self, allowed_profile_data: dict[str, str]) -> set[tuple[str, str]]:
         """Sets the certificate profiles allowed in the domain.
@@ -247,11 +246,15 @@ class DomainModel(models.Model):
             if dc_id_str not in allowed_profile_data:
                 allowed_profile_data[dc_id_str] = ''
 
+        profiles = [
+            profile for profile in CertificateProfileModel.objects.all() if str(profile.pk) in allowed_profile_data
+        ]
+        reserved_names = {profile.unique_name for profile in profiles}
         existing_aliases = set()
         rejected_aliases = set()
         with transaction.atomic():
             self.certificate_profiles.all().delete()
-            for profile in CertificateProfileModel.objects.all():
+            for profile in profiles:
                 id_str = str(profile.id)
                 is_allowed = id_str in allowed_profile_data
                 alias_value = allowed_profile_data.get(id_str, '')
@@ -259,7 +262,9 @@ class DomainModel(models.Model):
                     continue
 
                 if alias_value:
-                    if alias_value in existing_aliases:
+                    if alias_value in existing_aliases or (
+                        alias_value in reserved_names and alias_value != profile.unique_name
+                    ):
                         rejected_aliases.add((alias_value, profile.unique_name))
                         alias_value = ''
                     else:
@@ -288,7 +293,8 @@ class DomainAllowedCertificateProfileModel(models.Model):
     domain = models.ForeignKey(DomainModel, on_delete=models.CASCADE, related_name='certificate_profiles')
     certificate_profile = models.ForeignKey(CertificateProfileModel, on_delete=models.CASCADE, related_name='domains')
     # Domain-specific alias for the certificate profile name
-    alias = models.CharField(max_length=255, default='')
+    MAX_ALIAS_LENGTH = 255
+    alias = models.CharField(max_length=MAX_ALIAS_LENGTH, default='')
 
     class Meta(TypedModelMeta):
         """Meta information."""

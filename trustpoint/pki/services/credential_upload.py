@@ -24,6 +24,8 @@ MAX_PRIVATE_KEY_UPLOAD_BYTES = 64 * 1024
 MAX_CERTIFICATE_UPLOAD_BYTES = 64 * 1024
 MAX_CERTIFICATE_CHAIN_UPLOAD_BYTES = 256 * 1024
 MAX_PKCS12_UPLOAD_BYTES = 256 * 1024
+MAX_TRUSTSTORE_UPLOAD_BYTES = 256 * 1024
+MAX_CRL_UPLOAD_BYTES = 1024 * 1024
 
 
 class CredentialFileKind(StrEnum):
@@ -33,6 +35,8 @@ class CredentialFileKind(StrEnum):
     CERTIFICATE = 'certificate'
     CHAIN = 'chain'
     PKCS12 = 'pkcs12'
+    TRUSTSTORE = 'truststore'
+    CRL = 'crl'
 
 
 class CredentialUploadErrorCode(StrEnum):
@@ -59,6 +63,8 @@ _LIMITS = {
     CredentialFileKind.CERTIFICATE: MAX_CERTIFICATE_UPLOAD_BYTES,
     CredentialFileKind.CHAIN: MAX_CERTIFICATE_CHAIN_UPLOAD_BYTES,
     CredentialFileKind.PKCS12: MAX_PKCS12_UPLOAD_BYTES,
+    CredentialFileKind.TRUSTSTORE: MAX_TRUSTSTORE_UPLOAD_BYTES,
+    CredentialFileKind.CRL: MAX_CRL_UPLOAD_BYTES,
 }
 
 

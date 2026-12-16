@@ -13,6 +13,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from django import forms
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from trustpoint_core.serializer import (
     CertificateCollectionSerializer,
@@ -20,13 +21,25 @@ from trustpoint_core.serializer import (
 )
 
 from management.models import SecurityConfig
+from management.security_change_audit import audit_security_change
 from pki.models.certificate import CertificateModel
 from pki.models.truststore import TruststoreModel, TruststoreOrderModel
+from pki.services.credential_upload import (
+    CredentialFileKind,
+    CredentialUploadError,
+    CredentialUploadErrorCode,
+    read_credential_upload,
+)
 from pki.util.x509 import CertificateVerifier
 from util.field import UniqueNameValidator, get_certificate_name
 
 if TYPE_CHECKING:
     from pki.models.ca import CaModel
+
+
+if TYPE_CHECKING:
+    from django.contrib.auth.models import AnonymousUser
+    from django.db.models import Model
 
 
 class TruststoreAddForm(forms.Form):
@@ -90,9 +103,11 @@ class TruststoreAddForm(forms.Form):
         """Raise a form validation error."""
         raise ValidationError(message)
 
-    def clean(self) -> None:  # noqa: C901 - Upload parsing and validation is inherently multi-branch.
+    def clean(self) -> None:  # noqa: C901, PLR0912 - Upload parsing and validation is inherently multi-branch.
         """Clean and validate the uploaded truststore."""
         cleaned_data = cast('dict[str, Any]', super().clean())
+        if self.errors:
+            return
         unique_name = cleaned_data.get('unique_name')
         if self.pinned_intended_usage is not None:
             cleaned_data['intended_usage'] = self.pinned_intended_usage
@@ -103,12 +118,20 @@ class TruststoreAddForm(forms.Form):
             self._raise_validation_error('Truststore file is required.')
 
         try:
-            trust_store_file = cast('bytes', trust_store_file.read())
-        except (OSError, AttributeError) as original_exception:
-            error_message = _(
-                'Unexpected error occurred while trying to get file contents. Please see logs for further details.'
-            )
-            raise ValidationError(error_message, code='unexpected-error') from original_exception
+            trust_store_file = read_credential_upload(trust_store_file, kind=CredentialFileKind.TRUSTSTORE)
+        except CredentialUploadError as exc:
+            if exc.code == CredentialUploadErrorCode.TOO_LARGE:
+                message: str = str(_('The truststore file is too large.'))
+                code = 'too-large'
+            else:
+                message = str(
+                    _(
+                        'Unexpected error occurred while trying to get file contents. '
+                        'Please see logs for further details.'
+                    )
+                )
+                code = 'unexpected-error'
+            raise ValidationError(message, code=code) from exc
 
         try:
             certificate_collection_serializer = CertificateCollectionSerializer.from_bytes(trust_store_file)
@@ -133,21 +156,28 @@ class TruststoreAddForm(forms.Form):
                 self._raise_validation_error('Truststore with the provided name already exists.')
 
             intended_usage_enum = TruststoreModel.IntendedUsage(int(intended_usage))
-            validate_and_create_ca_chain(certs, intended_usage_enum)
             if intended_usage_enum == TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN:
-                certs = _sort_certificate_chain(certs)
+                certs = _validated_ca_chain(certs)
 
-            trust_store_model = self.save_trust_store(
-                unique_name=unique_name,
-                intended_usage=intended_usage_enum,
-                certificates=certs,
-            )
         except ValidationError:
             raise
         except Exception as exc:
-            raise ValidationError(_('Failed to save the Truststore.')) from exc
+            raise ValidationError(_('Failed to validate the Truststore.')) from exc
+        cleaned_data.update(unique_name=unique_name, intended_usage=intended_usage_enum, certificates=certs)
 
-        self.cleaned_data['truststore'] = trust_store_model
+    @transaction.atomic
+    def save(self, *, actor: Model | AnonymousUser | None) -> TruststoreModel:
+        """Save the validated truststore and write its audit entry."""
+        certificates = self.cleaned_data['certificates']
+        intended_usage = self.cleaned_data['intended_usage']
+        validate_and_create_ca_chain(certificates, intended_usage)
+        truststore = self.save_trust_store(
+            unique_name=self.cleaned_data['unique_name'],
+            intended_usage=intended_usage,
+            certificates=certificates,
+        )
+        audit_security_change(target=truststore, actor=actor, before=None, action='created')
+        return truststore
 
     @staticmethod
     def save_trust_store(
@@ -191,6 +221,20 @@ def validate_and_create_ca_chain(
     if intended_usage != TruststoreModel.IntendedUsage.ISSUING_CA_CHAIN:
         return None
 
+    sorted_certs = _validated_ca_chain(certificates)
+    parent_ca = None
+    issuer_ca = None
+    for cert in reversed(sorted_certs[1:]):
+        ca_model = _create_or_get_keyless_ca(cert, parent_ca)
+        parent_ca = ca_model
+        if issuer_ca is None:
+            issuer_ca = ca_model
+
+    return issuer_ca
+
+
+def _validated_ca_chain(certificates: list[x509.Certificate]) -> list[x509.Certificate]:
+    """Validate a complete CA chain without creating database rows."""
     if not certificates:
         raise ValidationError(_('Truststore for Issuing CA Chain cannot be empty.'))
 
@@ -219,16 +263,7 @@ def validate_and_create_ca_chain(
     _validate_security_policy_is_unambiguous()
     _validate_ca_semantics_and_policy(sorted_certs)
     _validate_path_length_constraints(sorted_certs)
-
-    parent_ca = None
-    issuer_ca = None
-    for cert in reversed(sorted_certs[1:]):
-        ca_model = _create_or_get_keyless_ca(cert, parent_ca)
-        parent_ca = ca_model
-        if issuer_ca is None:
-            issuer_ca = ca_model
-
-    return issuer_ca
+    return sorted_certs
 
 
 def _validate_security_policy_is_unambiguous() -> None:

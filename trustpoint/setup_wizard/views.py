@@ -75,7 +75,9 @@ from setup_wizard.backend_configuration import BackendConfigurationMixin
 from setup_wizard.backup_restore import (
     cleanup_staged_restore_archive,
     restore_operational_database_from_backup,
+    restore_target_identity,
     stage_restore_backup_archive,
+    staged_restore_archive,
 )
 from setup_wizard.operational_attach import (
     CompatibilityCheck,
@@ -1651,7 +1653,14 @@ class FreshInstallSummaryView(BackendConfigurationMixin, FreshInstallModelFormBa
         result = run_operational_handoff(config_model)
         config_model.mark_step_submitted(self.step_state)
         config_model.operational_config_applied = True
-        config_model.save(update_fields=['fresh_install_summary_submitted', 'operational_config_applied'])
+        config_model.operational_db_password = ''
+        config_model.save(
+            update_fields=[
+                'fresh_install_summary_submitted',
+                'operational_config_applied',
+                'operational_db_password',
+            ]
+        )
         switch_result = run_operational_runtime_switch(result.pending_env_file)
         return result, switch_result
 
@@ -1797,6 +1806,7 @@ class FreshInstallCancelView(LoginRequiredMixin, LoggerMixin, View):
         for path in (
             FINAL_WIZARD_PKCS11_MODULE_PATH,
             FINAL_WIZARD_PKCS11_PIN_PATH,
+            FINAL_WIZARD_PKCS11_CONFIG_PATH,
             Path(settings.HSM_DEFAULT_PKCS11_MODULE_PATH_FILE),
             NGINX_KEY_PATH,
             NGINX_CERT_PATH,
@@ -1818,8 +1828,10 @@ class FreshInstallCancelView(LoginRequiredMixin, LoggerMixin, View):
             return redirect('setup_wizard:index', permanent=False)
 
         config_model = SetupWizardConfigModel.get_singleton()
+        cleanup_staged_restore_archive(config_model)
         cleanup_wizard_pkcs11_staged_path(config_model.fresh_install_pkcs11_module_path)
         cleanup_wizard_pkcs11_staged_path(config_model.fresh_install_pkcs11_auth_source_ref)
+        cleanup_wizard_pkcs11_staged_path(config_model.fresh_install_pkcs11_config_path)
         clear_staged_tls_credential()
         self._cleanup_partial_runtime_artifacts()
 
@@ -2683,9 +2695,18 @@ class ConnectExistingSummaryView(ConnectExistingWizardMixin[EmptyForm]):
             form.add_error(None, str(exception))
             return self.render_to_response(self.get_context_data(form=form, compatibility_report=report))
 
+        staged_archive = None
+        if self.attach_mode == OperationalAttachMode.RESTORE_BACKUP:
+            staged_archive = staged_restore_archive(config_model)
+            config_model.restore_backup_archive_path = ''
+            config_model.restore_backup_archive_original_name = ''
         config_model.operational_config_applied = True
+        config_model.operational_db_password = ''
         config_model.mark_step_submitted(SetupWizardConfigModel.FreshInstallCurrentStep.SUMMARY)
         config_model.save()
+        if staged_archive is not None:
+            with contextlib.suppress(OSError):
+                staged_archive.unlink()
         SetupWizardCompletedModel.mark_setup_complete_once()
         if runtime_result.switched:
             success_message = (
@@ -2791,14 +2812,12 @@ class RestoreBackupImportView(ConnectExistingWizardMixin[RestoreBackupImportForm
             config_model.restore_backup_archive_path = ''
             config_model.restore_backup_archive_original_name = ''
             config_model.restore_backup_import_submitted = False
-            config_model.restore_backup_restored_at = None
             config_model.restore_backup_restore_error = ''
             config_model.save(
                 update_fields=[
                     'restore_backup_archive_path',
                     'restore_backup_archive_original_name',
                     'restore_backup_import_submitted',
-                    'restore_backup_restored_at',
                     'restore_backup_restore_error',
                 ]
             )
@@ -2817,13 +2836,33 @@ class RestoreBackupImportView(ConnectExistingWizardMixin[RestoreBackupImportForm
         config_model = SetupWizardConfigModel.get_singleton()
         uploaded_archive = form.cleaned_data.get('backup_archive')
         if uploaded_archive is not None:
-            cleanup_staged_restore_archive(config_model)
-            config_model.restore_backup_archive_path = stage_restore_backup_archive(uploaded_archive)
+            old_archive = staged_restore_archive(config_model)
+            try:
+                new_archive = stage_restore_backup_archive(uploaded_archive)
+            except (OSError, DjangoValidationError):
+                logger.exception('Could not stage the replacement backup archive.')
+                form.add_error('backup_archive', 'Could not stage the backup archive.')
+                return self.render_to_response(self.get_context_data(form=form))
+            config_model.restore_backup_archive_path = new_archive
             config_model.restore_backup_archive_original_name = str(getattr(uploaded_archive, 'name', 'backup.dump'))
-            config_model.restore_backup_restored_at = None
             config_model.restore_backup_restore_error = ''
             config_model.restore_backup_import_submitted = True
-            config_model.save()
+            try:
+                config_model.save(
+                    update_fields=[
+                        'restore_backup_archive_path',
+                        'restore_backup_archive_original_name',
+                        'restore_backup_restore_error',
+                        'restore_backup_import_submitted',
+                    ]
+                )
+            except DatabaseError:
+                with contextlib.suppress(OSError):
+                    Path(new_archive).unlink(missing_ok=True)
+                raise
+            if old_archive is not None:
+                with contextlib.suppress(OSError):
+                    old_archive.unlink(missing_ok=True)
 
         try:
             restore_operational_database_from_backup(
@@ -2833,28 +2872,36 @@ class RestoreBackupImportView(ConnectExistingWizardMixin[RestoreBackupImportForm
         except DjangoValidationError as exception:
             logger.warning('Database restore from uploaded setup-wizard backup failed: %s', exception)
             config_model.restore_backup_restore_error = str(exception)
-            config_model.restore_backup_restored_at = None
             config_model.restore_backup_import_submitted = True
             config_model.save(
                 update_fields=[
                     'restore_backup_restore_error',
-                    'restore_backup_restored_at',
                     'restore_backup_import_submitted',
                 ]
             )
             form.add_error('backup_archive', exception)
             return self.render_to_response(self.get_context_data(form=form))
 
+        staged_archive = staged_restore_archive(config_model)
+        config_model.restore_backup_archive_path = ''
+        config_model.restore_backup_archive_original_name = ''
         config_model.restore_backup_restored_at = timezone.now()
+        config_model.restore_backup_target = restore_target_identity(config_model)
         config_model.restore_backup_restore_error = ''
         config_model.restore_backup_import_submitted = True
         config_model.save(
             update_fields=[
+                'restore_backup_archive_path',
+                'restore_backup_archive_original_name',
                 'restore_backup_restored_at',
+                'restore_backup_target',
                 'restore_backup_restore_error',
                 'restore_backup_import_submitted',
             ]
         )
+        if staged_archive is not None:
+            with contextlib.suppress(OSError):
+                staged_archive.unlink()
         messages.success(self.request, 'Backup restored into the configured PostgreSQL database.')
         return super().form_valid(form)
 

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import uuid
+from unittest.mock import Mock
 
 import pytest
 from cryptography import x509
@@ -14,9 +15,12 @@ from cryptography.x509.oid import NameOID
 from devices.models import DeviceModel
 from onboarding.models import OnboardingConfigModel, OnboardingPkiProtocol, OnboardingProtocol
 from pki.models import DevIdRegistration, DomainModel
+from pki.models.devid_registration import compile_serial_number_pattern
 from pki.models.truststore import TruststoreModel
+from pki.util import idevid
 from pki.util.idevid import IDevIDAuthenticationError, IDevIDAuthenticator, IDevIDVerifier
 from pki.util.x509 import CertificateGenerator
+
 
 def _create_idevid_cert(
     *,
@@ -70,6 +74,26 @@ def _create_devid_registration(domain: DomainModel, serial_number_pattern: str, 
         truststore=truststore,
         serial_number_pattern=serial_number_pattern,
     )
+
+
+def test_registration_timeout_skips_only_that_registration(
+    domain_instance: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A timed-out pattern cannot prevent a different registration from matching."""
+    domain = domain_instance['domain']
+    assert isinstance(domain, DomainModel)
+    _create_devid_registration(domain, 'SN-.*', 'reg-timeout')
+    expected = _create_devid_registration(domain, r'SN-(\d+)\1', 'reg-matching')
+    timed_out_pattern = Mock()
+    timed_out_pattern.fullmatch.side_effect = TimeoutError
+    monkeypatch.setattr(
+        idevid,
+        'compile_serial_number_pattern',
+        lambda value: timed_out_pattern if value == 'SN-.*' else compile_serial_number_pattern(value),
+    )
+
+    assert IDevIDAuthenticator._get_matching_registrations(['SN-4242'], domain) == [expected]
+    timed_out_pattern.fullmatch.assert_called_once_with('SN-4242', timeout=idevid.REGISTRATION_MATCH_TIMEOUT_SECONDS)
 
 
 def test_authenticate_idevid_from_x509_returns_existing_device_by_uuid(domain_instance: dict[str, object]) -> None:

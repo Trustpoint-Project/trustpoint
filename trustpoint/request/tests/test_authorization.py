@@ -391,10 +391,14 @@ class TestOnboardingAndOwnerAuthorization:
         context.device = Mock(onboarding_config=Mock(), common_name='device')
         context.certificate_profile_model = Mock(unique_name='tls_server')
         context.domain = None
-        with patch('request.authorization.base.IssuedCredentialModel.objects.filter') as filter_mock:
+        with (
+            patch('request.authorization.base.IssuedCredentialModel.objects.filter') as filter_mock,
+            patch('request.authorization.base.RemoteIssuedCredentialModel.objects.filter') as remote_filter_mock,
+        ):
             filter_mock.return_value.select_related.return_value = [
                 Mock(is_valid_domain_credential=Mock(return_value=(False, 'expired')))
             ]
+            remote_filter_mock.return_value.select_related.return_value = []
             with pytest.raises(ValueError, match='no valid domain credential'):
                 OnboardingDomainCredentialAuthorization().authorize(context)
         assert context.http_response_status == 403
@@ -448,14 +452,29 @@ class TestSecurityConfigAuthorization:
         csr = _csr(rsa.generate_private_key(public_exponent=65537, key_size=2048), ca=True)
         with pytest.raises(ValueError, match='CA certificate issuance'):
             SecurityConfigAuthorization()._check_ca_issuance(csr, Mock(allow_ca_issuance=False))
+        with pytest.raises(ValueError, match='not permitted for this request'):
+            SecurityConfigAuthorization()._check_ca_issuance(csr, Mock(allow_ca_issuance=True))
+        SecurityConfigAuthorization()._check_ca_issuance(
+            csr, Mock(allow_ca_issuance=True), allow_ca_certificate_request=True
+        )
         context = MagicMock(spec=BaseCertificateRequestContext)
         context.cert_requested = csr
         context.cert_requested_profile_validated = None
         with patch.object(SecurityConfig.objects, 'get', side_effect=SecurityConfig.DoesNotExist):
-            SecurityConfigAuthorization().authorize(context)
+            with pytest.raises(ValueError, match='Exactly one security policy'):
+                SecurityConfigAuthorization().authorize(context)
 
 
 class TestManualAndRestAuthorization:
+    @pytest.mark.parametrize('count', [0, 2])
+    def test_manual_authorization_fails_closed_without_one_security_config(self, count: int) -> None:
+        """Manual issuance must not skip the hardened policy when the policy row is missing or ambiguous."""
+        context = MagicMock(spec=BaseCertificateRequestContext)
+        with patch.object(SecurityConfig.objects, 'count', return_value=count):
+            with pytest.raises(ValueError, match='exactly one SecurityConfig'):
+                ManualAuthorization().authorize(context)
+        context.error.assert_called_once_with('Security policy is unavailable.', http_status=503)
+
     def test_manual_authorization_contains_manual_protocol(self) -> None:
         protocols = next(
             component for component in ManualAuthorization().components if isinstance(component, ProtocolAuthorization)
@@ -484,6 +503,7 @@ class TestManualAndRestAuthorization:
         assert [type(component).__name__ for component in auth.components] == [
             'DomainScopeValidation',
             'CertificateProfileAuthorization',
+            'RestReenrollmentProfileAuthorization',
             'OnboardingDomainCredentialAuthorization',
             'ProtocolAuthorization',
             'DeviceHttpProtocolAuthorization',
@@ -741,6 +761,7 @@ class TestEstAuthorization:
 
     def test_est_authorization_full_success(self, domain_credential_est_onboarding) -> None:
         """Test full EST authorization success."""
+        SecurityConfig.objects.create()
         auth = EstAuthorization()
 
         # Create a context that should pass all authorization checks

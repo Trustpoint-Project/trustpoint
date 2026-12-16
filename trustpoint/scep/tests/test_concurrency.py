@@ -24,6 +24,19 @@ pytestmark = [
 ]
 
 
+@pytest.fixture(scope='module', autouse=True)
+def _include_legacy_table_in_cleanup():
+    # Published migrations retain the old owner table outside Django's model state.
+    # PostgreSQL requires CASCADE when flushing the tables it still references.
+    sql_flush = connection.ops.sql_flush
+
+    def flush_with_legacy_table(style, tables, *, reset_sequences=False, allow_cascade=False):
+        return sql_flush(style, tables, reset_sequences=reset_sequences, allow_cascade=True)
+
+    with patch.object(connection.ops, 'sql_flush', flush_with_legacy_table):
+        yield
+
+
 @pytest.mark.parametrize('same_transaction', [True, False])
 def test_concurrent_initial_requests_issue_only_once(rsa_env: ScepEnv, same_transaction: bool) -> None:
     key = support.make_key('rsa')
@@ -67,5 +80,6 @@ def test_concurrent_initial_requests_issue_only_once(rsa_env: ScepEnv, same_tran
         assert certificates[0] == certificates[1]
     assert IssuedCredentialModel.objects.filter(device=rsa_env.device).count() == 1
     assert CertificateModel.objects.filter(subject_public_bytes=csr.subject.public_bytes().hex().upper()).count() == 1
+    rsa_env.config.refresh_from_db()
     assert len(rsa_env.config.scep_transactions) == 1
     assert rsa_env.config.scep_challenge_consumed_at is not None

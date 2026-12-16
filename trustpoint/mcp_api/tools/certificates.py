@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
@@ -25,6 +26,8 @@ _CERT_PREFETCH = (
     'issuer',
     'credential__issued_credential__device',
     'credential__issued_credential__domain',
+    'credential__remote_issued_credential__device',
+    'credential__remote_issued_credential__domain',
 )
 
 
@@ -39,11 +42,11 @@ def _apply_status_filter(queryset: QuerySet[CertificateModel], status: str | Non
     if status == 'valid':
         return queryset.filter(not_valid_before__lte=now, not_valid_after__gt=now, revoked_certificate__isnull=True)
     if status == 'expired':
-        return queryset.filter(not_valid_after__lte=now)
+        return queryset.filter(not_valid_after__lte=now, revoked_certificate__isnull=True)
     if status == 'revoked':
         return queryset.filter(revoked_certificate__isnull=False)
     if status == 'not_yet_valid':
-        return queryset.filter(not_valid_before__gt=now)
+        return queryset.filter(not_valid_before__gt=now, revoked_certificate__isnull=True)
     return queryset
 
 
@@ -53,10 +56,16 @@ def list_certificates(_user: TrustpointUser, arguments: dict[str, Any]) -> dict[
     queryset = _apply_status_filter(_base_queryset(), arguments.get('status'))
     domain = arguments.get('domain')
     if isinstance(domain, str) and domain:
-        queryset = queryset.filter(credential__issued_credential__domain__unique_name=domain)
+        queryset = queryset.filter(
+            Q(credential__issued_credential__domain__unique_name=domain)
+            | Q(credential__remote_issued_credential__domain__unique_name=domain)
+        )
     device = arguments.get('device')
     if isinstance(device, str) and device:
-        queryset = queryset.filter(credential__issued_credential__device__common_name=device)
+        queryset = queryset.filter(
+            Q(credential__issued_credential__device__common_name=device)
+            | Q(credential__remote_issued_credential__device__common_name=device)
+        )
     # pk order matches insertion order and uses the primary-key index; created_at is not indexed.
     queryset = apply_ordering(queryset, arguments, '-pk').distinct()
     total = queryset.count()

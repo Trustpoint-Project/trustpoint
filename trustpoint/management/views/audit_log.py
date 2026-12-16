@@ -38,6 +38,7 @@ from trustpoint.logger import LoggerMixin
 from trustpoint.page_context import PageContextMixin
 from trustpoint.views.base import UserPermissionRequiredMixin
 from users.permissions import AppPermissions
+from users.throttling import SafeScopedRateThrottle
 from util.audit_log_export import encode_json
 
 if TYPE_CHECKING:
@@ -212,12 +213,15 @@ class AuditSigningConfigView(
 
     def form_valid(self, form: AuditSigningConfigForm) -> HttpResponse:
         """Persist settings and require a successful baseline signature before enabling."""
-        was_enabled = bool(AuditSigningConfig.objects.filter(pk=1).values_list('enabled', flat=True).first())
-        config = form.save(commit=False)
         try:
             with transaction.atomic():
+                config = AuditSigningConfig.objects.select_for_update().get(pk=form.instance.pk)
+                was_enabled = config.enabled
+                fields = AuditSigningConfigForm.Meta.fields
+                for field in fields:
+                    setattr(config, field, form.cleaned_data[field])
                 config.full_clean()
-                config.save()
+                config.save(update_fields=[*fields, 'updated_at'])
                 if config.enabled and not was_enabled:
                     create_checkpoint(config=config)
                 AuditLog.create_entry(
@@ -400,7 +404,8 @@ class CanAddAuditLog(BasePermission):
 class AuditLogViewSet(mixins.CreateModelMixin, viewsets.GenericViewSet[AuditLog]):
     """Append an external event to the tamper-evident audit chain."""
 
-    # shortcut: payload size and rate rely on global Django/DRF limits; add a cap and throttle if ingestion grows.
     serializer_class = AuditLogIngestSerializer
     permission_classes = (CanAddAuditLog,)
+    throttle_classes = (SafeScopedRateThrottle,)
+    throttle_scope = 'audit_ingest'
     filter_backends = ()

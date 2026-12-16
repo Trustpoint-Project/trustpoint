@@ -53,7 +53,24 @@
                         <h5 class="mb-0">{% trans "Security & Certificates" %}</h5>
                     </div>
                     <div class="card-body">
-                        {% if device.certificate_record %}
+                        {% if tls_endpoints %}
+                            <ul class="list-group list-group-flush">
+                                {% for port, observation, certificate in tls_endpoints %}
+                                    <li class="list-group-item">
+                                        <strong>{% trans "Port" %} {{ port }}</strong>
+                                        {% if observation.is_self_signed %}
+                                            <span class="badge text-bg-warning">{% trans "Self-Signed" %}</span>
+                                        {% endif %}
+                                        <div>{{ observation.subject }}</div>
+                                        {% if certificate %}
+                                            <a href="{% url 'pki:certificate-detail' certificate.pk %}">
+                                                {{ certificate.table_status }}
+                                            </a>
+                                        {% endif %}
+                                    </li>
+                                {% endfor %}
+                            </ul>
+                        {% elif device.certificate_record %}
                             <div class="alert {% if device.certificate_record.is_self_signed %}alert-warning{% else %}alert-success{% endif %} mb-0">
                                 <h6 class="fw-bold mb-2">
                                     {% if device.certificate_record.is_self_signed %}

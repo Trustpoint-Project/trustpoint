@@ -14,6 +14,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import PermissionDenied
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -318,6 +319,7 @@ def test_application_profiles_only_and_explicit_invalid_rejected(wizard, pki_cha
 @pytest.mark.parametrize('encoding', [Encoding.PEM, Encoding.DER])
 def test_finalizes_same_key_chain_inactive_and_visible(wizard, pki_chain, encoding):
     root, issuer, issuer_key, truststore = pki_chain
+    wizard.user = get_user_model().objects.create_superuser(username='tls-auditor')
     credential = wizard.start()
     original_key_id = credential.managed_private_key_id
     csr = wizard.content(credential, truststore)
@@ -333,7 +335,7 @@ def test_finalizes_same_key_chain_inactive_and_visible(wizard, pki_chain, encodi
     assert credential.private_key == ''
     assert PrimaryCredentialCertificate.objects.get(credential=credential).certificate_id == credential.certificate_id
     chain = list(CertificateChainOrderModel.objects.filter(credential=credential).order_by('order'))
-    assert [item.certificate.get_certificate_serializer().as_crypto() for item in chain] == [root, issuer]
+    assert [item.certificate.get_certificate_serializer().as_crypto() for item in chain] == [issuer, root]
     assert all(item.primary_certificate_id == credential.certificate_id for item in chain)
     assert not ActiveTrustpointTlsServerCredentialModel.objects.exists()
     assert CertificateModel.objects.filter(credential=credential).get().pk == credential.certificate_id
@@ -433,6 +435,9 @@ def test_rejects_invalid_issued_leaf(wizard, pki_chain, problem):
 
 
 def test_truststore_import_uses_existing_form(wizard, pki_chain):
+    from django.contrib.auth import get_user_model
+
+    wizard.user = get_user_model().objects.create_superuser(username='tls-import-auditor')
     credential = wizard.start()
     root, issuer, issuer_key, truststore = pki_chain
     response = wizard.request(
@@ -495,6 +500,7 @@ def test_ip_only_identity_is_fully_verified(wizard, pki_chain):
     definition['ext']['subject_alternative_name']['dns_names'] = {'default': []}
     profile.profile_json = definition
     profile.save()
+    wizard.user = get_user_model().objects.create_superuser(username='tls-auditor')
     credential = wizard.start()
     csr = wizard.content(
         credential,

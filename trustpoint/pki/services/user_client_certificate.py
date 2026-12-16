@@ -144,5 +144,9 @@ def create_user_client_certificate(
         ]
     )
     builder = user_client_certificate_builder(issuing_ca, identity, validity_days=validity_days)
-    certificate, _chain = sign_certificate_builder(builder.public_key(private_key.public_key()), issuing_ca)
+    certificate, _chain = sign_certificate_builder(
+        builder.public_key(private_key.public_key()),
+        issuing_ca,
+        credential_type='application',
+    )
     return certificate, private_key

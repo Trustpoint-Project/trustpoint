@@ -15,8 +15,9 @@ from django.utils.encoding import force_str
 from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
 from django_q.models import Schedule
-from django_q.tasks import schedule
 from django_stubs_ext.db.models import TypedModelMeta
+
+from util.scheduling import upsert_schedule
 
 if TYPE_CHECKING:
     from django_stubs_ext import StrOrPromise
@@ -573,7 +574,8 @@ class NotificationModel(models.Model):
         if self.message_type == NotificationModel.NotificationMessageType.CUSTOM:
             if self.message is None:
                 return _('Custom message not found.')
-            return self.message.long_description
+            # Workflow authors choose this text; escape it before the template marks it safe.
+            return format_html('{}', self.message.long_description)
         try:
             message_string = NotificationModel.NotificationMessageType(self.message_type).get_message()
         except ValueError:
@@ -695,7 +697,10 @@ class NotificationConfig(models.Model):
 
         try:
             next_task = (
-                Schedule.objects.filter(func='management.tasks.execute_all_notifications', schedule_type='O')
+                Schedule.objects.filter(
+                    func='management.tasks.execute_all_notifications',
+                    schedule_type=Schedule.MINUTES,
+                )
                 .order_by('next_run')
                 .first()
             )
@@ -739,14 +744,16 @@ class NotificationConfig(models.Model):
         scheduled_time = timezone.now() + timedelta(hours=interval)
 
         Schedule.objects.filter(func='management.tasks.execute_all_notifications').delete()
-        schedule(
-            'management.tasks.execute_all_notifications',
-            schedule_type=Schedule.MINUTES,
-            minutes=max(1, round(interval * 60)),
-            repeats=-1,
-            next_run=scheduled_time,
+        upsert_schedule(
             name='notification_check',
-            q_options={'ack_failure': True, 'timeout': 900},
+            func='management.tasks.execute_all_notifications',
+            defaults={
+                'schedule_type': Schedule.MINUTES,
+                'minutes': max(1, round(interval * 60)),
+                'repeats': -1,
+                'next_run': scheduled_time,
+                'kwargs': {'q_options': {'ack_failure': True, 'timeout': 900}},
+            },
         )
 
         self.last_notification_check_started_at = scheduled_time

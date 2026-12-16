@@ -7,10 +7,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from django.db import transaction
 from django.utils import timezone
 from trustpoint_core.oid import PublicKeyAlgorithmOid
 
 from management.models import NotificationModel, NotificationStatus, SecurityConfig
+from management.notifications import create_open_notification, resolve_notification
 from pki.models import CertificateModel
 from pki.security_policy import (
     CryptographicPolicy,
@@ -64,16 +66,17 @@ def _create_certificate_notification(
     message_data: dict[str, object],
     new_status: NotificationStatus,
 ) -> None:
-    notification = NotificationModel.objects.create(
-        certificate=certificate,
-        created_at=timezone.now(),
-        event=event,
-        notification_source=NotificationModel.NotificationSource.CERTIFICATE,
-        notification_type=NotificationModel.NotificationTypes.WARNING,
-        message_type=message_type,
-        message_data=message_data,
-    )
-    notification.statuses.add(new_status)
+    with transaction.atomic():
+        CertificateModel.objects.select_for_update().get(pk=certificate.pk)
+        create_open_notification(
+            identity={'event': event, 'certificate': certificate},
+            new_status=new_status,
+            created_at=timezone.now(),
+            notification_source=NotificationModel.NotificationSource.CERTIFICATE,
+            notification_type=NotificationModel.NotificationTypes.WARNING,
+            message_type=message_type,
+            message_data=message_data,
+        )
 
 
 def _notification_payload(
@@ -100,36 +103,44 @@ def _notification_payload(
     )
 
 
-def check_certificate_policy_notifications(
+def check_certificate_policy_notifications(  # noqa: C901, PLR0912
     *,
     signature: bool = True,
     key: bool = True,
     curve: bool = True,
 ) -> None:
     """Evaluate the selected policy checks while streaming the certificate table once."""
-    config = SecurityConfig.objects.first()
-    if config is None:
+    try:
+        config = SecurityConfig.get_single()
+    except (SecurityConfig.DoesNotExist, SecurityConfig.MultipleObjectsReturned):
         return
 
     policy = CryptographicPolicy.from_config(config)
     checks: list[tuple[str, Callable[[CryptographicPolicy, CertificateModel], tuple[PolicyViolation, ...]]]] = []
-    if signature and policy.blocked_signature_oids:
-        checks.append((SIGNATURE_EVENT, _signature_violation))
-    if key and policy.rsa_minimum_key_size != 0:
-        checks.append((KEY_EVENT, _key_violation))
-    if curve and policy.blocked_curve_oids:
-        checks.append((CURVE_EVENT, _curve_violation))
-    if not checks:
-        return
+    enabled_events: set[str] = set()
+    if signature:
+        enabled_events.add(SIGNATURE_EVENT)
+        if policy.blocked_signature_oids:
+            checks.append((SIGNATURE_EVENT, _signature_violation))
+    if key:
+        enabled_events.add(KEY_EVENT)
+        if policy.rsa_minimum_key_size != 0:
+            checks.append((KEY_EVENT, _key_violation))
+    if curve:
+        enabled_events.add(CURVE_EVENT)
+        if policy.blocked_curve_oids:
+            checks.append((CURVE_EVENT, _curve_violation))
 
-    events = {event for event, _check in checks}
-    notified = set(
+    open_notified = set(
         NotificationModel.objects.filter(
-            event__in=events,
+            event__in=enabled_events,
             certificate__isnull=False,
-        ).values_list('event', 'certificate_id')
+        )
+        .exclude(statuses__status=NotificationStatus.StatusChoices.SOLVED)
+        .values_list('event', 'certificate_id')
     )
     new_status, _ = NotificationStatus.objects.get_or_create(status=NotificationStatus.StatusChoices.NEW)
+    active_pairs: set[tuple[str, int]] = set()
 
     certificates = CertificateModel.objects.only(
         'pk',
@@ -143,9 +154,11 @@ def check_certificate_policy_notifications(
     )
     for certificate in certificates.iterator():
         for event, check in checks:
-            if (event, certificate.pk) in notified:
-                continue
             if not check(policy, certificate):
+                continue
+            pair = (event, certificate.pk)
+            active_pairs.add(pair)
+            if pair in open_notified:
                 continue
 
             message_type, message_data = _notification_payload(certificate, event)
@@ -156,4 +169,12 @@ def check_certificate_policy_notifications(
                 message_data=message_data,
                 new_status=new_status,
             )
-            notified.add((event, certificate.pk))
+            open_notified.add(pair)
+
+    for notification in (
+        NotificationModel.objects.filter(event__in=enabled_events, certificate__isnull=False)
+        .exclude(statuses__status=NotificationStatus.StatusChoices.SOLVED)
+        .iterator()
+    ):
+        if (notification.event, notification.certificate_id) not in active_pairs:
+            resolve_notification(notification)

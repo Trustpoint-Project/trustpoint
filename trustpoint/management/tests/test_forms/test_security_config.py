@@ -122,6 +122,9 @@ class SecurityConfigFormTest(TestCase):
             form = SecurityConfigForm(data=form_data, instance=instance)
             self.assertTrue(form.is_valid(), f'Form should be valid for mode {mode}')
 
+            form = SecurityConfigForm(data={**form_data, 'allow_imported_private_keys': True}, instance=instance)
+            assert ('allow_imported_private_keys' not in form.errors) == defaults['allow_imported_private_keys']
+
     def test_form_helper_layout(self):
         """Test that form has crispy forms helper with proper layout."""
         form = SecurityConfigForm()

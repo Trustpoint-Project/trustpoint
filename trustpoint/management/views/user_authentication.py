@@ -28,6 +28,7 @@ from management.forms import (
 )
 from management.models import CertificateAuthenticationConfig, OidcAuthenticationConfig, PasswordPolicy
 from management.models.certificate_authentication import default_user_certificate_profile
+from management.security_change_audit import record_operational_settings_change
 from pki.services.management_ca import ManagementCAService
 from pki.services.user_client_certificate import user_client_certificate_request
 from trustpoint.views.base import ContextDataMixin, SuperuserRequiredMixin
@@ -100,6 +101,12 @@ class UserAuthenticationView(
                 )
                 if config.enabled:
                     CertificateAuthenticationConfig.objects.exclude(pk=config.pk).update(enabled=False)
+                record_operational_settings_change(
+                    target=config,
+                    actor=self.request.user,
+                    action='certificate_authentication_enabled_changed',
+                    details={'enabled': config.enabled, 'issuing_ca': issuing_ca.pk},
+                )
                 messages.success(self.request, _('Certificate authentication setting saved.'))
                 return super().form_valid(form)
         return self.form_invalid(form)
@@ -155,8 +162,14 @@ class CertificateAuthenticationConfigureView(
                 profile = form.cleaned_data['certificate_profile']
                 if profile is not None:
                     user_client_certificate_request(profile, selected_ca)
-                CertificateAuthenticationConfig.objects.filter(issuing_ca=selected_ca).update(
-                    certificate_profile=profile
+                config = CertificateAuthenticationConfig.objects.get(issuing_ca=selected_ca)
+                config.certificate_profile = profile
+                config.save(update_fields=['certificate_profile'])
+                record_operational_settings_change(
+                    target=config,
+                    actor=self.request.user,
+                    action='certificate_authentication_configuration_updated',
+                    details={'issuing_ca': selected_ca.pk, 'certificate_profile': config.certificate_profile_id},
                 )
         except ValidationError as exc:
             form.add_error(None, exc)
@@ -240,6 +253,17 @@ class OidcAuthenticationConfigureView(
                 if not form.validate_emergency_account():
                     return self.form_invalid(form)
                 config.save(update_fields=update_fields)
+                changed = set(form.changed_data)
+                if 'clear_client_secret' in changed:
+                    changed.remove('clear_client_secret')
+                    changed.add('client_secret')
+                if changed:
+                    record_operational_settings_change(
+                        target=config,
+                        actor=self.request.user,
+                        action='oidc_configuration_updated',
+                        details={'fields': sorted(changed)},
+                    )
         except ValidationError:
             form.add_error('client_secret', _('The replacement client secret could not be stored.'))
             return self.form_invalid(form)
@@ -282,7 +306,15 @@ class PasswordPolicyConfigureView(
 
     def form_valid(self, form: PasswordPolicyForm) -> HttpResponse:
         """Save the policy used by subsequent password validation calls."""
-        form.save()
+        with transaction.atomic():
+            policy = form.save()
+            if form.changed_data:
+                record_operational_settings_change(
+                    target=policy,
+                    actor=self.request.user,
+                    action='password_policy_updated',
+                    details={'fields': form.changed_data},
+                )
         messages.success(self.request, _('Password policy saved.'))
         return super().form_valid(form)
 

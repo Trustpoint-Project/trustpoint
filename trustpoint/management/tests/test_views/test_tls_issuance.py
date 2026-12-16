@@ -4,12 +4,14 @@
 """Management TLS issuance (EST + local CA) view integration tests."""
 
 import datetime as dt
+from uuid import uuid4
 from unittest.mock import Mock, patch
 
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
+from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.test import RequestFactory
 from django.urls import resolve, reverse
@@ -38,8 +40,7 @@ class Client:
 
     def __init__(self):
         self.session = {}
-        self.user = Mock()
-        self.user.has_perm.return_value = True
+        self.user = get_user_model().objects.create_superuser(username=uuid4().hex)
         self.factory = RequestFactory()
 
     def request(self, name, pk=None, method='get', data=None):

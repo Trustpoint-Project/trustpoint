@@ -11,6 +11,7 @@ from typing import Any, cast
 from django.db import IntegrityError, transaction
 
 from cmp.models import CmpTransactionModel
+from cmp.util import PKIFailureInfo
 from request.authorization import CmpAuthorization
 from request.cmp_transaction_state import CmpTransactionState
 from request.message_parser import CmpMessageParser
@@ -19,6 +20,7 @@ from request.request_context import (
     CmpCertificateRequestContext,
     HttpBaseRequestContext,
 )
+from request.security_hardening import process_certificate_operation_atomically
 from request.workflow2_issuance import Workflow2IssuanceDecision, get_workflow2_issuance_decision
 from trustpoint.logger import LoggerMixin
 from workflows2.models import Workflow2Run
@@ -40,7 +42,7 @@ class CmpCertificateRequestProcessor(AbstractOperationProcessor, LoggerMixin):
 
     DEFAULT_CHECK_AFTER_SECONDS = 60
 
-    def process_operation(self, context: BaseRequestContext) -> None:  # noqa: C901
+    def process_operation(self, context: BaseRequestContext) -> None:  # noqa: C901, PLR0911
         """Process one CMP certificate request."""
         if not isinstance(context, CmpCertificateRequestContext):
             exc_msg = 'CmpCertificateRequestProcessor requires a CmpCertificateRequestContext.'
@@ -96,13 +98,18 @@ class CmpCertificateRequestProcessor(AbstractOperationProcessor, LoggerMixin):
             return
 
         try:
-            CertificateIssueProcessor().process_operation(context)
-        except Exception:
+            process_certificate_operation_atomically(context, CertificateIssueProcessor())
+        except Exception:  # noqa: BLE001 - roll back partial issuance and persist the failure
             context.cmp_transaction = self._mark_transaction_failed(
                 transaction_record.pk,
                 detail='CMP enrollment failed while issuing the certificate.',
             )
-            raise
+            context.error(
+                'CMP enrollment failed while issuing the certificate.',
+                http_status=500,
+                cmp_code=PKIFailureInfo.SYSTEM_FAILURE,
+            )
+            return
 
         if context.issued_certificate is None:
             context.cmp_transaction = self._mark_transaction_failed(

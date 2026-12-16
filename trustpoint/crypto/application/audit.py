@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from django.db import models
 
     from crypto.domain.policies import KeyPolicy
-    from crypto.domain.specs import KeySpec, SignRequest
+    from crypto.domain.specs import DecryptRequest, KeySpec, SignRequest
     from crypto.models import CryptoManagedKeyModel, CryptoProviderProfileModel
 
 logger = logging.getLogger('trustpoint.crypto.backend.audit')
@@ -59,6 +59,14 @@ def sign_request_audit_details(request: SignRequest, *, data_length: int) -> dic
         'signature_algorithm': request.signature_algorithm.value,
         'hash_algorithm': request.hash_algorithm.value,
         'prehashed': request.prehashed,
+        'data_length': data_length,
+    }
+
+
+def decrypt_request_audit_details(request: DecryptRequest, *, data_length: int) -> dict[str, object]:
+    """Return sanitized decryption-request metadata without payload bytes."""
+    return {
+        'padding': request.padding.value,
         'data_length': data_length,
     }
 
@@ -167,6 +175,7 @@ def _operation_type(operation: str) -> str:
         'verify_managed_key': AuditLog.OperationType.CRYPTO_VERIFY_MANAGED_KEY,
         'get_public_key': AuditLog.OperationType.CRYPTO_GET_PUBLIC_KEY,
         'sign': AuditLog.OperationType.CRYPTO_SIGN,
+        'decrypt': AuditLog.OperationType.CRYPTO_DECRYPT,
         'destroy_managed_key': AuditLog.OperationType.CRYPTO_DESTROY_MANAGED_KEY,
     }
     return operation_types[operation]

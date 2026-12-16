@@ -11,17 +11,20 @@ from uuid import uuid4
 from cryptography.hazmat.primitives import serialization
 from django.contrib import messages
 from django.core.exceptions import FieldError, PermissionDenied, ValidationError
-from django.db.models import ProtectedError
+from django.db import IntegrityError, transaction
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse, reverse_lazy
+from django.utils.decorators import method_decorator
 from django.utils.translation import gettext as _
 from django.views.generic.detail import DetailView
 from django.views.generic.edit import FormView
 from django.views.generic.list import ListView
 
+from crypto.domain.errors import CryptoError
 from crypto.domain.policies import KeyPolicy, SigningExecutionMode
 from devices.presentation import credential_expiry_display
+from management.security_change_audit import audit_security_change, security_change
 from pki.forms import (
     CertificateIssuanceForm,
     OwnerCredentialAddManagementCaForm,
@@ -41,27 +44,27 @@ from pki.services.owner_credential import (
     create_pending_dev_owner_id,
     issue_owner_credential_from_management_ca,
     persist_owner_credential_certificate,
+    record_dev_owner_id_created,
 )
 from pki.util.cert_profile import ProfileValidationError
 from pki.util.certificate_request import build_cert_content_summary
 from pki.views.mixins import CertificateProfileSelectionMixin
 from request.clients import EstClientError
 from request.clients.cmp_client import CmpClientError
-from shared.views import FormErrorMessageMixin
+from shared.views import AuditedBulkDeleteView, FormErrorMessageMixin
 from trustpoint.logger import LoggerMixin
 from trustpoint.page_context import DEVICES_PAGE_CATEGORY, DEVICES_PAGE_ZERO_TOUCH_SUBCATEGORY
 from trustpoint.settings import UIConfig
 from trustpoint.views.base import (
-    BulkDeleteView,
     ContextDataMixin,
     SortableTableMixin,
     UserPermissionRequiredMixin,
+    safe_sort_param,
 )
 from users.permissions import AppPermissions
 
 if TYPE_CHECKING:
     from django.db.models import QuerySet
-    from django.forms import Form
 
 DEV_OWNER_ID = RemoteIssuedCredentialModel.RemoteIssuedCredentialType.DEV_OWNER_ID
 
@@ -86,10 +89,14 @@ class ZeroTouchContextMixin(ContextDataMixin):
 
 
 class OwnerCredentialTableView(
-    ZeroTouchContextMixin, SortableTableMixin[RemoteIssuedCredentialModel], ListView[RemoteIssuedCredentialModel]
+    UserPermissionRequiredMixin,
+    ZeroTouchContextMixin,
+    SortableTableMixin[RemoteIssuedCredentialModel],
+    ListView[RemoteIssuedCredentialModel],
 ):
     """DevOwnerID table view (Devices -> Zero-Touch Credentials)."""
 
+    permission_required = AppPermissions.MANAGE_DEVICES
     template_name = 'devices/zero_touch_credentials/zero_touch_credentials.html'
     model = RemoteIssuedCredentialModel
     context_object_name = 'owner_credentials'
@@ -98,7 +105,11 @@ class OwnerCredentialTableView(
 
     def get_queryset(self) -> QuerySet[RemoteIssuedCredentialModel]:
         """Return DevOwnerID credential rows with their certificate information."""
-        sort_param = self.request.GET.get('sort', self.default_sort_param)
+        sort_param = safe_sort_param(
+            self.model,
+            self.request.GET.get('sort', self.default_sort_param),
+            default=self.default_sort_param,
+        )
         queryset = _dev_owner_id_credentials().select_related('credential__certificate', 'ca')
         try:
             return queryset.order_by(sort_param)
@@ -106,9 +117,12 @@ class OwnerCredentialTableView(
             return queryset.order_by(self.default_sort_param)
 
 
-class OwnerCredentialDetailView(LoggerMixin, ZeroTouchContextMixin, DetailView[RemoteIssuedCredentialModel]):
+class OwnerCredentialDetailView(
+    UserPermissionRequiredMixin, LoggerMixin, ZeroTouchContextMixin, DetailView[RemoteIssuedCredentialModel]
+):
     """View to display the details of a DevOwnerID (Devices section)."""
 
+    permission_required = AppPermissions.MANAGE_DEVICES
     http_method_names = ('get',)
 
     success_url = reverse_lazy('devices:zero_touch_credentials')
@@ -148,6 +162,7 @@ class OwnerCredentialAddMethodSelectView(ZeroTouchContextMixin, FormView[OwnerCr
         return HttpResponseRedirect(reverse_lazy('devices:zero_touch_credentials-add'))
 
 
+@method_decorator(transaction.atomic, name='dispatch')
 class OwnerCredentialFileImportView(
     UserPermissionRequiredMixin, ZeroTouchContextMixin, FormView[OwnerCredentialFileImportForm]
 ):
@@ -160,7 +175,19 @@ class OwnerCredentialFileImportView(
 
     def form_valid(self, form: OwnerCredentialFileImportForm) -> HttpResponse:
         """Handle the case where the form is valid."""
-        credential = form.cleaned_data['_dev_owner_id_credential']
+        try:
+            with transaction.atomic():
+                credential = RemoteIssuedCredentialModel.create_imported_dev_owner_id(
+                    common_name=form.cleaned_data['common_name'],
+                    credential_serializer=form.cleaned_data['credential_serializer'],
+                )
+        except (CryptoError, IntegrityError, ValidationError, ValueError):
+            form.add_error(None, _('Failed to import the owner credential.'))
+            return self.form_invalid(form)
+        record_dev_owner_id_created(
+            credential,
+            self.request.user if self.request.user.is_authenticated else None,
+        )
         messages.success(
             self.request,
             _('Successfully added Zero-Touch Credential {name}.').format(name=credential.common_name),
@@ -208,7 +235,7 @@ class OwnerCredentialAddManagementCaView(
         ca = form.cleaned_data['management_ca']
         try:
             pending = create_pending_dev_owner_id(ca)
-        except (ValidationError, ValueError) as exc:
+        except (CryptoError, ValidationError, ValueError) as exc:
             form.add_error(None, str(exc))
             return self.form_invalid(form)
         messages.success(
@@ -366,14 +393,23 @@ class OwnerCredentialExternalCsrView(
         """Persist the uploaded certificate and finish the CSR flow."""
         profile = get_object_or_404(CertificateProfileModel, pk=self.state.get('profile_pk'))
         certificate = form.cleaned_data['certificate'].as_crypto()
-        persist_owner_credential_certificate(
-            self.owner_credential,
-            profile,
-            self.csr,
-            certificate,
-            form.chain,
-            logger=self.logger,
-        )
+        try:
+            with transaction.atomic():
+                persist_owner_credential_certificate(
+                    self.owner_credential,
+                    profile,
+                    self.csr,
+                    certificate,
+                    form.chain,
+                    logger=self.logger,
+                )
+                record_dev_owner_id_created(
+                    self.owner_credential,
+                    self.request.user if self.request.user.is_authenticated else None,
+                )
+        except (ValueError, CredentialModel.DoesNotExist) as exc:
+            form.add_error(None, str(exc))
+            return self.form_invalid(form)
         del self.request.session[f'dev_owner_id_external_csr_{self.owner_credential.pk}']
         messages.success(
             self.request,
@@ -440,23 +476,26 @@ class OwnerCredentialOnboardingSetupView(
     def form_valid(self, form: OwnerCredentialOnboardingSetupForm) -> HttpResponse:
         """Show success messages and redirect to the zero-touch credentials list."""
         owner_credential = self.get_owner_credential()
-        truststore = form.cleaned_data.get('_truststore')
-        dev_id_registration = form.cleaned_data.get('_dev_id_registration')
-
-        if truststore and dev_id_registration:
-            messages.success(
-                self.request,
-                _(
-                    'AOKI onboarding setup complete for "{name}": '
-                    'truststore "{ts}" and registration pattern "{reg}" created '
-                    'in domain "{domain}".'
-                ).format(
-                    name=owner_credential.common_name,
-                    ts=truststore.unique_name,
-                    reg=dev_id_registration.unique_name,
-                    domain=dev_id_registration.domain.unique_name,
-                ),
-            )
+        try:
+            with transaction.atomic():
+                truststore, registration = form.save()
+                for target in (truststore, registration):
+                    audit_security_change(target=target, actor=self.request.user, before=None, action='created')
+        except ValidationError as exc:
+            form.add_error(None, exc)
+            return self.form_invalid(form)
+        messages.success(
+            self.request,
+            _(
+                'AOKI onboarding setup complete for "{name}": '
+                'truststore "{ts}" and registration pattern "{reg}" created in domain "{domain}".'
+            ).format(
+                name=owner_credential.common_name,
+                ts=truststore.unique_name,
+                reg=registration.unique_name,
+                domain=registration.domain.unique_name,
+            ),
+        )
 
         return super().form_valid(form)
 
@@ -467,9 +506,12 @@ class OwnerCredentialOnboardingSetupView(
         return super().form_invalid(form)
 
 
-class OwnerCredentialCLMView(ZeroTouchContextMixin, DetailView[RemoteIssuedCredentialModel]):
+class OwnerCredentialCLMView(
+    UserPermissionRequiredMixin, ZeroTouchContextMixin, DetailView[RemoteIssuedCredentialModel]
+):
     """Certificate Lifecycle Management view for one DevOwnerID certificate."""
 
+    permission_required = AppPermissions.MANAGE_DEVICES
     http_method_names = ('get',)
     template_name = 'devices/zero_touch_credentials/clm.html'
     context_object_name = 'owner_credential'
@@ -495,15 +537,20 @@ class OwnerCredentialCLMView(ZeroTouchContextMixin, DetailView[RemoteIssuedCrede
         return context
 
 
-class OwnerCredentialBulkDeleteConfirmView(UserPermissionRequiredMixin, ZeroTouchContextMixin, BulkDeleteView):
+class OwnerCredentialBulkDeleteConfirmView(UserPermissionRequiredMixin, ZeroTouchContextMixin, AuditedBulkDeleteView):
     """View to confirm the deletion of multiple DevOwnerID credentials."""
 
     permission_required = AppPermissions.MANAGE_DEVICES
+    delete_permission = AppPermissions.MANAGE_DEVICES
     model = RemoteIssuedCredentialModel
     success_url = reverse_lazy('devices:zero_touch_credentials')
     ignore_url = reverse_lazy('devices:zero_touch_credentials')
     template_name = 'devices/zero_touch_credentials/confirm_delete.html'
     context_object_name = 'owner_credentials'
+    protected_error_message = _(
+        'Cannot delete the selected DevOwnerID(s) because they are referenced by other objects.'
+    )
+    delete_success_message = _('Successfully deleted {count} DevOwnerID(s).')
 
     def get_queryset(self) -> QuerySet[RemoteIssuedCredentialModel]:
         """Limit deletion to DevOwnerID rows."""
@@ -516,27 +563,6 @@ class OwnerCredentialBulkDeleteConfirmView(UserPermissionRequiredMixin, ZeroTouc
             messages.error(request, _('No DevOwnerIDs selected for deletion.'))
             return HttpResponseRedirect(self.success_url)
         return super().get(request, *args, **kwargs)
-
-    def form_valid(self, form: Form) -> HttpResponse:
-        """Delete the selected credentials on valid form."""
-        queryset = self.get_queryset()
-        deleted_count = queryset.count() if queryset else 0
-
-        try:
-            response = super().form_valid(form)
-        except ProtectedError:
-            messages.error(
-                self.request,
-                _('Cannot delete the selected DevOwnerID(s) because they are referenced by other objects.'),
-            )
-            return HttpResponseRedirect(self.success_url)
-        except ValidationError as exc:
-            messages.error(self.request, exc.message)
-            return HttpResponseRedirect(self.success_url)
-
-        messages.success(self.request, _('Successfully deleted {count} DevOwnerID(s).').format(count=deleted_count))
-
-        return response
 
 
 class IssuedCredentialDeleteView(
@@ -557,8 +583,10 @@ class IssuedCredentialDeleteView(
         """Delete the DevOwnerID credential and redirect back to the list."""
         credential = self.get_object()
         cn = credential.common_name
+        actor = request.user if request.user.is_authenticated else None
         try:
-            credential.delete()
+            with transaction.atomic(), security_change(target=credential, actor=actor, action='deleted'):
+                credential.delete()
         except Exception as exc:  # broad catch to surface any deletion error to the user
             self.logger.exception('Failed to delete RemoteIssuedCredentialModel pk=%s', credential.pk)
             messages.error(
@@ -685,7 +713,13 @@ class OwnerCredentialRequestCertManagementCaView(
             context['cert_profile'] = None
         return context
 
-    def _perform_enrollment(self, credential: RemoteIssuedCredentialModel, cert_content_data: dict[str, Any]) -> None:
+    def _perform_enrollment(
+        self,
+        credential: RemoteIssuedCredentialModel,
+        cert_content_data: dict[str, Any],
+        *,
+        actor: Any,
+    ) -> None:
         """Issue or forward the pending DevOwnerID using its selected management CA."""
         profile_name = cert_content_data.get('cert_profile_unique_name', 'dev_owner_id')
         cert_profile = CertificateProfileModel.objects.get(unique_name=profile_name)
@@ -702,6 +736,7 @@ class OwnerCredentialRequestCertManagementCaView(
             cert_content_data,
             ca,
             logger=self.logger,
+            on_issued=lambda: record_dev_owner_id_created(credential, actor),
         )
 
     def post(self, request: HttpRequest, *_args: Any, **_kwargs: Any) -> HttpResponse:
@@ -713,7 +748,11 @@ class OwnerCredentialRequestCertManagementCaView(
             messages.error(request, _('Certificate content data not found. Please define it first.'))
             return redirect(self.define_content_url_name, pk=credential.pk)
         try:
-            self._perform_enrollment(credential, cert_content_data)
+            self._perform_enrollment(
+                credential,
+                cert_content_data,
+                actor=request.user if request.user.is_authenticated else None,
+            )
             del request.session[session_key]
             credential.refresh_from_db()
             messages.success(

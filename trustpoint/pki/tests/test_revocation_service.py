@@ -129,15 +129,15 @@ def test_unresolved_issuer_retains_the_supplied_ca(issuing_ca_instance: dict[str
     assert RevokedCertificateModel.objects.get(certificate=certificate).ca == ca
 
 
-def test_primary_scope_leaves_other_credential_certificates_untouched(issuing_ca_instance: dict[str, Any]) -> None:
-    """Operator revocation affects only the selected credential's primary certificate."""
+def test_operator_revocation_revokes_every_credential_certificate(issuing_ca_instance: dict[str, Any]) -> None:
+    """Operator revocation ends the whole credential, not only its primary certificate."""
     primary = _certificate(issuing_ca_instance, 'primary')
     other = _certificate(issuing_ca_instance, 'other')
     issued = _issued_credential(issuing_ca_instance['issuing_ca'], primary)
     PrimaryCredentialCertificate.objects.create(credential=issued.credential, certificate=other)
 
     assert revoke_primary_certificate(issued.pk, 'superseded') == (True, 'Certificate successfully revoked.')
-    assert list(RevokedCertificateModel.objects.values_list('certificate_id', flat=True)) == [primary.pk]
+    assert set(RevokedCertificateModel.objects.values_list('certificate_id', flat=True)) == {primary.pk, other.pk}
 
 
 def test_credential_scope_revokes_all_unexpired_certificates(issuing_ca_instance: dict[str, Any]) -> None:

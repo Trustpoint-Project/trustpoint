@@ -4,7 +4,7 @@
 """Tests for util/sftp.py."""
 
 from io import StringIO
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from unittest.mock import Mock, call, patch
 
 import pytest
@@ -428,7 +428,10 @@ class TestSftpClient:
         assert sftp.mkdir.call_args_list == (
             [] if directories_exist else [call(directory) for directory in directories]
         )
-        sftp.put.assert_called_once_with(str(local_file), remote_path)
+        _, pending_path = sftp.put.call_args.args
+        sftp.put.assert_called_once_with(str(local_file), pending_path)
+        assert PurePosixPath(pending_path).name.startswith('.pending-')
+        sftp.rename.assert_called_once_with(pending_path, remote_path)
         sftp.close.assert_called_once()
         ssh.close.assert_called_once()
 
@@ -475,6 +478,9 @@ class TestSftpClient:
 
         client.upload_file(local_file, '/remote/backups/test.txt')
 
-        sftp.put.assert_called_once_with(str(local_file), '/remote/backups/test.txt')
+        _, pending_path = sftp.put.call_args.args
+        sftp.put.assert_called_once_with(str(local_file), pending_path)
+        assert PurePosixPath(pending_path).name.startswith('.pending-')
+        sftp.rename.assert_called_once_with(pending_path, '/remote/backups/test.txt')
         sftp.close.assert_called_once()
         ssh.close.assert_called_once()

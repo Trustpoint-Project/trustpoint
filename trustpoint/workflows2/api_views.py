@@ -8,16 +8,20 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from django.db.models import Count
+from django.db.models.deletion import ProtectedError
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiExample, extend_schema
 from rest_framework import filters, mixins, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
+from management.security_change_audit import security_change
 from users.permissions import AppPermissions
+from workflows2.limits import MAX_WORKFLOW_YAML_BYTES
 from workflows2.models import Workflow2Approval, Workflow2Definition, Workflow2Instance, Workflow2Run
 from workflows2.serializers import (
     Workflow2ApprovalDecisionSerializer,
@@ -29,6 +33,7 @@ from workflows2.serializers import (
 from workflows2.services.approvals import resolve_approval
 from workflows2.services.definitions import WorkflowDefinitionService
 from workflows2.services.instances import (
+    NOT_CANCELLABLE,
     NOT_RESUMABLE,
     NOT_STOPPABLE,
     cancel_instance,
@@ -93,6 +98,9 @@ class Workflow2DefinitionViewSet(viewsets.ModelViewSet[Workflow2Definition]):
     @staticmethod
     def _request_yaml_text(request: Request) -> str:
         """Return UTF-8 YAML text from the raw request body."""
+        if len(request.body) > MAX_WORKFLOW_YAML_BYTES:
+            msg = f'Request body must not exceed {MAX_WORKFLOW_YAML_BYTES} bytes.'
+            raise ValueError(msg)
         try:
             yaml_text = request.body.decode('utf-8')
         except UnicodeDecodeError as exc:
@@ -116,7 +124,7 @@ class Workflow2DefinitionViewSet(viewsets.ModelViewSet[Workflow2Definition]):
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
         svc = WorkflowDefinitionService()
-        obj, res = svc.create_definition(enabled=None, yaml_text=yaml_text)
+        obj, res = svc.create_definition(enabled=None, yaml_text=yaml_text, actor=request.user)
 
         if not res.ok:
             return Response({'detail': res.error or 'Workflow compilation failed.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -144,6 +152,7 @@ class Workflow2DefinitionViewSet(viewsets.ModelViewSet[Workflow2Definition]):
             definition=definition,
             enabled=None,
             yaml_text=yaml_text,
+            actor=request.user,
         )
 
         if not res.ok:
@@ -153,6 +162,15 @@ class Workflow2DefinitionViewSet(viewsets.ModelViewSet[Workflow2Definition]):
 
         serializer = self.get_serializer(updated)
         return Response(serializer.data)
+
+    def perform_destroy(self, instance: Workflow2Definition) -> None:
+        """Delete the definition and audit it in one transaction."""
+        try:
+            with security_change(target=instance, actor=self.request.user, action='deleted'):
+                instance.delete()
+        except ProtectedError as exc:
+            msg = 'A workflow with run history cannot be deleted.'
+            raise ValidationError({'detail': msg}) from exc
 
     @extend_schema(
         request={'application/yaml': OpenApiTypes.STR},
@@ -312,11 +330,11 @@ class Workflow2InstanceViewSet(
     @extend_schema(
         request=None,
         responses={200: Workflow2InstanceSerializer, 404: None},
-        description='Cancel an instance, its queued jobs and its pending approvals.',
+        description='Cancel an instance, its queued jobs and its pending approvals. Ended instances return `409`.',
     )
     @action(detail=True, methods=['post'], url_path='cancel')
     def cancel(self, _request: Request, pk: str | None = None) -> Response:
         """Cancel an instance and everything waiting on it."""
         del pk
         instance = self.get_object()
-        return self._respond(instance, cancel_instance(instance.id), '')
+        return self._respond(instance, cancel_instance(instance.id), NOT_CANCELLABLE)

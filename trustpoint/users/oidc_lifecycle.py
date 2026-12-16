@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 MAX_BODY_BYTES = 16_384
 MIN_TOKEN_BYTES = 32
 MAX_SUBJECT_LENGTH = 255
+SUBJECT_PAGE_SIZE = 200
 MAX_OBSERVATION_AGE = timedelta(minutes=5)
 
 
@@ -65,15 +66,17 @@ class OidcLifecycleView(View):
         self.config = config
         return super().dispatch(request, *args, **kwargs)
 
-    def get(self, _request: HttpRequest) -> JsonResponse:
-        """List linked active subjects for reconciliation."""
-        subjects = self._accounts().order_by('oidc_subject')
-        return JsonResponse(
-            {
-                'issuer': self.config.issuer,
-                'subjects': list(subjects.values_list('oidc_subject', flat=True).distinct()),
-            }
-        )
+    def get(self, request: HttpRequest) -> JsonResponse:
+        """List one page of linked active subjects in cursor order."""
+        cursor = request.GET.get('after', '')
+        if len(cursor) > MAX_SUBJECT_LENGTH or '\x00' in cursor:
+            return JsonResponse({'error': 'Invalid subject cursor.'}, status=400)
+        subjects = self._accounts().filter(oidc_subject__gt=cursor).order_by('oidc_subject')
+        page = list(subjects.values_list('oidc_subject', flat=True).distinct()[: SUBJECT_PAGE_SIZE + 1])
+        body = {'issuer': self.config.issuer, 'subjects': page[:SUBJECT_PAGE_SIZE]}
+        if len(page) > SUBJECT_PAGE_SIZE:
+            return JsonResponse(body | {'next_after': page[SUBJECT_PAGE_SIZE - 1]})
+        return JsonResponse(body)
 
     def post(self, request: HttpRequest) -> HttpResponse:
         """Apply an observation without granting new access; disablement deactivates the account."""

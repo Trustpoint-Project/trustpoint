@@ -5,27 +5,26 @@
 
 from __future__ import annotations
 
-import time
 from typing import TYPE_CHECKING, Any
 
+from django.core.cache import cache
 from django.db.models import Count, Q
 
 from management.models import NotificationModel, NotificationStatus
-from management.notifications import check_notification_cycle
+from management.notifications import NOTIFICATION_BADGE_CACHE_KEY, check_notification_cycle
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
 
 _CYCLE_CHECK_INTERVAL_SECONDS = 60
 _BADGE_CACHE_INTERVAL_SECONDS = 30
-_cycle_check_state = {'last': 0.0}
-_badge_cache: dict[str, Any] = {'last': 0.0, 'counts': {}}
+_CYCLE_CHECK_CACHE_KEY = 'management.notification_cycle_checked'
 
 
 def reset_notification_badge_cache() -> None:
-    """Clear the per-process badge cache (used by tests and after bulk status changes)."""
-    _badge_cache['last'] = 0.0
-    _badge_cache['counts'] = {}
+    """Clear the shared badge cache and cycle-check marker."""
+    cache.delete(NOTIFICATION_BADGE_CACHE_KEY)
+    cache.delete(_CYCLE_CHECK_CACHE_KEY)
 
 
 def notification_alerts(request: HttpRequest) -> dict[str, Any]:
@@ -33,32 +32,37 @@ def notification_alerts(request: HttpRequest) -> dict[str, Any]:
     if not hasattr(request, 'user') or not request.user.is_authenticated:
         return {}
 
-    now = time.monotonic()
-    if now - _cycle_check_state['last'] >= _CYCLE_CHECK_INTERVAL_SECONDS:
-        _cycle_check_state['last'] = now
+    if cache.add(_CYCLE_CHECK_CACHE_KEY, '1', timeout=_CYCLE_CHECK_INTERVAL_SECONDS):
         check_notification_cycle()
 
-    if now - _badge_cache['last'] >= _BADGE_CACHE_INTERVAL_SECONDS:
-        counts = NotificationModel.objects.filter(
-            statuses__status=NotificationStatus.StatusChoices.NEW,
-            notification_type__in=[
-                NotificationModel.NotificationTypes.CRITICAL,
-                NotificationModel.NotificationTypes.WARNING,
-            ],
-        ).aggregate(
-            critical=Count(
-                'pk', filter=Q(notification_type=NotificationModel.NotificationTypes.CRITICAL), distinct=True
-            ),
-            warning=Count('pk', filter=Q(notification_type=NotificationModel.NotificationTypes.WARNING), distinct=True),
+    counts = cache.get(NOTIFICATION_BADGE_CACHE_KEY)
+    if not isinstance(counts, dict):
+        aggregate = (
+            NotificationModel.objects.filter(
+                statuses__status=NotificationStatus.StatusChoices.NEW,
+                notification_type__in=[
+                    NotificationModel.NotificationTypes.CRITICAL,
+                    NotificationModel.NotificationTypes.WARNING,
+                ],
+            )
+            .exclude(statuses__status=NotificationStatus.StatusChoices.SOLVED)
+            .aggregate(
+                critical=Count(
+                    'pk', filter=Q(notification_type=NotificationModel.NotificationTypes.CRITICAL), distinct=True
+                ),
+                warning=Count(
+                    'pk', filter=Q(notification_type=NotificationModel.NotificationTypes.WARNING), distinct=True
+                ),
+            )
         )
-        _badge_cache['counts'] = {
-            'notification_alert_critical_count': counts['critical'],
-            'notification_alert_warning_count': counts['warning'],
-            'notification_alert_total': counts['critical'] + counts['warning'],
+        counts = {
+            'notification_alert_critical_count': aggregate['critical'],
+            'notification_alert_warning_count': aggregate['warning'],
+            'notification_alert_total': aggregate['critical'] + aggregate['warning'],
         }
-        _badge_cache['last'] = now
+        cache.set(NOTIFICATION_BADGE_CACHE_KEY, counts, timeout=_BADGE_CACHE_INTERVAL_SECONDS)
 
-    return dict(_badge_cache['counts'])
+    return dict(counts)
 
 
 def ui_config(request: HttpRequest) -> dict[str, Any]:

@@ -19,7 +19,6 @@ from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 from django.utils.translation import gettext_lazy as _
 from django_q.models import Schedule
-from django_q.tasks import schedule
 from django_stubs_ext.db.models import TypedModelMeta
 
 from devices.utils import parse_opc_server_url
@@ -38,6 +37,7 @@ from pki.models.issued_credential import IssuedCredentialModel
 from pki.models.truststore import TruststoreModel
 from util.db import CustomDeleteActionModel
 from util.encrypted_fields import EncryptedCharField
+from util.scheduling import upsert_schedule
 
 if TYPE_CHECKING:
     from typing import Any
@@ -436,7 +436,7 @@ class OpcUaGdsPushConfig(models.Model):
             raise ValidationError(errors)
 
     @transaction.atomic
-    def schedule_next_gds_push_update(self) -> None:
+    def schedule_next_gds_push_update(self, *, retry_delay: timedelta | None = None) -> None:
         """Replace the device's pending update, removing legacy timestamp-named schedules."""
         self.refresh_from_db(from_queryset=type(self).objects.select_for_update())
         task_name = f'gds_push_update_{self.device_id}'
@@ -446,20 +446,28 @@ class OpcUaGdsPushConfig(models.Model):
             self.opc_gds_push_enable_periodic_update
             and self.device.device_type == DeviceModel.DeviceType.OPC_UA_GDS_PUSH
         ):
-            scheduled_time = timezone.now() + timedelta(hours=self.opc_gds_push_renewal_interval)
-            schedule(
-                'devices.tasks.perform_gds_push_update',
-                self.device_id,
-                schedule_type='O',
-                next_run=scheduled_time,
+            scheduled_time = timezone.now() + (retry_delay or timedelta(hours=self.opc_gds_push_renewal_interval))
+            upsert_schedule(
                 name=task_name,
-                q_options={'timeout': settings.GDS_PUSH_TASK_TIMEOUT_SECONDS},
+                func='devices.tasks.perform_gds_push_update',
+                defaults={
+                    'args': (self.device_id,),
+                    'schedule_type': 'O',
+                    'next_run': scheduled_time,
+                    'kwargs': {'q_options': {'timeout': settings.GDS_PUSH_TASK_TIMEOUT_SECONDS}},
+                },
             )
         self.opc_gds_push_last_update_scheduled_at = scheduled_time
         type(self).objects.filter(pk=self.pk).update(opc_gds_push_last_update_scheduled_at=scheduled_time)
 
-    def schedule_next_gds_push_domain_credential_renewal(self) -> None:
+    @transaction.atomic
+    def schedule_next_gds_push_domain_credential_renewal(
+        self,
+        *,
+        retry_delay: timedelta | None = None,
+    ) -> None:
         """Replace the domain credential's pending one-off task, or cancel it when disabled."""
+        self.refresh_from_db(from_queryset=type(self).objects.select_for_update())
         task_name = f'gds_push_domain_credential_renewal_{self.device_id}'
         Schedule.objects.filter(name=task_name).delete()
         next_run = None
@@ -467,14 +475,17 @@ class OpcUaGdsPushConfig(models.Model):
             self.opc_gds_push_enable_domain_credential_renewal
             and self.device.device_type == DeviceModel.DeviceType.OPC_UA_GDS_PUSH
         ):
-            next_run = timezone.now() + timedelta(hours=self.opc_gds_push_domain_credential_renewal_interval)
-            schedule(
-                'devices.tasks.perform_gds_push_domain_credential_renewal',
-                self.device_id,
-                schedule_type='O',
-                next_run=next_run,
+            delay = retry_delay or timedelta(hours=self.opc_gds_push_domain_credential_renewal_interval)
+            next_run = timezone.now() + delay
+            upsert_schedule(
                 name=task_name,
-                q_options={'timeout': settings.GDS_PUSH_TASK_TIMEOUT_SECONDS},
+                func='devices.tasks.perform_gds_push_domain_credential_renewal',
+                defaults={
+                    'args': (self.device_id,),
+                    'schedule_type': 'O',
+                    'next_run': next_run,
+                    'kwargs': {'q_options': {'timeout': settings.GDS_PUSH_TASK_TIMEOUT_SECONDS}},
+                },
             )
         self.opc_gds_push_domain_credential_next_renewal_at = next_run
         type(self).objects.filter(pk=self.pk).update(opc_gds_push_domain_credential_next_renewal_at=next_run)
@@ -550,10 +561,36 @@ class GdsPushCertificateMapping(models.Model):
         """Identify the mapping by its certificate slot."""
         return f'GdsPushCertificateMapping({self.certificate_group_name}:{self.certificate_type_name})'
 
+    def _validate_slot(self) -> None:
+        """Reject undiscovered slots and the managed server-certificate slot when discovery data exists."""
+        if self.device_id is None or not self.certificate_group_id or not self.certificate_type_id:
+            return
+        config = getattr(self.device, 'opc_ua_gds_push_config', None)
+        groups = getattr(config, 'opc_gds_push_certificate_groups', []) or []
+        if not groups:
+            return
+        group = next(
+            (item for item in groups if str(item.get('node_id')) == str(self.certificate_group_id)),
+            None,
+        )
+        cert_type = next(
+            (
+                item
+                for item in (group or {}).get('certificate_types', [])
+                if str(item.get('id')) == str(self.certificate_type_id)
+            ),
+            None,
+        )
+        if group is None or cert_type is None:
+            raise ValidationError(_('The selected certificate group or type is not available.'))
+        if group.get('is_application') and str(group.get('managed_type_id', '')) == str(self.certificate_type_id):
+            raise ValidationError(_('The management certificate slot is handled by the existing GDS Push workflow.'))
+
     def clean(self) -> None:
-        """Validate device type, credential ownership and profile selection."""
+        """Validate device type, slot selection, credential ownership and profile selection."""
         if self.device_id is not None and self.device.device_type != DeviceModel.DeviceType.OPC_UA_GDS_PUSH:
             raise ValidationError(_('Only OPC UA GDS Push devices can hold certificate slot mappings.'))
+        self._validate_slot()
         if self.issued_credential_id is not None:
             if self.issued_credential.device_id != self.device_id:
                 raise ValidationError(_('The Application Credential belongs to another device.'))

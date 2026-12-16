@@ -22,6 +22,7 @@ from django.test import Client
 from django.urls import reverse
 
 from crypto.models import CryptoManagedKeyModel
+from management.models import SecurityConfig
 from onboarding.models import NoOnboardingConfigModel, NoOnboardingPkiProtocol
 from pki.models import CaModel, CertificateModel, CredentialModel, RemoteIssuedCredentialModel
 from pki.models.cert_profile import CertificateProfileModel
@@ -49,6 +50,7 @@ CONTENT = {
 @pytest.fixture(autouse=True)
 def _profiles() -> None:
     call_command('create_default_cert_profiles')
+    SecurityConfig.objects.get_or_create(pk=1, defaults={'allow_self_signed_ca': True})
 
 
 def _management_ca() -> CaModel:
@@ -161,8 +163,8 @@ def test_remote_est_management_ca_persists_intermediate_chain() -> None:
     pending.refresh_from_db()
     assert pending.credential is not None
     assert [cert.subject for cert in pending.credential.get_certificate_chain()] == [
-        root_cert.subject,
         intermediate_cert.subject,
+        root_cert.subject,
     ]
 
 

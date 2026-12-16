@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 from datetime import timedelta
+from pathlib import Path
 
 from django.core.management import call_command
 from django.utils import timezone
@@ -35,6 +36,20 @@ def forward_audit_events() -> None:
     are stored on the configuration row and retried on the next run.
     """
     forward_pending_events()
+
+
+def build_docs_task(lock_path: str) -> None:
+    """Build documentation outside the web worker and release the lock."""
+    try:
+        call_command('build_docs', force_env=True, clean=True)
+    finally:
+        Path(lock_path).unlink(missing_ok=True)
+
+
+def refresh_notifications() -> None:
+    """Run a manual sweep independently of the recurring schedule."""
+    if NotificationConfig.get().enabled:
+        call_command('run_all_notifications')
 
 
 def execute_all_notifications() -> None:

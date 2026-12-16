@@ -8,9 +8,12 @@ from unittest.mock import Mock
 
 import pytest
 from django.core.management import CommandError, call_command, get_commands
+from django.utils import timezone
+from django_q.models import Schedule
 
 from management import tasks
 from management.management.commands import execute_all_notifications, run_all_notifications
+from management.models import NotificationConfig
 
 
 @pytest.fixture
@@ -25,6 +28,20 @@ def test_removed_commands_are_unavailable():
     assert 'check_system_health' not in commands
     assert 'check_for_security_vulnerabilities' not in commands
     assert 'check_onboarding_failed_devices' not in commands
+
+
+@pytest.mark.django_db
+def test_next_notification_run_uses_the_recurring_schedule():
+    config = NotificationConfig.get()
+    config.enabled = True
+    config.notification_cycle_enabled = True
+    config.save()
+    config.schedule_next_notification_check()
+    schedule = Schedule.objects.get(func='management.tasks.execute_all_notifications')
+    schedule.next_run = timezone.now()
+    schedule.save(update_fields=['next_run'])
+
+    assert config.next_notification_check_scheduled_at == schedule.next_run
 
 
 def test_runner_completes_supported_checks(config, monkeypatch):

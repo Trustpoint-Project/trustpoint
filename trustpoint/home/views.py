@@ -5,10 +5,13 @@
 
 from __future__ import annotations
 
+import hashlib
+from collections import Counter
 from datetime import datetime, time, timedelta
 from typing import Any
 
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.cache import cache
 from django.db.models import Case, CharField, Count, F, Q, QuerySet, Value, When
 from django.http import HttpRequest, JsonResponse
 from django.urls import reverse
@@ -43,6 +46,7 @@ from pki.models import CaModel, CertificateModel, CertificateProfileModel, Issue
 from pki.models.truststore import ActiveTrustpointTlsServerCredentialModel
 from pki.services.certificate_health import certificate_health_conditions, classify_certificate
 from trustpoint.logger import LoggerMixin
+from users.permissions import AppPermissions
 
 from .metrics import SUPPORTED_EXPIRY_DAYS, certificate_health_counts
 from .notifications import get_notification_payload
@@ -59,7 +63,9 @@ class IndexView(RedirectView):
     def get_redirect_url(self, *args: Any, **kwargs: Any) -> str | None:
         """Get the redirect URL based on UI configuration."""
         del args, kwargs
-        if getattr(self.request.user, 'view_mode', 'standard') == 'simplified':
+        if getattr(self.request.user, 'view_mode', 'standard') == 'simplified' and self.request.user.has_perms(
+            (AppPermissions.MANAGE_DOMAINS, AppPermissions.MANAGE_DEVICES)
+        ):
             return reverse('home:simplified_overview')
         return reverse('home:dashboard')
 
@@ -153,7 +159,10 @@ def get_security_posture_payload(*, as_of: datetime | None = None) -> dict[str, 
             'expires_at': certificate.not_valid_after.isoformat(),
             'days_remaining': max(0, (certificate.not_valid_after - now).days),
         }
-    security = SecurityConfig.objects.order_by('pk').first()
+    try:
+        security = SecurityConfig.get_single()
+    except (SecurityConfig.DoesNotExist, SecurityConfig.MultipleObjectsReturned):
+        security = None
     security_mode = {
         'value': security.security_mode if security else None,
         'label': str(security.get_security_mode_display()) if security else 'Not configured',
@@ -308,15 +317,25 @@ class DashboardChartsAndCountsView(LoggerMixin, TemplateView):
         if isinstance(parsed_dates, JsonResponse):
             return parsed_dates
         start_date_object, end_date_object, reference_date_object = parsed_dates
+        cache_signature = f'{timezone.get_current_timezone_name()}:{request.GET.urlencode()}'
+        cache_key = (
+            'home.dashboard.analytics.'
+            f'{hashlib.sha256(cache_signature.encode()).hexdigest()}'
+            f'.{int(timezone.now().timestamp() // 30)}'
+        )
+        cached = cache.get(cache_key)
+        if isinstance(cached, dict):
+            return JsonResponse(cached)
         dashboard_data: dict[str, Any] = {}
 
         device_dashboard_counts = self.get_device_dashboard_card_counts(reference_date_object)
         if device_dashboard_counts:
             dashboard_data['device_dashboard_counts'] = device_dashboard_counts
 
-        device_counts = self.get_device_count_by_onboarding_status(start_date_object)
-
         expiring_device_counts = self.get_expiring_domain_credential_counts(reference_date_object)
+        device_counts = self.get_device_count_by_onboarding_status(
+            start_date_object, expiring_device_counts=expiring_device_counts
+        )
         if expiring_device_counts:
             device_counts.update(expiring_device_counts)
 
@@ -327,11 +346,13 @@ class DashboardChartsAndCountsView(LoggerMixin, TemplateView):
         if cert_counts:
             dashboard_data['cert_counts'] = cert_counts
 
-        issuing_ca_counts = self.get_issuing_ca_counts(reference_date_object)
+        expiring_issuing_ca_counts = self.get_expiring_issuing_ca_counts(reference_date_object)
+        issuing_ca_counts = self.get_issuing_ca_counts(
+            reference_date_object, expiring_issuing_ca_counts=expiring_issuing_ca_counts
+        )
         if issuing_ca_counts:
             dashboard_data['issuing_ca_counts'] = issuing_ca_counts
 
-        expiring_issuing_ca_counts = self.get_expiring_issuing_ca_counts(reference_date_object)
         if expiring_issuing_ca_counts:
             dashboard_data['expiring_issuing_ca_counts'] = expiring_issuing_ca_counts
 
@@ -339,6 +360,7 @@ class DashboardChartsAndCountsView(LoggerMixin, TemplateView):
         self.get_cert_charts_data(dashboard_data, start_date_object, end_date_object, reference_date_object)
         self.get_ca_charts_data(dashboard_data, start_date_object, end_date_object)
 
+        cache.set(cache_key, dashboard_data, 35)
         return JsonResponse(dashboard_data)
 
     def get_device_charts_data(
@@ -541,7 +563,12 @@ class DashboardChartsAndCountsView(LoggerMixin, TemplateView):
             self.logger.exception(err_msg)
             return {}
 
-    def get_device_count_by_onboarding_status(self, start_date: datetime | None) -> dict[str, Any]:
+    def get_device_count_by_onboarding_status(
+        self,
+        start_date: datetime | None,
+        *,
+        expiring_device_counts: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """Fetch device count by onboarding status from database.
 
         Active devices: Devices with NoOnboardingConfigModel OR OnboardingConfigModel with ONBOARDED status
@@ -549,13 +576,17 @@ class DashboardChartsAndCountsView(LoggerMixin, TemplateView):
 
         Args:
             start_date: The start date for fetching data.
-            end_date: The optional inclusive end date for the created-at range.
+            expiring_device_counts: Precomputed domain-credential expiry buckets, if already loaded.
 
         Returns:
             It returns device counts grouped by device onboarding status.
         """
         try:
-            device_counts_expiring = self.get_expiring_device_counts(start_date or timezone.now())
+            device_counts_expiring = (
+                expiring_device_counts
+                if expiring_device_counts is not None
+                else self.get_expiring_device_counts(start_date or timezone.now())
+            )
             devices_after_start = self._apply_created_at_date_range(DeviceModel.objects.all(), start_date)
             device_counts_expired = self.get_expired_or_revoked_device_counts(devices_after_start)
 
@@ -698,12 +729,18 @@ class DashboardChartsAndCountsView(LoggerMixin, TemplateView):
             self.logger.exception(err_msg)
         return cert_status_counts
 
-    def get_issuing_ca_counts(self, reference_date: datetime | None = None) -> dict[str, Any]:
+    def get_issuing_ca_counts(
+        self,
+        reference_date: datetime | None = None,
+        *,
+        expiring_issuing_ca_counts: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """Fetch issuing CA count from database.
 
         Args:
             reference_date: The reference date to calculate expiration windows from.
                 If None, uses current time.
+            expiring_issuing_ca_counts: Precomputed CA expiry buckets, if already loaded.
 
         Returns:
             It returns total, active and expired issuing CA counts.
@@ -711,7 +748,8 @@ class DashboardChartsAndCountsView(LoggerMixin, TemplateView):
         reference_time = reference_date or timezone.now()
         issuing_ca_counts = {}
         try:
-            expiring_issuing_ca_counts = self.get_expiring_issuing_ca_counts(reference_time)
+            if expiring_issuing_ca_counts is None:
+                expiring_issuing_ca_counts = self.get_expiring_issuing_ca_counts(reference_time)
             conditions = certificate_health_conditions(
                 as_of=reference_time,
                 expiry_days=30,
@@ -861,20 +899,30 @@ class DashboardChartsAndCountsView(LoggerMixin, TemplateView):
         Returns:
             Dict of certificate count for each certificate profile, plus CA certificates.
         """
-        profiles = CertificateProfileModel.objects.all()
-        profile_mapping = {profile.id: profile.display_name or profile.unique_name for profile in profiles}
+        ca_label = 'CA Certificates'
+        profile_mapping: dict[int, str] = {}
+        profiles = list(CertificateProfileModel.objects.order_by('pk'))
+        label_counts = Counter(profile.display_name or profile.unique_name for profile in profiles)
+        used_labels = {ca_label}
+        for profile in profiles:
+            label = profile.display_name or profile.unique_name
+            if label == ca_label or label_counts[label] > 1:
+                label = f'{label} ({profile.unique_name})'
+            while label in used_labels:
+                label = f'{label} (#{profile.pk})'
+            used_labels.add(label)
+            profile_mapping[profile.pk] = label
         cert_counts_by_profile = dict.fromkeys(profile_mapping.values(), 0)
         try:
             # Count device certificates by profile
             cert_profile_qr = (
                 self._apply_created_at_date_range(
-                    IssuedCredentialModel.objects.all(),
+                    CertificateModel.objects.filter(credential__issued_credential__isnull=False),
                     start_date,
                     end_date,
                 )
-                .filter(credential__certificates__isnull=False)
-                .values(cert_type=F('certificate_profile_id'))
-                .annotate(count=Count('credential__certificates', distinct=True))
+                .values(cert_type=F('credential__issued_credential__certificate_profile_id'))
+                .annotate(count=Count('pk', distinct=True))
             )
 
             for item in cert_profile_qr:
@@ -894,7 +942,7 @@ class DashboardChartsAndCountsView(LoggerMixin, TemplateView):
                 .count()
             )
             if ca_cert_count > 0:
-                cert_counts_by_profile['CA Certificates'] = ca_cert_count
+                cert_counts_by_profile[ca_label] = ca_cert_count
         except Exception as exception:
             err_msg = f'Error occurred in certificate count by profile query: {exception}'
             self.logger.exception(err_msg)

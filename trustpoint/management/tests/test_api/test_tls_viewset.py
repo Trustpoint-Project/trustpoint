@@ -12,7 +12,7 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from pki.models import CredentialModel
+from pki.models import CertificateModel, CredentialModel
 
 
 @pytest.fixture
@@ -195,3 +195,12 @@ class TestTlsViewSetDelete:
         url = reverse('tls-detail', args=[99999])
         response = authenticated_client.delete(url)
         assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_delete_removes_unreferenced_certificate(
+        self, authenticated_client: APIClient, tls_credential: CredentialModel
+    ) -> None:
+        """Deleting an inactive TLS credential also removes its certificate record."""
+        certificate_pk = tls_credential.certificate_id
+        response = authenticated_client.delete(reverse('tls-detail', args=[tls_credential.pk]))
+        assert response.status_code == status.HTTP_204_NO_CONTENT
+        assert not CertificateModel.objects.filter(pk=certificate_pk).exists()

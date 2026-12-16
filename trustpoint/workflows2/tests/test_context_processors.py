@@ -7,20 +7,25 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from django.core.cache import cache
 
 from workflows2 import context_processors
 
 
 @pytest.fixture(autouse=True)
 def clear_cache() -> None:
-    """Keep the per-process cache from leaking between tests."""
-    context_processors._cache.update(last=0.0, counts={})  # noqa: SLF001
+    """Keep the shared cache from leaking between tests."""
+    context_processors.reset_waiting_counts_cache()
 
 
 def test_reset_clears_cached_counts() -> None:
-    context_processors._cache.update(last=123.0, counts={'workflow_waiting_total': 3})  # noqa: SLF001
+    cache.set(
+        context_processors.WAITING_COUNTS_CACHE_KEY,
+        {'workflow_waiting_total': 3},
+        timeout=30,
+    )
     context_processors.reset_waiting_counts_cache()
-    assert context_processors._cache == {'last': 0.0, 'counts': {}}  # noqa: SLF001
+    assert cache.get(context_processors.WAITING_COUNTS_CACHE_KEY) is None
 
 
 @pytest.mark.django_db

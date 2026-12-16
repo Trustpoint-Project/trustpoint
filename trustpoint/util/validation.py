@@ -16,19 +16,22 @@ STANDARD_HTTP_PORTS = (80, 8080, 8888)
 STANDARD_HTTPS_PORTS = (443, 8443)
 
 DANGEROUS_PORTS = {
-    22,   # SSH
-    23,   # Telnet
-    25,   # SMTP
-    53,   # DNS
+    22,  # SSH
+    23,  # Telnet
+    25,  # SMTP
+    53,  # DNS
     110,  # POP3
     143,  # IMAP
     993,  # IMAPS
     995,  # POP3S
-    3306, # MySQL
-    5432, # PostgreSQL
-    6379, # Redis
-    27017,# MongoDB
+    3306,  # MySQL
+    5432,  # PostgreSQL
+    6379,  # Redis
+    27017,  # MongoDB
 }
+
+
+COMMON_NAME_CHARACTERS_ERROR = 'Common name can only contain letters, numbers, spaces, underscores, and hyphens.'
 
 
 class ValidationError(Exception):
@@ -37,13 +40,13 @@ class ValidationError(Exception):
 
 def validate_common_name_characters(common_name: str) -> None:
     """Validate that the common name contains only safe characters and no URL-like constructs."""
-    if not re.match(r'^[a-zA-Z0-9 _-]+$', common_name):
-        msg = 'Common name can only contain letters, numbers, spaces, underscores, and hyphens.'
-        raise ValidationError(msg)
+    if not re.fullmatch(r'[a-zA-Z0-9 _-]+', common_name):
+        raise ValidationError(COMMON_NAME_CHARACTERS_ERROR)
     parsed = urlparse(common_name)
     if parsed.scheme or parsed.netloc:
         msg = 'Common name cannot contain URL-like constructs.'
         raise ValidationError(msg)
+
 
 def validate_application_uri(application_uri: str) -> None:
     """Validate that the application URI has a valid scheme and is not HTTP/HTTPS."""
@@ -67,22 +70,37 @@ def validate_application_uri(application_uri: str) -> None:
 
 
 def _is_ip_blocked(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    """Check if an IP address is in a blocked range for SSRF prevention."""
+    """Check if an IP address is in a blocked range for webhook delivery.
+
+    Private (RFC 1918) and IPv6 ULA ranges are intentionally absent: workflow
+    webhooks are expected to deliver to internal services.
+    """
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return _is_ip_blocked(ip.ipv4_mapped)
+
     blocked_ranges = [
-        ipaddress.ip_network('0.0.0.0/8'),       # This host
-        ipaddress.ip_network('100.64.0.0/10'),   # RFC 6598 (carrier-grade NAT)
-        ipaddress.ip_network('127.0.0.0/8'),     # Loopback
+        ipaddress.ip_network('0.0.0.0/8'),  # This host
+        ipaddress.ip_network('100.64.0.0/10'),  # RFC 6598 (carrier-grade NAT)
+        ipaddress.ip_network('127.0.0.0/8'),  # Loopback
         ipaddress.ip_network('169.254.0.0/16'),  # Link-local
-        ipaddress.ip_network('192.0.0.0/24'),    # RFC 6890 (IETF protocol assignments)
-        ipaddress.ip_network('192.0.2.0/24'),    # RFC 5737 (documentation)
-        ipaddress.ip_network('198.18.0.0/15'),   # RFC 2544 (benchmarking)
-        ipaddress.ip_network('198.51.100.0/24'), # RFC 5737 (documentation)
+        ipaddress.ip_network('192.0.0.0/24'),  # RFC 6890 (IETF protocol assignments)
+        ipaddress.ip_network('192.0.2.0/24'),  # RFC 5737 (documentation)
+        ipaddress.ip_network('198.18.0.0/15'),  # RFC 2544 (benchmarking)
+        ipaddress.ip_network('198.51.100.0/24'),  # RFC 5737 (documentation)
         ipaddress.ip_network('203.0.113.0/24'),  # RFC 5737 (documentation)
-        ipaddress.ip_network('224.0.0.0/4'),     # Multicast
-        ipaddress.ip_network('240.0.0.0/4'),     # Reserved
+        ipaddress.ip_network('224.0.0.0/4'),  # Multicast
+        ipaddress.ip_network('240.0.0.0/4'),  # Reserved
+        ipaddress.ip_network('::/128'),  # Unspecified
+        ipaddress.ip_network('::1/128'),  # Loopback
+        ipaddress.ip_network('100::/64'),  # Discard-only
+        ipaddress.ip_network('2001:2::/48'),  # Benchmarking
+        ipaddress.ip_network('2001:db8::/32'),  # Documentation
+        ipaddress.ip_network('fec0::/10'),  # Deprecated site-local
+        ipaddress.ip_network('fe80::/10'),  # Link-local
+        ipaddress.ip_network('ff00::/8'),  # Multicast
     ]
 
-    return any(ip in network for network in blocked_ranges)
+    return any(ip.version == network.version and ip in network for network in blocked_ranges)
 
 
 def _validate_webhook_scheme_and_host(parsed: ParseResult) -> None:
@@ -118,10 +136,7 @@ def _validate_port(parsed: ParseResult, *, allow_dangerous_ports: bool = False) 
 
 
 def _validate_hostname_and_ip(
-    hostname: str,
-    *,
-    allow_localhost: bool = False,
-    skip_dns_resolution: bool = False
+    hostname: str, *, allow_localhost: bool = False, skip_dns_resolution: bool = False
 ) -> None:
     """Validate hostname and resolve to safe IP addresses.
 
@@ -141,9 +156,19 @@ def _validate_hostname_and_ip(
 
 def _check_localhost_forbidden(hostname: str, *, allow_localhost: bool) -> None:
     """Check if localhost is forbidden."""
-    # ruff: noqa: S104
-    localhost_names = ('localhost', '127.0.0.1', '::1', '0.0.0.0', '0:0:0:0:0:0:0:0')
-    if not allow_localhost and hostname.lower() in localhost_names:
+    if allow_localhost:
+        return
+    normalized = hostname.strip().strip('[]').lower()
+    if normalized.rstrip('.') == 'localhost' or normalized.endswith('.localhost'):
+        msg = 'Hostname cannot target localhost or loopback addresses.'
+        raise ValidationError(msg)
+    try:
+        ip = ipaddress.ip_address(normalized)
+    except ValueError:
+        return
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    if ip.is_loopback or ip.is_unspecified:
         msg = 'Hostname cannot target localhost or loopback addresses.'
         raise ValidationError(msg)
 
@@ -185,15 +210,13 @@ def _resolve_and_check_ips(hostname: str, *, allow_localhost: bool) -> None:
 
 
 def validate_webhook_url(url: str) -> None:
-    """Validate that the webhook URL is safe and doesn't allow SSRF attacks.
+    """Validate a workflow webhook URL and reject hosts this server must not call.
 
-    Implements comprehensive SSRF protection following OWASP guidelines:
-    - Input validation and sanitization
-    - URL parsing and scheme validation
-    - Port number restrictions
-    - Hostname validation
-    - DNS resolution and IP address validation
-    - Blocking of private/internal networks
+    Workflow authors hold ``manage_workflows`` and are expected to reach services
+    on the internal network: the demo stack posts to ``webhook-echo``. Loopback,
+    link-local, carrier-grade NAT, multicast, reserved and documentation ranges
+    are rejected. RFC 1918 and IPv6 ULA ranges are allowed by design, so the
+    check is not an SSRF boundary against a trusted workflow author.
     """
     parsed = urlparse(url)
 

@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
-from unittest.mock import Mock, PropertyMock, patch
+from unittest.mock import Mock, patch
 
 import pytest
 from django.contrib.auth import get_user_model
@@ -19,6 +19,8 @@ from pki.models import IssuedCredentialModel
 from pki.models.certificate import CertificateModel, RevokedCertificateModel
 from rest_pki.api_views import CertificateRevokeView
 from users.permissions import AppPermissions
+
+pytestmark = pytest.mark.django_db
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import AbstractUser
@@ -103,33 +105,38 @@ def test_revoke_unknown_credential_returns_404() -> None:
 
 
 def test_revoke_already_revoked_returns_422() -> None:
-    """An already-revoked certificate is refused with 422 before calling the revocation logic."""
+    """An already-revoked certificate is refused with 422 when no eligible certificates remain."""
     user = _make_user()
     issued_credential = _make_issued_credential(cert_status=CertificateModel.CertificateStatus.REVOKED)
 
     with (
         patch('rest_pki.api_views._resolve_issued_credential', return_value=issued_credential),
-        patch('rest_pki.api_views.revoke_primary_certificate') as mock_revocation,
+        patch(
+            'rest_pki.api_views.revoke_primary_certificate', return_value=(False, 'The certificate is already revoked.')
+        ) as mock_revocation,
     ):
         response = _post(user, {'issued_credential_id': 42})
 
     assert response.status_code == HTTP_UNPROCESSABLE
-    mock_revocation.assert_not_called()
+    mock_revocation.assert_called_once()
 
 
 def test_revoke_expired_returns_422() -> None:
-    """An expired certificate is refused with 422 before calling the revocation logic."""
+    """An expired certificate is refused with 422 when no eligible certificates remain."""
     user = _make_user()
     issued_credential = _make_issued_credential(cert_status=CertificateModel.CertificateStatus.EXPIRED)
 
     with (
         patch('rest_pki.api_views._resolve_issued_credential', return_value=issued_credential),
-        patch('rest_pki.api_views.revoke_primary_certificate') as mock_revocation,
+        patch(
+            'rest_pki.api_views.revoke_primary_certificate',
+            return_value=(False, 'Credential is already expired. Cannot revoke expired certificates.'),
+        ) as mock_revocation,
     ):
         response = _post(user, {'issued_credential_id': 42})
 
     assert response.status_code == HTTP_UNPROCESSABLE
-    mock_revocation.assert_not_called()
+    mock_revocation.assert_called_once()
 
 
 def test_revoke_default_reason_is_unspecified() -> None:
@@ -245,6 +252,17 @@ def test_revoke_creates_revoked_certificate_row(tls_client_credential_instance: 
     assert certificate.certificate_status == CertificateModel.CertificateStatus.REVOKED
 
 
+def test_revoke_rolls_back_when_audit_write_fails(tls_client_credential_instance: dict[str, Any]) -> None:
+    issued_credential = tls_client_credential_instance['issued_credential']
+    user = _make_user_with_revoke_permission()
+
+    with patch('rest_pki.api_views.AuditLog.create_entry', side_effect=RuntimeError('audit unavailable')):
+        response = _post(user, {'issued_credential_id': issued_credential.pk})
+
+    assert response.status_code == HTTP_INTERNAL_SERVER_ERROR
+    assert not RevokedCertificateModel.objects.filter(certificate=issued_credential.credential.certificate).exists()
+
+
 URL = '/api/rest-pki/revoke/'
 
 
@@ -346,10 +364,14 @@ def test_unknown_credential(revoke_context):
     ],
 )
 def test_unprocessable_certificate(revoke_context, state):
-    user, issued, _, service, audit = revoke_context
-    issued.credential.certificate_or_error.certificate_status = state
+    user, _, _, service, audit = revoke_context
+    if state == CertificateModel.CertificateStatus.EXPIRED:
+        message = 'Credential is already expired. Cannot revoke expired certificates.'
+    else:
+        message = 'The certificate is already revoked.'
+    service.return_value = (False, message)
     assert post(user, {'issued_credential_id': 7}).status_code == 422
-    service.assert_not_called()
+    service.assert_called_once()
     audit.assert_not_called()
 
 
@@ -420,10 +442,10 @@ def test_service_state_change(revoke_context, message, expected):
 
 
 def test_missing_certificate(revoke_context):
-    user, issued, _, service, audit = revoke_context
-    type(issued.credential).certificate_or_error = PropertyMock(side_effect=ValueError('missing'))
+    user, _, _, service, audit = revoke_context
+    service.return_value = (False, 'The associated certificate to revoke was not found.')
     assert post(user, {'issued_credential_id': 7}).status_code == 422
-    service.assert_not_called()
+    service.assert_called_once()
     audit.assert_not_called()
 
 

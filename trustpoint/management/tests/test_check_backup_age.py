@@ -45,7 +45,7 @@ def test_overdue_backup_warns_and_preserves_status(tmp_path):
         patch('management.management.commands.check_backup_age.timezone.now', return_value=NOW),
     ):
         call_command('check_backup_age', stdout=StringIO())
-        notification = NotificationModel.objects.get(event='BACKUP_OVERDUE')
+        notification = NotificationModel.objects.filter(event='BACKUP_OVERDUE').order_by('pk').first()
         assert notification.notification_type == NotificationModel.NotificationTypes.WARNING
         assert notification.notification_source == NotificationModel.NotificationSource.SYSTEM
         assert notification.statuses.filter(status='NEW').exists()
@@ -54,10 +54,11 @@ def test_overdue_backup_warns_and_preserves_status(tmp_path):
 
         acknowledged, _ = NotificationStatus.objects.get_or_create(status='ACK')
         notification.statuses.set([acknowledged])
+        NotificationModel.objects.create(event='BACKUP_OVERDUE')
         call_command('check_backup_age', max_age_days=3, stdout=StringIO())
 
     notification.refresh_from_db()
-    assert NotificationModel.objects.filter(event='BACKUP_OVERDUE').count() == 1
+    assert NotificationModel.objects.filter(event='BACKUP_OVERDUE').count() == 2
     assert notification.message_data['max_age_days'] == 3
     assert notification.message_data['last_backup'] == (NOW - timedelta(days=8)).isoformat()
     assert list(notification.statuses.values_list('status', flat=True)) == ['ACK']
@@ -105,7 +106,9 @@ def test_setting_default_and_cli_override(tmp_path):
         assert NotificationModel.objects.get(event='BACKUP_OVERDUE').message_data['max_age_days'] == 1
 
 
-@pytest.mark.parametrize('invalid', ['missing', 'empty', 'symlink', 'malformed', 'future', 'naive', 'unsupported', 'no_date'])
+@pytest.mark.parametrize(
+    'invalid', ['missing', 'empty', 'symlink', 'malformed', 'future', 'naive', 'unsupported', 'no_date']
+)
 def test_incomplete_or_invalid_backups_are_ignored(tmp_path, invalid):
     payload = make_backup(tmp_path)
     manifest_path = backup_manifest_path(payload)

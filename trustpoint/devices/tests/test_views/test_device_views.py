@@ -9,7 +9,7 @@ from datetime import timedelta
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch, Mock
+from unittest.mock import patch
 
 import pytest
 from cryptography import x509
@@ -23,13 +23,14 @@ from django.test import Client
 from django.urls import reverse
 
 from devices.models import DeviceModel
-from management.models import OrganizationModel
+from management.models import OrganizationModel, SecurityConfig
 from onboarding.models import OnboardingPkiProtocol, OnboardingProtocol, OnboardingStatus
-from pki.models import CertificateModel, CredentialModel, IssuedCredentialModel
+from pki.models import CredentialModel, IssuedCredentialModel
 from pki.models.cert_profile import CertificateProfileModel
 from pki.forms.cert_profiles import CertificateIssuanceForm
 from pki.models.domain import DomainAllowedCertificateProfileModel
 from pki.models.truststore import ActiveTrustpointTlsServerCredentialModel
+from pki.tests.credential_helpers import issue_test_credential
 from setup_wizard.tls_credential import TlsServerCredentialGenerator
 from users.permissions import AppPermissions
 
@@ -195,6 +196,7 @@ def test_opc_ua_domain_credential_issuance_uses_profile(
     admin_client: Client, opc_ua_domain_device: DeviceModel
 ) -> None:
     """Sign a domain credential with profile subject/validity and required OPC UA extensions."""
+    SecurityConfig.objects.get_or_create(pk=1)
     device = opc_ua_domain_device
     url = reverse('devices:devices_onboarding_clm_issue_domain_credential', kwargs={'pk': device.pk})
     response = admin_client.post(url, data={'uris': 'urn:trustpoint:test-device', 'days': 7})
@@ -227,6 +229,7 @@ def test_opc_ua_domain_credential_default_profile_fallback(
     opc_ua_domain_device: DeviceModel,
 ) -> None:
     """Use the standard domain profile when no custom profile is configured."""
+    SecurityConfig.objects.get_or_create(pk=1)
     device = opc_ua_domain_device
     profile, _ = CertificateProfileModel.objects.get_or_create(
         unique_name='domain_credential',
@@ -272,6 +275,7 @@ def test_manual_profile_issuance_still_issues_application_credential(
     device_instance: dict[str, Any],
 ) -> None:
     """The shared hooks preserve manual application issuance and device navigation."""
+    SecurityConfig.objects.get_or_create(pk=1)
     device = device_instance['device']
     profile = CertificateProfileModel.objects.create(
         unique_name='manual_application_test',
@@ -303,6 +307,7 @@ def test_manual_domain_credential_issuance_for_manual_onboarding(
     device_instance_onboarding: dict[str, Any],
 ) -> None:
     """Manual onboarding devices can issue a generated domain credential from the web UI."""
+    SecurityConfig.objects.get_or_create(pk=1)
     device = device_instance_onboarding['device']
     profile = CertificateProfileModel.objects.create(
         unique_name='manual_domain_test',
@@ -345,6 +350,7 @@ def test_manual_domain_credential_csr_issuance_for_manual_onboarding(
     device_instance_onboarding: dict[str, Any],
 ) -> None:
     """Manual onboarding devices can issue a domain credential from an uploaded CSR."""
+    SecurityConfig.objects.get_or_create(pk=1)
     device = device_instance_onboarding['device']
     profile = CertificateProfileModel.objects.create(
         unique_name='manual_domain_csr_test',
@@ -424,6 +430,7 @@ def test_manual_issuance_requires_issue_permission(
     route: str,
 ) -> None:
     """Deny before form processing, then issue with the same user's permission granted."""
+    SecurityConfig.objects.get_or_create(pk=1)
     if route == 'opc_ua':
         device = request.getfixturevalue('opc_ua_domain_device')
         url = reverse('devices:devices_onboarding_clm_issue_domain_credential', kwargs={'pk': device.pk})
@@ -475,6 +482,24 @@ def test_manual_issuance_requires_issue_permission(
 
 
 @pytest.mark.django_db
+def test_issuance_setup_view_requires_issue_permission(
+    client: Client,
+    device_instance: dict[str, Any],
+) -> None:
+    """Informational issuance setup screens enforce the issuance permission."""
+    role = Group.objects.create(name='Issuance setup permission test')
+    role.permissions.add(Permission.objects.get(codename='manage_devices'))
+    user = get_user_model().objects.create_user(username='issuance-setup-user', role=role)
+    device = device_instance['device']
+    client.force_login(user)
+    url = reverse('devices:devices_no_onboarding_clm_issue_application_credential', kwargs={'pk': device.pk})
+
+    assert user.has_perm(AppPermissions.MANAGE_DEVICES)
+    assert not user.has_perm(AppPermissions.ISSUE_CERTIFICATES)
+    assert client.get(url).status_code == HTTPStatus.FORBIDDEN
+
+
+@pytest.mark.django_db
 class TestDeviceTableView:
     """Test DeviceTableView."""
 
@@ -485,6 +510,16 @@ class TestDeviceTableView:
 
         assert response.status_code == 200
         assert 'devices/devices.html' in [t.name for t in response.templates]
+
+    def test_device_table_requires_manage_devices(self) -> None:
+        """A logged-in user without device management cannot list devices."""
+        user = get_user_model().objects.create_user(username='no-device-table-permission')
+        client = Client()
+        client.force_login(user)
+
+        response = client.get(reverse('devices:devices'))
+
+        assert response.status_code == HTTPStatus.FORBIDDEN
 
     def test_device_table_view_filters_generic_devices(
         self, admin_client: Client, device_instance: dict[str, Any]
@@ -760,6 +795,17 @@ class TestDeviceCertificateLifecycleManagementSummaryView:
 
         assert response.status_code == 404
 
+    def test_clm_summary_view_requires_manage_devices(self, device_instance: dict[str, Any]) -> None:
+        """A logged-in user without device management cannot read the CLM page."""
+        device = device_instance['device']
+        user = get_user_model().objects.create_user(username='no-clm-read-permission')
+        client = Client()
+        client.force_login(user)
+
+        response = client.get(reverse('devices:devices_certificate_lifecycle_management', kwargs={'pk': device.pk}))
+
+        assert response.status_code == HTTPStatus.FORBIDDEN
+
 
 @pytest.mark.django_db
 class TestDeviceCreateAddOnboardingTypeView:
@@ -841,23 +887,14 @@ class TestIssuedCredentialRevocationView:
     def test_revoke_already_revoked_certificate_coverage(
         self, admin_client: Client, device_instance: dict[str, Any]
     ) -> None:
-        """Mocks the certificate status to REVOKED to hit the error message."""
+        """Show a clear error when all certificates are already revoked."""
         device = device_instance['device']
 
-        url = reverse('devices:devices_credential_revoke', kwargs={'pk': 1})
+        issued = issue_test_credential(device, 'tls_client', common_name='Already revoked')
+        issued.revoke()
+        url = reverse('devices:devices_credential_revoke', kwargs={'pk': issued.pk})
 
-        with patch('devices.views.revoke.AbstractIssuedCredentialRevocationView.get_object') as mock_get:
-            mock_issued_cred = Mock()
-            mock_cert = Mock()
-
-            mock_cert.certificate_status = CertificateModel.CertificateStatus.REVOKED
-            mock_issued_cred.credential.certificate_or_error = mock_cert
-            mock_issued_cred.device = device
-            mock_issued_cred.id = 1
-
-            mock_get.return_value = mock_issued_cred
-
-            response = admin_client.post(url, data={'revocation_reason': 'unspecified'}, follow=True)
+        response = admin_client.post(url, data={'revocation_reason': 'unspecified'}, follow=True)
 
         assert response.status_code == HTTPStatus.OK
         messages_list = [str(m) for m in list(response.context['messages'])]
@@ -874,6 +911,7 @@ def test_manual_profile_crl_urls_render_and_are_issued(
     mutable: bool,
 ) -> None:
     """Display CRL URLs and retain profile constraints through actual manual issuance."""
+    SecurityConfig.objects.get_or_create(pk=1)
     device = device_instance['device']
     profile_url = 'http://192.0.2.10/crl/{issuing_ca.id}'
     submitted_url = 'https://crl.example.test/crl/{issuing_ca.id}'

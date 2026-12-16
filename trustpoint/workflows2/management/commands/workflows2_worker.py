@@ -7,11 +7,11 @@ from __future__ import annotations
 
 import socket
 import time
+from threading import Event, Thread
 from typing import Any
 
 from django.core.management.base import BaseCommand
-from django.db import close_old_connections, connection
-from django.utils import timezone
+from django.db import DatabaseError, close_old_connections, connection, connections
 
 from workflows2.engine.executor import WorkflowExecutor
 from workflows2.models import Workflow2WorkerHeartbeat
@@ -104,30 +104,40 @@ class Command(BaseCommand):
             )
         )
 
-        last_beat = timezone.now()
-        while True:
-            close_old_connections()
+        stop_heartbeat = Event()
 
-            now = timezone.now()
-            if (now - last_beat).total_seconds() >= HEARTBEAT_INTERVAL_SECONDS:
-                Workflow2WorkerHeartbeat.beat(worker_id)
-                last_beat = now
-
+        def refresh_heartbeat() -> None:
             try:
-                stats = worker.tick()
-            except Exception as exc:  # noqa: BLE001
-                self.stderr.write(self.style.ERROR(f'[workflows2_worker] tick() crashed: {type(exc).__name__}: {exc}'))
+                while not stop_heartbeat.wait(HEARTBEAT_INTERVAL_SECONDS):
+                    try:
+                        close_old_connections()
+                        Workflow2WorkerHeartbeat.beat(worker_id)
+                    except DatabaseError as exc:
+                        self.stderr.write(self.style.ERROR(f'[workflows2_worker] heartbeat failed: {exc}'))
+            finally:
+                connections.close_all()
+
+        heartbeat = Thread(target=refresh_heartbeat, daemon=True)
+        heartbeat.start()
+        try:
+            while True:
+                close_old_connections()
+                try:
+                    stats = worker.tick()
+                except Exception as exc:  # noqa: BLE001
+                    self.stderr.write(
+                        self.style.ERROR(f'[workflows2_worker] tick() crashed: {type(exc).__name__}: {exc}')
+                    )
+                else:
+                    if stats.claimed or stats.recovered:
+                        self.stdout.write(
+                            f'[workflows2_worker] claimed={stats.claimed} processed={stats.processed} '
+                            f'next_jobs={stats.created_next_jobs} skipped={stats.skipped} '
+                            f'recovered={stats.recovered}'
+                        )
+                    if once:
+                        return
                 time.sleep(sleep_seconds)
-                continue
-
-            if stats.claimed or stats.recovered:
-                self.stdout.write(
-                    f'[workflows2_worker] claimed={stats.claimed} processed={stats.processed} '
-                    f'next_jobs={stats.created_next_jobs} skipped={stats.skipped} '
-                    f'recovered={stats.recovered}'
-                )
-
-            if once:
-                return
-
-            time.sleep(sleep_seconds)
+        finally:
+            stop_heartbeat.set()
+            heartbeat.join(timeout=1)

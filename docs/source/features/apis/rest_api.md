@@ -237,7 +237,7 @@ validity hours are preserved when generating a CRL.
 
 The new inventory tracks historical and unassociated CRLs:
 
-- `GET /api/crls/`: list CRLs; filter by `ca`, `is_active`, or `crl_number`.
+- `GET /api/crls/`: list paginated CRL metadata. Filter by `ca`, `is_active`, or `crl_number`.
 - `POST /api/crls/`: upload `crl_file` in PEM or DER encoding, with optional
   `ca` and `set_active` (default true). When a CA is supplied, its subject
   and signature must match the CRL. Unassociated CRLs remain inactive.
@@ -527,8 +527,9 @@ they include the OPC UA password and are not exposed here.
 `GET /api/backup-files/` lists the dump files in the backup directory with
 `size_bytes` and UTC timestamps; `GET /api/backup-files/{filename}/` returns one
 entry. `POST /api/backup-files/` runs the same `trustpointbackup` command as the
-management page and returns the new file with `201`; the request blocks until the
-dump is written. `GET /api/backup-files/{filename}/download/` streams the file,
+management page in a background job and returns `202 Accepted` with a job ID and
+a `Location` header for the status endpoint. The status includes the filename
+once the backup completes. `GET /api/backup-files/{filename}/download/` streams the file,
 or a ZIP bundle with its manifest when the sidecar exists. All require
 `manage_backups`.
 

@@ -20,16 +20,18 @@ User = get_user_model()
 class DefaultOrganizationTest(TestCase):
     """Tests for the default Trustpoint organization."""
 
-    def test_create_command_updates_default_organization_attributes(self) -> None:
-        """The initializer sets OU, state, and locality on an existing default organization."""
-        OrganizationModel.objects.create(pk=1, name='trustpoint', organization='trustpoint')
+    def test_create_command_preserves_existing_organization_attributes(self) -> None:
+        """Rerunning the initializer preserves the operator's organization."""
+        OrganizationModel.objects.create(
+            pk=1, name='Site organization', organization='Site', organization_unit='Operations'
+        )
 
         call_command('create_organization')
 
         organization = OrganizationModel.objects.get(pk=1)
-        assert organization.organization_unit == 'Industrial Security'
-        assert organization.state == 'BW'
-        assert organization.locality == 'Freudenstadt'
+        assert organization.name == 'Site organization'
+        assert organization.organization == 'Site'
+        assert organization.organization_unit == 'Operations'
 
     def test_user_creation_creates_default_organization_attributes(self) -> None:
         """User creation populates the default organization when it creates it."""

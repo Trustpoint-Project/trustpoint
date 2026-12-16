@@ -3,10 +3,12 @@
 
 """Views for the Organization management section of the management app."""
 
+from copy import copy
 from typing import Any
 
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.forms import BaseModelForm
 from django.http import HttpResponse
 from django.urls import reverse_lazy
@@ -59,18 +61,19 @@ class OrganizationCreateView(
         """Save the new organization, write audit log, and show a success message."""
         if not self.request.user.has_perm(AppPermissions.MANAGE_ORGANIZATIONS):
             raise PermissionDenied
-        response = super().form_valid(form)
-        if not self.object:
-            return response
+        with transaction.atomic():
+            response = super().form_valid(form)
+            if not self.object:
+                return response
 
-        actor = self.request.user if self.request.user.is_authenticated else None
-        AuditLog.create_entry(
-            operation_type=AuditLog.OperationType.ORGANIZATION_UPDATED,
-            target=self.object,
-            target_display=f'Organization: {self.object.name}',
-            actor=actor,
-            details={'action': 'created'},
-        )
+            actor = self.request.user if self.request.user.is_authenticated else None
+            AuditLog.create_entry(
+                operation_type=AuditLog.OperationType.ORGANIZATION_UPDATED,
+                target=self.object,
+                target_display=f'Organization: {self.object.name}',
+                actor=actor,
+                details={'action': 'created'},
+            )
 
         messages.success(
             self.request,
@@ -96,16 +99,17 @@ class OrganizationEditView(
         """Save organization changes, write audit log, and show a success message."""
         if not self.request.user.has_perm(AppPermissions.MANAGE_ORGANIZATIONS):
             raise PermissionDenied
-        response = super().form_valid(form)
+        with transaction.atomic():
+            response = super().form_valid(form)
 
-        actor = self.request.user if self.request.user.is_authenticated else None
-        AuditLog.create_entry(
-            operation_type=AuditLog.OperationType.ORGANIZATION_UPDATED,
-            target=self.object,
-            target_display=f'Organization: {self.object.name}',
-            actor=actor,
-            details={'action': 'updated'},
-        )
+            actor = self.request.user if self.request.user.is_authenticated else None
+            AuditLog.create_entry(
+                operation_type=AuditLog.OperationType.ORGANIZATION_UPDATED,
+                target=self.object,
+                target_display=f'Organization: {self.object.name}',
+                actor=actor,
+                details={'action': 'updated'},
+            )
 
         messages.success(
             self.request,
@@ -135,18 +139,21 @@ class OrganizationDeleteView(
         if not self.request.user.has_perm(AppPermissions.MANAGE_ORGANIZATIONS):
             raise PermissionDenied
         self.object = self.get_object()
+        audit_target = copy(self.object)
 
         actor = self.request.user if self.request.user.is_authenticated else None
-        AuditLog.create_entry(
-            operation_type=AuditLog.OperationType.ORGANIZATION_UPDATED,
-            target=self.object,
-            target_display=f'Organization: {self.object.name}',
-            actor=actor,
-            details={'action': 'deleted'},
-        )
+        with transaction.atomic():
+            response = super().form_valid(form)
+            AuditLog.create_entry(
+                operation_type=AuditLog.OperationType.ORGANIZATION_UPDATED,
+                target=audit_target,
+                target_display=f'Organization: {audit_target.name}',
+                actor=actor,
+                details={'action': 'deleted'},
+            )
 
         messages.success(
             self.request,
-            _('Organization "%(name)s" deleted successfully.') % {'name': self.object.name},
+            _('Organization "%(name)s" deleted successfully.') % {'name': audit_target.name},
         )
-        return super().form_valid(form)
+        return response

@@ -32,12 +32,13 @@ from crypto.domain.errors import (
     CryptoError,
     KeyAlreadyExistsError,
     KeyNotFoundError,
+    MechanismUnsupportedError,
     ProviderConfigurationError,
     ProviderUnavailableError,
     UnsupportedKeySpecError,
 )
 from crypto.domain.refs import ManagedKeyVerificationStatus
-from crypto.domain.specs import EcKeySpec, KeySpec, RsaKeySpec, algorithm_for_key_spec
+from crypto.domain.specs import DecryptRequest, EcKeySpec, KeySpec, RsaKeySpec, RsaPadding, algorithm_for_key_spec
 from pkcs11 import Attribute, KeyType, Mechanism, ObjectClass, PKCS11Error
 from pkcs11 import lib as pkcs11_lib
 from pkcs11.exceptions import TokenNotPresent, TokenNotRecognised, UserAlreadyLoggedIn
@@ -269,6 +270,28 @@ class Pkcs11Backend(LoggerMixin):
         if key.algorithm is KeyAlgorithm.EC:
             return encode_ecdsa_signature(signature)
         return bytes(signature)
+
+    def decrypt(self, *, key: Pkcs11ManagedKeyBinding, ciphertext: bytes, request: DecryptRequest) -> bytes:
+        """Decrypt bytes using a managed PKCS#11 RSA key binding."""
+        if key.algorithm is not KeyAlgorithm.RSA:
+            msg = f'RSA decryption is not supported for {key.algorithm.value!r} PKCS#11 keys.'
+            raise MechanismUnsupportedError(msg)
+        if request.padding is not RsaPadding.PKCS1V15:
+            msg = f'Unsupported RSA padding {request.padding.value!r}.'
+            raise MechanismUnsupportedError(msg)
+        capabilities = self.probe_capabilities()
+        if not capabilities.supports(Mechanism.RSA_PKCS):
+            msg = 'Token does not support PKCS#11 RSA PKCS#1 v1.5 decryption (CKM_RSA_PKCS).'
+            raise MechanismUnsupportedError(msg)
+
+        try:
+            with self._session_pool_for_token().session() as session:
+                private_key = self._locator.private_key(session, key)
+                return bytes(cast('Any', private_key).decrypt(ciphertext, mechanism=Mechanism.RSA_PKCS))
+        except CryptoError:
+            raise
+        except PKCS11Error as exc:
+            raise map_pkcs11_error(exc, operation='decryption') from exc
 
     def destroy_managed_key(self, key: Pkcs11ManagedKeyBinding) -> None:
         """Best-effort removal of the provider objects for a managed key binding."""

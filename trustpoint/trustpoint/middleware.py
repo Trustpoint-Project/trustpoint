@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.contrib.auth.views import redirect_to_login
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils.deprecation import MiddlewareMixin
@@ -59,7 +60,7 @@ class TrustpointLoginRequiredMiddleware(LoggerMixin):
             return self.get_response(request)
 
         if not authenticated and not request.path_info.startswith(self.login_path):
-            return redirect(self.login_path)
+            return redirect_to_login(request.get_full_path(), self.login_path)
 
         return self.get_response(request)
 

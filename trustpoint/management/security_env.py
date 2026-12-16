@@ -20,7 +20,7 @@ from pki.opc_ua_security_policy import OPC_UA_SECURITY_POLICIES
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from management.models.security import _SecurityModeDefaults
+    from management.models.security import SecurityConfig, _SecurityModeDefaults
 
 
 class SecurityConfigurationError(ValueError):
@@ -385,6 +385,20 @@ def effective_security_defaults(
     return defaults
 
 
+def _preserve_unconfigured_policy(
+    config: SecurityConfig,
+    effective: dict[str, object],
+    restrictions: SecurityRestrictions,
+) -> None:
+    """Apply explicit restrictions to the stored policy when no preset reset was requested."""
+    for field in effective:
+        if _is_unset(getattr(restrictions, field, UNSET)):
+            effective[field] = getattr(config, field)
+
+    if not _is_unset(restrictions.allow_cmp_hmac_sha1):
+        _apply_cmp_hmac_restrictions(effective, restrictions, config.security_mode)
+
+
 def synchronize_security_config() -> bool:
     """Apply the environment policy; keep the stored mode when TP_SECURITY_MODE is unset."""
     from django.db import transaction
@@ -395,11 +409,11 @@ def synchronize_security_config() -> bool:
     with transaction.atomic():
         config = SecurityConfig.objects.select_for_update().filter(pk=1).first()
         configured_mode = _raw_environment(None, 'TP_SECURITY_MODE')
-        if config is not None and (isinstance(configured_mode, _Unset) or not configured_mode):
-            mode = config.security_mode
-        else:
-            mode = security_mode_from_environment()
+        preserve_policy = isinstance(configured_mode, _Unset) or not configured_mode
+        mode = config.security_mode if config is not None and preserve_policy else security_mode_from_environment()
         effective = effective_security_defaults(mode, restrictions)
+        if config is not None and preserve_policy:
+            _preserve_unconfigured_policy(config, effective, restrictions)
         if config is not None and _is_unset(restrictions.allow_user_defined_device_secrets):
             effective['allow_user_defined_device_secrets'] = config.allow_user_defined_device_secrets
         if effective['allow_user_defined_device_secrets'] and effective['credential_ttl_seconds'] is not None:
@@ -423,8 +437,13 @@ def synchronize_security_config() -> bool:
         if config is None:
             config = SecurityConfig(pk=1, security_mode=mode)
         config.security_mode = mode
-        config.apply_security_settings(save=False)
-        if effective['allow_self_signed_ca_creation'] is False and restrictions.auto_gen_pki is UNSET:
+        if (
+            effective['allow_self_signed_ca_creation'] is False
+            and restrictions.auto_gen_pki is UNSET
+            and (
+                not preserve_policy or config._state.adding or not _is_unset(restrictions.allow_self_signed_ca_creation)
+            )
+        ):
             effective['auto_gen_pki'] = False
         for field, value in effective.items():
             if (

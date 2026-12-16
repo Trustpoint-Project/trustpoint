@@ -21,10 +21,8 @@ from django.views import View
 from management.models.workflows2 import WorkflowExecutionConfig
 from request.cmp_transaction_state import CmpTransactionState
 from trustpoint.page_context import PageContextMixin
-from workflows2.engine.executor import WorkflowExecutor
 from workflows2.models import Workflow2Approval, Workflow2Instance, Workflow2Job, Workflow2Run
 from workflows2.services.dispatch import WorkflowDispatchService
-from workflows2.services.runtime import WorkflowRuntimeService
 from workflows2.services.transitions import (
     WorkflowInstanceTransitionService,
     WorkflowRunTransitionService,
@@ -225,17 +223,9 @@ class Workflow2RunDetailView(WF2DefPermReqMixin, PageContextMixin, LoginRequired
             instance__run=run,
             status=Workflow2Approval.STATUS_PENDING,
         ).count()
-        terminal_instance_statuses = {
-            *WorkflowInstanceTransitionService.TERMINAL_STATUSES,
-        }
-        inline_skipped_statuses = terminal_instance_statuses | {
-            Workflow2Instance.STATUS_AWAITING,
-            Workflow2Instance.STATUS_PAUSED,
-            Workflow2Instance.STATUS_ERROR,
-        }
         cfg = WorkflowExecutionConfig.load()
         can_run_inline = str(cfg.mode).lower() != WorkflowExecutionConfig.Mode.INLINE and any(
-            inst.status not in inline_skipped_statuses for inst in instances
+            WorkflowInstanceTransitionService.is_resumable(inst.status) for inst in instances
         )
         can_cancel = run.status in {
             Workflow2Run.STATUS_QUEUED,
@@ -305,29 +295,26 @@ class Workflow2RunRunInlineView(WF2DefPermReqMixin, LoginRequiredMixin, View):
             messages.info(request, _('Inline execution is already handled by the workflow execution mode.'))
             return redirect('workflows2:runs-detail', run_id=run.id)
 
-        executor = WorkflowExecutor()
-        runtime = WorkflowRuntimeService(executor=executor)
-
-        insts = list(Workflow2Instance.objects.filter(run=run).order_by('created_at'))
-
-        try:
-            for inst in insts:
-                if inst.status in {
-                    *WorkflowInstanceTransitionService.TERMINAL_STATUSES,
-                    Workflow2Instance.STATUS_AWAITING,
-                    Workflow2Instance.STATUS_PAUSED,
-                    Workflow2Instance.STATUS_ERROR,
-                }:
-                    continue
-                runtime.run_instance(inst)
-
-            runtime.recompute_run_status(run)
-            messages.success(request, _('Run executed inline (all runnable instances processed).'))
-        except Exception as e:  # noqa: BLE001
-            messages.error(
-                request,
-                _('Inline run failed: %(type)s: %(error)s') % {'type': type(e).__name__, 'error': e},
+        dispatch = WorkflowDispatchService()
+        with transaction.atomic():
+            instances = list(
+                Workflow2Instance.objects.select_for_update()
+                .filter(
+                    run=run,
+                    status__in=WorkflowInstanceTransitionService.RESUMABLE_STATUSES,
+                )
+                .order_by('pk')
             )
+            for instance in instances:
+                Workflow2Job.fail_running_for_resume(instance)
+                WorkflowInstanceTransitionService.mark_queued(instance)
+                save_instance_status(instance)
+                dispatch.continue_instance(instance=instance, drain=False)
+        if instances:
+            dispatch.drain_pending_jobs_if_inline(run_id=str(run.pk), force=True, raise_on_limit=False)
+            messages.success(request, _('Resumed eligible workflow instances.'))
+        else:
+            messages.info(request, _('This run has no errored or paused instances to resume.'))
 
         return redirect('workflows2:runs-detail', run_id=run.id)
 
@@ -343,6 +330,10 @@ class Workflow2RunCancelView(WF2DefPermReqMixin, LoginRequiredMixin, View):
             # Lock instances before the run, matching the worker's instance -> run order.
             insts = list(Workflow2Instance.objects.select_for_update().filter(run_id=run.id))
             run = Workflow2Run.objects.select_for_update().get(id=run.id)
+
+            if run.status in WorkflowRunTransitionService.TERMINAL_STATUSES:
+                messages.info(request, _('Only a run that has not ended can be cancelled.'))
+                return redirect('workflows2:runs-detail', run_id=run.id)
 
             Workflow2Job.objects.filter(
                 instance__in=insts,

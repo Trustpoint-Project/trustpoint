@@ -81,3 +81,10 @@ def test_yaml_aliases_and_nested_values_are_preserved(parser):
         'base': {'enabled': True},
         'copy': {'enabled': True},
     }
+
+
+@pytest.mark.parametrize('parser', [load_yaml_any, parse_yaml_text])
+def test_cyclic_yaml_alias_is_rejected(parser):
+    """A self-referential alias is rejected instead of recursing in the compiler."""
+    with pytest.raises(CompileError, match='cyclic alias'):
+        parser('steps: &s { x: { type: set, vars: { a: *s } } }\n')

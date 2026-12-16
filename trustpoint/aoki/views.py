@@ -67,15 +67,18 @@ class AokiServiceMixin:
         idevid_san_uri = AokiServiceMixin.get_idevid_owner_san_uri(idevid_cert)
         # Method A: Look for direct DevOwnerID reference to the IDevID certificate
         owner_cred_ref = IDevIDReferenceModel.objects.filter(idevid_ref=idevid_san_uri).first()
-        if not owner_cred_ref:
-            # Method B: Look for DevOwnerID reference to the IDevID certificate SAN URI, if present
-            uri_refs = AokiServiceMixin.get_idevid_owner_san_uris_from_san(idevid_cert)
-            if not uri_refs:
-                return None
-            owner_cred_ref = IDevIDReferenceModel.objects.filter(idevid_ref__in=uri_refs).first()
-        if not owner_cred_ref:
-            return None
-        return AokiServiceMixin._get_matching_owner_credential(owner_cred_ref)
+        if owner_cred_ref is not None:
+            credential = AokiServiceMixin._get_matching_owner_credential(owner_cred_ref)
+            if credential is not None:
+                return credential
+        uri_refs = AokiServiceMixin.get_idevid_owner_san_uris_from_san(idevid_cert) or []
+        for uri_ref in dict.fromkeys(uri_refs):
+            owner_cred_ref = IDevIDReferenceModel.objects.filter(idevid_ref=uri_ref).first()
+            if owner_cred_ref is not None:
+                credential = AokiServiceMixin._get_matching_owner_credential(owner_cred_ref)
+                if credential is not None:
+                    return credential
+        return None
 
     @staticmethod
     def _get_matching_owner_credential(reference: IDevIDReferenceModel) -> CredentialModel | None:

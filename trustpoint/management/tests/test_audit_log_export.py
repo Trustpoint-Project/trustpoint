@@ -427,6 +427,22 @@ def test_checkpoint_limit_bounds_loaded_history(
     assert len(loaded) == audit_log_export.MAX_EXPORT_CHECKPOINTS + 1
 
 
+def test_filtered_export_stays_available_after_checkpoint_limit(
+    credential: TraceabilityCredentialModel, target: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Filtered evidence remains verifiable without loading all earlier checkpoints."""
+    enable_signing(credential)
+    for _ in range(3):
+        make_entry(target)
+        create_checkpoint()
+    monkeypatch.setattr(audit_log_export, 'MAX_EXPORT_CHECKPOINTS', 1)
+
+    entry = AuditLog.objects.order_by('-sequence').first()
+    document = create_evidence_export(AuditLog.objects.filter(pk=entry.pk), {'target': 'test'})
+    assert len(document['evidence']['checkpoints']) == 1
+    assert verify_evidence_package(document, [trusted_certificate(credential)])['ok']
+
+
 def test_export_view_requires_only_audit_view_permission(target):
     make_entry(target)
     user = get_user_model().objects.create_user(username='audit-reader')

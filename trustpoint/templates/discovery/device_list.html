@@ -29,6 +29,13 @@
                 <span class="badge text-bg-warning">
                     {% trans "Scanning Active" %}
                 </span>
+            {% elif scan_outcome %}
+                <span class="badge text-bg-secondary">
+                    {% blocktrans %}Last scan: {{ scan_outcome }}{% endblocktrans %}
+                    {% if failed_hosts %}
+                        {% blocktrans count failures=failed_hosts %}({{ failures }} failed host){% plural %}({{ failures }} failed hosts){% endblocktrans %}
+                    {% endif %}
+                </span>
             {% else %}
                 <span class="badge text-bg-success">
                     {% trans "System Ready" %}

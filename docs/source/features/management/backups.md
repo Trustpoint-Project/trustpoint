@@ -10,7 +10,7 @@ The local backup table lists backups stored on the Trustpoint system.
 
 Available actions:
 
-- **Create Local Backup** creates a new backup on the Trustpoint system.
+- **Create Local Backup** queues a backup on the Trustpoint system. Reload the page to check the job status and download the completed backup.
 - **Download (tar.gz)** downloads selected backups as a tar archive.
 - **Download (zip)** downloads selected backups as a zip archive.
 - **Delete** removes selected local backups.
@@ -32,6 +32,12 @@ restore backups from a trusted source for an explicitly compatible release.
 A raw PostgreSQL dump must still match the intended database schema and encryption
 format. See the [backup/restore contract](../../development/architecture/backup_restore.md)
 for the separate signing-key, software KEK, and HSM recovery requirements.
+
+The setup wizard accepts restore uploads up to 8 GiB. The same limit applies to
+the decrypted or decompressed payload. The bundled HTTPS proxy allows an
+additional 1 MiB for multipart form data. If the wizard already restored to the
+configured database, select **Replace the backup previously restored by this
+wizard** to restore another backup to that database.
 
 ## SFTP backup
 

@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import math
 from typing import Any, Never
@@ -64,14 +65,36 @@ class _EncryptedFieldMixin:
             return value
         return str(value)
 
+    @staticmethod
+    def is_valid_ciphertext(value: str) -> bool:
+        """Return whether a value is decryptable ciphertext from this backend."""
+        if not value.startswith(CIPHERTEXT_PREFIX):
+            return False
+        try:
+            payload = base64.b64decode(value[len(CIPHERTEXT_PREFIX) :].encode('ascii'), validate=True)
+        except (ValueError, UnicodeEncodeError):
+            return False
+        if len(payload) < 12 + 16:
+            return False
+        try:
+            decrypt_app_secret(value)
+        except Exception:  # noqa: BLE001 - malformed or foreign text must be encrypted as plaintext
+            return False
+        return True
+
+    def validate_plaintext_value(self, value: str) -> None:
+        """Validate a plaintext value before it is encrypted."""
+
     def get_prep_value(self, value: Any) -> str | None:
         """Convert the Python representation to the database representation."""
         if value is None:
             return value
-        if isinstance(value, str) and value.startswith(CIPHERTEXT_PREFIX):
+        if isinstance(value, str) and self.is_valid_ciphertext(value):
             # Values written by dumpdata are already ciphertext; do not encrypt twice.
             return value
-        return self.encrypt_value(str(value))
+        plaintext = str(value)
+        self.validate_plaintext_value(plaintext)
+        return self.encrypt_value(plaintext)
 
     def value_to_string(self, obj: Any) -> str:
         """Serialize the stored ciphertext so dumpdata does not expose plaintext."""
@@ -94,7 +117,7 @@ class EncryptedCharField(_EncryptedFieldMixin, models.CharField[str, str]):
     description = 'Encrypted char field using Trustpoint application secrets'
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        """Store the plaintext max length while keeping the DB column large enough for ciphertext."""
+        """Store the plaintext byte budget while keeping the DB column large enough for ciphertext."""
         self._plaintext_max_length = kwargs.get('max_length')
         super().__init__(*args, **kwargs)
 
@@ -104,6 +127,21 @@ class EncryptedCharField(_EncryptedFieldMixin, models.CharField[str, str]):
         payload_length = plaintext_max_length + 12 + 16
         base64_length = 4 * math.ceil(payload_length / 3)
         return len(CIPHERTEXT_PREFIX) + base64_length
+
+    def validate_plaintext_value(self, value: str) -> None:
+        """Limit plaintext to the UTF-8 byte budget covered by the existing column size."""
+        if self._plaintext_max_length is None:
+            return
+        if len(value.encode('utf-8')) > self._plaintext_max_length:
+            raise ValidationError(
+                _('Ensure this value has at most %(max)d bytes (UTF-8).') % {'max': self._plaintext_max_length}
+            )
+
+    def validate(self, value: Any, model_instance: Any) -> None:
+        """Validate character length and the UTF-8 byte budget for ciphertext storage."""
+        super().validate(value, model_instance)
+        if isinstance(value, str) and value:
+            self.validate_plaintext_value(value)
 
     def deconstruct(self) -> tuple[str, str, list[Any], dict[str, Any]]:
         """Persist the plaintext max length in migrations."""
@@ -137,7 +175,7 @@ class EncryptedJSONField(_EncryptedFieldMixin, models.TextField[Any, Any]):
         """Accept a Python value, a JSON string, or ciphertext from loaddata."""
         if value is None or isinstance(value, (dict, list, bool, int, float)):
             return value
-        if isinstance(value, str) and value.startswith(CIPHERTEXT_PREFIX):
+        if isinstance(value, str) and self.is_valid_ciphertext(value):
             return value
         return self._parse_json(value)
 

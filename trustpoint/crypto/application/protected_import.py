@@ -8,10 +8,12 @@ from __future__ import annotations
 import base64
 from typing import TYPE_CHECKING
 
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.hazmat.primitives.asymmetric import padding as asym_padding
 
-from appsecrets.service import decrypt_app_secret, encrypt_app_secret
+from appsecrets.service import AppSecretConfigurationError, decrypt_app_secret, encrypt_app_secret
 from crypto.adapters.protected_import.bindings import (
     ProtectedImportManagedKeyBinding,
     ProtectedImportManagedKeyVerification,
@@ -21,12 +23,13 @@ from crypto.domain.algorithms import HashAlgorithmName, KeyAlgorithm
 from crypto.domain.errors import KeyNotFoundError, MechanismUnsupportedError, ProviderUnavailableError
 from crypto.domain.refs import ManagedKeyVerificationStatus
 from crypto.domain.signing import sign_with_rsa_or_ec_key
+from crypto.domain.specs import RsaPadding
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from crypto.domain.algorithms import SupportedPublicKey
-    from crypto.domain.specs import SignRequest
+    from crypto.domain.specs import DecryptRequest, SignRequest
 
 type SupportedImportedPrivateKey = rsa.RSAPrivateKey | ec.EllipticCurvePrivateKey
 
@@ -99,6 +102,20 @@ class ProtectedImportKeyOperations:
         msg = 'Protected imported-key algorithm and private-key type are inconsistent.'
         raise ProviderUnavailableError(msg)
 
+    def decrypt(self, *, key: ProtectedImportManagedKeyBinding, ciphertext: bytes, request: DecryptRequest) -> bytes:
+        """Decrypt bytes with an RSA protected imported key."""
+        if key.algorithm is not KeyAlgorithm.RSA:
+            msg = f'RSA decryption is not supported for {key.algorithm.value!r} imported keys.'
+            raise MechanismUnsupportedError(msg)
+        if request.padding is not RsaPadding.PKCS1V15:
+            msg = f'Unsupported RSA padding {request.padding.value!r}.'
+            raise MechanismUnsupportedError(msg)
+        private_key = self._load_private_key(key)
+        if not isinstance(private_key, rsa.RSAPrivateKey):
+            msg = 'Protected imported-key algorithm and private-key type are inconsistent.'
+            raise ProviderUnavailableError(msg)
+        return private_key.decrypt(ciphertext, asym_padding.PKCS1v15())
+
     def _load_private_key(self, key: ProtectedImportManagedKeyBinding) -> SupportedImportedPrivateKey:
         """Decrypt and load an imported private key."""
         try:
@@ -106,9 +123,9 @@ class ProtectedImportKeyOperations:
                 (self._decrypt_secret or decrypt_app_secret)(key.encrypted_private_key_pkcs8_der_b64).encode('ascii')
             )
             private_key = serialization.load_der_private_key(private_key_der, password=None)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, InvalidTag, AppSecretConfigurationError) as exc:
             msg = 'Failed to decrypt protected imported private key material.'
-            raise KeyNotFoundError(msg) from exc
+            raise ProviderUnavailableError(msg) from exc
 
         if isinstance(private_key, (rsa.RSAPrivateKey, ec.EllipticCurvePrivateKey)):
             return private_key

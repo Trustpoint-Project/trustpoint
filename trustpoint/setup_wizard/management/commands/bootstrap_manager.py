@@ -95,6 +95,13 @@ class Command(BaseCommand):
                     schema_editor.create_model(model)
                 else:
                     Command._add_missing_bootstrap_columns(schema_editor, model)
+        Command._encrypt_existing_bootstrap_secrets()
+
+    @staticmethod
+    def _encrypt_existing_bootstrap_secrets() -> None:
+        """Encrypt legacy plaintext passwords after the bootstrap schema is ready."""
+        for config in SetupWizardConfigModel.objects.exclude(operational_db_password=''):
+            config.save(update_fields=['operational_db_password'])
 
     @staticmethod
     def _add_missing_bootstrap_columns(schema_editor: BaseDatabaseSchemaEditor, model: type[Model]) -> None:

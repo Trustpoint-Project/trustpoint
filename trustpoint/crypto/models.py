@@ -8,6 +8,7 @@ from __future__ import annotations
 import uuid
 from typing import Any, ClassVar
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils import timezone
@@ -272,6 +273,15 @@ class CryptoProviderSoftwareConfigModel(models.Model):
         """Validate the software backend config shape."""
         if self.profile.backend_kind != BackendKind.SOFTWARE:
             raise ValidationError({'profile': 'Software config requires a software backend profile.'})
+        if self.encryption_source == SoftwareKeyEncryptionSource.DEV_PLAINTEXT and settings.DOCKER_CONTAINER:
+            raise ValidationError(
+                {
+                    'encryption_source': (
+                        'The development plaintext secret is not allowed on an installed instance. '
+                        'Use the provisioned file secret and re-issue keys protected by the old secret.'
+                    )
+                }
+            )
         if (
             self.encryption_source
             in {

@@ -28,6 +28,8 @@ from devices.secrets import (
 from onboarding.authorization import PermittedProtocolsAuthorization
 from onboarding.models import NoOnboardingConfigModel, OnboardingConfigModel, OnboardingPkiProtocol, OnboardingProtocol
 from pki.models.truststore import TruststoreModel
+from util.validation import COMMON_NAME_CHARACTERS_ERROR, validate_common_name_characters
+from util.validation import ValidationError as GeneralValidationError
 
 from .models import DeviceModel, GdsPushCertificateMapping, OpcUaGdsPushConfig
 
@@ -474,6 +476,14 @@ class DeviceSerializer(serializers.ModelSerializer[DeviceModel]):
             data.pop('initial_secrets', None)
         return data
 
+    def validate_common_name(self, value: str) -> str:
+        """Apply the same character rule as the device forms."""
+        try:
+            validate_common_name_characters(value)
+        except GeneralValidationError as exc:
+            raise serializers.ValidationError(COMMON_NAME_CHARACTERS_ERROR) from exc
+        return value
+
     def _extract_gds_push_config(self, data: dict[str, Any]) -> dict[str, Any]:
         """Accept both the dedicated config and legacy OPC request field locations."""
         config: dict[str, Any] = data.pop('opc_ua_gds_push_config', {})
@@ -514,7 +524,22 @@ class DeviceSerializer(serializers.ModelSerializer[DeviceModel]):
         """Metadata for DeviceSerializer, defining model and serialized fields."""
 
         model = DeviceModel
-        fields = '__all__'
+        fields: ClassVar[list[str]] = [
+            'id',
+            'common_name',
+            'serial_number',
+            'rfc_4122_uuid',
+            'ip_address',
+            'domain',
+            'created_at',
+            'device_type',
+            'onboarding_config',
+            'no_onboarding_config',
+            'opc_ua_gds_push_config',
+            'opc_server_port',
+            'initial_secrets',
+        ]
+        read_only_fields: ClassVar[list[str]] = ['id', 'rfc_4122_uuid', 'created_at']
 
     @transaction.atomic
     def create(self, validated_data: dict[str, Any]) -> DeviceModel:

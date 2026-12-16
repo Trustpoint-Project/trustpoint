@@ -378,15 +378,9 @@ class GenerateTlsCertificateViewTest(TestCase):
         mock_generator.generate_tls_server_credential.return_value = mock_credential_serializer
         mock_generator_class.return_value = mock_generator
 
-        # Mock the saved credential with _state attribute
-        mock_credential = Mock(spec=CredentialModel)
-        mock_credential._state = Mock()
-        mock_credential._state.db = 'default'
-        mock_save_cred.return_value = mock_credential
-
-        # Mock get_or_create
-        mock_active_tls = Mock()
-        mock_get_or_create.return_value.get_or_create.return_value = (mock_active_tls, True)
+        mock_save_cred.return_value = CredentialModel.objects.create(
+            credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER,
+        )
 
         form = Mock(spec=StartupWizardTlsCertificateForm)
         form.cleaned_data = {
@@ -408,9 +402,9 @@ class GenerateTlsCertificateViewTest(TestCase):
         # Check credential was saved
         mock_save_cred.assert_called_once()
 
-        # Check success message
+        mock_get_or_create.assert_not_called()
         messages_list = list(get_messages(self.view.request))
-        self.assertTrue(any('success' in str(msg).lower() for msg in messages_list))
+        self.assertTrue(any('Activate it to install it' in str(msg) for msg in messages_list))
 
     @patch('management.views.tls.TlsServerCredentialGenerator')
     def test_form_valid_handles_exception(self, mock_generator_class):
@@ -530,9 +524,12 @@ class ActivateTlsServerViewTest(TestCase):
         self.certificate = Mock(spec=CertificateModel)
         self.certificate.pk = 1
         self.certificate.id = 1
+        self.certificate.certificate_status = CertificateModel.CertificateStatus.OK
 
         self.credential = Mock(spec=CredentialModel)
         self.credential.id = 1
+        self.credential.certificate = self.certificate
+        self.credential.certificate_or_error = self.certificate
 
     @patch('management.views.tls.UpdateTlsCommand')
     @patch('management.views.tls.ActiveTrustpointTlsServerCredentialModel.objects.select_for_update')
@@ -576,6 +573,24 @@ class ActivateTlsServerViewTest(TestCase):
         # Check redirect
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.url, reverse('management:tls'))
+
+    @patch('management.views.tls.UpdateTlsCommand')
+    @patch('management.views.tls.CredentialModel.objects.get')
+    def test_post_rejects_expired_credential(self, mock_cred_get, mock_cmd_class):
+        """Leave the active TLS credential alone when the selected certificate has expired."""
+        from django.contrib.messages.storage.fallback import FallbackStorage
+
+        request = self.factory.post(f'/tls/activate/{self.certificate.pk}/')
+        setattr(request, 'session', 'session')
+        setattr(request, '_messages', FallbackStorage(request))
+        self.certificate.certificate_status = CertificateModel.CertificateStatus.EXPIRED
+        mock_cred_get.return_value = self.credential
+
+        response = self.view.post(request, pk=self.certificate.pk)
+
+        self.assertEqual(response.url, reverse('management:tls'))
+        mock_cmd_class.assert_not_called()
+        self.assertTrue(any('currently valid' in str(message) for message in get_messages(request)))
 
     @patch('management.views.tls.CredentialModel.objects.get')
     def test_post_with_nonexistent_credential(self, mock_cred_get):

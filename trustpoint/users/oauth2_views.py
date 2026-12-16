@@ -21,7 +21,9 @@ from rest_framework_simplejwt.authentication import default_user_authentication_
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.serializers import TokenObtainSerializer, TokenRefreshSerializer
 from rest_framework_simplejwt.settings import api_settings
+from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
 from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.utils import datetime_from_epoch
 from rest_framework_simplejwt.views import TokenObtainPairView
 
 from management.models import PasswordPolicy
@@ -136,6 +138,21 @@ class RestTokenRefreshSerializer(TokenRefreshSerializer):
         user = TrustpointUser.objects.filter(pk=user_id).only('api_token_version').first() if user_id else None
         if user is None or not rest_token_version_matches(user, refresh):
             raise InvalidToken(_('This refresh token was revoked. Sign in again.'))
+        if api_settings.ROTATE_REFRESH_TOKENS and api_settings.BLACKLIST_AFTER_ROTATION:
+            jti = refresh[api_settings.JTI_CLAIM]
+            outstanding, _created = OutstandingToken.objects.get_or_create(
+                jti=jti,
+                defaults={
+                    'user_id': user.pk,
+                    'token': attrs['refresh'],
+                    'created_at': refresh.current_time,
+                    'expires_at': datetime_from_epoch(refresh['exp']),
+                },
+            )
+            with transaction.atomic():
+                # Take a writer lock before rechecking the blacklist, including on SQLite.
+                OutstandingToken.objects.filter(pk=outstanding.pk).update(jti=jti)
+                return super().validate(attrs)
         return super().validate(attrs)
 
 

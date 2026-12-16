@@ -13,8 +13,9 @@ from typing import Any
 from django.contrib import messages
 from django.contrib.auth.models import Group, Permission
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.forms import BaseModelForm
-from django.http import HttpResponse, HttpResponseRedirect
+from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.urls import reverse_lazy
 from django.utils.translation import gettext_lazy as _
 from django.views.generic.edit import CreateView, DeleteView, UpdateView
@@ -30,8 +31,24 @@ from management.serializer.role import PermissionSerializer, RoleSerializer
 from mcp_api.audit import group_has_mcp_access, record_mcp_access_permission_change
 from trustpoint.logger import LoggerMixin
 from trustpoint.views.base import ContextDataMixin, SuperuserRequiredMixin
+from users import audit
 from users.form import GroupPermissionForm
+from users.models import TrustpointUser
 from users.permissions import AppPermissions
+
+
+def _audit_actor(request: HttpRequest) -> TrustpointUser | None:
+    """Return the authenticated user for audit entries."""
+    return request.user if request.user.is_authenticated else None
+
+
+def _role_snapshot(group: Group) -> dict[str, object]:
+    """Return the audit-relevant role name and permission set."""
+    permissions = sorted(
+        f'{app_label}.{codename}'
+        for app_label, codename in group.permissions.values_list('content_type__app_label', 'codename')
+    )
+    return {'name': group.name, 'permissions': permissions}
 
 
 def _is_modification_protected(group: Group) -> bool:
@@ -103,16 +120,25 @@ class RoleCreateView(
         """
         if not self.request.user.has_perm(AppPermissions.MANAGE_ROLES):
             raise PermissionDenied
-        response = super().form_valid(form)
-        name = self.object.name if self.object else ''
-        if self.object is not None:
-            record_mcp_access_permission_change(
-                actor=self.request.user,
-                group=self.object,
-                before=False,
-                after=group_has_mcp_access(self.object),
-                action='created',
-            )
+        actor = _audit_actor(self.request)
+        with transaction.atomic():
+            response = super().form_valid(form)
+            name = self.object.name if self.object else ''
+            if self.object is not None:
+                audit.record_role_definition_changed(
+                    role=self.object,
+                    action='created',
+                    actor=actor,
+                    before=None,
+                    after=_role_snapshot(self.object),
+                )
+                record_mcp_access_permission_change(
+                    actor=self.request.user,
+                    group=self.object,
+                    before=False,
+                    after=group_has_mcp_access(self.object),
+                    action='created',
+                )
         messages.success(
             self.request,
             _('Role "%(name)s" created successfully.') % {'name': name},
@@ -169,24 +195,35 @@ class RoleEditView(
         """
         if not self.request.user.has_perm(AppPermissions.MANAGE_ROLES):
             raise PermissionDenied
-        original_name = self.get_object().name
+        original = self.get_object()
+        original_name = original.name
+        before_snapshot = _role_snapshot(original)
 
-        if _is_modification_protected(self.get_object()):
+        if _is_modification_protected(original):
             messages.error(
                 self.request,
                 _('Cannot modify "%(name)s": its permissions are fixed.') % {'name': original_name},
             )
             return self.render_to_response(self.get_context_data(form=form))
 
-        had_mcp_access = group_has_mcp_access(self.get_object())
-        response = super().form_valid(form)
-        record_mcp_access_permission_change(
-            actor=self.request.user,
-            group=self.object,
-            before=had_mcp_access,
-            after=group_has_mcp_access(self.object),
-            action='updated',
-        )
+        had_mcp_access = group_has_mcp_access(original)
+        actor = _audit_actor(self.request)
+        with transaction.atomic():
+            response = super().form_valid(form)
+            audit.record_role_definition_changed(
+                role=self.object,
+                action='updated',
+                actor=actor,
+                before=before_snapshot,
+                after=_role_snapshot(self.object),
+            )
+            record_mcp_access_permission_change(
+                actor=self.request.user,
+                group=self.object,
+                before=had_mcp_access,
+                after=group_has_mcp_access(self.object),
+                action='updated',
+            )
         messages.success(
             self.request,
             _('Role "%(name)s" updated successfully.') % {'name': self.object.name},
@@ -246,14 +283,25 @@ class RoleDeleteView(
             return HttpResponseRedirect(self.success_url)
 
         had_mcp_access = group_has_mcp_access(self.object)
-        response = super().form_valid(form)
-        record_mcp_access_permission_change(
-            actor=self.request.user,
-            group=self.object,
-            before=had_mcp_access,
-            after=False,
-            action='deleted',
-        )
+        before_snapshot = _role_snapshot(self.object)
+        deleted_role = type(self.object).objects.get(pk=self.object.pk)
+        actor = _audit_actor(self.request)
+        with transaction.atomic():
+            response = super().form_valid(form)
+            audit.record_role_definition_changed(
+                role=deleted_role,
+                action='deleted',
+                actor=actor,
+                before=before_snapshot,
+                after=None,
+            )
+            record_mcp_access_permission_change(
+                actor=self.request.user,
+                group=self.object,
+                before=had_mcp_access,
+                after=False,
+                action='deleted',
+            )
         messages.success(
             self.request,
             _('Role "%(name)s" deleted successfully.') % {'name': self.object.name},
@@ -270,27 +318,44 @@ class RoleViewSet(viewsets.ModelViewSet[Group]):
     permission_classes = (IsSuperUser,)
 
     def perform_create(self, serializer: Any) -> None:
-        """Create the role and audit any MCP access grant."""
-        group = serializer.save()
-        record_mcp_access_permission_change(
-            actor=self.request.user,
-            group=group,
-            before=False,
-            after=group_has_mcp_access(group),
-            action='created',
-        )
+        """Create the role and audit the definition and any MCP access grant."""
+        with transaction.atomic():
+            group = serializer.save()
+            audit.record_role_definition_changed(
+                role=group,
+                action='created',
+                actor=_audit_actor(self.request),
+                before=None,
+                after=_role_snapshot(group),
+            )
+            record_mcp_access_permission_change(
+                actor=self.request.user,
+                group=group,
+                before=False,
+                after=group_has_mcp_access(group),
+                action='created',
+            )
 
     def perform_update(self, serializer: Any) -> None:
-        """Update the role and audit any MCP access change."""
+        """Update the role and audit the definition and any MCP access change."""
+        before_snapshot = _role_snapshot(serializer.instance)
         had_mcp_access = group_has_mcp_access(serializer.instance)
-        group = serializer.save()
-        record_mcp_access_permission_change(
-            actor=self.request.user,
-            group=group,
-            before=had_mcp_access,
-            after=group_has_mcp_access(group),
-            action='updated',
-        )
+        with transaction.atomic():
+            group = serializer.save()
+            audit.record_role_definition_changed(
+                role=group,
+                action='updated',
+                actor=_audit_actor(self.request),
+                before=before_snapshot,
+                after=_role_snapshot(group),
+            )
+            record_mcp_access_permission_change(
+                actor=self.request.user,
+                group=group,
+                before=had_mcp_access,
+                after=group_has_mcp_access(group),
+                action='updated',
+            )
 
     def update(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         """Update the role, refusing changes to fixed built-in roles."""
@@ -320,14 +385,24 @@ class RoleViewSet(viewsets.ModelViewSet[Group]):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         had_mcp_access = group_has_mcp_access(instance)
-        response = super().destroy(request, *args, **kwargs)
-        record_mcp_access_permission_change(
-            actor=request.user,
-            group=instance,
-            before=had_mcp_access,
-            after=False,
-            action='deleted',
-        )
+        before_snapshot = _role_snapshot(instance)
+        deleted_role = Group.objects.get(pk=instance.pk)
+        with transaction.atomic():
+            response = super().destroy(request, *args, **kwargs)
+            audit.record_role_definition_changed(
+                role=deleted_role,
+                action='deleted',
+                actor=_audit_actor(request),
+                before=before_snapshot,
+                after=None,
+            )
+            record_mcp_access_permission_change(
+                actor=request.user,
+                group=instance,
+                before=had_mcp_access,
+                after=False,
+                action='deleted',
+            )
         return response
 
     @action(detail=False, methods=['get'], url_path='available-permissions')

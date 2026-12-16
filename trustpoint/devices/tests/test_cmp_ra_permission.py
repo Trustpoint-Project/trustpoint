@@ -12,6 +12,7 @@ from onboarding.models import NoOnboardingConfigModel
 from pki.models import CaModel
 from request.request_context import CmpCertificateRequestContext
 from request.security_hardening import validate_cmp_proof_of_possession
+from management.models import SecurityConfig
 
 
 @pytest.mark.django_db
@@ -57,6 +58,8 @@ def test_ra_permission_survives_rename_and_can_be_revoked(device_instance):
 @pytest.mark.django_db
 @pytest.mark.parametrize('uses_onboarding', [False, True])
 def test_clm_forms_do_not_accept_a_manual_ra_permission(request, uses_onboarding):
+    policy, _ = SecurityConfig.objects.get_or_create(pk=1, security_mode=SecurityConfig.SecurityModeChoices.LAB)
+    policy.apply_security_settings()
     fixture_name = 'device_instance_onboarding' if uses_onboarding else 'device_instance'
     device = request.getfixturevalue(fixture_name)['device']
     form_type = ClmDeviceModelOnboardingForm if uses_onboarding else ClmDeviceModelNoOnboardingForm

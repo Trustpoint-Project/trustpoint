@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
 from typing import ClassVar
 
 from django.conf import settings
@@ -13,9 +12,9 @@ from django.db import models
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django_q.models import Schedule
-from django_q.tasks import schedule
 
 from trustpoint.logger import LoggerMixin
+from util.scheduling import upsert_schedule
 
 
 class CaRolloverStrategyType(models.TextChoices):
@@ -177,6 +176,16 @@ class CaRolloverModel(LoggerMixin, models.Model):
         self.started_at = timezone.now()
         self.save(update_fields=['state', 'started_at'])
 
+    def require_usable_replacement(self) -> None:
+        """Ensure the replacement can accept enrollment at cutover."""
+        replacement = self.new_issuing_ca
+        if replacement is not None and replacement.is_active and replacement.credential is not None:
+            certificate = replacement.credential.certificate
+            if certificate is not None and certificate.certificate_status == certificate.CertificateStatus.OK:
+                return
+        msg = 'The replacement CA must be active and have a currently valid issuing certificate.'
+        raise ValueError(msg)
+
     def transition_to_transition(self) -> None:
         """Transition from PREPARATION to TRANSITION.
 
@@ -185,6 +194,7 @@ class CaRolloverModel(LoggerMixin, models.Model):
         if self.state != CaRolloverState.PREPARATION:
             msg = f'Cannot transition to TRANSITION state from {self.get_state_display()}.'
             raise ValueError(msg)
+        self.require_usable_replacement()
         self.state = CaRolloverState.TRANSITION
         self.save(update_fields=['state'])
 
@@ -196,6 +206,7 @@ class CaRolloverModel(LoggerMixin, models.Model):
         if self.state != CaRolloverState.TRANSITION:
             msg = f'Cannot complete rollover in state {self.get_state_display()}.'
             raise ValueError(msg)
+        self.require_usable_replacement()
         self.state = CaRolloverState.COMPLETED
         self.completed_at = timezone.now()
         self.save(update_fields=['state', 'completed_at'])
@@ -237,36 +248,26 @@ class CaRolloverModel(LoggerMixin, models.Model):
         return [device.common_name for device in devices if not deployed.get(device.pk, False)]
 
     def schedule_transition_check(self) -> None:
-        """Schedule a task to check if this rollover should transition from PREPARATION to TRANSITION.
-
-        Creates a scheduled task in Django-Q2 that will execute at the transition_scheduled_at time.
-        If no transition time is set, schedules a periodic check instead.
-        """
+        """Schedule the automatic transition when a transition time is configured."""
         if self.state != CaRolloverState.PREPARATION:
             self.logger.debug('Rollover %s is not in PREPARATION state, skipping scheduling', self.id)
             return
 
-        base_name = f'rollover_transition_check_{self.id}'
-        Schedule.objects.filter(name__startswith=base_name).delete()
+        name = f'rollover_transition_check_{self.id}'
+        Schedule.objects.filter(name__startswith=f'{name}_').delete()
+        if self.transition_scheduled_at is None:
+            Schedule.objects.filter(name=name).delete()
+            return
 
-        if self.transition_scheduled_at:
-            schedule(
-                'pki.tasks.check_rollover_transition',
-                self.id,
-                schedule_type='O',
-                next_run=self.transition_scheduled_at,
-                name=f'{base_name}_{self.transition_scheduled_at.timestamp()}',
-            )
-            self.logger.info(
-                'Scheduled automatic transition check for rollover %s at %s', self.id, self.transition_scheduled_at
-            )
-        else:
-            check_time = timezone.now() + timedelta(minutes=5)
-            schedule(
-                'pki.tasks.check_rollover_transition',
-                self.id,
-                schedule_type='O',
-                next_run=check_time,
-                name=f'{base_name}_{check_time.timestamp()}',
-            )
-            self.logger.info('Scheduled periodic transition check for rollover %s', self.id)
+        upsert_schedule(
+            name=name,
+            func='pki.tasks.check_rollover_transition',
+            defaults={
+                'args': (self.id,),
+                'schedule_type': Schedule.ONCE,
+                'next_run': self.transition_scheduled_at,
+            },
+        )
+        self.logger.info(
+            'Scheduled automatic transition check for rollover %s at %s', self.id, self.transition_scheduled_at
+        )

@@ -10,6 +10,7 @@ from django.core.exceptions import PermissionDenied
 from django.http import HttpResponse
 from django.test import RequestFactory
 from rest_framework.exceptions import PermissionDenied as ApiPermissionDenied
+from rest_framework.exceptions import ValidationError as ApiValidationError
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from agents.web_views import AgentProfileDefinitionConfigView
@@ -135,24 +136,31 @@ def test_truststore_upload_requires_its_own_management_permission(view_class):
 
 
 @pytest.mark.parametrize(
-    'permissions,member,allowed',
+    'permissions,member,outcome',
     [
-        (set(), False, False),
-        ({AppPermissions.MANAGE_TRUSTSTORES}, True, False),
-        ({AppPermissions.MANAGE_CAS}, True, False),
-        ({AppPermissions.MANAGE_CAS}, False, True),
-        ({AppPermissions.MANAGE_CAS, AppPermissions.MANAGE_TRUSTSTORES}, True, True),
+        (set(), False, 'denied'),
+        ({AppPermissions.MANAGE_TRUSTSTORES}, True, 'denied'),
+        ({AppPermissions.MANAGE_CAS}, True, 'denied'),
+        ({AppPermissions.MANAGE_CAS}, False, 'deleted'),
+        ({AppPermissions.MANAGE_CAS, AppPermissions.MANAGE_TRUSTSTORES}, True, 'referenced'),
     ],
 )
-def test_certificate_deletion_preserves_unauthorized_truststore_memberships(permissions, member, allowed):
+def test_certificate_deletion_preserves_unauthorized_truststore_memberships(permissions, member, outcome):
     view = CertificateViewSet()
     view.request = Mock(user=Mock(has_perm=lambda permission: permission in permissions))
     certificate = Mock()
     certificate.trust_store_components.exists.return_value = member
-    with patch('pki.views.certificates.get_object_or_404', return_value=certificate):
-        if allowed:
+    with (
+        patch('pki.views.certificates.get_object_or_404', return_value=certificate),
+        patch('pki.views.certificates.AuditLog.create_entry'),
+    ):
+        if outcome == 'deleted':
             view.perform_destroy(certificate)
             certificate.delete.assert_called_once()
+        elif outcome == 'referenced':
+            with pytest.raises(ApiValidationError):
+                view.perform_destroy(certificate)
+            certificate.delete.assert_not_called()
         else:
             with pytest.raises(ApiPermissionDenied):
                 view.perform_destroy(certificate)

@@ -3,11 +3,11 @@
 
 """PKI filters."""
 
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 
 import django_filters
 from django import forms
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
@@ -112,18 +112,20 @@ class CertificateFilter(django_filters.FilterSet):
         del name
 
         now = timezone.now()
-        next_1_day = now + timedelta(days=1)
-        next_2_days = now + timedelta(days=2)
+        today = timezone.localdate(now)
+        zone = timezone.get_current_timezone()
+        tomorrow = datetime.combine(today + timedelta(days=1), time.min, tzinfo=zone)
+        day_after_tomorrow = datetime.combine(today + timedelta(days=2), time.min, tzinfo=zone)
         next_30_days = now + timedelta(days=30)
 
         base_queryset = queryset.filter(certificate_health_conditions(as_of=now, expiry_days=0)['valid'])
 
         if value == 'today':
-            return base_queryset.filter(not_valid_after__lte=next_1_day)
+            return base_queryset.filter(not_valid_after__lt=tomorrow)
         if value == 'tomorrow':
             return base_queryset.filter(
-                not_valid_after__gt=next_1_day,
-                not_valid_after__lte=next_2_days,
+                not_valid_after__gte=tomorrow,
+                not_valid_after__lt=day_after_tomorrow,
             )
         horizon_days = {'7_days': 7, '30_days': 30, '90_days': 90}.get(value)
         if horizon_days is not None:
@@ -174,7 +176,9 @@ class CertificateApiFilter(django_filters.FilterSet):
     ) -> QuerySet[CertificateModel]:
         """Limit certificates to the credentials issued to one device."""
         del name
-        return queryset.filter(credential__issued_credential__device_id=value).distinct()
+        return queryset.filter(
+            Q(credential__issued_credential__device_id=value) | Q(credential__remote_issued_credential__device_id=value)
+        ).distinct()
 
     class Meta:
         """Meta class configuration."""

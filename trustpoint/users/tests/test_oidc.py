@@ -45,7 +45,7 @@ from users.form import (
 from users.management_backend import INTERACTIVE_BACKEND
 from users.models import BuiltinRole, GroupProfile, OidcBrowserSession, TrustpointUser
 from users.oidc_sessions import authorize_browser_session
-from users.oidc_views import OIDC_SESSION_KEY
+from users.oidc_views import OIDC_FLOW_COOKIE_PREFIX, OIDC_SESSION_KEY
 from users.permissions import AppPermissions
 from util import encrypted_fields
 
@@ -121,7 +121,11 @@ def _token(signing_key: rsa.RSAPrivateKey, claims: dict[str, object]) -> str:
 
 def _pending_state(client: Client) -> str:
     """Return the state of the newest pending single sign-on request."""
-    return next(reversed(client.session[OIDC_SESSION_KEY].values()))['state']
+    return next(
+        key.removeprefix(OIDC_FLOW_COOKIE_PREFIX)
+        for key in reversed(client.cookies)
+        if key.startswith(OIDC_FLOW_COOKIE_PREFIX)
+    )
 
 
 def _force_oidc_login(
@@ -293,6 +297,52 @@ def test_invalid_signing_key_response_is_reported_as_a_login_error(monkeypatch: 
         oidc.validate_id_token(_config(), _metadata(), 'token', NONCE)
 
 
+def test_non_200_discovery_and_token_responses_are_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Failed provider responses must release their streaming connection."""
+    discovery = Mock(status_code=HTTPStatus.SERVICE_UNAVAILABLE)
+    exchange = Mock(status_code=HTTPStatus.BAD_REQUEST)
+    monkeypatch.setattr(oidc.requests, 'get', Mock(return_value=discovery))
+    monkeypatch.setattr(oidc.requests, 'post', Mock(return_value=exchange))
+
+    with pytest.raises(oidc.OidcError):
+        oidc.discover('https://non-200.example')
+    with pytest.raises(oidc.OidcError):
+        oidc.fetch_id_token(
+            _config(),
+            _metadata(),
+            code='code',
+            redirect_uri='https://testserver/callback/',
+            code_verifier=VERIFIER,
+        )
+
+    discovery.close.assert_called_once()
+    exchange.close.assert_called_once()
+
+
+def test_oidc_login_start_is_throttled_and_cleans_expired_sessions(
+    client: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Anonymous login starts are bounded and expired flow rows are removed inline."""
+    from django.contrib.sessions.backends.db import SessionStore
+
+    from users import oidc_views
+
+    _config().save()
+    monkeypatch.setattr(oidc, 'discover', lambda _issuer: _metadata())
+    monkeypatch.setattr(oidc_views, 'OIDC_LOGIN_RATE_PER_MINUTE', 1)
+    source = f'oidc-throttle-{time.time_ns()}'
+    monkeypatch.setattr(oidc_views, 'client_address', lambda _request: source)
+    expired = SessionStore()
+    expired.set_expiry(-1)
+    expired.create()
+
+    first = client.get(reverse('users:oidc_login'))
+    assert first.status_code == REDIRECT_STATUS
+    assert not SessionStore().exists(expired.session_key)
+    second = client.get(reverse('users:oidc_login'))
+    assert second.status_code == 429
+
+
 def test_discovery_rejects_a_different_issuer(monkeypatch: pytest.MonkeyPatch) -> None:
     """The discovered document must belong to the configured issuer."""
     payload = {**_metadata(), 'issuer': 'https://other.example'}
@@ -419,6 +469,29 @@ def test_callback_rejects_a_mismatched_state(client: Client, monkeypatch: pytest
     exchange.assert_not_called()
     # A forged callback must not cancel the attempt that is still in flight.
     assert STATE in client.session[OIDC_SESSION_KEY]
+
+
+@pytest.mark.django_db
+def test_oidc_attempts_remain_independent_for_two_tabs(client: Client, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each flow requires its own browser proof and remains consumable after another tab starts."""
+    _config().save()
+    monkeypatch.setattr(oidc, 'discover', lambda _issuer: _metadata())
+    exchange = Mock(return_value='id-token')
+    monkeypatch.setattr(oidc, 'fetch_id_token', exchange)
+    monkeypatch.setattr(oidc, 'validate_id_token', lambda *_args, **_kwargs: _claims(sub='unlinked'))
+    client.get(reverse('users:oidc_login'))
+    first = _pending_state(client)
+    client.get(reverse('users:oidc_login'))
+    second = _pending_state(client)
+    assert first != second
+
+    callback = reverse('users:oidc_callback')
+    Client().get(callback, {'state': first, 'code': 'code'})
+    exchange.assert_not_called()
+    client.get(callback, {'state': first, 'code': 'code'})
+    client.get(callback, {'state': second, 'code': 'code'})
+    client.get(callback, {'state': first, 'code': 'code'})
+    assert exchange.call_count == 2
 
 
 @pytest.mark.django_db
@@ -1043,21 +1116,23 @@ def test_admin_details_clears_a_link(client: Client) -> None:
     assert (user.oidc_issuer, user.oidc_subject) == ('', '')
 
 
-def test_ssl_context_uses_the_requests_ca_bundle(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A private-CA provider must be trusted for the JWKS fetch, not only via requests."""
-    monkeypatch.setenv('REQUESTS_CA_BUNDLE', '/run/secrets/demo-ca.pem')
-    monkeypatch.setattr(oidc.ssl, 'create_default_context', lambda cafile=None: cafile)
+def test_jwks_download_stops_at_response_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Signing-key discovery uses the same bounded reader as other OIDC responses."""
+    client = oidc._jwk_client(JWKS_URI)  # noqa: SLF001 - exercise the production key client
+    response = Mock(status_code=200)
+    response.iter_content.return_value = iter((b'large response',))
+    stream = Mock()
+    stream.__enter__ = Mock(return_value=response)
+    stream.__exit__ = Mock(return_value=False)
+    fetch = Mock(return_value=stream)
+    monkeypatch.setattr(oidc, 'MAX_OIDC_RESPONSE_BYTES', 2)
+    monkeypatch.setattr(oidc.requests, 'get', fetch)
 
-    assert oidc._ssl_context() == '/run/secrets/demo-ca.pem'  # noqa: SLF001 - test the trust configuration
-
-
-def test_ssl_context_falls_back_to_the_requests_bundle(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Without a bundle override the CA store of requests is used, not the OS store."""
-    monkeypatch.delenv('REQUESTS_CA_BUNDLE', raising=False)
-    monkeypatch.delenv('CURL_CA_BUNDLE', raising=False)
-    monkeypatch.setattr(oidc.ssl, 'create_default_context', lambda cafile=None: cafile)
-
-    assert oidc._ssl_context() == oidc.DEFAULT_CA_BUNDLE_PATH  # noqa: SLF001 - test the trust configuration
+    with pytest.raises(pyjwt.PyJWKClientConnectionError, match='could not be loaded'):
+        client.fetch_data()
+    assert fetch.call_args.kwargs['stream'] is True
+    assert fetch.call_args.kwargs['allow_redirects'] is False
+    response.close.assert_called_once()
 
 
 @pytest.mark.django_db
@@ -2075,3 +2150,21 @@ def test_management_views_protect_the_emergency_account(client: Client) -> None:
     )
     emergency.refresh_from_db()
     assert emergency.role.name == BuiltinRole.ADMIN
+
+
+def test_discovery_rejects_an_oversized_response(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A provider cannot make the worker buffer an unbounded discovery body."""
+
+    class LargeResponse:
+        status_code = HTTPStatus.OK
+
+        def iter_content(self, _chunk_size: int):
+            yield b'x' * (oidc.MAX_OIDC_RESPONSE_BYTES + 1)
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(oidc.requests, 'get', Mock(return_value=LargeResponse()))
+
+    with pytest.raises(oidc.OidcError, match='too large'):
+        oidc.discover('https://oversized.example')

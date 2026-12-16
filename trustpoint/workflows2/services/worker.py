@@ -96,8 +96,14 @@ class Workflow2DbWorker:
         t.start()
         return t
 
-    def tick(self, *, run_id: str | None = None) -> WorkerStats:
-        """Process up to one batch of queued jobs, optionally scoped to one run."""
+    def tick(
+        self,
+        *,
+        run_id: str | None = None,
+        instance_id: UUID | str | None = None,
+        deadline: float | None = None,
+    ) -> WorkerStats:
+        """Process up to one batch of queued jobs, optionally scoped to one run or instance."""
         recovered = self._recover_stale_running_jobs()
         self._purge_old_jobs()
         self._expire_due_approvals()
@@ -108,7 +114,9 @@ class Workflow2DbWorker:
         skipped = 0
 
         for _ in range(self.batch_limit):
-            job = self._claim_one(run_id=run_id)
+            if deadline is not None and time.monotonic() >= deadline:
+                break
+            job = self._claim_one(run_id=run_id, instance_id=instance_id)
             if job is None:
                 break
             claimed += 1
@@ -172,45 +180,39 @@ class Workflow2DbWorker:
         ).update(locked_until=lease_until, updated_at=now)
         return updated == 1
 
-    @transaction.atomic
     def _recover_stale_running_jobs(self) -> int:
         now = timezone.now()
 
-        qs = Workflow2Job.objects.select_for_update(skip_locked=True)
-        if connection.vendor == 'sqlite':
-            # sqlite doesn't support real row locking; still works as best-effort
-            qs = Workflow2Job.objects.select_for_update()
-
-        stale_jobs = (
-            qs.select_related('instance')
-            .filter(status=Workflow2Job.STATUS_RUNNING)
-            .filter(locked_until__isnull=False, locked_until__lte=now)
-            .order_by('locked_until', 'created_at')
-        )
+        stale_jobs = Workflow2Job.objects.filter(status=Workflow2Job.STATUS_RUNNING, locked_until__lte=now)
+        candidates = list(stale_jobs.order_by('locked_until', 'created_at').values_list('pk', 'instance_id'))
 
         count = 0
-        for job in stale_jobs:
-            inst = job.instance
-            err = 'Lease expired (worker likely crashed).'
+        for job_id, instance_id in candidates:
+            with transaction.atomic():
+                inst = Workflow2Instance.objects.select_for_update().filter(pk=instance_id).first()
+                job = stale_jobs.select_for_update().filter(pk=job_id).first()
+                if inst is None or job is None:
+                    continue
+                err = 'Lease expired (worker likely crashed).'
 
-            job.status = Workflow2Job.STATUS_FAILED
-            job.last_error = err
-            job.locked_until = None
-            job.locked_by = ''
-            job.save(update_fields=['status', 'last_error', 'locked_until', 'locked_by', 'updated_at'])
+                job.status = Workflow2Job.STATUS_FAILED
+                job.last_error = err
+                job.locked_until = None
+                job.locked_by = ''
+                job.save(update_fields=['status', 'last_error', 'locked_until', 'locked_by', 'updated_at'])
 
-            if inst.status not in {
-                *WorkflowInstanceTransitionService.TERMINAL_STATUSES,
-                *WorkflowInstanceTransitionService.WAITING_STATUSES,
-            }:
-                WorkflowInstanceTransitionService.mark_paused(inst, reason='lease_expired', message=err)
-                save_instance_status(inst)
+                if inst.status not in {
+                    *WorkflowInstanceTransitionService.TERMINAL_STATUSES,
+                    *WorkflowInstanceTransitionService.WAITING_STATUSES,
+                }:
+                    WorkflowInstanceTransitionService.mark_paused(inst, reason='lease_expired', message=err)
+                    save_instance_status(inst)
 
-            if inst.run_id:
-                run = Workflow2Run.objects.select_for_update().get(id=inst.run_id)
-                self.runtime.recompute_run_status(run)
+                if inst.run_id:
+                    run = Workflow2Run.objects.select_for_update().get(id=inst.run_id)
+                    self.runtime.recompute_run_status(run)
 
-            count += 1
+                count += 1
 
         return count
 
@@ -223,6 +225,7 @@ class Workflow2DbWorker:
             msg = 'Can only resume instances in ERROR/PAUSED state'
             raise ValueError(msg)
 
+        Workflow2Job.fail_running_for_resume(instance)
         WorkflowInstanceTransitionService.mark_queued(instance)
         save_instance_status(instance)
 
@@ -238,7 +241,7 @@ class Workflow2DbWorker:
         return self.retry_instance(instance=instance)
 
     @transaction.atomic
-    def _claim_one(self, *, run_id: str | None = None) -> Workflow2Job | None:
+    def _claim_one(self, *, run_id: str | None = None, instance_id: UUID | str | None = None) -> Workflow2Job | None:
         now = timezone.now()
         lease_until = now + timedelta(seconds=self.lease_seconds)
 
@@ -253,6 +256,8 @@ class Workflow2DbWorker:
         )
         if run_id:
             qs = qs.filter(instance__run_id=UUID(str(run_id)))
+        if instance_id:
+            qs = qs.filter(instance_id=UUID(str(instance_id)))
 
         job = qs.first()
         if job is None:
@@ -275,14 +280,10 @@ class Workflow2DbWorker:
             with transaction.atomic():
                 inst = Workflow2Instance.objects.select_for_update().get(id=job.instance_id)
 
-                if inst.status in WorkflowInstanceTransitionService.WAITING_STATUSES:
-                    skipped = True
-                    self._mark_done(job)
-                    return True, False, skipped
-
-                if inst.status in {
-                    *WorkflowInstanceTransitionService.TERMINAL_STATUSES,
-                }:
+                if inst.status in (
+                    WorkflowInstanceTransitionService.WAITING_STATUSES
+                    | WorkflowInstanceTransitionService.TERMINAL_STATUSES
+                ) or not self.runtime.owns_job(job):
                     skipped = True
                     self._mark_done(job)
                     return True, False, skipped
@@ -301,19 +302,22 @@ class Workflow2DbWorker:
             # run_one_step() has its own transaction handling and failure persistence.
             # shortcut: a crash after the side effect but before the step row is written
             # can still repeat the step; add a pre-write marker if that ever matters.
-            step_res = self.runtime.run_one_step(inst)
+            step_res = self.runtime.run_one_step(inst, claim=job)
 
             with transaction.atomic():
-                self._mark_done(job)
+                # lock instance before job to match cancel/failure/recovery lock order
+                locked_inst = Workflow2Instance.objects.select_for_update().get(id=job.instance_id)
+                if not self._mark_done(job):
+                    return False, False, True
 
                 if not step_res.terminal:
                     _next_job, created_next = Workflow2Job.get_or_create_active(
-                        instance=inst,
+                        instance=locked_inst,
                         kind=Workflow2Job.KIND_RUN,
                         run_after=timezone.now(),
                     )
-                elif inst.run_id:
-                    run = Workflow2Run.objects.select_for_update().get(id=inst.run_id)
+                elif locked_inst.run_id:
+                    run = Workflow2Run.objects.select_for_update().get(id=locked_inst.run_id)
                     self.runtime.recompute_run_status(run)
         except Exception as e:  # noqa: BLE001
             self._handle_failure(job, e)
@@ -326,18 +330,32 @@ class Workflow2DbWorker:
                 hb_thread.join(timeout=1.0)
 
     @transaction.atomic
-    def _mark_done(self, job: Workflow2Job) -> None:
-        job = Workflow2Job.objects.select_for_update().get(id=job.id)
-        job.status = Workflow2Job.STATUS_DONE
-        job.locked_until = None
-        job.locked_by = ''
-        job.last_error = ''
-        job.save(update_fields=['status', 'locked_until', 'locked_by', 'last_error', 'updated_at'])
+    def _mark_done(self, job: Workflow2Job) -> bool:
+        return bool(
+            Workflow2Job.objects.filter(
+                id=job.id,
+                status=Workflow2Job.STATUS_RUNNING,
+                locked_by=self.worker_id,
+            ).update(
+                status=Workflow2Job.STATUS_DONE,
+                locked_until=None,
+                locked_by='',
+                last_error='',
+                updated_at=timezone.now(),
+            )
+        )
 
     @transaction.atomic
     def _handle_failure(self, job: Workflow2Job, exc: Exception) -> None:
-        job = Workflow2Job.objects.select_for_update().select_related('instance').get(id=job.id)
-        inst = job.instance
+        inst = Workflow2Instance.objects.select_for_update().filter(pk=job.instance_id).first()
+        current_job = (
+            Workflow2Job.objects.select_for_update()
+            .filter(pk=job.pk, status=Workflow2Job.STATUS_RUNNING, locked_by=self.worker_id)
+            .first()
+        )
+        if inst is None or current_job is None:
+            return
+        job = current_job
         err = f'{type(exc).__name__}: {exc}'
 
         if job.attempts < job.max_attempts:

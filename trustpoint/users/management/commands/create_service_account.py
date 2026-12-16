@@ -10,7 +10,8 @@ from typing import TYPE_CHECKING, cast
 
 from django.contrib.auth.hashers import make_password
 from django.contrib.auth.models import Group
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from users.models import BuiltinRole, ServiceAccountCredential, TrustpointUser
@@ -58,67 +59,51 @@ class Command(BaseCommand):
 
         try:
             role = Group.objects.get(name=role_name)
-        except Group.DoesNotExist:
-            self.stdout.write(self.style.ERROR(f"Role '{role_name}' does not exist"))
-            return
+        except Group.DoesNotExist as exc:
+            msg = f"Role '{role_name}' does not exist"
+            raise CommandError(msg) from exc
 
-        try:
-            service_account = TrustpointUser.objects.create(
-                username=username,
-                account_type=TrustpointUser.AccountType.SERVICE,
-                role=role,
-                is_active=True,
-            )
-            service_account.set_unusable_password()
-            service_account.save()
-
-            self.stdout.write(self.style.SUCCESS(
-                f'Created service account: {username}'
-            ))
-        except Exception as e:  # noqa: BLE001  # any creation failure is reported to the operator, not raised
-            self.stdout.write(self.style.ERROR(f'Failed to create service account: {e}'))
-            return
+        if role.name == BuiltinRole.ADMIN.value or not role.permissions.filter(codename='use_rest_api').exists():
+            msg = f"Role '{role_name}' cannot be assigned to a service account."
+            raise CommandError(msg)
 
         client_id = ServiceAccountCredential.generate_client_id()
         secret = ServiceAccountCredential.generate_secret()
-        hashed_secret = make_password(secret)
-
-        expires_at = None
-        if expires_days:
-            expires_at = timezone.now() + timedelta(days=expires_days)
-
-        # Create the credential
+        expires_at = timezone.now() + timedelta(days=expires_days) if expires_days else None
         try:
-            credential = ServiceAccountCredential.objects.create(
-                service_account=service_account,
-                client_id=client_id,
-                hashed_secret=hashed_secret,
-                description=description or f'API key for {username}',
-                expires_at=expires_at,
-            )
+            with transaction.atomic():
+                service_account = TrustpointUser(
+                    username=username, account_type=TrustpointUser.AccountType.SERVICE, role=role, is_active=True
+                )
+                service_account.set_unusable_password()
+                service_account.save()
+                credential = ServiceAccountCredential.objects.create(
+                    service_account=service_account,
+                    client_id=client_id,
+                    hashed_secret=make_password(secret),
+                    description=description or f'API key for {username}',
+                    expires_at=expires_at,
+                )
+        except IntegrityError as exc:
+            msg = f'Failed to create service account {username}.'
+            raise CommandError(msg) from exc
 
-            self.stdout.write(self.style.SUCCESS('\n' + '=' * 70))
-            self.stdout.write(self.style.SUCCESS('Service Account Created Successfully!'))
-            self.stdout.write(self.style.SUCCESS('=' * 70))
-            self.stdout.write(f'\nUsername:    {service_account.username}')
-            self.stdout.write(f'Account Type: {service_account.get_account_type_display()}')
-            self.stdout.write(f'Role:        {service_account.role.name}')
-            self.stdout.write(f'\nClient ID:   {credential.client_id}')
-            self.stdout.write(f'Secret:      {secret}')
-            if expires_at:
-                self.stdout.write(f'Expires:     {expires_at}')
-            self.stdout.write(self.style.WARNING(
-                '\n⚠️  IMPORTANT: Save the secret now! It cannot be retrieved later.'
-            ))
-            self.stdout.write(self.style.SUCCESS('\nOAuth 2.0 client_credentials example:'))
-            self.stdout.write('  POST /api/token/')
-            self.stdout.write(
-                f'  {{"grant_type": "client_credentials", '
-                f'"client_id": "{credential.client_id}", "client_secret": "{secret}"}}'
-            )
-            self.stdout.write(self.style.SUCCESS('=' * 70 + '\n'))
-
-        except Exception as e:  # noqa: BLE001  # any creation failure is reported before the account is rolled back
-            self.stdout.write(self.style.ERROR(f'Failed to create API key: {e}'))
-            # Clean up the service account if credential creation failed
-            service_account.delete()
+        self.stdout.write(self.style.SUCCESS(f'Created service account: {username}'))
+        self.stdout.write(self.style.SUCCESS('\n' + '=' * 70))
+        self.stdout.write(self.style.SUCCESS('Service Account Created Successfully!'))
+        self.stdout.write(self.style.SUCCESS('=' * 70))
+        self.stdout.write(f'\nUsername:    {service_account.username}')
+        self.stdout.write(f'Account Type: {service_account.get_account_type_display()}')
+        self.stdout.write(f'Role:        {service_account.role.name}')
+        self.stdout.write(f'\nClient ID:   {credential.client_id}')
+        self.stdout.write(f'Secret:      {secret}')
+        if expires_at:
+            self.stdout.write(f'Expires:     {expires_at}')
+        self.stdout.write(self.style.WARNING('\n⚠️  IMPORTANT: Save the secret now! It cannot be retrieved later.'))
+        self.stdout.write(self.style.SUCCESS('\nOAuth 2.0 client_credentials example:'))
+        self.stdout.write('  POST /api/token/')
+        self.stdout.write(
+            f'  {{"grant_type": "client_credentials", '
+            f'"client_id": "{credential.client_id}", "client_secret": "{secret}"}}'
+        )
+        self.stdout.write(self.style.SUCCESS('=' * 70 + '\n'))

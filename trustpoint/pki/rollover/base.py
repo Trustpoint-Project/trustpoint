@@ -69,8 +69,12 @@ class RolloverStrategy(ABC):
         _ = rollover
 
     def on_complete(self, rollover: CaRolloverModel) -> None:
-        """Hook called when a rollover is finalized."""
-        _ = rollover
+        """Move domains to the replacement and deactivate the original CA."""
+        old_ca = rollover.old_issuing_ca
+        if rollover.new_issuing_ca is not None:
+            old_ca.domains.update(issuing_ca=rollover.new_issuing_ca)
+        old_ca.is_active = False
+        old_ca.save(update_fields=['is_active'])
 
     def on_cancel(self, rollover: CaRolloverModel) -> None:
         """Hook called when a rollover is cancelled."""

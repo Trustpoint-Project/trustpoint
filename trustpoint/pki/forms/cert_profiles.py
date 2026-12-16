@@ -10,13 +10,18 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from django import forms
 from django.core.exceptions import ValidationError
-from django.utils.safestring import mark_safe
+from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
 from pydantic import ValidationError as PydanticValidationError
 
 from management.models import SecurityConfig
 from pki.models.cert_profile import CertificateProfileModel
-from pki.util.cert_profile import CERT_PROFILE_KEYWORDS, JSONProfileVerifier, validate_ca_credential_type
+from pki.util.cert_profile import (
+    CERT_PROFILE_KEYWORDS,
+    JSONProfileVerifier,
+    validate_ca_credential_type,
+    validity_days,
+)
 from pki.util.cert_profile import CertProfileModel as CertProfilePydanticModel
 from pki.util.cert_req_converter import JSONCertRequestConverter
 from pki.util.crl_urls import validate_crl_url
@@ -36,6 +41,13 @@ if TYPE_CHECKING:
     from devices.models import DeviceModel
     from pki.models.domain import DomainModel
     from request.request_context import BaseRequestContext
+
+
+def _format_field_label(label: str, *, required: bool) -> str:
+    """Escape a dynamic profile label and optionally append the required badge."""
+    if required:
+        return format_html('{} <span class="badge bg-danger text-white">Required</span>', label)
+    return label
 
 
 def _validity_days_from_components(
@@ -72,14 +84,12 @@ def check_validity_days_against_security_config(total_days: float, *, credential
     ):
         return
     try:
-        cfg = SecurityConfig.objects.get()
+        cfg = SecurityConfig.get_single()
     except SecurityConfig.DoesNotExist:
         return
-    except SecurityConfig.MultipleObjectsReturned:
-        cfg_or_none = SecurityConfig.objects.order_by('pk').first()
-        if cfg_or_none is None:
-            return
-        cfg = cfg_or_none
+    except SecurityConfig.MultipleObjectsReturned as exc:
+        msg = _('Exactly one security policy is required to check certificate validity.')
+        raise ValidationError(msg) from exc
 
     max_days: int | None = cfg.max_cert_validity_days
     if max_days is None:
@@ -155,7 +165,11 @@ class CertProfileConfigForm(LoggerMixin, forms.ModelForm[CertificateProfileModel
             raise forms.ValidationError(error_message) from e
         except ValueError as e:
             raise forms.ValidationError(str(e)) from e
-        self.instance.display_name = json_dict.get('display_name', '')
+        max_name_length = CertificateProfileModel.MAX_DISPLAY_NAME_LENGTH
+        if validated.display_name is not None and len(validated.display_name) > max_name_length:
+            raise ValidationError(_('The profile display name is too long.'))
+        self.instance.validate_credential_type_change(validated.credential_type)
+        self.instance.display_name = validated.display_name or ''
         self.instance.credential_type = validated.credential_type
 
         self._check_validity_against_security_config(validated)
@@ -164,15 +178,8 @@ class CertProfileConfigForm(LoggerMixin, forms.ModelForm[CertificateProfileModel
 
     @staticmethod
     def _validity_total_days(validated: CertProfilePydanticModel) -> float:
-        """Return the total validity of *validated* expressed in days."""
-        v = validated.validity
-        return _validity_days_from_components(
-            days=v.days,
-            hours=v.hours,
-            minutes=v.minutes,
-            seconds=float(v.seconds) if v.seconds is not None else None,
-            duration_seconds=v.duration.total_seconds() if v.duration is not None else None,
-        )
+        """Return the total validity of *validated*, including absolute dates."""
+        return validity_days(validated.validity.model_dump()) or 0.0
 
     @staticmethod
     def _check_validity_against_security_config(validated: CertProfilePydanticModel) -> None:
@@ -310,17 +317,17 @@ class ProfileBasedFormFieldBuilder(LoggerMixin):
                 is_mutable = True
                 field_value = ''
 
-            display_label = self.SUBJECT_LABELS.get(field_name, field_name.replace('_', ' ').title())
-
-            if is_required:
-                display_label += ' <span class="badge bg-danger text-white">Required</span>'
+            display_label = _format_field_label(
+                self.SUBJECT_LABELS.get(field_name, field_name.replace('_', ' ').title()),
+                required=is_required,
+            )
 
             initial_value = field_value or ''
 
             if field_name in ('c', 'country_name'):
                 self.fields[field_name] = forms.CharField(
                     required=is_required,
-                    label=mark_safe(display_label),  # noqa: S308
+                    label=display_label,
                     initial=initial_value,
                     disabled=not is_mutable,
                     widget=forms.TextInput(attrs={'class': 'form-control'}),
@@ -330,7 +337,7 @@ class ProfileBasedFormFieldBuilder(LoggerMixin):
             else:
                 self.fields[field_name] = forms.CharField(
                     required=is_required,
-                    label=mark_safe(display_label),  # noqa: S308
+                    label=display_label,
                     initial=initial_value,
                     disabled=not is_mutable,
                     widget=forms.TextInput(attrs={'class': 'form-control'}),
@@ -351,16 +358,16 @@ class ProfileBasedFormFieldBuilder(LoggerMixin):
                 is_mutable = True
                 field_value = ''
 
-            display_label = self.SAN_LABELS.get(field_name, field_name.replace('_', ' ').title())
-
-            if is_required:
-                display_label += ' <span class="badge bg-danger text-white">Required</span>'
+            display_label = _format_field_label(
+                self.SAN_LABELS.get(field_name, field_name.replace('_', ' ').title()),
+                required=is_required,
+            )
 
             initial_value = field_value or ''
 
             self.fields[field_name] = forms.CharField(
                 required=is_required,
-                label=mark_safe(display_label),  # noqa: S308
+                label=display_label,
                 initial=initial_value,
                 disabled=not is_mutable,
                 widget=forms.TextInput(attrs={'class': 'form-control'}),
@@ -387,17 +394,17 @@ class ProfileBasedFormFieldBuilder(LoggerMixin):
                 is_changeme = isinstance(sample_value, str) and sample_value.startswith('CHANGEME_')
                 field_value = '' if is_changeme else sample_value
 
-            display_label = self.SUBJECT_LABELS.get(field_name, field_name.replace('_', ' ').title())
-
-            if is_required:
-                display_label += ' <span class="badge bg-danger text-white">Required</span>'
+            display_label = _format_field_label(
+                self.SUBJECT_LABELS.get(field_name, field_name.replace('_', ' ').title()),
+                required=is_required,
+            )
 
             initial_value = field_value or ''
 
             if field_name in ('c', 'country_name'):
                 self.fields[field_name] = forms.CharField(
                     required=is_required,
-                    label=mark_safe(display_label),  # noqa: S308
+                    label=display_label,
                     initial=initial_value,
                     disabled=not is_mutable,
                     widget=forms.TextInput(attrs={'class': 'form-control'}),
@@ -407,7 +414,7 @@ class ProfileBasedFormFieldBuilder(LoggerMixin):
             else:
                 self.fields[field_name] = forms.CharField(
                     required=is_required,
-                    label=mark_safe(display_label),  # noqa: S308
+                    label=display_label,
                     initial=initial_value,
                     disabled=not is_mutable,
                     widget=forms.TextInput(attrs={'class': 'form-control'}),
@@ -444,16 +451,16 @@ class ProfileBasedFormFieldBuilder(LoggerMixin):
                 else:
                     field_value = sample_value or ''
 
-            display_label = self.SAN_LABELS.get(field_name, field_name.replace('_', ' ').title())
-
-            if is_required:
-                display_label += ' <span class="badge bg-danger text-white">Required</span>'
+            display_label = _format_field_label(
+                self.SAN_LABELS.get(field_name, field_name.replace('_', ' ').title()),
+                required=is_required,
+            )
 
             initial_value = field_value or ''
 
             self.fields[field_name] = forms.CharField(
                 required=is_required,
-                label=mark_safe(display_label),  # noqa: S308
+                label=display_label,
                 initial=initial_value,
                 disabled=not is_mutable,
                 widget=forms.TextInput(attrs={'class': 'form-control'}),
@@ -471,7 +478,7 @@ class ProfileBasedFormFieldBuilder(LoggerMixin):
                 formatted = str(ts_value)
                 self.fields[ts_field] = forms.CharField(
                     required=False,
-                    label=mark_safe(display_label),  # noqa: S308
+                    label=_format_field_label(display_label, required=False),
                     initial=formatted,
                     disabled=True,
                     widget=forms.TextInput(attrs={'class': 'form-control'}),
@@ -498,16 +505,17 @@ class ProfileBasedFormFieldBuilder(LoggerMixin):
                 is_changeme = isinstance(sample_value, str) and sample_value.startswith('CHANGEME_')
                 field_value = 0 if is_changeme else (sample_value if sample_value is not None else 0)
 
-            display_label = self.VALIDITY_LABELS.get(field_name, field_name.replace('_', ' ').title())
-
-            if is_required:
-                display_label += ' <span class="badge bg-danger text-white">Required</span>'
+            display_label = _format_field_label(
+                self.VALIDITY_LABELS.get(field_name, field_name.replace('_', ' ').title()),
+                required=is_required,
+            )
 
             initial_value = field_value if field_value is not None else 0
 
             self.fields[field_name] = forms.IntegerField(
                 required=is_required,
-                label=mark_safe(display_label),  # noqa: S308
+                min_value=0,
+                label=display_label,
                 initial=initial_value,
                 disabled=not is_mutable,
                 widget=forms.NumberInput(attrs={'class': 'form-control'}),
@@ -697,6 +705,12 @@ class CertificateIssuanceForm(LoggerMixin, forms.Form):
             minutes=cleaned_data.get('minutes'),
             seconds=cleaned_data.get('seconds'),
         )
+        if total_days <= 0 and any(
+            cleaned_data.get(field) is not None
+            for field in ('days', 'hours', 'minutes', 'seconds')
+            if field in self.fields and not self.fields[field].disabled
+        ):
+            raise ValidationError(_('The requested certificate validity must be positive.'))
         check_validity_days_against_security_config(
             total_days,
             credential_type=self.profile.get('credential_type', 'application'),

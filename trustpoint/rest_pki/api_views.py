@@ -9,6 +9,7 @@ import json
 from typing import TYPE_CHECKING
 
 from django.conf import settings
+from django.db import transaction
 from django.http import HttpRequest
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import status
@@ -21,7 +22,6 @@ from rest_framework.views import APIView
 from devices.models import DeviceModel
 from management.models.audit_log import AuditLog
 from pki.models import IssuedCredentialModel
-from pki.models.certificate import CertificateModel
 from pki.services.revocation import revoke_primary_certificate
 from request.enrollment import authenticated_rest_enrollment
 from request.message_responder import RestErrorMessageResponder
@@ -31,6 +31,7 @@ from users.permissions import AppPermissions
 from workflows2.events.request_events import Events
 
 from .serializers import (
+    CertificateEnrollPendingSerializer,
     CertificateEnrollRequestSerializer,
     CertificateEnrollResponseSerializer,
     CertificateRevokeRequestSerializer,
@@ -142,6 +143,7 @@ class ApplicationCertificateEnrollView(LoggerMixin, APIView):
         request=CertificateEnrollRequestSerializer,
         responses={
             200: CertificateEnrollResponseSerializer,
+            202: CertificateEnrollPendingSerializer,
             400: OpenApiResponse(description='Bad Request - validation error or malformed CSR'),
             403: OpenApiResponse(description='Forbidden - device has an onboarding config'),
             404: OpenApiResponse(description='Not Found - device or domain does not exist'),
@@ -259,12 +261,11 @@ class CertificateRevokeView(LoggerMixin, APIView):
             return credential_or_response
         issued_credential = credential_or_response
 
-        guard_response = self._check_certificate_status(issued_credential)
-        if guard_response is not None:
-            return guard_response
-
         try:
-            revoked_successfully, message = revoke_primary_certificate(issued_credential_id, revocation_reason)
+            with transaction.atomic():
+                revoked_successfully, message = revoke_primary_certificate(issued_credential_id, revocation_reason)
+                if revoked_successfully:
+                    self._write_audit_log(request, issued_credential)
         except Exception:
             self.logger.exception('Failed to revoke issued credential %s', issued_credential_id)
             revoked_successfully = False
@@ -272,54 +273,17 @@ class CertificateRevokeView(LoggerMixin, APIView):
         if not revoked_successfully:
             return self._map_revocation_failure(message)
 
-        self._write_audit_log(request, issued_credential)
-
         response_serializer = CertificateRevokeResponseSerializer(
             {'detail': message, 'issued_credential_id': issued_credential_id}
         )
         return Response(response_serializer.data, status=status.HTTP_200_OK)
 
-    def _check_certificate_status(self, issued_credential: IssuedCredentialModel) -> Response | None:
-        """Refuse revocation of already-revoked or expired certificates before calling the revocation logic."""
-        try:
-            certificate = issued_credential.credential.certificate_or_error
-        except ValueError:
-            return Response(
-                {'detail': 'The associated certificate to revoke was not found.'},
-                status=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            )
-
-        # Only REVOKED and EXPIRED are refused here, matching the web revoke view
-        # (devices/views/revoke.py). A NOT_YET_VALID certificate remains revocable,
-        # deliberately mirroring the web UI's behaviour rather than diverging from it.
-        cert_status = certificate.certificate_status
-        if cert_status == CertificateModel.CertificateStatus.REVOKED:
-            return Response(
-                {'detail': 'Certificate is already revoked. Cannot revoke a revoked certificate again.'},
-                status=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            )
-        if cert_status == CertificateModel.CertificateStatus.EXPIRED:
-            return Response(
-                {'detail': 'Credential is already expired. Cannot revoke expired certificates.'},
-                status=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            )
-        return None
-
     def _map_revocation_failure(self, message: str) -> Response:
-        """Map a failed revocation message from the revocation logic to an appropriate HTTP response.
-
-        The pre-checks in :meth:`_resolve_issued_credential` and
-        :meth:`_check_certificate_status` already cover the missing-credential,
-        missing-certificate and already-revoked conditions before the revocation
-        logic runs. These branches therefore act as defense-in-depth for the
-        narrow time-of-check/time-of-use window in which state changes between
-        the guard and :func:`pki.services.revocation.revoke_primary_certificate`
-        performing its own lookup. The compared strings mirror the messages
-        returned by that method. The status codes are kept consistent with the
-        pre-check responses (already-revoked/missing-certificate -> 422,
-        missing-credential -> 404).
-        """
-        if message == 'The certificate is already revoked.':
+        """Map credential revocation outcomes to the public API responses."""
+        if message in {
+            'The certificate is already revoked.',
+            'Credential is already expired. Cannot revoke expired certificates.',
+        }:
             return Response({'detail': message}, status=status.HTTP_422_UNPROCESSABLE_ENTITY)
         if message == 'The associated certificate to revoke was not found.':
             return Response({'detail': message}, status=status.HTTP_422_UNPROCESSABLE_ENTITY)

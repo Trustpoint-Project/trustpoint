@@ -17,6 +17,7 @@ from django.utils.translation import gettext_lazy as _
 from crypto.application.private_keys import ManagedMLDSAPrivateKey, generate_managed_signing_private_key
 from crypto.models import CryptoManagedKeyModel
 from management.models import SecurityConfig
+from pki.authorization import PkiSecurityAuthorization
 from pki.management.commands.create_management_ca import ISSUING_CA_NAME
 from pki.models import CaModel, CertificateProfileModel
 from pki.services.key_generation import key_spec_for_key_type, supported_key_type_choices
@@ -107,8 +108,11 @@ class ManagementCAService:
 @transaction.atomic
 def create_self_signed_ca(*, unique_name: str, key_type: str, ca_role: int = CaModel.CaRole.ISSUING) -> CaModel:
     """Create a self-signed CA using the default ``issuing_ca`` certificate profile."""
-    config = SecurityConfig.objects.select_for_update().first()
-    if config is None or not config.auto_gen_pki:
+    try:
+        config = SecurityConfig.objects.select_for_update().get()
+    except (SecurityConfig.DoesNotExist, SecurityConfig.MultipleObjectsReturned) as exc:
+        raise ValidationError(_('Exactly one security policy is required to create a self-signed CA.')) from exc
+    if not config.auto_gen_pki:
         raise ValidationError(_('Auto-generated PKI creation is disabled in the Security Settings.'))
     if ca_role == CaModel.CaRole.MANAGEMENT and not config.allow_self_signed_ca_creation:
         raise ValidationError(_('Self-signed management CA creation is disabled in the Security Settings.'))
@@ -164,7 +168,7 @@ def create_self_signed_ca(*, unique_name: str, key_type: str, ca_role: int = CaM
     else:
         certificate = builder.sign(private_key=actual_key, algorithm=hashes.SHA256())
 
-    return CertificateGenerator.save_issuing_ca(
+    ca = CertificateGenerator.save_issuing_ca(
         issuing_ca_cert=certificate,
         private_key=private_key,  # type: ignore[arg-type]
         chain=[],
@@ -172,6 +176,8 @@ def create_self_signed_ca(*, unique_name: str, key_type: str, ca_role: int = CaM
         ca_type=CaModel.CaTypeChoice.SELF_SIGNED,
         ca_role=CaModel.CaRole(ca_role),
     )
+    PkiSecurityAuthorization().check(ca)
+    return ca
 
 
 def create_self_signed_management_ca(*, unique_name: str, key_type: str) -> CaModel:

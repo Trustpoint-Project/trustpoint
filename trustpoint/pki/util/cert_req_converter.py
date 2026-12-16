@@ -48,6 +48,10 @@ class JSONCertRequestConverter:
                 san_dict.setdefault('uris', []).append(name.value)
             elif isinstance(name, x509.IPAddress):
                 san_dict.setdefault('ip_addresses', []).append(str(name.value))
+            elif isinstance(name, x509.OtherName):
+                san_dict.setdefault('other_names', []).append(
+                    f'{name.type_id.dotted_string}:{name.value.hex().upper()}'
+                )
             else:
                 san_dict.setdefault('other_names', []).append(str(name.value))
         return san_dict
@@ -173,6 +177,13 @@ class JSONCertRequestConverter:
                 general_names.extend([x509.UniformResourceIdentifier(v) for v in san_values])
             elif san_type == 'ip_addresses':
                 general_names.extend(x509.IPAddress(address) for address in parse_ip_addresses(san_values))
+            elif san_type == 'other_names':
+                for other_name in san_values:
+                    type_id, separator, value = str(other_name).partition(':')
+                    if not separator:
+                        exc_msg = f'Invalid other name {other_name!r}; expected "<oid>:<hex>"'
+                        raise ValueError(exc_msg)
+                    general_names.append(x509.OtherName(x509.ObjectIdentifier(type_id), bytes.fromhex(value)))
             else:
                 logger.debug('JSON Cert Request Converter: Skipping unsupported SAN type: %s', san_type)
         return general_names
@@ -257,8 +268,9 @@ class JSONCertRequestConverter:
     def validity_period_from_json(validity: dict[str, Any]) -> dt.timedelta:
         """Parses validity period from JSON."""
         validity_period: dt.timedelta
-        if validity.get('duration'):
-            validity_period = dt.timedelta(seconds=validity['duration'])
+        duration = validity.get('duration')
+        if duration:
+            validity_period = duration if isinstance(duration, dt.timedelta) else dt.timedelta(seconds=duration)
         else:
             days = validity.get('days', 0)
             hours = validity.get('hours', 0)
@@ -266,8 +278,8 @@ class JSONCertRequestConverter:
             seconds = validity.get('seconds', 0)
             validity_seconds = days * 86400 + hours * 3600 + minutes * 60 + seconds
             validity_period = dt.timedelta(seconds=validity_seconds)
-        if validity_period == dt.timedelta(seconds=0):
-            exc_msg = 'Validity period must be specified in the profile.'
+        if validity_period <= dt.timedelta(0):
+            exc_msg = 'Validity period must be specified in the profile and be positive.'
             raise ValueError(exc_msg)
         return validity_period
 

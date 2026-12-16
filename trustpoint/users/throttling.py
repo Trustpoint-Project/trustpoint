@@ -14,6 +14,9 @@ from typing import Any
 
 from rest_framework.throttling import AnonRateThrottle, ScopedRateThrottle, UserRateThrottle
 
+from util.client_address import client_address
+from util.rate_limit import cache_operation_lock
+
 # Do not use time.time: tests (and some apps) replace that module attribute globally.
 _timer = staticmethod(lambda: datetime.now(UTC).timestamp())
 
@@ -22,7 +25,24 @@ def _is_authenticated(user: Any) -> bool:
     return bool(getattr(user, 'is_authenticated', False))
 
 
-class SafeAnonRateThrottle(AnonRateThrottle):
+class _TrustedClientIdentMixin:
+    """Key rate limits on the client address resolved behind the configured proxy.
+
+    DRF's default ``get_ident`` returns the whole, client-controlled
+    ``X-Forwarded-For`` header, so every request can claim a fresh bucket.
+    """
+
+    def get_ident(self, request: Any) -> str:
+        """Return the client address that the reverse proxy asserted."""
+        return client_address(request)
+
+    def allow_request(self, request: Any, view: Any) -> bool:
+        """Serialize the throttle counter update across worker processes."""
+        with cache_operation_lock():
+            return bool(super().allow_request(request, view))  # type: ignore[misc]
+
+
+class SafeAnonRateThrottle(_TrustedClientIdentMixin, AnonRateThrottle):
     """Anonymous throttle that tolerates a non-user principal."""
 
     timer = _timer
@@ -34,7 +54,7 @@ class SafeAnonRateThrottle(AnonRateThrottle):
         return self.cache_format % {'scope': self.scope, 'ident': self.get_ident(request)}
 
 
-class SafeUserRateThrottle(UserRateThrottle):
+class SafeUserRateThrottle(_TrustedClientIdentMixin, UserRateThrottle):
     """Authenticated throttle that keys agents by their primary key."""
 
     timer = _timer
@@ -47,7 +67,7 @@ class SafeUserRateThrottle(UserRateThrottle):
         return self.cache_format % {'scope': self.scope, 'ident': ident}
 
 
-class SafeScopedRateThrottle(ScopedRateThrottle):
+class SafeScopedRateThrottle(_TrustedClientIdentMixin, ScopedRateThrottle):
     """Scoped throttle that tolerates a non-user principal."""
 
     timer = _timer

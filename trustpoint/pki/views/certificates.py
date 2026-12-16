@@ -10,7 +10,7 @@ from urllib.parse import urlencode
 
 from django.core.exceptions import FieldError
 from django.db import transaction
-from django.db.models import Case, IntegerField, QuerySet, Value, When
+from django.db.models import Case, IntegerField, Model, QuerySet, Value, When
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
 from django.urls import reverse_lazy
@@ -26,12 +26,13 @@ from rest_framework import filters, mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.pagination import PageNumberPagination
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from trustpoint_core.archiver import ArchiveFormat, Archiver
 from trustpoint_core.oid import NameOid
 from trustpoint_core.serializer import CertificateCollectionSerializer, CertificateFormat
 
+from management.models import AuditLog
 from pki.filters import CertificateApiFilter, CertificateFilter
 from pki.models import CertificateModel
 from pki.models.truststore import ActiveTrustpointTlsServerCredentialModel
@@ -51,13 +52,50 @@ from trustpoint.page_context import (
     PageContextMixin,
 )
 from trustpoint.settings import UIConfig
-from trustpoint.views.base import PrimaryKeyListFromPrimaryKeyString, SortableTableMixin
+from trustpoint.views.base import (
+    PrimaryKeyListFromPrimaryKeyString,
+    SortableTableMixin,
+    UserPermissionRequiredMixin,
+    safe_sort_param,
+)
 from users.permissions import AppPermissions
 
 if TYPE_CHECKING:
     from typing import ClassVar
 
     from rest_framework.request import Request
+
+
+class CanViewCertificates(BasePermission):
+    """Allow certificate inventory access only to principals with a PKI/device permission."""
+
+    VIEW_PERMISSIONS = (
+        AppPermissions.ISSUE_CERTIFICATES,
+        AppPermissions.REVOKE_CERTIFICATES,
+        AppPermissions.MANAGE_CAS,
+        AppPermissions.MANAGE_DEVICES,
+        AppPermissions.VIEW_AUDIT_LOG,
+    )
+
+    def has_permission(self, request: Any, _view: Any) -> bool:
+        """Check one of the inventory permissions without granting service-account-only tokens."""
+        user = getattr(request, 'user', None)
+        if not user or not user.is_authenticated:
+            return False
+        return any(user.has_perm(permission) for permission in self.VIEW_PERMISSIONS)
+
+
+class CertificateViewPermissionMixin(UserPermissionRequiredMixin):
+    """Apply the certificate inventory permission gate to browser views."""
+
+    def has_permission(self) -> bool:
+        """Allow the same PKI/device/auditor permissions as the REST viewset."""
+        user = getattr(self.request, 'user', None)
+        return bool(
+            user
+            and user.is_authenticated
+            and any(user.has_perm(permission) for permission in CanViewCertificates.VIEW_PERMISSIONS)
+        )
 
 
 class CertificatesRedirectView(RedirectView):
@@ -75,7 +113,11 @@ class CertificatesContextMixin(PageContextMixin):
 
 
 class CertificateTableView(
-    ExportMixin, CertificatesContextMixin, SortableTableMixin[CertificateModel], ListView[CertificateModel]
+    CertificateViewPermissionMixin,
+    ExportMixin,
+    CertificatesContextMixin,
+    SortableTableMixin[CertificateModel],
+    ListView[CertificateModel],
 ):
     """Certificate Table View."""
 
@@ -149,7 +191,12 @@ class CertificateTableView(
         """Filter and sort the certificates queryset used by the list page."""
         base_qs = self.get_base_queryset()
         filtered_qs = self.apply_filters(base_qs)
-        sort_param = getattr(self, 'ordering', None) or self.default_sort_param
+        sort_param = safe_sort_param(
+            self.model,
+            getattr(self, 'ordering', None) or self.default_sort_param,
+            default=self.default_sort_param,
+            allowed_fields=frozenset({'certificate_status_sort'}),
+        )
         try:
             return filtered_qs.order_by(sort_param)
         except FieldError:
@@ -174,7 +221,7 @@ class CertificateTableView(
 OID_MAP = {oid.dotted_string: oid.verbose_name for oid in NameOid}
 
 
-class CertificateDetailView(CertificatesContextMixin, DetailView[CertificateModel]):
+class CertificateDetailView(CertificateViewPermissionMixin, CertificatesContextMixin, DetailView[CertificateModel]):
     """The certificate detail view."""
 
     model = CertificateModel
@@ -238,7 +285,9 @@ class CertificateDetailView(CertificatesContextMixin, DetailView[CertificateMode
         return context
 
 
-class IssuingCaCertificateDownloadView(CertificatesContextMixin, DetailView[CertificateModel]):
+class IssuingCaCertificateDownloadView(
+    CertificateViewPermissionMixin, CertificatesContextMixin, DetailView[CertificateModel]
+):
     """View for downloading a single certificate."""
 
     model = CertificateModel
@@ -278,7 +327,7 @@ class IssuingCaCertificateDownloadView(CertificatesContextMixin, DetailView[Cert
         return response
 
 
-class CertificateDownloadView(CertificatesContextMixin, DetailView[CertificateModel]):
+class CertificateDownloadView(CertificateViewPermissionMixin, CertificatesContextMixin, DetailView[CertificateModel]):
     """View for downloading a single certificate."""
 
     model = CertificateModel
@@ -339,13 +388,16 @@ class CertificateDownloadView(CertificatesContextMixin, DetailView[CertificateMo
         file_bytes = certificate_serializer.as_format(file_format_enum)
 
         response = HttpResponse(file_bytes, content_type=file_format_enum.mime_type)
-        response['Content-Disposition'] = f'attachment; filename="{file_name}"'
+        response['Content-Disposition'] = content_disposition_header(as_attachment=True, filename=str(file_name))
 
         return response
 
 
 class CertificateMultipleDownloadView(
-    CertificatesContextMixin, PrimaryKeyListFromPrimaryKeyString, ListView[CertificateModel]
+    CertificateViewPermissionMixin,
+    CertificatesContextMixin,
+    PrimaryKeyListFromPrimaryKeyString,
+    ListView[CertificateModel],
 ):
     """View for downloading multiple certificates at once as archived files."""
 
@@ -437,7 +489,9 @@ class CertificateMultipleDownloadView(
         return response
 
 
-class TlsServerCertificateDownloadView(CertificatesContextMixin, DetailView[CertificateModel]):
+class TlsServerCertificateDownloadView(
+    CertificateViewPermissionMixin, CertificatesContextMixin, DetailView[CertificateModel]
+):
     """View for downloading the TLS server certificate of trustpoint."""
 
     model = CertificateModel
@@ -478,7 +532,7 @@ class CertificateViewSet(
         'revoked_certificate', 'basic_constraints_extension', 'issuer_id'
     ).order_by('-created_at')
     serializer_class = CertificateSerializer
-    permission_classes = (IsAuthenticated,)
+    permission_classes = (CanViewCertificates,)
     pagination_class = PageNumberPagination
     filter_backends = (DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter)
     filterset_class = CertificateApiFilter
@@ -495,14 +549,15 @@ class CertificateViewSet(
 
     @transaction.atomic
     def perform_destroy(self, instance: CertificateModel) -> None:
-        """Certificate deletion also removes any truststore memberships."""
+        """Reject deletion while truststores reference the certificate and audit removal."""
         if not self.request.user.has_perm(AppPermissions.MANAGE_CAS):
             raise PermissionDenied
         instance = get_object_or_404(CertificateModel.objects.select_for_update(), pk=instance.pk)
-        if instance.trust_store_components.exists() and not self.request.user.has_perm(
-            AppPermissions.MANAGE_TRUSTSTORES
-        ):
-            raise PermissionDenied
+        if instance.trust_store_components.exists():
+            if not self.request.user.has_perm(AppPermissions.MANAGE_TRUSTSTORES):
+                raise PermissionDenied
+            msg = 'Remove the certificate from its truststores before deleting it.'
+            raise ValidationError(msg)
         if instance.certificate_status == CertificateModel.CertificateStatus.REVOKED:
             msg = 'Revoked certificates cannot be deleted; the CRL entry would be lost.'
             raise ValidationError(msg)
@@ -512,6 +567,12 @@ class CertificateViewSet(
         ):
             msg = 'Issued certificates cannot be deleted. Revoke them first.'
             raise ValidationError(msg)
+        AuditLog.create_entry(
+            operation_type=AuditLog.OperationType.MODEL_DELETED,
+            target=instance,
+            target_display=f'Certificate: {instance.sha256_fingerprint}',
+            actor=self.request.user if isinstance(self.request.user, Model) else None,
+        )
         super().perform_destroy(instance)
 
     def _download_certificates(

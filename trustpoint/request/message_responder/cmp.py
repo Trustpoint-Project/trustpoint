@@ -767,9 +767,9 @@ class CmpTransactionResponder(CmpMessageResponder):
                 original, _ = decoder.decode(bytes(transaction_record.request_der), asn1Spec=rfc4210.PKIMessage())
                 nonce = original['header']['senderNonce'].asOctets()
                 pki_message['header']['recipNonce'] = nonce
-                if context.issued_certificate is not None:
-                    CmpCertificationResponder._protect_and_respond(pki_message, context)  # noqa: SLF001
-                    return True
+            if context.issued_certificate is not None:
+                CmpCertificationResponder._protect_and_respond(pki_message, context)  # noqa: SLF001
+                return True
 
             pki_message = CmpTransactionResponder._protect_pki_message(pki_message, context=context)
             context.http_response_status = 200
@@ -1109,7 +1109,7 @@ class CmpErrorMessageResponder(CmpMessageResponder):
             issuer_credential=issuing_ca_credential,
             context=context,
         )
-        if context.operation == 'getcacerts' or context.cmp_authenticated:
+        if context.cmp_authenticated:
             if context.cmp_shared_secret:
                 pki_message = CmpErrorMessageResponder._add_protection_shared_secret(
                     pki_message=pki_message, context=context

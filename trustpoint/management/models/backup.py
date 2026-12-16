@@ -16,6 +16,19 @@ from util.encrypted_fields import EncryptedTextField
 from util.ssh import validate_ssh_host_key
 
 
+class BackupJob(models.Model):
+    """Accepted backup work and its result, independent of the worker result history."""
+
+    id = models.CharField(max_length=32, primary_key=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    succeeded = models.BooleanField(null=True, default=None)
+    filename = models.CharField(max_length=255, blank=True)
+
+    def __str__(self) -> str:
+        """Identify the backup job by its queue reference."""
+        return self.pk
+
+
 class BackupOptions(models.Model):
     """A singleton model (we always operate with pk=1) for backup settings.
 

@@ -107,7 +107,7 @@ def test_login_and_auth_redirect_headers(client: Client, *, secure: bool) -> Non
     assert_headers(response)
     response = client.get('/home/dashboard/', secure=secure)
     assert response.status_code == HTTPStatus.FOUND
-    assert response['Location'] == '/users/login/'
+    assert response['Location'] == '/users/login/?next=/home/dashboard/'
     assert_headers(response)
 
 
@@ -204,7 +204,7 @@ def test_api_documentation_policy_is_scoped(client: Client) -> None:
     assert b'/static/js/redoc-csp.min.js' in redoc.content
     swagger = client.get('/swagger/')
     assert swagger.status_code == HTTPStatus.OK
-    assert '/static/drf-yasg/swagger-ui-dist' in swagger.content.decode()
+    assert '/static/swagger-ui-dist' in swagger.content.decode()
     assert 'blob:' not in assert_headers(swagger)
     assert 'blob:' not in assert_headers(client.get('/users/login/'))
 

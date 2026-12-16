@@ -77,15 +77,6 @@ class GenerateKeypairRolloverStrategy(RolloverStrategy):
         """Return the template for generate-keypair-specific form fields."""
         return 'pki/issuing_cas/includes/rollover_generate_keypair_fields.html'
 
-    def on_complete(self, rollover: Any) -> None:
-        """Apply the same domain/activation transition as imported CAs."""
-        old_ca = rollover.old_issuing_ca
-        new_ca = rollover.new_issuing_ca
-        if new_ca is not None:
-            old_ca.domains.update(issuing_ca=new_ca)
-        old_ca.is_active = False
-        old_ca.save(update_fields=['is_active'])
-
 
 class GenerateKeypairEstRolloverForm(IssuingCaAddRequestEstForm):
     """Normal EST request form with rollover scheduling metadata."""

@@ -7,6 +7,7 @@ from typing import Any, cast
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_not_required
+from django.db import transaction
 from django.http import Http404, HttpResponse, HttpResponseRedirect
 from django.http.request import HttpRequest
 from django.urls import reverse, reverse_lazy
@@ -73,20 +74,13 @@ class AbstractBrowserOnboardingOTPView(
             raise Http404
         context = super().get_context_data(**kwargs)
 
-        cdm = RemoteDeviceCredentialDownloadModel.objects.filter(
-            issued_credential_model=credential, device=device
-        ).first()
-        # A consumed OTP still owns a live download token. Keep the grant until
-        # the device uses the token or an operator explicitly cancels it.
-        if cdm is not None and not cdm.otp:
-            cdm.delete()
-            cdm = None
-        if cdm is None:
-            cdm = RemoteDeviceCredentialDownloadModel(issued_credential_model=credential, device=device)
-            cdm.save()
-        elif cdm.otp != '-' and cdm.otp_is_expired():
-            # A consumed OTP ('-') still owns a live download token: never mint a new one.
-            cdm.rotate_otp()
+        with transaction.atomic():
+            cdm, _created = RemoteDeviceCredentialDownloadModel.objects.select_for_update().get_or_create(
+                issued_credential_model=credential, defaults={'device': device}
+            )
+            # A consumed OTP still owns a live download token.
+            if not cdm.otp or (cdm.otp != '-' and cdm.otp_is_expired()):
+                cdm.rotate_otp()
 
         context.update(
             {

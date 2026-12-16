@@ -16,6 +16,7 @@ from rest_framework_simplejwt.utils import get_md5_hash_password
 
 from mcp_api.config import mcp_resource_url, oauth_issuer, public_origin
 from mcp_api.revocation import is_token_revoked
+from users import oidc
 from users.models import BuiltinRole, ServiceAccountCredential, TrustpointUser
 from users.permissions import AppPermissions
 
@@ -60,6 +61,7 @@ def human_mcp_user(user: TrustpointUser | None) -> bool:
         and user.is_active
         and user.account_type == TrustpointUser.AccountType.HUMAN
         and user.has_perm(AppPermissions.ACCESS_MCP)
+        and oidc.local_login_allowed(user)
     ):
         return False
     # Password rotation only applies to accounts that have a local password to rotate.
@@ -153,8 +155,12 @@ def authenticate_mcp_request(  # noqa: C901, PLR0912 - explicit fail-closed chec
         }
     ):
         _fail('invalid_token', 'The account is not active.')
-    if user.account_type == TrustpointUser.AccountType.HUMAN and (
-        user.must_change_password or user.password_is_expired()
+    if user.account_type == TrustpointUser.AccountType.HUMAN and not oidc.local_login_allowed(user):
+        _fail('invalid_token', 'The account must use single sign-on.')
+    if (
+        user.account_type == TrustpointUser.AccountType.HUMAN
+        and user.has_usable_password()
+        and (user.must_change_password or user.password_is_expired())
     ):
         _fail('invalid_token', 'The account must change its password before using MCP.')
     if not user.has_perm(AppPermissions.ACCESS_MCP):

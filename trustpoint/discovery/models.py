@@ -12,6 +12,14 @@ from pki.models.certificate import CertificateModel
 class DiscoveryScan(models.Model):
     """Shared state for the single queued or running network scan."""
 
+    class Outcome(models.TextChoices):
+        """The result of the most recently accepted scan."""
+
+        COMPLETE = 'complete', 'Complete'
+        PARTIAL = 'partial', 'Partially complete'
+        FAILED = 'failed', 'Failed'
+        CANCELLED = 'cancelled', 'Cancelled'
+
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
     scan_id = models.UUIDField(null=True, editable=False)
     is_running = models.BooleanField(default=False)
@@ -20,6 +28,8 @@ class DiscoveryScan(models.Model):
     end_ip = models.GenericIPAddressField(protocol='IPv4', default='10.100.13.254')
     claimed_at = models.DateTimeField(null=True)
     started_at = models.DateTimeField(null=True)
+    outcome = models.CharField(max_length=10, choices=Outcome.choices, blank=True)
+    failed_hosts = models.PositiveIntegerField(default=0)
 
     def __str__(self) -> str:
         """Identify the current discovery scan."""
@@ -31,12 +41,13 @@ class DiscoveryPort(models.Model):
 
     MIN_PORT = 1
     MAX_PORT = 65535
+    MAX_DESCRIPTION_LENGTH = 255
 
     port_number = models.PositiveIntegerField(
         unique=True,
         validators=[MinValueValidator(MIN_PORT), MaxValueValidator(MAX_PORT)],
     )
-    description = models.CharField(max_length=255)
+    description = models.CharField(max_length=MAX_DESCRIPTION_LENGTH)
 
     def __str__(self) -> str:
         """Return string representation of the port."""

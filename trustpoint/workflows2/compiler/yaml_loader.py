@@ -45,6 +45,38 @@ def _add_bool_resolver(loader_cls: Any) -> None:
 _add_bool_resolver(TrustpointYamlLoader)
 
 
+_MAX_YAML_DEPTH = 64
+_MAX_YAML_NODES = 10_000
+
+
+def _validate_yaml_structure(data: Any) -> None:
+    """Reject cyclic aliases and structures too deep or too large to compile safely."""
+    stack: list[tuple[Any, int, bool]] = [(data, 1, False)]
+    active: set[int] = set()
+    nodes = 0
+    while stack:
+        node, depth, leaving = stack.pop()
+        if leaving:
+            active.discard(id(node))
+            continue
+        if not isinstance(node, (dict, list)):
+            continue
+        if depth > _MAX_YAML_DEPTH:
+            msg = 'Workflow YAML is nested too deeply.'
+            raise CompileError(msg)
+        if id(node) in active:
+            msg = 'Workflow YAML contains a cyclic alias.'
+            raise CompileError(msg)
+        active.add(id(node))
+        nodes += 1
+        if nodes > _MAX_YAML_NODES:
+            msg = 'Workflow YAML expands to too many nodes.'
+            raise CompileError(msg)
+        stack.append((node, depth, True))
+        children = node.values() if isinstance(node, dict) else node
+        stack.extend((child, depth + 1, False) for child in children if isinstance(child, (dict, list)))
+
+
 def safe_load_yaml(yaml_text: str) -> Any:
     """Construct basic YAML values with the fixed SafeLoader subclass.
 
@@ -53,9 +85,14 @@ def safe_load_yaml(yaml_text: str) -> Any:
     """
     loader = TrustpointYamlLoader(yaml_text)
     try:
-        return loader.get_single_data()
+        data = loader.get_single_data()
+    except RecursionError as exc:
+        msg = 'Workflow YAML is nested too deeply or contains a cycle.'
+        raise CompileError(msg) from exc
     finally:
         loader.dispose()
+    _validate_yaml_structure(data)
+    return data
 
 
 def load_yaml_any(yaml_text: str) -> Any:

@@ -48,15 +48,15 @@ def step_open_backups(context: runner.Context) -> None:
     context.response = context.authenticated_client.get('/management/backups/')
 
 
-@when('the admin creates a local database backup')
-def step_create_backup(context: runner.Context) -> None:
-    with patch('management.views.backup.create_db_backup', return_value='backup_behave.dump.gz') as create_backup:
+@when('the admin requests a local database backup')
+def step_request_backup(context: runner.Context) -> None:
+    with patch('management.views.backup.queue_backup', return_value='a' * 32) as queue_backup:
         context.response = context.authenticated_client.post(
             '/management/backups/', {'create_local_backup': '1'}, follow=True
         )
-        context.backup_service_called = create_backup.called
+    context.queue_backup = queue_backup
 
 
-@then('the backup service was invoked')
-def step_backup_called(context: runner.Context) -> None:
-    assert context.backup_service_called
+@then('a local backup job was queued')
+def step_backup_queued(context: runner.Context) -> None:
+    context.queue_backup.assert_called_once_with(upload=False)
