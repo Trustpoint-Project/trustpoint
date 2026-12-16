@@ -307,7 +307,7 @@ def test_aoki_approval_and_confirmation_use_original_owner(idevid_transaction, l
     original['header']['generalInfo'] = univ.noValue
     _sign(original, idevid, key)
     enrollment.delete()
-    SecurityConfig.objects.create()
+    SecurityConfig.objects.create(allow_imported_private_keys=True)
     owner_cert, owner_key = CertificateGenerator.create_root_ca('Device owner')
     owner = CredentialModel.save_credential_serializer(
         CredentialSerializer(private_key=owner_key, certificate=owner_cert),
