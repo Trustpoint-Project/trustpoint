@@ -75,7 +75,10 @@ confirm the Git commit, image digest, OCI version/revision labels and running
 application agree. A configured workflow or local metadata check does not prove
 that final publication has occurred. The companion PostgreSQL image uses the
 Trustpoint release tag for the deployment bundle; its PostgreSQL server version
-remains independent. Do not replace protocol, agent, dependency or fixture
+remains independent. When that server major changes, change
+`postgresql-client-<major>` in `docker/trustpoint/Dockerfile` in the same
+commit: `pg_dump` cannot dump a newer server, so a stale client breaks every
+backup. Do not replace protocol, agent, dependency or fixture
 versions merely because they differ from the application version.
 
 ### Docker Deployment Validation

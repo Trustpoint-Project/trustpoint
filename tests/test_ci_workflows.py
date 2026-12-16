@@ -6,6 +6,7 @@
 # ruff: noqa: INP001, S603, S607 - executes repository shell steps with synthetic inputs.
 
 import os
+import re
 import subprocess
 import tomllib
 from pathlib import Path
@@ -20,6 +21,15 @@ def workflow_step(workflow: str, job: str, name: str) -> str:
     """Read the actual shell command so tests exercise the deployed guard."""
     data = yaml.safe_load((ROOT / '.github/workflows' / workflow).read_text())
     return next(step['run'] for step in data['jobs'][job]['steps'] if step.get('name') == name)
+
+
+def test_postgres_client_is_not_older_than_server() -> None:
+    """A newer server cannot be dumped by an older pg_dump, which breaks every backup."""
+    server = re.search(r'^FROM postgres:(\d+)', (ROOT / 'docker/db/Dockerfile').read_text(), re.MULTILINE)
+    client = re.search(r'postgresql-client-(\d+)', (ROOT / 'docker/trustpoint/Dockerfile').read_text())
+    assert server
+    assert client
+    assert int(client[1]) >= int(server[1])
 
 
 @pytest.mark.parametrize(
