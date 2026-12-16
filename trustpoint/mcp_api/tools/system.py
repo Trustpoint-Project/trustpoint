@@ -28,6 +28,7 @@ from mcp_api.models import McpServerConfig
 from mcp_api.registry import Tool, ToolError, register_tool, tools_for
 from mcp_api.tools.common import PAGING_PROPERTIES, iso, page_args, page_result
 from pki.models import CaModel, CertificateModel, CrlModel, DomainModel
+from pki.services.certificate_health import certificate_health_counts
 from users.permissions import AppPermissions
 
 if TYPE_CHECKING:
@@ -80,17 +81,14 @@ def get_system_health(_user: TrustpointUser, _arguments: dict[str, Any]) -> dict
 def get_pki_overview(_user: TrustpointUser, _arguments: dict[str, Any]) -> dict[str, Any]:
     """Return coarse PKI counts, CA hierarchy, and CRL freshness."""
     now = timezone.now()
-    window_end = now + dt.timedelta(days=30)
-    unrevoked = CertificateModel.objects.filter(revoked_certificate__isnull=True)
+    health_counts = certificate_health_counts(CertificateModel.objects.all())
     certificate_counts = {
-        'total': CertificateModel.objects.count(),
-        'valid': unrevoked.filter(not_valid_before__lte=now, not_valid_after__gt=now).count(),
-        'expired': unrevoked.filter(not_valid_after__lte=now).count(),
-        'not_yet_valid': unrevoked.filter(not_valid_before__gt=now).count(),
-        'revoked': CertificateModel.objects.filter(revoked_certificate__isnull=False).count(),
-        'expiring_within_30_days': unrevoked.filter(
-            not_valid_before__lte=now, not_valid_after__gt=now, not_valid_after__lte=window_end
-        ).count(),
+        'total': health_counts['total'],
+        'valid': health_counts['valid'] + health_counts['expiring'],
+        'expired': health_counts['expired'],
+        'not_yet_valid': health_counts['not_yet_valid'],
+        'revoked': health_counts['revoked'],
+        'expiring_within_30_days': health_counts['expiring'],
     }
 
     active_crls = {

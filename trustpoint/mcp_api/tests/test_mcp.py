@@ -1557,6 +1557,13 @@ def test_documentation_tools_search_read_and_reject_traversal(client: Any, enabl
     assert fenced_heading['isError'] is True
     fenced_search = call('search_documentation', {'query': 'Username device123'})
     assert all(item['heading'] != fake_fence_heading for item in fenced_search['structuredContent']['items'])
+    from mcp_api.tools.docs import _parse_sections  # noqa: PLC0415
+
+    nested = _parse_sections(
+        'nested.md',
+        '# Real title\n\n````markdown\n```text\n# Not a heading\n```\n````\n\n## Real section\nBody\n',
+    )
+    assert [section.heading for section in nested] == ['Real title', 'Real section']
 
     traversal = call('read_documentation', {'path': '../conf.py'})
     assert traversal['isError'] is True

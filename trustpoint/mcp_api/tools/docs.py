@@ -27,7 +27,7 @@ MAX_READ_CHARS = 50_000
 MAX_EXCERPT_CHARS = 300
 READTHEDOCS_BASE_URL = 'https://trustpoint.readthedocs.io/en/latest/'
 _HEADING = re.compile(r'^(#{1,6})\s+(.+?)\s*#*\s*$')
-_FENCE = re.compile(r'^\s*(```|~~~)')
+_FENCE = re.compile(r'^\s*(`{3,}|~{3,})(.*)$')
 _TOKEN = re.compile(r'[a-z0-9]+')
 _WHITESPACE = re.compile(r'\s+')
 
@@ -47,13 +47,25 @@ def _docs_root() -> Path:
 def _headings(text: str) -> list[tuple[int, int, int, str]]:
     """Return (line start, line end, level, heading) tuples outside fenced code blocks."""
     headings: list[tuple[int, int, int, str]] = []
-    in_fence = False
+    fence_char = ''
+    fence_length = 0
     offset = 0
     for line in text.splitlines(keepends=True):
         stripped = line.rstrip('\r\n')
-        if _FENCE.match(stripped):
-            in_fence = not in_fence
-        elif not in_fence:
+        fence = _FENCE.match(stripped)
+        if fence_char:
+            if (
+                fence is not None
+                and fence.group(1)[0] == fence_char
+                and len(fence.group(1)) >= fence_length
+                and not fence.group(2).strip()
+            ):
+                fence_char = ''
+                fence_length = 0
+        elif fence is not None:
+            fence_char = fence.group(1)[0]
+            fence_length = len(fence.group(1))
+        else:
             match = _HEADING.match(stripped)
             if match is not None:
                 headings.append((offset, offset + len(line), len(match.group(1)), match.group(2).strip()))

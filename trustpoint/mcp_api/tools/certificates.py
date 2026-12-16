@@ -14,7 +14,14 @@ from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from mcp_api.registry import Tool, ToolError, register_tool
-from mcp_api.tools.common import PAGING_PROPERTIES, apply_ordering, certificate_summary, page_args, page_result
+from mcp_api.tools.common import (
+    PAGING_PROPERTIES,
+    apply_ordering,
+    certificate_summary,
+    issuer_chain,
+    page_args,
+    page_result,
+)
 from pki.models import CertificateModel, TruststoreModel
 from users.permissions import AppPermissions
 
@@ -106,21 +113,6 @@ def list_expiring_certificates(_user: TrustpointUser, arguments: dict[str, Any])
     return result
 
 
-def _issuer_chain(certificate: CertificateModel) -> tuple[list[CertificateModel], bool]:
-    chain = [certificate]
-    seen = {certificate.pk}
-    current = certificate
-    while True:
-        parent = current.issuer_id
-        if parent is None or parent.pk == current.pk:
-            return chain, False
-        if parent.pk in seen:
-            return chain, True
-        chain.append(parent)
-        seen.add(parent.pk)
-        current = parent
-
-
 def check_certificate_chain(_user: TrustpointUser, arguments: dict[str, Any]) -> dict[str, Any]:
     """Return safe chain, signature, validity, and truststore diagnostics for one certificate."""
     fingerprint = str(arguments['fingerprint']).upper()
@@ -128,7 +120,7 @@ def check_certificate_chain(_user: TrustpointUser, arguments: dict[str, Any]) ->
     if certificate is None:
         raise ToolError(_('No certificate exists with this fingerprint.'))
 
-    chain, has_cycle = _issuer_chain(certificate)
+    chain, has_cycle = issuer_chain(certificate)
     issues: list[str] = []
     if has_cycle:
         issues.append('Certificate issuer chain contains a cycle.')

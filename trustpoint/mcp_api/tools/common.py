@@ -29,6 +29,22 @@ def iso(value: dt.datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
 
 
+def issuer_chain(certificate: CertificateModel) -> tuple[list[CertificateModel], bool]:
+    """Return the stored issuer chain and whether it contains a cycle."""
+    chain = [certificate]
+    seen = {certificate.pk}
+    current = certificate
+    while True:
+        parent = current.issuer_id
+        if parent is None or parent.pk == current.pk:
+            return chain, False
+        if parent.pk in seen:
+            return chain, True
+        chain.append(parent)
+        seen.add(parent.pk)
+        current = parent
+
+
 def page_args(arguments: dict[str, Any]) -> tuple[int, int]:
     """Return a bounded limit and offset."""
     limit = int(arguments.get('limit', DEFAULT_PAGE_SIZE))

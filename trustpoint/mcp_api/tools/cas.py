@@ -19,6 +19,7 @@ from mcp_api.tools.common import (
     ca_summary,
     certificate_summary,
     iso,
+    issuer_chain,
     page_args,
     page_result,
 )
@@ -80,7 +81,7 @@ def get_ca(_user: TrustpointUser, arguments: dict[str, Any]) -> dict[str, Any]:
     if certificate is None:
         result['certificate_chain'] = []
     else:
-        chain = [certificate, *certificate.get_certificate_chain()]
+        chain, _has_cycle = issuer_chain(certificate)
         result['certificate_chain'] = [certificate_summary(cert, include_owner=False) for cert in chain]
     return result
 
@@ -150,7 +151,8 @@ def get_truststore_status(_user: TrustpointUser, arguments: dict[str, Any]) -> d
     total = queryset.count()
     now = timezone.now()
     window_end = now + timedelta(days=30)
-    items = []
+    pending = []
+    selected_all = []
     for truststore in queryset[offset : offset + limit]:
         entries = getattr(truststore, 'entries', [])
         certificates = [entry.certificate for entry in entries]
@@ -168,13 +170,27 @@ def get_truststore_status(_user: TrustpointUser, arguments: dict[str, Any]) -> d
             elif now < certificate.not_valid_after <= window_end:
                 expiring_count += 1
         selected = certificates[:MAX_TRUSTSTORE_CERTIFICATES]
-        prefetch_related_objects(selected, 'issuer')
+        selected_all.extend(selected)
+        pending.append(
+            (truststore, len(certificates), selected, expired_count, revoked_count, expiring_count, has_not_yet_valid)
+        )
+    prefetch_related_objects(selected_all, 'issuer')
+    items = []
+    for (
+        truststore,
+        certificate_count,
+        selected,
+        expired_count,
+        revoked_count,
+        expiring_count,
+        has_not_yet_valid,
+    ) in pending:
         summaries = [certificate_summary(certificate, include_owner=False) for certificate in selected]
         items.append(
             {
                 'unique_name': truststore.unique_name,
                 'intended_usage': truststore.get_intended_usage_display(),
-                'certificate_count': len(certificates),
+                'certificate_count': certificate_count,
                 'status': (
                     'attention' if expired_count or revoked_count or expiring_count or has_not_yet_valid else 'ok'
                 ),
@@ -183,7 +199,7 @@ def get_truststore_status(_user: TrustpointUser, arguments: dict[str, Any]) -> d
                 'expiring_within_30_days_count': expiring_count,
                 'created_at': iso(truststore.created_at),
                 'certificates': summaries,
-                'certificates_truncated': len(certificates) > MAX_TRUSTSTORE_CERTIFICATES,
+                'certificates_truncated': certificate_count > MAX_TRUSTSTORE_CERTIFICATES,
             }
         )
     return page_result(items, total, limit, offset)
