@@ -177,9 +177,7 @@ class TestGdsPushMappingApi:
         credential = issue_test_credential(gds_device, 'tls_client')
 
         assert api_client.get(reverse('gds-push-mapping-list')).status_code == status.HTTP_403_FORBIDDEN
-        response = api_client.post(
-            reverse('gds-push-mapping-list'), _payload(gds_device, credential.pk), format='json'
-        )
+        response = api_client.post(reverse('gds-push-mapping-list'), _payload(gds_device, credential.pk), format='json')
         assert response.status_code == status.HTTP_403_FORBIDDEN
 
     def test_rejects_management_slot(self, mapping_client: APIClient, gds_device: DeviceModel) -> None:

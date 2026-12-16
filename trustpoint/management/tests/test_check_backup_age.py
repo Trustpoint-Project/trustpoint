@@ -106,7 +106,9 @@ def test_setting_default_and_cli_override(tmp_path):
         assert NotificationModel.objects.get(event='BACKUP_OVERDUE').message_data['max_age_days'] == 1
 
 
-@pytest.mark.parametrize('invalid', ['missing', 'empty', 'symlink', 'malformed', 'future', 'naive', 'unsupported', 'no_date'])
+@pytest.mark.parametrize(
+    'invalid', ['missing', 'empty', 'symlink', 'malformed', 'future', 'naive', 'unsupported', 'no_date']
+)
 def test_incomplete_or_invalid_backups_are_ignored(tmp_path, invalid):
     payload = make_backup(tmp_path)
     manifest_path = backup_manifest_path(payload)

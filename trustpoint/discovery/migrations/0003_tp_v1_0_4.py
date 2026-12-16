@@ -5,7 +5,6 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
         ('discovery', '0002_tp_v1_0_1'),
     ]
@@ -19,6 +18,15 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='discoveryscan',
             name='outcome',
-            field=models.CharField(blank=True, choices=[('complete', 'Complete'), ('partial', 'Partially complete'), ('failed', 'Failed'), ('cancelled', 'Cancelled')], max_length=10),
+            field=models.CharField(
+                blank=True,
+                choices=[
+                    ('complete', 'Complete'),
+                    ('partial', 'Partially complete'),
+                    ('failed', 'Failed'),
+                    ('cancelled', 'Cancelled'),
+                ],
+                max_length=10,
+            ),
         ),
     ]

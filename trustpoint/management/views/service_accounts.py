@@ -35,7 +35,10 @@ if TYPE_CHECKING:
 
 
 def _credential_disclosure(
-    request: HttpRequest, account: TrustpointUser, client_id: str, secret: str,
+    request: HttpRequest,
+    account: TrustpointUser,
+    client_id: str,
+    secret: str,
 ) -> str:
     """Issue a short-lived, browser-bound disclosure independent of other tabs."""
     disclosure = SessionStore()
@@ -152,9 +155,14 @@ def service_account_created_view(request: HttpRequest) -> HttpResponse:
     disclosure_key = request.GET.get('disclosure', '')
     if disclosure_key:
         with transaction.atomic():
-            disclosure = Session.objects.select_for_update().filter(
-                session_key=disclosure_key, expire_date__gt=timezone.now(),
-            ).first()
+            disclosure = (
+                Session.objects.select_for_update()
+                .filter(
+                    session_key=disclosure_key,
+                    expire_date__gt=timezone.now(),
+                )
+                .first()
+            )
             if disclosure is not None:
                 payload = disclosure.get_decoded().get('service_account_disclosure')
                 if (

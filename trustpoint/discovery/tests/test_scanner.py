@@ -159,9 +159,7 @@ class TestOTScanner:
         scanner = OTScanner(target_ports=[443])
         with patch('discovery.scanner.socket.create_connection', side_effect=ConnectionRefusedError):
             results = scanner.scan_network('192.168.10.20', '192.168.10.20')
-        assert results == [
-            {'ip': '192.168.10.20', 'hostname': '', 'ports': [], 'ssl_info': {}, 'closed_ports': [443]}
-        ]
+        assert results == [{'ip': '192.168.10.20', 'hostname': '', 'ports': [], 'ssl_info': {}, 'closed_ports': [443]}]
         assert scanner.failed_hosts == 0
 
     def test_scan_network_collects_results_and_ignores_cancelled_or_failed_futures(self) -> None:

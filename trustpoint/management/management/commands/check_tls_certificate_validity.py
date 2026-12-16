@@ -81,7 +81,6 @@ class Command(BaseCommand):
         current_time = timezone.now()
         expiring_threshold = current_time + timedelta(days=config.cert_expiry_warning_days)
 
-
         if not_valid_after <= current_time:
             resolve_operational_issue('TLS_CERT_EXPIRING')
             self._create_notification(

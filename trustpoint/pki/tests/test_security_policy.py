@@ -341,9 +341,11 @@ def test_policy_notifications_reopen_after_solving_and_resolve_when_policy_allow
     config.rsa_minimum_key_size = 0
     config.save()
     call_command('check_for_insufficient_key_length', stdout=StringIO())
-    assert not NotificationModel.objects.filter(event='INSUFFICIENT_KEY_LENGTH', certificate=model).exclude(
-        statuses__status=NotificationStatus.StatusChoices.SOLVED
-    ).exists()
+    assert (
+        not NotificationModel.objects.filter(event='INSUFFICIENT_KEY_LENGTH', certificate=model)
+        .exclude(statuses__status=NotificationStatus.StatusChoices.SOLVED)
+        .exists()
+    )
 
 
 def test_combined_policy_command_reports_all_checks_in_one_run(policy_keys):

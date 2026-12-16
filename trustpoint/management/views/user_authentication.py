@@ -102,7 +102,9 @@ class UserAuthenticationView(
                 if config.enabled:
                     CertificateAuthenticationConfig.objects.exclude(pk=config.pk).update(enabled=False)
                 record_operational_settings_change(
-                    target=config, actor=self.request.user, action='certificate_authentication_enabled_changed',
+                    target=config,
+                    actor=self.request.user,
+                    action='certificate_authentication_enabled_changed',
                     details={'enabled': config.enabled, 'issuing_ca': issuing_ca.pk},
                 )
                 messages.success(self.request, _('Certificate authentication setting saved.'))
@@ -164,7 +166,9 @@ class CertificateAuthenticationConfigureView(
                 config.certificate_profile = profile
                 config.save(update_fields=['certificate_profile'])
                 record_operational_settings_change(
-                    target=config, actor=self.request.user, action='certificate_authentication_configuration_updated',
+                    target=config,
+                    actor=self.request.user,
+                    action='certificate_authentication_configuration_updated',
                     details={'issuing_ca': selected_ca.pk, 'certificate_profile': config.certificate_profile_id},
                 )
         except ValidationError as exc:
@@ -255,7 +259,9 @@ class OidcAuthenticationConfigureView(
                     changed.add('client_secret')
                 if changed:
                     record_operational_settings_change(
-                        target=config, actor=self.request.user, action='oidc_configuration_updated',
+                        target=config,
+                        actor=self.request.user,
+                        action='oidc_configuration_updated',
                         details={'fields': sorted(changed)},
                     )
         except ValidationError:
@@ -304,7 +310,9 @@ class PasswordPolicyConfigureView(
             policy = form.save()
             if form.changed_data:
                 record_operational_settings_change(
-                    target=policy, actor=self.request.user, action='password_policy_updated',
+                    target=policy,
+                    actor=self.request.user,
+                    action='password_policy_updated',
                     details={'fields': form.changed_data},
                 )
         messages.success(self.request, _('Password policy saved.'))

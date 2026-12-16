@@ -78,25 +78,29 @@ class Command(BaseCommand):
                 continue
 
             if next_update <= current_time:
-                active_keys.update(self._create_notification(
-                    crl=crl,
-                    event=f'CRL_EXPIRED_{crl.pk}',
-                    notification_type=NotificationModel.NotificationTypes.CRITICAL,
-                    message_type=NotificationModel.NotificationMessageType.CRL_EXPIRED,
-                    new_status=new_status,
-                    existing=existing,
-                    domains_by_ca=domains_by_ca,
-                ))
+                active_keys.update(
+                    self._create_notification(
+                        crl=crl,
+                        event=f'CRL_EXPIRED_{crl.pk}',
+                        notification_type=NotificationModel.NotificationTypes.CRITICAL,
+                        message_type=NotificationModel.NotificationMessageType.CRL_EXPIRED,
+                        new_status=new_status,
+                        existing=existing,
+                        domains_by_ca=domains_by_ca,
+                    )
+                )
             elif next_update <= expiring_threshold:
-                active_keys.update(self._create_notification(
-                    crl=crl,
-                    event=f'CRL_EXPIRING_{crl.pk}',
-                    notification_type=NotificationModel.NotificationTypes.WARNING,
-                    message_type=NotificationModel.NotificationMessageType.CRL_EXPIRING,
-                    new_status=new_status,
-                    existing=existing,
-                    domains_by_ca=domains_by_ca,
-                ))
+                active_keys.update(
+                    self._create_notification(
+                        crl=crl,
+                        event=f'CRL_EXPIRING_{crl.pk}',
+                        notification_type=NotificationModel.NotificationTypes.WARNING,
+                        message_type=NotificationModel.NotificationMessageType.CRL_EXPIRING,
+                        new_status=new_status,
+                        existing=existing,
+                        domains_by_ca=domains_by_ca,
+                    )
+                )
 
         open_notifications = NotificationModel.objects.filter(event__startswith='CRL_').exclude(
             statuses__status=NotificationStatus.StatusChoices.SOLVED

@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 
     from pki.models import CaModel
 
+
 class ImportCaRolloverForm(IssuingCaImportMixin, LoggerMixin, forms.Form):
     """Form for importing a new Issuing CA from a PKCS#12 file during rollover."""
 
@@ -77,8 +78,10 @@ class ImportCaRolloverForm(IssuingCaImportMixin, LoggerMixin, forms.Form):
         pkcs12_password = cleaned_data.get('pkcs12_password')
 
         pkcs12_raw = read_pkcs12_upload(
-            pkcs12_file, missing_message=_('PKCS#12 file is required.'),
-            read_message=_('Failed to read the uploaded file.'), read_error_code=None,
+            pkcs12_file,
+            missing_message=_('PKCS#12 file is required.'),
+            read_message=_('Failed to read the uploaded file.'),
+            read_error_code=None,
         )
         password_bytes = encode_credential_password(pkcs12_password, pkcs12=True)
         try:
@@ -178,7 +181,6 @@ class ImportCaRolloverStrategy(RolloverStrategy):
             msg = 'Expected ImportCaRolloverForm or SeparateFilesCaRolloverForm instance.'
             raise TypeError(msg)
         return form.save()
-
 
     def get_template_name(self) -> str:
         """Return the template for import-specific form fields."""

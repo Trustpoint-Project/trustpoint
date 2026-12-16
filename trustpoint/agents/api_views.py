@@ -403,11 +403,13 @@ class AgentJobsView(LoggerMixin, APIView):
                 workflow_definition__is_active=True,
             )
             .filter(Q(claimed_at__isnull=True) | Q(claimed_at__lt=lease_cutoff))
-            .alias(due_at=Coalesce(
-                'next_certificate_update_scheduled',
-                F('last_certificate_update') + renewal_delay,
-                'created_at',
-            ))
+            .alias(
+                due_at=Coalesce(
+                    'next_certificate_update_scheduled',
+                    F('last_certificate_update') + renewal_delay,
+                    'created_at',
+                )
+            )
             .filter(due_at__lte=now)
             .order_by('due_at', 'pk')
             .select_related('workflow_definition', 'agent__device__domain')

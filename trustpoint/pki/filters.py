@@ -177,8 +177,7 @@ class CertificateApiFilter(django_filters.FilterSet):
         """Limit certificates to the credentials issued to one device."""
         del name
         return queryset.filter(
-            Q(credential__issued_credential__device_id=value)
-            | Q(credential__remote_issued_credential__device_id=value)
+            Q(credential__issued_credential__device_id=value) | Q(credential__remote_issued_credential__device_id=value)
         ).distinct()
 
     class Meta:

@@ -90,11 +90,15 @@ class Command(BaseCommand):
         )
         for event in stale_events:
             resolve_operational_issue(event, strict=True)
-        for notification in NotificationModel.objects.filter(
-            event__startswith='GDS_PUSH_RECONCILIATION_FAILED_',
-        ).exclude(
-            device__opc_ua_gds_push_config__opc_gds_push_enable_periodic_update=True,
-        ).exclude(
-            statuses__status='SOLV',
+        for notification in (
+            NotificationModel.objects.filter(
+                event__startswith='GDS_PUSH_RECONCILIATION_FAILED_',
+            )
+            .exclude(
+                device__opc_ua_gds_push_config__opc_gds_push_enable_periodic_update=True,
+            )
+            .exclude(
+                statuses__status='SOLV',
+            )
         ):
             resolve_notification(notification)

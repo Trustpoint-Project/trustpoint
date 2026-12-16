@@ -78,7 +78,6 @@ class GenerateKeypairRolloverStrategy(RolloverStrategy):
         return 'pki/issuing_cas/includes/rollover_generate_keypair_fields.html'
 
 
-
 class GenerateKeypairEstRolloverForm(IssuingCaAddRequestEstForm):
     """Normal EST request form with rollover scheduling metadata."""
 

@@ -289,7 +289,8 @@ class DomainConfigView(
             if key.startswith('cert_p_allowed_') and (profile_id := key.removeprefix('cert_p_allowed_'))
         }
         invalid_aliases = [
-            profile_id for profile_id, alias in allowed_profile_data.items()
+            profile_id
+            for profile_id, alias in allowed_profile_data.items()
             if len(alias) > DomainAllowedCertificateProfileModel.MAX_ALIAS_LENGTH
         ]
         if invalid_aliases:

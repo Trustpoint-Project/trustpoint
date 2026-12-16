@@ -357,7 +357,6 @@ class RemoteIssuedCredentialModel(CustomDeleteActionModel):
 
         return dev_owner_id
 
-
     @staticmethod
     def owner_id_references(owner_cert: x509.Certificate) -> set[str]:
         """Validate a DevOwnerID certificate and return its IDevID SAN references."""

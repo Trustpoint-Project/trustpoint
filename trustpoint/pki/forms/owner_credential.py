@@ -399,7 +399,6 @@ class OwnerCredentialOnboardingSetupForm(forms.Form):
             ts_name = f'idevid-ts-{unique_name}-{counter}'
             counter += 1
 
-
         trust_store_model = TruststoreAddForm.save_trust_store(
             unique_name=ts_name,
             intended_usage=TruststoreModel.IntendedUsage.IDEVID,

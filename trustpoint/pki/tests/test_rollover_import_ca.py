@@ -44,11 +44,13 @@ def sample_ca_pkcs12() -> dict[str, object]:
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
     # Create CA certificate
-    subject = issuer = x509.Name([
-        x509.NameAttribute(x509.oid.NameOID.COMMON_NAME, 'Test Rollover CA'),
-        x509.NameAttribute(x509.oid.NameOID.ORGANIZATION_NAME, 'Test Organization'),
-        x509.NameAttribute(x509.oid.NameOID.COUNTRY_NAME, 'US'),
-    ])
+    subject = issuer = x509.Name(
+        [
+            x509.NameAttribute(x509.oid.NameOID.COMMON_NAME, 'Test Rollover CA'),
+            x509.NameAttribute(x509.oid.NameOID.ORGANIZATION_NAME, 'Test Organization'),
+            x509.NameAttribute(x509.oid.NameOID.COUNTRY_NAME, 'US'),
+        ]
+    )
 
     cert = (
         x509.CertificateBuilder()
@@ -82,11 +84,7 @@ def sample_ca_pkcs12() -> dict[str, object]:
     # Create PKCS#12
     password = b'test_password'
     pkcs12_data = pkcs12.serialize_key_and_certificates(
-        name=b'Test Rollover CA',
-        key=private_key,
-        cert=cert,
-        cas=None,
-        encryption_algorithm=NoEncryption()
+        name=b'Test Rollover CA', key=private_key, cert=cert, cas=None, encryption_algorithm=NoEncryption()
     )
 
     return {
@@ -104,10 +102,12 @@ def sample_ec_ca_pkcs12() -> dict[str, object]:
     private_key = ec.generate_private_key(ec.SECP256R1())
 
     # Create CA certificate
-    subject = issuer = x509.Name([
-        x509.NameAttribute(x509.oid.NameOID.COMMON_NAME, 'Test EC CA'),
-        x509.NameAttribute(x509.oid.NameOID.ORGANIZATION_NAME, 'Test Organization'),
-    ])
+    subject = issuer = x509.Name(
+        [
+            x509.NameAttribute(x509.oid.NameOID.COMMON_NAME, 'Test EC CA'),
+            x509.NameAttribute(x509.oid.NameOID.ORGANIZATION_NAME, 'Test Organization'),
+        ]
+    )
 
     cert = (
         x509.CertificateBuilder()
@@ -140,11 +140,7 @@ def sample_ec_ca_pkcs12() -> dict[str, object]:
 
     # Create PKCS#12
     pkcs12_data = pkcs12.serialize_key_and_certificates(
-        name=b'Test EC CA',
-        key=private_key,
-        cert=cert,
-        cas=None,
-        encryption_algorithm=NoEncryption()
+        name=b'Test EC CA', key=private_key, cert=cert, cas=None, encryption_algorithm=NoEncryption()
     )
 
     return {
@@ -159,9 +155,11 @@ def sample_non_ca_pkcs12() -> dict[str, object]:
     """Create a sample non-CA PKCS#12 file for testing."""
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
-    subject = issuer = x509.Name([
-        x509.NameAttribute(x509.oid.NameOID.COMMON_NAME, 'Not a CA'),
-    ])
+    subject = issuer = x509.Name(
+        [
+            x509.NameAttribute(x509.oid.NameOID.COMMON_NAME, 'Not a CA'),
+        ]
+    )
 
     cert = (
         x509.CertificateBuilder()
@@ -179,11 +177,7 @@ def sample_non_ca_pkcs12() -> dict[str, object]:
     )
 
     pkcs12_data = pkcs12.serialize_key_and_certificates(
-        name=b'Not a CA',
-        key=private_key,
-        cert=cert,
-        cas=None,
-        encryption_algorithm=NoEncryption()
+        name=b'Not a CA', key=private_key, cert=cert, cas=None, encryption_algorithm=NoEncryption()
     )
 
     return {
@@ -196,9 +190,11 @@ def sample_non_ca_pkcs12() -> dict[str, object]:
 def test_ca_model_validate_ca_certificate_requires_key_usage() -> None:
     """CA validation should reject certificates that are CA-signed but missing required key usage."""
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    subject = issuer = x509.Name([
-        x509.NameAttribute(x509.oid.NameOID.COMMON_NAME, 'Missing KeyUsage CA'),
-    ])
+    subject = issuer = x509.Name(
+        [
+            x509.NameAttribute(x509.oid.NameOID.COMMON_NAME, 'Missing KeyUsage CA'),
+        ]
+    )
     cert = (
         x509.CertificateBuilder()
         .subject_name(subject)
@@ -245,15 +241,10 @@ class TestImportCaRolloverForm:
     def test_clean_with_valid_ca_certificate(self, sample_ca_pkcs12: dict[str, object]) -> None:
         """Test form validation with valid CA certificate."""
         pkcs12_file = SimpleUploadedFile(
-            'test_ca.p12',
-            sample_ca_pkcs12['pkcs12_data'],
-            content_type='application/x-pkcs12'
+            'test_ca.p12', sample_ca_pkcs12['pkcs12_data'], content_type='application/x-pkcs12'
         )
 
-        form = ImportCaRolloverForm(
-            data={'unique_name': 'test-rollover-ca'},
-            files={'pkcs12_file': pkcs12_file}
-        )
+        form = ImportCaRolloverForm(data={'unique_name': 'test-rollover-ca'}, files={'pkcs12_file': pkcs12_file})
 
         assert form.is_valid()
         assert not hasattr(form, '_new_issuing_ca')
@@ -264,15 +255,10 @@ class TestImportCaRolloverForm:
     def test_clean_with_ec_ca_certificate(self, sample_ec_ca_pkcs12: dict[str, object]) -> None:
         """Test form validation with EC CA certificate."""
         pkcs12_file = SimpleUploadedFile(
-            'test_ec_ca.p12',
-            sample_ec_ca_pkcs12['pkcs12_data'],
-            content_type='application/x-pkcs12'
+            'test_ec_ca.p12', sample_ec_ca_pkcs12['pkcs12_data'], content_type='application/x-pkcs12'
         )
 
-        form = ImportCaRolloverForm(
-            data={'unique_name': 'test-ec-ca'},
-            files={'pkcs12_file': pkcs12_file}
-        )
+        form = ImportCaRolloverForm(data={'unique_name': 'test-ec-ca'}, files={'pkcs12_file': pkcs12_file})
 
         assert form.is_valid()
         assert not hasattr(form, '_new_issuing_ca')
@@ -281,15 +267,10 @@ class TestImportCaRolloverForm:
     def test_clean_without_unique_name(self, sample_ca_pkcs12: dict[str, object]) -> None:
         """Test form generates unique name when not provided."""
         pkcs12_file = SimpleUploadedFile(
-            'test_ca.p12',
-            sample_ca_pkcs12['pkcs12_data'],
-            content_type='application/x-pkcs12'
+            'test_ca.p12', sample_ca_pkcs12['pkcs12_data'], content_type='application/x-pkcs12'
         )
 
-        form = ImportCaRolloverForm(
-            data={},
-            files={'pkcs12_file': pkcs12_file}
-        )
+        form = ImportCaRolloverForm(data={}, files={'pkcs12_file': pkcs12_file})
 
         assert form.is_valid()
         form.save()
@@ -298,16 +279,9 @@ class TestImportCaRolloverForm:
 
     def test_clean_invalid_pkcs12_file(self) -> None:
         """Test validation fails with invalid PKCS#12 file."""
-        pkcs12_file = SimpleUploadedFile(
-            'invalid.p12',
-            b'invalid data',
-            content_type='application/x-pkcs12'
-        )
+        pkcs12_file = SimpleUploadedFile('invalid.p12', b'invalid data', content_type='application/x-pkcs12')
 
-        form = ImportCaRolloverForm(
-            data={},
-            files={'pkcs12_file': pkcs12_file}
-        )
+        form = ImportCaRolloverForm(data={}, files={'pkcs12_file': pkcs12_file})
 
         assert not form.is_valid()
         assert any('parse' in str(error).lower() for errors in form.errors.values() for error in errors)
@@ -321,34 +295,22 @@ class TestImportCaRolloverForm:
             key=sample_ca_pkcs12['private_key'],
             cert=sample_ca_pkcs12['certificate'],
             cas=None,
-            encryption_algorithm=serialization.BestAvailableEncryption(password)
+            encryption_algorithm=serialization.BestAvailableEncryption(password),
         )
 
-        pkcs12_file = SimpleUploadedFile(
-            'test_ca.p12',
-            pkcs12_data,
-            content_type='application/x-pkcs12'
-        )
+        pkcs12_file = SimpleUploadedFile('test_ca.p12', pkcs12_data, content_type='application/x-pkcs12')
 
-        form = ImportCaRolloverForm(
-            data={'pkcs12_password': 'wrong_password'},
-            files={'pkcs12_file': pkcs12_file}
-        )
+        form = ImportCaRolloverForm(data={'pkcs12_password': 'wrong_password'}, files={'pkcs12_file': pkcs12_file})
 
         assert not form.is_valid()
 
     def test_clean_non_ca_certificate(self, sample_non_ca_pkcs12: dict[str, object]) -> None:
         """Test validation fails with non-CA certificate."""
         pkcs12_file = SimpleUploadedFile(
-            'not_ca.p12',
-            sample_non_ca_pkcs12['pkcs12_data'],
-            content_type='application/x-pkcs12'
+            'not_ca.p12', sample_non_ca_pkcs12['pkcs12_data'], content_type='application/x-pkcs12'
         )
 
-        form = ImportCaRolloverForm(
-            data={},
-            files={'pkcs12_file': pkcs12_file}
-        )
+        form = ImportCaRolloverForm(data={}, files={'pkcs12_file': pkcs12_file})
 
         assert not form.is_valid()
         assert any('CA certificate' in str(error) for errors in form.errors.values() for error in errors)
@@ -358,29 +320,19 @@ class TestImportCaRolloverForm:
         _ = issuing_ca_model
         # First, import the CA
         pkcs12_file1 = SimpleUploadedFile(
-            'test_ca1.p12',
-            sample_ca_pkcs12['pkcs12_data'],
-            content_type='application/x-pkcs12'
+            'test_ca1.p12', sample_ca_pkcs12['pkcs12_data'], content_type='application/x-pkcs12'
         )
 
-        form1 = ImportCaRolloverForm(
-            data={'unique_name': 'first-ca'},
-            files={'pkcs12_file': pkcs12_file1}
-        )
+        form1 = ImportCaRolloverForm(data={'unique_name': 'first-ca'}, files={'pkcs12_file': pkcs12_file1})
         assert form1.is_valid()
         form1.save()
 
         # Try to import the same certificate again
         pkcs12_file2 = SimpleUploadedFile(
-            'test_ca2.p12',
-            sample_ca_pkcs12['pkcs12_data'],
-            content_type='application/x-pkcs12'
+            'test_ca2.p12', sample_ca_pkcs12['pkcs12_data'], content_type='application/x-pkcs12'
         )
 
-        form2 = ImportCaRolloverForm(
-            data={'unique_name': 'second-ca'},
-            files={'pkcs12_file': pkcs12_file2}
-        )
+        form2 = ImportCaRolloverForm(data={'unique_name': 'second-ca'}, files={'pkcs12_file': pkcs12_file2})
 
         assert not form2.is_valid()
         assert any('already configured' in str(error).lower() for errors in form2.errors.values() for error in errors)
@@ -388,9 +340,7 @@ class TestImportCaRolloverForm:
     def test_clean_with_provider_configuration_error(self, sample_ca_pkcs12: dict[str, object]) -> None:
         """Test validation handles ProviderConfigurationError gracefully."""
         pkcs12_file = SimpleUploadedFile(
-            'test_ca.p12',
-            sample_ca_pkcs12['pkcs12_data'],
-            content_type='application/x-pkcs12'
+            'test_ca.p12', sample_ca_pkcs12['pkcs12_data'], content_type='application/x-pkcs12'
         )
 
         with patch('pki.rollover.import_ca.TrustpointCryptoBackend') as mock_backend:
@@ -398,10 +348,7 @@ class TestImportCaRolloverForm:
                 'Imported private keys are disabled.'
             )
 
-            form = ImportCaRolloverForm(
-                data={'unique_name': 'test-ca'},
-                files={'pkcs12_file': pkcs12_file}
-            )
+            form = ImportCaRolloverForm(data={'unique_name': 'test-ca'}, files={'pkcs12_file': pkcs12_file})
 
             assert form.is_valid()
             with pytest.raises(forms.ValidationError, match='disabled'):
@@ -410,9 +357,7 @@ class TestImportCaRolloverForm:
     def test_clean_with_transition_scheduled_at(self, sample_ca_pkcs12: dict[str, object]) -> None:
         """Test form accepts transition_scheduled_at field."""
         pkcs12_file = SimpleUploadedFile(
-            'test_ca.p12',
-            sample_ca_pkcs12['pkcs12_data'],
-            content_type='application/x-pkcs12'
+            'test_ca.p12', sample_ca_pkcs12['pkcs12_data'], content_type='application/x-pkcs12'
         )
 
         transition_time = datetime.now(UTC) + timedelta(days=7)
@@ -421,7 +366,7 @@ class TestImportCaRolloverForm:
                 'unique_name': 'test-ca',
                 'transition_scheduled_at': transition_time.strftime('%Y-%m-%dT%H:%M'),
             },
-            files={'pkcs12_file': pkcs12_file}
+            files={'pkcs12_file': pkcs12_file},
         )
 
         assert form.is_valid()
@@ -429,9 +374,7 @@ class TestImportCaRolloverForm:
     def test_clean_with_notes(self, sample_ca_pkcs12: dict[str, object]) -> None:
         """Test form accepts notes field."""
         pkcs12_file = SimpleUploadedFile(
-            'test_ca.p12',
-            sample_ca_pkcs12['pkcs12_data'],
-            content_type='application/x-pkcs12'
+            'test_ca.p12', sample_ca_pkcs12['pkcs12_data'], content_type='application/x-pkcs12'
         )
 
         form = ImportCaRolloverForm(
@@ -439,7 +382,7 @@ class TestImportCaRolloverForm:
                 'unique_name': 'test-ca',
                 'notes': 'Test rollover notes',
             },
-            files={'pkcs12_file': pkcs12_file}
+            files={'pkcs12_file': pkcs12_file},
         )
 
         assert form.is_valid()
@@ -448,15 +391,10 @@ class TestImportCaRolloverForm:
     def test_new_issuing_ca_property(self, sample_ca_pkcs12: dict[str, object]) -> None:
         """Test new_issuing_ca property returns the created CA."""
         pkcs12_file = SimpleUploadedFile(
-            'test_ca.p12',
-            sample_ca_pkcs12['pkcs12_data'],
-            content_type='application/x-pkcs12'
+            'test_ca.p12', sample_ca_pkcs12['pkcs12_data'], content_type='application/x-pkcs12'
         )
 
-        form = ImportCaRolloverForm(
-            data={'unique_name': 'test-ca'},
-            files={'pkcs12_file': pkcs12_file}
-        )
+        form = ImportCaRolloverForm(data={'unique_name': 'test-ca'}, files={'pkcs12_file': pkcs12_file})
 
         assert form.is_valid()
         ca = form.save()
@@ -514,15 +452,10 @@ class TestImportCaRolloverStrategy:
         with pytest.raises(TypeError, match='Expected ImportCaRolloverForm'):
             strategy.create_new_ca(wrong_form, issuing_ca_model)
 
-    def test_on_complete_reassigns_domains(
-        self, issuing_ca_model: CaModel, second_issuing_ca_model: CaModel
-    ) -> None:
+    def test_on_complete_reassigns_domains(self, issuing_ca_model: CaModel, second_issuing_ca_model: CaModel) -> None:
         """Test on_complete reassigns domains from old CA to new CA."""
         # Create a domain assigned to the old CA
-        domain = DomainModel.objects.create(
-            unique_name='test-domain',
-            issuing_ca=issuing_ca_model
-        )
+        domain = DomainModel.objects.create(unique_name='test-domain', issuing_ca=issuing_ca_model)
 
         # Create a mock rollover
         rollover = Mock()
@@ -536,9 +469,7 @@ class TestImportCaRolloverStrategy:
         domain.refresh_from_db()
         assert domain.issuing_ca == second_issuing_ca_model
 
-    def test_on_complete_deactivates_old_ca(
-        self, issuing_ca_model: CaModel, second_issuing_ca_model: CaModel
-    ) -> None:
+    def test_on_complete_deactivates_old_ca(self, issuing_ca_model: CaModel, second_issuing_ca_model: CaModel) -> None:
         """Test on_complete deactivates the old CA."""
         rollover = Mock()
         rollover.old_issuing_ca = issuing_ca_model

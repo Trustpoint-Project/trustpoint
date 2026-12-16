@@ -182,7 +182,10 @@ class IssuingCaImportMixin:
         return ca_by_subject.get(cert.issuer.public_bytes())
 
     def _prepare_ca_import(
-        self, cleaned_data: dict[str, Any], credential: CredentialSerializer, cert: x509.Certificate,
+        self,
+        cleaned_data: dict[str, Any],
+        credential: CredentialSerializer,
+        cert: x509.Certificate,
     ) -> None:
         unique_name = cleaned_data.get('unique_name') or get_certificate_name(cert)
         if CaModel.objects.filter(unique_name=unique_name).exists():
@@ -527,7 +530,10 @@ class IssuingCaAddFileImportPkcs12Form(IssuingCaImportMixin, LoggerMixin, forms.
         if cert is None:
             self._raise_validation_error('Certificate is missing from credential serializer.')
         return self._finalize_issuing_ca_creation(
-            self.cleaned_data['unique_name'], cert, credential, list(credential.additional_certificates or []),
+            self.cleaned_data['unique_name'],
+            cert,
+            credential,
+            list(credential.additional_certificates or []),
         )
 
 
@@ -651,7 +657,10 @@ class IssuingCaAddFileImportSeparateFilesForm(IssuingCaImportMixin, LoggerMixin,
         if cert is None:
             self._raise_validation_error('Certificate is missing from credential serializer.')
         return self._finalize_issuing_ca_creation(
-            self.cleaned_data['unique_name'], cert, credential, list(credential.additional_certificates or []),
+            self.cleaned_data['unique_name'],
+            cert,
+            credential,
+            list(credential.additional_certificates or []),
         )
 
 

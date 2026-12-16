@@ -145,9 +145,12 @@ class TrustpointProfileViewTest(TestCase):
 
     def test_saving_simplified_view_mode_redirects_to_user_dashboard(self) -> None:
         """Saving Simplified View applies it immediately for the current user."""
-        self.user.user_permissions.set(Permission.objects.filter(
-            content_type__app_label='users', codename__in=('manage_domains', 'manage_devices'),
-        ))
+        self.user.user_permissions.set(
+            Permission.objects.filter(
+                content_type__app_label='users',
+                codename__in=('manage_domains', 'manage_devices'),
+            )
+        )
         self.client.force_login(self.user)
 
         response = self.client.post(
@@ -174,9 +177,12 @@ class TrustpointProfileViewTest(TestCase):
 
     def test_login_routes_simplified_user_to_simplified_view(self) -> None:
         """Login enters the user-aware dashboard selector for simplified users."""
-        self.user.user_permissions.set(Permission.objects.filter(
-            content_type__app_label='users', codename__in=('manage_domains', 'manage_devices'),
-        ))
+        self.user.user_permissions.set(
+            Permission.objects.filter(
+                content_type__app_label='users',
+                codename__in=('manage_domains', 'manage_devices'),
+            )
+        )
         self.user.view_mode = User.ViewModeChoices.SIMPLIFIED
         self.user.save(update_fields=['view_mode'])
 

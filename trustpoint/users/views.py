@@ -172,7 +172,9 @@ class TrustpointProfileView(LoginRequiredMixin, UpdateView[TrustpointUser, Trust
                 self.object.must_change_password = True
                 self.object.save(update_fields=['must_change_password'])
                 audit.record_account_security_action(
-                    user=self.object, actor=request.user, action='password_change_required',
+                    user=self.object,
+                    actor=request.user,
+                    action='password_change_required',
                 )
             messages.success(
                 request,
@@ -416,7 +418,9 @@ class UserProfileCertificateAuthenticationView(UserProfileMixin, LoggerMixin, Fo
                     is_active=True,
                 )
                 audit.record_account_security_action(
-                    user=user, actor=user, action='client_certificate_created',
+                    user=user,
+                    actor=user,
+                    action='client_certificate_created',
                     details={
                         'identifier': association.identifier,
                         'fingerprint': certificate_model.sha256_fingerprint,
@@ -469,7 +473,9 @@ class UserProfileClientCertificateActionView(UserProfileMixin, View):
             )
             certificate = association.certificate
             audit.record_account_security_action(
-                user=association.user, actor=request.user, action=f'client_certificate_{action}',
+                user=association.user,
+                actor=request.user,
+                action=f'client_certificate_{action}',
                 details={'identifier': association.identifier, 'fingerprint': certificate.sha256_fingerprint},
             )
             if action == 'delete':
@@ -590,7 +596,9 @@ class ManagedUserPasswordChangeView(UserProfileMixin, FormView[TrustpointPasswor
         with transaction.atomic():
             form.save()
             audit.record_account_security_action(
-                user=target_user, actor=self.request.user, action='password_reset',
+                user=target_user,
+                actor=self.request.user,
+                action='password_reset',
             )
         messages.success(
             self.request,

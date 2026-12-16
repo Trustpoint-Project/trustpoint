@@ -31,15 +31,22 @@ class Command(BaseCommand):
         # UUID casts include hyphens on PostgreSQL and omit them on SQLite.
         hex_id = Replace(Cast('pk', CharField()), Value('-'), Value(''))
         failure_event = Concat(
-            Value(failure_prefix), Substr(hex_id, 1, 8), Value('-'), Substr(hex_id, 9, 4), Value('-'),
-            Substr(hex_id, 13, 4), Value('-'), Substr(hex_id, 17, 4), Value('-'), Substr(hex_id, 21, 12),
+            Value(failure_prefix),
+            Substr(hex_id, 1, 8),
+            Value('-'),
+            Substr(hex_id, 9, 4),
+            Value('-'),
+            Substr(hex_id, 13, 4),
+            Value('-'),
+            Substr(hex_id, 17, 4),
+            Value('-'),
+            Substr(hex_id, 21, 12),
         )
         open_alert = NotificationModel.objects.filter(event=OuterRef('failure_event')).exclude(
             statuses__status=NotificationStatus.StatusChoices.SOLVED,
         )
         unreported_failures = list(
-            failed_instances.alias(failure_event=failure_event).filter(~Exists(open_alert))
-            .select_related('definition')
+            failed_instances.alias(failure_event=failure_event).filter(~Exists(open_alert)).select_related('definition')
         )
         events = {f'{failure_prefix}{instance.pk}': instance for instance in unreported_failures}
         reported = {

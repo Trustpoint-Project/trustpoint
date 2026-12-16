@@ -124,8 +124,12 @@ class OidcLoginView(View):
 
         callback_path = reverse('users:oidc_callback')
         response.set_cookie(
-            f'{OIDC_FLOW_COOKIE_PREFIX}{state}', browser_proof,
-            max_age=LOGIN_TIMEOUT_SECONDS, secure=request.is_secure(), httponly=True, samesite='Lax',
+            f'{OIDC_FLOW_COOKIE_PREFIX}{state}',
+            browser_proof,
+            max_age=LOGIN_TIMEOUT_SECONDS,
+            secure=request.is_secure(),
+            httponly=True,
+            samesite='Lax',
             path=callback_path,
         )
         return response
@@ -221,13 +225,19 @@ class OidcCallbackView(View):
         browser_proof = request.COOKIES.get(f'{OIDC_FLOW_COOKIE_PREFIX}{state}')
         if browser_proof and len(state) == OIDC_STATE_LENGTH and state.isascii() and state.isalnum():
             with transaction.atomic():
-                flow = Session.objects.select_for_update().filter(
-                    session_key=state, expire_date__gt=timezone.now(),
-                ).first()
+                flow = (
+                    Session.objects.select_for_update()
+                    .filter(
+                        session_key=state,
+                        expire_date__gt=timezone.now(),
+                    )
+                    .first()
+                )
                 if flow is not None:
                     pending = flow.get_decoded().get(OIDC_SESSION_KEY)
                     if isinstance(pending, dict) and constant_time_compare(
-                        browser_proof, str(pending.get('browser_proof', '')),
+                        browser_proof,
+                        str(pending.get('browser_proof', '')),
                     ):
                         flow.delete()
                         return pending

@@ -73,7 +73,9 @@ class TlsExternalCsrWizardView(FormView[WizardForm]):
             if not scope:
                 raise Http404
             self.credential = get_object_or_404(
-                CredentialModel, pk=kwargs['pk'], certificate__isnull=True,
+                CredentialModel,
+                pk=kwargs['pk'],
+                certificate__isnull=True,
                 credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER,
                 managed_private_key__alias=f'{TLS_CSR_SCOPE}/{scope}',
             )
@@ -86,7 +88,8 @@ class TlsExternalCsrWizardView(FormView[WizardForm]):
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         """Apply the existing TLS navigation context."""
         return super().get_context_data(**kwargs) | {
-            'page_category': 'management', 'page_name': 'tls',
+            'page_category': 'management',
+            'page_name': 'tls',
             'credential': getattr(self, 'credential', None),
         }
 
@@ -101,7 +104,8 @@ class TlsExternalCsrKeyView(TlsExternalCsrWizardView[TlsExternalCsrKeyForm]):
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         """Describe the key-generation step."""
         return super().get_context_data(**kwargs) | {
-            'title': _('Generate TLS Key'), 'submit_label': _('Generate Key'),
+            'title': _('Generate TLS Key'),
+            'submit_label': _('Generate Key'),
         }
 
     def form_valid(self, form: TlsExternalCsrKeyForm) -> HttpResponse:
@@ -109,7 +113,8 @@ class TlsExternalCsrKeyView(TlsExternalCsrWizardView[TlsExternalCsrKeyForm]):
         scope = uuid4().hex
         try:
             credential = generate_pending_credential(
-                alias=f'{TLS_CSR_SCOPE}/{scope}', key_type=form.cleaned_data['key_type'],
+                alias=f'{TLS_CSR_SCOPE}/{scope}',
+                key_type=form.cleaned_data['key_type'],
                 credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER,
                 policy=KeyPolicy(extractable=True, signing_execution_mode=SigningExecutionMode.ALLOW_APPLICATION_HASH),
             )
@@ -117,7 +122,8 @@ class TlsExternalCsrKeyView(TlsExternalCsrWizardView[TlsExternalCsrKeyForm]):
             form.add_error(None, str(exception))
             return self.form_invalid(form)
         self.request.session[f'tls_external_csr_{credential.pk}'] = {
-            'scope': scope, 'key_type': form.cleaned_data['key_type'],
+            'scope': scope,
+            'key_type': form.cleaned_data['key_type'],
         }
         return redirect('management:tls-external-csr-truststore', pk=credential.pk)
 
@@ -135,7 +141,8 @@ class TlsExternalCsrTruststoreView(TlsExternalCsrWizardView[TlsExternalCsrTrusts
         """Include the truststore import modal."""
         context = super().get_context_data(**kwargs)
         context.setdefault(
-            'import_form', TruststoreAddForm(pinned_intended_usage=TruststoreModel.IntendedUsage.TLS),
+            'import_form',
+            TruststoreAddForm(pinned_intended_usage=TruststoreModel.IntendedUsage.TLS),
         )
         return context | {'title': _('Associate Trust Store'), 'submit_label': _('Associate Trust Store')}
 
@@ -145,7 +152,9 @@ class TlsExternalCsrTruststoreView(TlsExternalCsrWizardView[TlsExternalCsrTrusts
             if not request.user.has_perm(AppPermissions.MANAGE_TRUSTSTORES):
                 raise PermissionDenied
             import_form = TruststoreAddForm(
-                request.POST, request.FILES, pinned_intended_usage=TruststoreModel.IntendedUsage.TLS,
+                request.POST,
+                request.FILES,
+                pinned_intended_usage=TruststoreModel.IntendedUsage.TLS,
             )
             if import_form.is_valid():
                 truststore = import_form.save(actor=request.user)
@@ -193,7 +202,8 @@ class TlsExternalCsrContentView(TlsExternalCsrWizardView[CertificateIssuanceForm
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         """Show only application profiles and the TLS Server default label."""
         return super().get_context_data(**kwargs) | {
-            'title': _('Define TLS Certificate Content'), 'submit_label': _('Generate CSR'),
+            'title': _('Define TLS Certificate Content'),
+            'submit_label': _('Generate CSR'),
             'cert_profile': self.profile,
             'available_profiles': CertificateProfileModel.objects.filter(
                 credential_type=CertificateProfileModel.ProfileCredentialType.APPLICATION,
@@ -210,10 +220,13 @@ class TlsExternalCsrContentView(TlsExternalCsrWizardView[CertificateIssuanceForm
         except (ValueError, ProfileValidationError, CryptoError) as exception:
             form.add_error(None, str(exception))
             return self.form_invalid(form)
-        self.state.update({
-            'profile_pk': self.profile.pk, 'content': content,
-            'csr_pem': csr.public_bytes(Encoding.PEM).decode('ascii'),
-        })
+        self.state.update(
+            {
+                'profile_pk': self.profile.pk,
+                'content': content,
+                'csr_pem': csr.public_bytes(Encoding.PEM).decode('ascii'),
+            }
+        )
         self.save_state()
         return redirect('management:tls-external-csr', pk=self.credential.pk)
 
@@ -234,7 +247,8 @@ class TlsExternalCsrView(TlsExternalCsrWizardView[TlsExternalCsrCertificateForm]
     def get_form_kwargs(self) -> dict[str, Any]:
         """Bind the upload form to the same key, request identity, and truststore."""
         return super().get_form_kwargs() | {
-            'credential': self.credential, 'csr': self.get_csr(),
+            'credential': self.credential,
+            'csr': self.get_csr(),
             'truststore': get_object_or_404(TruststoreModel, pk=self.state.get('truststore_pk')),
         }
 
@@ -248,7 +262,8 @@ class TlsExternalCsrView(TlsExternalCsrWizardView[TlsExternalCsrCertificateForm]
         """Expose the key, profile, and complete requested identity in the overview."""
         csr = self.get_csr()
         return super().get_context_data(**kwargs) | {
-            'csr_pem': self.state['csr_pem'], 'subject': csr.subject.rfc4514_string(),
+            'csr_pem': self.state['csr_pem'],
+            'subject': csr.subject.rfc4514_string(),
             'sans': TlsExternalCsrCertificateForm.san_names(csr),
             'key_type': self.state['key_type'],
             'cert_profile': get_object_or_404(CertificateProfileModel, pk=self.state.get('profile_pk')),
@@ -273,6 +288,7 @@ class TlsExternalCsrView(TlsExternalCsrWizardView[TlsExternalCsrCertificateForm]
         del self.request.session[self.session_key]
         return redirect('management:tls')
 
+
 class TlsExternalCsrCancelView(View):
     """Cancel a pending external request even after its original session expires."""
 
@@ -286,7 +302,8 @@ class TlsExternalCsrCancelView(View):
             with transaction.atomic():
                 credential = get_object_or_404(
                     CredentialModel.objects.select_for_update(of=('self',)).select_related('managed_private_key'),
-                    pk=pk, certificate__isnull=True,
+                    pk=pk,
+                    certificate__isnull=True,
                     credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER,
                     managed_private_key__alias__startswith=f'{TLS_CSR_SCOPE}/',
                 )

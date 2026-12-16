@@ -121,8 +121,11 @@ def _token(signing_key: rsa.RSAPrivateKey, claims: dict[str, object]) -> str:
 
 def _pending_state(client: Client) -> str:
     """Return the state of the newest pending single sign-on request."""
-    return next(key.removeprefix(OIDC_FLOW_COOKIE_PREFIX) for key in reversed(client.cookies)
-                if key.startswith(OIDC_FLOW_COOKIE_PREFIX))
+    return next(
+        key.removeprefix(OIDC_FLOW_COOKIE_PREFIX)
+        for key in reversed(client.cookies)
+        if key.startswith(OIDC_FLOW_COOKIE_PREFIX)
+    )
 
 
 def _force_oidc_login(

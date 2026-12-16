@@ -37,17 +37,23 @@ def notification_alerts(request: HttpRequest) -> dict[str, Any]:
 
     counts = cache.get(NOTIFICATION_BADGE_CACHE_KEY)
     if not isinstance(counts, dict):
-        aggregate = NotificationModel.objects.filter(
-            statuses__status=NotificationStatus.StatusChoices.NEW,
-            notification_type__in=[
-                NotificationModel.NotificationTypes.CRITICAL,
-                NotificationModel.NotificationTypes.WARNING,
-            ],
-        ).exclude(statuses__status=NotificationStatus.StatusChoices.SOLVED).aggregate(
-            critical=Count(
-                'pk', filter=Q(notification_type=NotificationModel.NotificationTypes.CRITICAL), distinct=True
-            ),
-            warning=Count('pk', filter=Q(notification_type=NotificationModel.NotificationTypes.WARNING), distinct=True),
+        aggregate = (
+            NotificationModel.objects.filter(
+                statuses__status=NotificationStatus.StatusChoices.NEW,
+                notification_type__in=[
+                    NotificationModel.NotificationTypes.CRITICAL,
+                    NotificationModel.NotificationTypes.WARNING,
+                ],
+            )
+            .exclude(statuses__status=NotificationStatus.StatusChoices.SOLVED)
+            .aggregate(
+                critical=Count(
+                    'pk', filter=Q(notification_type=NotificationModel.NotificationTypes.CRITICAL), distinct=True
+                ),
+                warning=Count(
+                    'pk', filter=Q(notification_type=NotificationModel.NotificationTypes.WARNING), distinct=True
+                ),
+            )
         )
         counts = {
             'notification_alert_critical_count': aggregate['critical'],

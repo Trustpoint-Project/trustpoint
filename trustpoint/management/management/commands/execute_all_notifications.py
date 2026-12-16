@@ -25,9 +25,7 @@ class Command(BaseCommand):
             parser: The argument parser.
         """
         parser.add_argument(
-            '--interval-minutes',
-            type=float,
-            help='Optionally replace the recurring interval with this many minutes'
+            '--interval-minutes', type=float, help='Optionally replace the recurring interval with this many minutes'
         )
 
     def handle(self, *args: Any, **kwargs: Any) -> None:  # noqa: ARG002
@@ -42,9 +40,7 @@ class Command(BaseCommand):
         notification_config = NotificationConfig.get()
 
         if not notification_config.enabled:
-            self.stdout.write(
-                self.style.WARNING('Notifications are disabled. Enable them in Management > Settings.')
-            )
+            self.stdout.write(self.style.WARNING('Notifications are disabled. Enable them in Management > Settings.'))
             return
 
         try:

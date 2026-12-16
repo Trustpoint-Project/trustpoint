@@ -386,7 +386,9 @@ def effective_security_defaults(
 
 
 def _preserve_unconfigured_policy(
-    config: SecurityConfig, effective: dict[str, object], restrictions: SecurityRestrictions,
+    config: SecurityConfig,
+    effective: dict[str, object],
+    restrictions: SecurityRestrictions,
 ) -> None:
     """Apply explicit restrictions to the stored policy when no preset reset was requested."""
     for field in effective:
@@ -408,9 +410,7 @@ def synchronize_security_config() -> bool:
         config = SecurityConfig.objects.select_for_update().filter(pk=1).first()
         configured_mode = _raw_environment(None, 'TP_SECURITY_MODE')
         preserve_policy = isinstance(configured_mode, _Unset) or not configured_mode
-        mode = (
-            config.security_mode if config is not None and preserve_policy else security_mode_from_environment()
-        )
+        mode = config.security_mode if config is not None and preserve_policy else security_mode_from_environment()
         effective = effective_security_defaults(mode, restrictions)
         if config is not None and preserve_policy:
             _preserve_unconfigured_policy(config, effective, restrictions)
