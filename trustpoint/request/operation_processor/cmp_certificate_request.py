@@ -20,6 +20,7 @@ from request.request_context import (
     CmpCertificateRequestContext,
     HttpBaseRequestContext,
 )
+from request.security_hardening import process_certificate_operation_atomically
 from request.workflow2_issuance import Workflow2IssuanceDecision, get_workflow2_issuance_decision
 from trustpoint.logger import LoggerMixin
 from workflows2.models import Workflow2Run
@@ -97,8 +98,7 @@ class CmpCertificateRequestProcessor(AbstractOperationProcessor, LoggerMixin):
             return
 
         try:
-            with transaction.atomic():
-                CertificateIssueProcessor().process_operation(context)
+            process_certificate_operation_atomically(context, CertificateIssueProcessor())
         except Exception:  # noqa: BLE001 - roll back partial issuance and persist the failure
             context.cmp_transaction = self._mark_transaction_failed(
                 transaction_record.pk,
