@@ -32,6 +32,7 @@ from pki.security_policy import (
     evaluate_public_key,
     evaluate_signature,
     public_key_facts,
+    resolve_issuer_signing_hash,
     signature_facts,
     stored_public_key_facts,
     stored_signature_facts,
@@ -453,3 +454,44 @@ def test_miaf_mode_defaults_and_authorization() -> None:
         pytest.raises(CryptographicPolicyError, match='not permitted'),
     ):
         SecurityConfigAuthorization().authorize(context)
+
+
+def test_miaf_resolve_issuer_signing_hash_checks_ca_material(monkeypatch):
+    """MIAF selects the matching issuer hash and rejects non-MIAF CA keys."""
+    config = SecurityConfig(security_mode=SecurityConfig.SecurityModeChoices.MIAF, rsa_minimum_key_size=3072)
+    monkeypatch.setattr(SecurityConfig, 'get_single', classmethod(lambda cls: config))
+
+    p384_key = ec.generate_private_key(ec.SECP384R1())
+    good_cert, _ = _material(p384_key, digest=hashes.SHA384())
+    assert isinstance(resolve_issuer_signing_hash(good_cert, None), hashes.SHA384)
+
+    bad_cert, _ = _material(p384_key, digest=hashes.SHA256())
+    with pytest.raises(CryptographicPolicyError, match='MIAF requires'):
+        resolve_issuer_signing_hash(bad_cert, None)
+
+    rsa_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    rsa_cert, _ = _material(rsa_key)
+    with pytest.raises(CryptographicPolicyError, match='RSA key size'):
+        resolve_issuer_signing_hash(rsa_cert, None)
+
+
+def test_miaf_ca_authorization_rejects_key_hash_mismatch(policy_keys):
+    """A self-signed P-384 CA signed with SHA-256 is rejected in MIAF mode."""
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    certificate, _ = _material(policy_keys['ec384'], digest=hashes.SHA256())
+    model = CertificateModel.save_certificate(certificate)
+    config = _config()
+    config.security_mode = SecurityConfig.SecurityModeChoices.MIAF
+    target = SimpleNamespace(
+        unique_name='mismatched-ca',
+        ca_certificate_model=model,
+        crl_validity_hours=24,
+        get_credential=lambda: None,
+        chain_truststore=None,
+    )
+    with (
+        patch('pki.authorization.SecurityConfig.objects.get', return_value=config),
+        pytest.raises(ValueError, match='MIAF requires'),
+    ):
+        PkiSecurityAuthorization().check(target)

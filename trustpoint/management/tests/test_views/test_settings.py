@@ -234,6 +234,27 @@ class SecuritySettingsViewTest(TestCase):
         messages_list = list(get_messages(self.view.request))
         self.assertTrue(any('missing' in str(msg).lower() for msg in messages_list))
 
+    def test_form_valid_rejects_invalid_security_mode_transition(self):
+        """A mode change is rejected when existing CAs violate the target policy."""
+        from django.http import HttpResponse  # noqa: PLC0415
+
+        form = Mock(spec=SecurityConfigForm)
+        form.instance = self.security_config
+        form.instance.pk = 1
+        form.changed_data = ['security_mode']
+        form.cleaned_data = {'security_mode': SecurityConfig.SecurityModeChoices.MIAF}
+        form.save = Mock()
+
+        with (
+            patch.object(SecurityConfig, 'check_mode_transition', return_value=['CA uses RSA 2048']),
+            patch.object(self.view, 'form_invalid', return_value=HttpResponse()) as form_invalid,
+        ):
+            self.view.form_valid(form)
+
+        form.save.assert_not_called()
+        form_invalid.assert_called_once_with(form)
+        self.assertEqual(self.view._policy_violations, ['CA uses RSA 2048'])  # noqa: SLF001
+
     def test_form_invalid_shows_error_message(self):
         """Test form_invalid displays error message."""
         form = Mock(spec=SecurityConfigForm)

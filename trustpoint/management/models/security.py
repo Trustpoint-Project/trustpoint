@@ -23,6 +23,7 @@ from pki.opc_ua_security_policy import (
 from pki.security_policy import (
     CryptographicPolicy,
     evaluate_cryptographic_policy,
+    evaluate_miaf_certificate_pair,
     stored_public_key_facts,
     stored_signature_facts,
 )
@@ -737,9 +738,12 @@ class SecurityConfig(models.Model):
                 continue
             failures = evaluate_cryptographic_policy(
                 policy,
-                key=stored_public_key_facts(certificate),
+                key=stored_public_key_facts(certificate, include_rsa_exponent=policy.enforce_miaf),
                 signature=stored_signature_facts(certificate),
             )
+            if policy.enforce_miaf:
+                policy_certificate = certificate.get_certificate_serializer().as_crypto()
+                failures += evaluate_miaf_certificate_pair(policy, policy_certificate)
             violations.extend(
                 str(
                     _('Issuing CA "%(ca)s": %(violation)s Requested mode: %(mode)s.')

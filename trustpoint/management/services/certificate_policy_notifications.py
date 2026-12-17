@@ -45,7 +45,10 @@ def _signature_violation(policy: CryptographicPolicy, certificate: CertificateMo
 def _key_violation(policy: CryptographicPolicy, certificate: CertificateModel) -> tuple[PolicyViolation, ...]:
     if certificate.spki_algorithm_oid != PublicKeyAlgorithmOid.RSA.dotted_string:
         return ()
-    return evaluate_public_key(policy, stored_public_key_facts(certificate))
+    return evaluate_public_key(
+        policy,
+        stored_public_key_facts(certificate, include_rsa_exponent=policy.enforce_miaf),
+    )
 
 
 def _curve_violation(policy: CryptographicPolicy, certificate: CertificateModel) -> tuple[PolicyViolation, ...]:
@@ -53,7 +56,10 @@ def _curve_violation(policy: CryptographicPolicy, certificate: CertificateModel)
         return ()
     return tuple(
         failure
-        for failure in evaluate_public_key(policy, stored_public_key_facts(certificate))
+        for failure in evaluate_public_key(
+            policy,
+            stored_public_key_facts(certificate, include_rsa_exponent=False),
+        )
         if failure.code == PolicyViolationCode.ECC_CURVE_BLOCKED
     )
 

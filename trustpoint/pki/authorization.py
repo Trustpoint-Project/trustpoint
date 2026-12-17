@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: MIT
 
 """Security-policy authorization checks for PKI objects (CAs and certificates)."""
+
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Protocol
 
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from trustpoint_core.oid import PublicKeyAlgorithmOid
 
 from management.models import SecurityConfig
@@ -14,12 +16,15 @@ from pki.security_policy import (
     CryptographicPolicy,
     CryptographicPolicyError,
     enforce_cryptographic_policy,
+    evaluate_miaf_certificate_pair,
     stored_public_key_facts,
     stored_signature_facts,
 )
 from trustpoint.logger import LoggerMixin
 
 if TYPE_CHECKING:
+    from cryptography.x509 import Certificate
+
     from pki.models.ca import CaModel
     from pki.models.certificate import CertificateModel
 
@@ -129,7 +134,7 @@ class _RsaMinimumKeySizeStrategy(PkiCheckStrategy, LoggerMixin):
         if certificate is not None and certificate.spki_algorithm_oid == PublicKeyAlgorithmOid.RSA.dotted_string:
             enforce_cryptographic_policy(
                 CryptographicPolicy(rsa_minimum_key_size=cfg.rsa_minimum_key_size),
-                key=stored_public_key_facts(certificate),
+                key=stored_public_key_facts(certificate, include_rsa_exponent=False),
             )
 
 
@@ -142,7 +147,7 @@ class _NotPermittedEccCurvesStrategy(PkiCheckStrategy, LoggerMixin):
         if certificate is not None and certificate.spki_algorithm_oid == PublicKeyAlgorithmOid.ECC.dotted_string:
             enforce_cryptographic_policy(
                 CryptographicPolicy(blocked_curve_oids=frozenset(cfg.not_permitted_ecc_curve_oids or [])),
-                key=stored_public_key_facts(certificate),
+                key=stored_public_key_facts(certificate, include_rsa_exponent=False),
             )
 
 
@@ -162,20 +167,52 @@ class _NotPermittedSignatureAlgorithmsStrategy(PkiCheckStrategy, LoggerMixin):
 class _CryptographicPolicyStrategy(PkiCheckStrategy, LoggerMixin):
     """Evaluate the complete CA key/signature policy from one immutable snapshot."""
 
+    @staticmethod
+    def _issuer_public_key(ca: CaModel, certificate: Certificate) -> object | None:
+        """Return the signer key when it is available in the CA chain."""
+        if certificate.issuer == certificate.subject:
+            return certificate.public_key()
+        credential = ca.get_credential()
+        if credential is not None:
+            candidates = list(credential.get_certificate_chain())
+        elif ca.chain_truststore is not None:
+            candidates = list(ca.chain_truststore.get_certificate_collection_serializer().as_crypto())
+        else:
+            candidates = []
+        for candidate in candidates:
+            if candidate.subject != certificate.issuer:
+                continue
+            try:
+                certificate.verify_directly_issued_by(candidate)
+            except (InvalidSignature, UnsupportedAlgorithm, ValueError, TypeError):
+                continue
+            return candidate.public_key()
+        return None
+
     def check(self, ca: CaModel, cfg: SecurityConfig) -> None:
         """Validate existing certificates; pending CAs have no material to evaluate."""
         certificate = ca.ca_certificate_model
         if certificate is None:
             return
+        policy = CryptographicPolicy.from_config(cfg)
         try:
             enforce_cryptographic_policy(
-                CryptographicPolicy.from_config(cfg),
-                key=stored_public_key_facts(certificate), signature=stored_signature_facts(certificate),
+                policy,
+                key=stored_public_key_facts(certificate, include_rsa_exponent=policy.enforce_miaf),
+                signature=stored_signature_facts(certificate),
             )
         except CryptographicPolicyError as exc:
             message = f'CA "{ca.unique_name}": {exc}'
             self.logger.warning('PkiSecurityAuthorization: %s', message)
             raise ValueError(message) from exc
+        if policy.enforce_miaf:
+            policy_certificate = certificate.get_certificate_serializer().as_crypto()
+            issuer_key = self._issuer_public_key(ca, policy_certificate)
+            violations = evaluate_miaf_certificate_pair(policy, policy_certificate, issuer_key)
+            if violations:
+                message = f'CA "{ca.unique_name}": {" ".join(v.message for v in violations)}'
+                self.logger.warning('PkiSecurityAuthorization: %s', message)
+                raise ValueError(message)
 
 
 class PkiSecurityAuthorization(LoggerMixin):
@@ -194,9 +231,7 @@ class PkiSecurityAuthorization(LoggerMixin):
         try:
             cfg = SecurityConfig.objects.get()
         except SecurityConfig.DoesNotExist as exc:
-            msg = (
-                f'No SecurityConfig is configured; refusing security-policy authorization for CA "{ca.unique_name}".'
-            )
+            msg = f'No SecurityConfig is configured; refusing security-policy authorization for CA "{ca.unique_name}".'
             self.logger.exception('PkiSecurityAuthorization: %s', msg)
             raise ValueError(msg) from exc
         except SecurityConfig.MultipleObjectsReturned as exc:

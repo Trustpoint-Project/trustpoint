@@ -11,9 +11,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, mldsa, rsa
 from cryptography.x509.oid import SignatureAlgorithmOID
 from trustpoint_core.oid import AlgorithmIdentifier, HashAlgorithm, NamedCurve, PublicKeyAlgorithmOid
@@ -187,11 +188,15 @@ def public_key_facts(key: object) -> PublicKeyFacts:
     return PublicKeyFacts(f'unsupported:{type(key).__name__}')
 
 
-def stored_public_key_facts(certificate: CertificateModel) -> PublicKeyFacts:
-    """Normalize indexed certificate metadata, reading RSA exponent when needed."""
+def stored_public_key_facts(
+    certificate: CertificateModel,
+    *,
+    include_rsa_exponent: bool = True,
+) -> PublicKeyFacts:
+    """Normalize indexed certificate metadata, optionally reading the RSA exponent."""
     algorithm = certificate.spki_algorithm_oid
     exponent: int | None = None
-    if algorithm == PublicKeyAlgorithmOid.RSA.dotted_string:
+    if include_rsa_exponent and algorithm == PublicKeyAlgorithmOid.RSA.dotted_string:
         try:
             public_key = certificate.get_certificate_serializer().as_crypto().public_key()
             if isinstance(public_key, rsa.RSAPublicKey):
@@ -283,7 +288,7 @@ def evaluate_public_key(  # noqa: C901, PLR0911 - One result per independent key
                 ),
             )
     elif key.algorithm_oid in _MLDSA_OIDS:
-        if key.algorithm_oid in policy.blocked_mldsa_oids or (policy.enforce_miaf and key.algorithm_oid in _MLDSA_OIDS):
+        if policy.enforce_miaf or key.algorithm_oid in policy.blocked_mldsa_oids:
             return (
                 PolicyViolation(
                     code.MLDSA_VARIANT_BLOCKED,
@@ -412,6 +417,56 @@ def evaluate_miaf_key_signature_pair(  # noqa: PLR0911 - One result per key fami
             ),
         )
     return ()
+
+
+def evaluate_miaf_certificate_pair(
+    policy: CryptographicPolicy,
+    certificate: x509.Certificate,
+    issuer_public_key: object | None = None,
+) -> tuple[PolicyViolation, ...]:
+    """Check a certificate signature against its signer key under MIAF."""
+    if not policy.enforce_miaf:
+        return ()
+    if issuer_public_key is None:
+        if certificate.issuer != certificate.subject:
+            return ()
+        issuer_public_key = certificate.public_key()
+    return evaluate_miaf_key_signature_pair(
+        policy,
+        public_key_facts(issuer_public_key),
+        signature_facts(certificate),
+    )
+
+
+def resolve_issuer_signing_hash(issuer_certificate: x509.Certificate, fallback: Any) -> Any:
+    """Select the issuer signing hash and enforce MIAF CA key rules when active."""
+    from management.models import SecurityConfig  # noqa: PLC0415 - avoid import cycle
+
+    try:
+        config = SecurityConfig.get_single()
+    except (SecurityConfig.DoesNotExist, SecurityConfig.MultipleObjectsReturned):
+        return fallback
+    if not config.enforce_miaf_cryptography:
+        return fallback
+    policy = CryptographicPolicy.from_config(config)
+    issuer_public_key = issuer_certificate.public_key()
+    violations = evaluate_public_key(policy, public_key_facts(issuer_public_key))
+    if violations:
+        raise CryptographicPolicyError(violations)
+    pair_violations = evaluate_miaf_certificate_pair(policy, issuer_certificate)
+    if pair_violations:
+        raise CryptographicPolicyError(pair_violations)
+    if isinstance(issuer_public_key, rsa.RSAPublicKey):
+        return hashes.SHA256()
+    if isinstance(issuer_public_key, ec.EllipticCurvePublicKey):
+        if isinstance(issuer_public_key.curve, ec.SECP384R1):
+            return hashes.SHA384()
+        if isinstance(issuer_public_key.curve, ec.SECP256R1):
+            return hashes.SHA256()
+    msg = 'MIAF requires an RSA, P-256, or P-384 issuing CA key.'
+    raise CryptographicPolicyError(
+        (PolicyViolation(PolicyViolationCode.PUBLIC_KEY_UNKNOWN, msg),),
+    )
 
 
 def enforce_cryptographic_policy(

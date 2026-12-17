@@ -682,14 +682,31 @@ class SecuritySettingsView(UserPermissionRequiredMixin, SettingsFormViewMixin[Se
         kwargs['instance'] = security_config
         return kwargs
 
+    def _validate_mode_transition(self, form: SecurityConfigForm, old_conf: SecurityConfig | None) -> bool:
+        """Return whether a requested security-mode change violates existing PKI state."""
+        if 'security_mode' not in form.changed_data or old_conf is None:
+            return False
+        new_mode = form.cleaned_data.get('security_mode')
+        if new_mode is None:
+            return False
+        violations = old_conf.check_mode_transition(str(new_mode))
+        if not violations:
+            return False
+        self._policy_violations = violations
+        self._policy_violations_mode_label = str(SecurityConfig.SecurityModeChoices(new_mode).label)
+        return True
+
     def form_valid(self, form: SecurityConfigForm) -> HttpResponse:
         """Handle valid security form submission."""
         if not self.request.user.has_perm(AppPermissions.MANAGE_SECURITY_CONFIGURATION):
             raise PermissionDenied
 
-        with security_change(target=form.instance, actor=self.request.user):
-            old_conf = SecurityConfig.objects.get(pk=form.instance.pk) if form.instance.pk else None
+        self._policy_violations = []
+        old_conf = SecurityConfig.objects.get(pk=form.instance.pk) if form.instance.pk else None
+        if self._validate_mode_transition(form, old_conf):
+            return self.form_invalid(form)
 
+        with security_change(target=form.instance, actor=self.request.user):
             if 'auto_gen_pki' in form.changed_data:
                 old_auto = getattr(old_conf, 'auto_gen_pki', None) if old_conf else None
                 new_auto = form.cleaned_data.get('auto_gen_pki', None)
@@ -755,6 +772,10 @@ class SecuritySettingsView(UserPermissionRequiredMixin, SettingsFormViewMixin[Se
         settings_view.setup(self.request)
         context = settings_view.get_context_data(active_tab='security')
         context['security_form'] = form
+        violations = getattr(self, '_policy_violations', None)
+        if violations:
+            context['policy_violations'] = violations
+            context['policy_violations_mode_label'] = getattr(self, '_policy_violations_mode_label', '')
 
         return self.render_to_response(context)
 
