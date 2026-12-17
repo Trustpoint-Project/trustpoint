@@ -81,7 +81,7 @@ def get_system_health(_user: TrustpointUser, _arguments: dict[str, Any]) -> dict
 def get_pki_overview(_user: TrustpointUser, _arguments: dict[str, Any]) -> dict[str, Any]:
     """Return coarse PKI counts, CA hierarchy, and CRL freshness."""
     now = timezone.now()
-    health_counts = certificate_health_counts(CertificateModel.objects.all())
+    health_counts = certificate_health_counts(CertificateModel.objects.all(), as_of=now)
     certificate_counts = {
         'total': health_counts['total'],
         'valid': health_counts['valid'] + health_counts['expiring'],

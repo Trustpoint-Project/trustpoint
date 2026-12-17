@@ -33,7 +33,7 @@ from management.models import (
 from mcp_api.constants import MAX_REQUEST_BYTES
 from mcp_api.models import McpOAuthClient, McpServerConfig, McpUserRevocation
 from mcp_api.revocation import is_token_revoked
-from mcp_api.tools.system import MAX_AUDIT_DETAILS_CHARS
+from mcp_api.tools.system import MAX_AUDIT_DETAILS_CHARS, get_pki_overview
 from pki.models import (
     CaModel,
     CertificateModel,
@@ -1793,8 +1793,28 @@ def test_workflow_status_returns_run_and_instance(client: Any, enabled_config: M
     assert summary['step_types'] == ['approval', 'email']
 
 
+def test_pki_overview_counts_certificates_at_reported_timestamp() -> None:
+    """Evaluate certificate expiry at the timestamp returned by the overview."""
+    expires_at = timezone.now() - timedelta(days=1)
+    before_expiry = expires_at - timedelta(microseconds=1)
+    _certificate_with_window('mcp-expiry-boundary', expires_at - timedelta(days=1), expires_at)
+    user = TrustpointUser()
+    with patch('mcp_api.tools.system.timezone') as overview_clock:
+        overview_clock.now.side_effect = [before_expiry, expires_at]
+        before = get_pki_overview(user, {})
+        at_expiry = get_pki_overview(user, {})
+
+    assert before['timestamp'] == before_expiry.isoformat()
+    assert before['counts']['certificates']['valid'] == 1
+    assert at_expiry['timestamp'] == expires_at.isoformat()
+    assert at_expiry['counts']['certificates']['expired'] == 1
+
+
 def test_pki_overview_crl_truststore_and_chain_checks(
-    client: Any, enabled_config: McpServerConfig, tls_client_credential_instance: dict[str, Any]
+    client: Any,
+    enabled_config: McpServerConfig,
+    tls_client_credential_instance: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """PKI status tools report overview counts, CRL freshness, truststore health, and chain checks."""
     assert enabled_config.enabled
@@ -1930,6 +1950,14 @@ def test_pki_overview_crl_truststore_and_chain_checks(
     missing_issuer = call('check_certificate_chain', {'fingerprint': certificate.sha256_fingerprint})
     assert missing_issuer['structuredContent']['chain_complete'] is False
     assert missing_issuer['structuredContent']['chain'][0]['issuer_fingerprint_sha256'] is None
+
+    ca_certificate = ca.ca_certificate_model
+    assert ca_certificate is not None
+    CertificateModel.objects.filter(pk=ca_certificate.pk).update(issuer_id=certificate)
+    CertificateModel.objects.filter(pk=certificate.pk).update(issuer_id=ca_certificate)
+    cyclic_ca = call('get_ca', {'unique_name': ca.unique_name})
+    assert cyclic_ca['isError'] is True
+    assert 'Certificate issuer chain contains a cycle.' in caplog.text
 
 
 def test_crl_status_missing_expired_and_ok_for_issuing_ca(

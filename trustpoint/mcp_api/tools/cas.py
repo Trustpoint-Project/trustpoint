@@ -81,7 +81,9 @@ def get_ca(_user: TrustpointUser, arguments: dict[str, Any]) -> dict[str, Any]:
     if certificate is None:
         result['certificate_chain'] = []
     else:
-        chain, _has_cycle = issuer_chain(certificate)
+        chain, has_cycle = issuer_chain(certificate)
+        if has_cycle:
+            raise ToolError(_('Certificate issuer chain contains a cycle.'))
         result['certificate_chain'] = [certificate_summary(cert, include_owner=False) for cert in chain]
     return result
 
