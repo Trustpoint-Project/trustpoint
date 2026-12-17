@@ -9,10 +9,13 @@ import contextlib
 import gzip
 import logging
 import os
+import shutil
 import subprocess
 import tempfile
+import time
 import uuid
 import zipfile
+import zlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -43,8 +46,41 @@ RESTORE_COPY_CHUNK_BYTES = 1024 * 1024
 MAX_RESTORE_MANIFEST_BYTES = 1024 * 1024
 RESTORE_ADVISORY_LOCK = 0x5450524553544F52
 GPG_EXECUTABLE = '/usr/bin/gpg'
+RESTORE_COMMAND_TIMEOUT_SECONDS = 3600
+RESTORE_STAGING_GRACE_SECONDS = 24 * 3600
+RESTORE_INTERMEDIATE_PREFIXES = ('decrypted-', 'extracted-', 'pgrestore-')
 
 logger = logging.getLogger(__name__)
+
+
+def _require_restore_disk_space(directory: Path, required_bytes: int) -> None:
+    """Refuse a restore stage when the staging filesystem lacks expected free space."""
+    if required_bytes <= 0:
+        return
+    free_bytes = shutil.disk_usage(directory).free
+    if free_bytes < required_bytes:
+        msg = (
+            f'Not enough free disk space for backup restore: need {required_bytes} bytes, '
+            f'but only {free_bytes} bytes are available.'
+        )
+        raise DjangoValidationError(msg)
+
+
+def cleanup_stale_restore_staging_files(staging_root: Path | None = None) -> None:
+    """Remove abandoned restore intermediates left behind by a crashed process."""
+    root = restore_backup_staging_root() if staging_root is None else staging_root
+    if not root.is_dir():
+        return
+    cutoff = time.time() - RESTORE_STAGING_GRACE_SECONDS
+    for path in root.iterdir():
+        if not path.name.startswith(RESTORE_INTERMEDIATE_PREFIXES):
+            continue
+        try:
+            if not (path.is_file() or path.is_symlink()) or path.lstat().st_mtime >= cutoff:
+                continue
+            path.unlink(missing_ok=True)
+        except OSError:
+            continue
 
 
 def _write_restore_bytes(chunks: Iterable[bytes], destination: Any, *, limit: int | None = None) -> None:
@@ -99,6 +135,9 @@ def stage_restore_backup_archive(uploaded_archive: Any) -> str:
     staging_root = restore_backup_staging_root()
     staging_root.mkdir(parents=True, exist_ok=True)
     staging_root.chmod(0o700)
+    cleanup_stale_restore_staging_files(staging_root)
+    upload_size = int(getattr(uploaded_archive, 'size', 0) or 0)
+    _require_restore_disk_space(staging_root, upload_size * 2)
     archive_path = staging_root / f'restore-{uuid.uuid4().hex}{suffix}'
     try:
         with archive_path.open('xb') as destination:
@@ -141,15 +180,25 @@ def _materialize_restore_archive(archive_path: Path) -> Path:
     if not _looks_like_gzip(archive_path):
         return archive_path
 
-    materialized_path = restore_backup_staging_root() / f'pgrestore-{uuid.uuid4().hex}.dump'
+    staging_root = restore_backup_staging_root()
+    _require_restore_disk_space(
+        staging_root,
+        min(MAX_RESTORE_DECOMPRESSED_BYTES, max(archive_path.stat().st_size * 4, 1)),
+    )
+    materialized_path = staging_root / f'pgrestore-{uuid.uuid4().hex}.dump'
     try:
         with gzip.open(archive_path, 'rb') as source, materialized_path.open('wb') as destination:
             _write_restore_bytes(iter(lambda: source.read(RESTORE_COPY_CHUNK_BYTES), b''), destination)
         materialized_path.chmod(0o600)
-    except (OSError, DjangoValidationError):
+    except DjangoValidationError:
         with contextlib.suppress(OSError):
             materialized_path.unlink()
         raise
+    except (OSError, EOFError, zlib.error) as exc:
+        with contextlib.suppress(OSError):
+            materialized_path.unlink()
+        msg = f'Backup restore payload could not be decompressed: {exc}'
+        raise DjangoValidationError(msg) from exc
     return materialized_path
 
 
@@ -200,7 +249,14 @@ def _retry_custom_restore_without_transaction_timeout(
         sql.write(b' ' * len(setting))
         sql.seek(0)
         psql_command = ['psql', '--set', 'ON_ERROR_STOP=1', '--single-transaction', *common_args]
-        return subprocess.run(psql_command, stdin=sql, env=env, capture_output=True, check=False)  # noqa: S603
+        return subprocess.run(  # noqa: S603
+            psql_command,
+            stdin=sql,
+            env=env,
+            capture_output=True,
+            check=False,
+            timeout=RESTORE_COMMAND_TIMEOUT_SECONDS,
+        )
 
 
 def _expand_restore_sql(
@@ -220,7 +276,13 @@ def _expand_restore_sql(
         except BaseException:
             process.kill()
             raise
-        if returncode := process.wait():
+        try:
+            returncode = process.wait(timeout=RESTORE_COMMAND_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            raise
+        if returncode:
             diagnostics.seek(max(0, diagnostics.tell() - MAX_RESTORE_OUTPUT_LENGTH))
             return subprocess.CompletedProcess(command, returncode, stderr=diagnostics.read())
     return None
@@ -240,40 +302,66 @@ def _decrypt_restore_archive_if_needed(archive_path: Path, backup_password: str)
         decrypted_suffix = '.dump.gz'
     else:
         decrypted_suffix = '.dump'
-    decrypted_path = restore_backup_staging_root() / f'decrypted-{uuid.uuid4().hex}{decrypted_suffix}'
-    completed_process = subprocess.run(  # noqa: S603
-        [
-            GPG_EXECUTABLE,
-            '--batch',
-            '--yes',
-            '--pinentry-mode',
-            'loopback',
-            '--passphrase-fd',
-            '0',
-            '--max-output',
-            str(MAX_RESTORE_DECOMPRESSED_BYTES),
-            '--output',
-            str(decrypted_path),
-            '--decrypt',
-            str(archive_path),
-        ],
-        input=backup_password.encode('utf-8'),
-        capture_output=True,
-        check=False,
+    staging_root = restore_backup_staging_root()
+    _require_restore_disk_space(
+        staging_root,
+        min(MAX_RESTORE_DECOMPRESSED_BYTES, max(archive_path.stat().st_size * 4, 1)),
     )
-    if completed_process.returncode == 0:
-        if decrypted_path.stat().st_size > MAX_RESTORE_DECOMPRESSED_BYTES:
+    decrypted_path = staging_root / f'decrypted-{uuid.uuid4().hex}{decrypted_suffix}'
+    try:
+        completed_process = subprocess.run(  # noqa: S603
+            [
+                GPG_EXECUTABLE,
+                '--batch',
+                '--yes',
+                '--pinentry-mode',
+                'loopback',
+                '--passphrase-fd',
+                '0',
+                '--max-output',
+                str(MAX_RESTORE_DECOMPRESSED_BYTES),
+                '--output',
+                str(decrypted_path),
+                '--decrypt',
+                str(archive_path),
+            ],
+            input=backup_password.encode('utf-8'),
+            capture_output=True,
+            check=False,
+            timeout=RESTORE_COMMAND_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as exc:
+        with contextlib.suppress(OSError):
             decrypted_path.unlink()
-            msg = f'Backup restore payload exceeds the {MAX_RESTORE_DECOMPRESSED_BYTES} byte limit.'
-            raise DjangoValidationError(msg)
-        decrypted_path.chmod(0o600)
-        return decrypted_path
+        msg = 'Backup archive decryption timed out.'
+        raise DjangoValidationError(msg) from exc
+    if completed_process.returncode != 0:
+        output = _format_restore_process_output(completed_process)
+        with contextlib.suppress(OSError):
+            decrypted_path.unlink()
+        msg = f'Backup archive decryption failed: {output or "gpg failed without output"}'
+        raise DjangoValidationError(msg)
 
-    output = _format_restore_process_output(completed_process)
-    with contextlib.suppress(OSError):
-        decrypted_path.unlink()
-    msg = f'Backup archive decryption failed: {output or "gpg failed without output"}'
-    raise DjangoValidationError(msg)
+    try:
+        decrypted_size = decrypted_path.stat().st_size
+    except OSError as exc:
+        with contextlib.suppress(OSError):
+            decrypted_path.unlink()
+        msg = f'Backup archive could not be read after decryption: {exc}'
+        raise DjangoValidationError(msg) from exc
+    if decrypted_size > MAX_RESTORE_DECOMPRESSED_BYTES:
+        with contextlib.suppress(OSError):
+            decrypted_path.unlink()
+        msg = f'Backup restore payload exceeds the {MAX_RESTORE_DECOMPRESSED_BYTES} byte limit.'
+        raise DjangoValidationError(msg)
+    try:
+        decrypted_path.chmod(0o600)
+    except OSError as exc:
+        with contextlib.suppress(OSError):
+            decrypted_path.unlink()
+        msg = f'Backup archive could not be prepared after decryption: {exc}'
+        raise DjangoValidationError(msg) from exc
+    return decrypted_path
 
 
 def _restore_payload_suffix(filename: str) -> str:
@@ -332,6 +420,14 @@ def _extract_restore_bundle_if_needed(archive_path: Path) -> Path | None:
 
             staging_root = restore_backup_staging_root()
             staging_root.mkdir(parents=True, exist_ok=True)
+            staging_root.chmod(0o700)
+            if payload_info.file_size > MAX_RESTORE_DECOMPRESSED_BYTES:
+                msg = f'Backup restore payload exceeds the {MAX_RESTORE_DECOMPRESSED_BYTES} byte limit.'
+                raise DjangoValidationError(msg)
+            if manifest_info.file_size > MAX_RESTORE_MANIFEST_BYTES:
+                msg = f'Backup restore manifest exceeds the {MAX_RESTORE_MANIFEST_BYTES} byte limit.'
+                raise DjangoValidationError(msg)
+            _require_restore_disk_space(staging_root, payload_info.file_size + manifest_info.file_size)
             payload_path = staging_root / f'extracted-{uuid.uuid4().hex}{_restore_payload_suffix(payload_name)}'
             manifest_path = backup_manifest_path(payload_path)
 
@@ -349,7 +445,15 @@ def _extract_restore_bundle_if_needed(archive_path: Path) -> Path | None:
             verify_backup_manifest(payload_path)
             extracted = True
             return payload_path
-    except (BackupManifestError, OSError, RuntimeError, zipfile.BadZipFile) as exc:
+    except (
+        BackupManifestError,
+        OSError,
+        RuntimeError,
+        EOFError,
+        zlib.error,
+        NotImplementedError,
+        zipfile.BadZipFile,
+    ) as exc:
         msg = f'Backup bundle is invalid: {exc}'
         raise DjangoValidationError(msg) from exc
     finally:
@@ -369,12 +473,6 @@ def _operational_target(config_model: SetupWizardConfigModel) -> OperationalData
         user=config_model.operational_db_user,
         password=config_model.operational_db_password,
     )
-
-
-def restore_target_identity(config_model: SetupWizardConfigModel) -> list[str]:
-    """Identify the database that this wizard is permitted to replace."""
-    target = _operational_target(config_model)
-    return [target.host, str(target.port), target.name, target.user]
 
 
 def _ensure_restore_target_is_empty(config_model: SetupWizardConfigModel) -> None:
@@ -534,6 +632,7 @@ def _restore_into_empty_target(
             env=env,
             capture_output=True,
             check=False,
+            timeout=RESTORE_COMMAND_TIMEOUT_SECONDS,
         )
         if completed_process.returncode != 0 and _restore_failed_on_transaction_timeout(completed_process):
             completed_process = _retry_custom_restore_without_transaction_timeout(
@@ -544,10 +643,114 @@ def _restore_into_empty_target(
     return completed_process
 
 
+def _discard_restore_file(path: Path | None) -> None:
+    """Remove a temporary restore file if it exists."""
+    if path is not None:
+        with contextlib.suppress(OSError):
+            path.unlink(missing_ok=True)
+
+
+def _discard_restore_extracted(path: Path | None) -> None:
+    """Remove an extracted payload together with its generated manifest."""
+    if path is not None:
+        _discard_restore_file(backup_manifest_path(path))
+        _discard_restore_file(path)
+
+
+def _require_raw_dump_confirmation(extracted_path: Path | None, *, confirmed: bool) -> None:
+    """Require explicit confirmation when a restore archive has no manifest sidecar."""
+    if extracted_path is None and not confirmed:
+        msg = (
+            'This archive has no Trustpoint manifest sidecar. A raw PostgreSQL dump cannot be '
+            'checked for Trustpoint release or backend compatibility. Confirm that you want '
+            'to restore an unverified raw dump.'
+        )
+        raise DjangoValidationError(msg)
+
+
+def _prepare_restore_payload(
+    config_model: SetupWizardConfigModel,
+    archive_path: Path,
+    *,
+    backup_password: str,
+    confirm_unverified_raw_dump: bool,
+) -> tuple[Path, str | None, list[Path]]:
+    """Decrypt, verify, and materialize a restore payload, returning temp paths to clean later."""
+    decrypted_path: Path | None = None
+    extracted_path: Path | None = None
+    try:
+        decrypted_path = _decrypt_restore_archive_if_needed(archive_path, backup_password)
+        extracted_path = _extract_restore_bundle_if_needed(decrypted_path or archive_path)
+        _require_raw_dump_confirmation(extracted_path, confirmed=confirm_unverified_raw_dump)
+        manifest_version = _validate_restore_manifest(extracted_path, config_model)
+        source_path = extracted_path or decrypted_path or archive_path
+        materialized_path = _materialize_restore_archive(source_path)
+        temporary_paths: list[Path] = []
+        if extracted_path is not None:
+            if materialized_path == extracted_path:
+                temporary_paths.append(extracted_path)
+            else:
+                _discard_restore_extracted(extracted_path)
+        if decrypted_path is not None:
+            if extracted_path is None and materialized_path == decrypted_path:
+                temporary_paths.append(decrypted_path)
+            else:
+                _discard_restore_file(decrypted_path)
+        if materialized_path != source_path:
+            temporary_paths.append(materialized_path)
+    except BaseException:
+        _discard_restore_extracted(extracted_path)
+        _discard_restore_file(decrypted_path)
+        raise
+    return materialized_path, manifest_version, temporary_paths
+
+
+def _run_restore_command(
+    config_model: SetupWizardConfigModel,
+    materialized_restore_path: Path,
+) -> subprocess.CompletedProcess[bytes]:
+    """Run pg_restore against the operational database and convert tool errors."""
+    env = {**os.environ, 'PGPASSWORD': config_model.operational_db_password}
+    common_args = [
+        '--host',
+        config_model.operational_db_host,
+        '--port',
+        str(config_model.operational_db_port),
+        '--username',
+        config_model.operational_db_user,
+        '--dbname',
+        config_model.operational_db_name,
+    ]
+    try:
+        if not _restore_archive_is_custom_pg_dump(materialized_restore_path):
+            msg = (
+                'Restore requires a PostgreSQL custom-format dump (.dump, .dump.gz) or a '
+                'Trustpoint backup bundle. Plain SQL archives are not accepted.'
+            )
+            raise DjangoValidationError(msg)
+        return _restore_into_empty_target(
+            config_model,
+            materialized_restore_path,
+            common_args,
+            env,
+        )
+    except FileNotFoundError as exception:
+        error_message = f'Restore tool not available in this container: {exception.filename}.'
+        raise DjangoValidationError(error_message) from exception
+    except subprocess.TimeoutExpired as exception:
+        command = exception.cmd[0] if isinstance(exception.cmd, (list, tuple)) and exception.cmd else 'restore command'
+        msg = f'Restore command timed out after {RESTORE_COMMAND_TIMEOUT_SECONDS} seconds: {command}.'
+        raise DjangoValidationError(msg) from exception
+    except OSError as exception:
+        msg = f'Restore tool failed: {exception}'
+        raise DjangoValidationError(msg) from exception
+
+
 def restore_operational_database_from_backup(
     config_model: SetupWizardConfigModel,
     *,
     backup_password: str = '',
+    confirm_unverified_raw_dump: bool = False,
 ) -> None:
     """Restore the staged backup archive into the configured operational PostgreSQL database."""
     archive_path = staged_restore_archive(config_model)
@@ -558,56 +761,18 @@ def restore_operational_database_from_backup(
         msg_0 = 'This backup archive is encrypted. Enter the backup password.'
         raise DjangoValidationError(msg_0)
 
-    decrypted_path: Path | None = None
-    extracted_path: Path | None = None
-    materialized_restore_path: Path | None = None
-    restore_manifest_version: str | None = None
+    cleanup_stale_restore_staging_files(archive_path.parent)
+    materialized_restore_path, restore_manifest_version, temporary_paths = _prepare_restore_payload(
+        config_model,
+        archive_path,
+        backup_password=backup_password,
+        confirm_unverified_raw_dump=confirm_unverified_raw_dump,
+    )
     try:
-        decrypted_path = _decrypt_restore_archive_if_needed(archive_path, backup_password)
-        extracted_path = _extract_restore_bundle_if_needed(decrypted_path or archive_path)
-        restore_manifest_version = _validate_restore_manifest(extracted_path, config_model)
-        restore_source_path = extracted_path or decrypted_path or archive_path
-        materialized_restore_path = _materialize_restore_archive(restore_source_path)
-
-        env = {**os.environ, 'PGPASSWORD': config_model.operational_db_password}
-        common_args = [
-            '--host',
-            config_model.operational_db_host,
-            '--port',
-            str(config_model.operational_db_port),
-            '--username',
-            config_model.operational_db_user,
-            '--dbname',
-            config_model.operational_db_name,
-        ]
-        if not _restore_archive_is_custom_pg_dump(materialized_restore_path):
-            msg = (
-                'Restore requires a PostgreSQL custom-format dump (.dump, .dump.gz) or a '
-                'Trustpoint backup bundle. Plain SQL archives are not accepted.'
-            )
-            raise DjangoValidationError(msg)
-        completed_process = _restore_into_empty_target(
-            config_model,
-            materialized_restore_path,
-            common_args,
-            env,
-        )
-    except FileNotFoundError as exception:
-        error_message = f'Restore tool not available in this container: {exception.filename}.'
-        raise DjangoValidationError(error_message) from exception
+        completed_process = _run_restore_command(config_model, materialized_restore_path)
     finally:
-        temporary_restore_paths = {archive_path, decrypted_path, extracted_path}
-        if materialized_restore_path is not None and materialized_restore_path not in temporary_restore_paths:
-            with contextlib.suppress(OSError):
-                materialized_restore_path.unlink()
-        if extracted_path is not None:
-            with contextlib.suppress(OSError):
-                backup_manifest_path(extracted_path).unlink()
-            with contextlib.suppress(OSError):
-                extracted_path.unlink()
-        if decrypted_path is not None:
-            with contextlib.suppress(OSError):
-                decrypted_path.unlink()
+        for temporary_path in temporary_paths:
+            _discard_restore_extracted(temporary_path)
 
     if completed_process.returncode == 0:
         _record_restored_app_version(config_model, restore_manifest_version)

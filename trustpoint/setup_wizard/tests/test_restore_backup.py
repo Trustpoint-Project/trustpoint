@@ -95,7 +95,7 @@ def test_restore_dump_gz_uses_pg_restore_custom_format(monkeypatch: Any, tmp_pat
     monkeypatch.setattr(views, 'OperationalTargetInspector', _inspector_with_objects(has_objects=False))
     monkeypatch.setattr(views.subprocess, 'run', _successful_restore_recorder(calls))
 
-    views.restore_operational_database_from_backup(_restore_config(backup_path))
+    views.restore_operational_database_from_backup(_restore_config(backup_path), confirm_unverified_raw_dump=True)
 
     assert len(calls) == 1
     assert calls[0]['command'][0] == 'pg_restore'
@@ -107,6 +107,22 @@ def test_restore_dump_gz_uses_pg_restore_custom_format(monkeypatch: Any, tmp_pat
     assert calls[0]['env']['PGPASSWORD'] == 'testing321'
 
 
+def test_raw_dump_requires_explicit_confirmation(monkeypatch: Any, tmp_path: Path) -> None:
+    """A raw dump without a manifest sidecar requires explicit operator confirmation."""
+    backup_path = tmp_path / 'backup.dump.gz'
+    backup_path.write_bytes(_gzip_payload())
+    calls: list[dict[str, Any]] = []
+
+    monkeypatch.setattr(views, 'restore_backup_staging_root', lambda: tmp_path)
+    monkeypatch.setattr(views, 'OperationalTargetInspector', _inspector_with_objects(has_objects=False))
+    monkeypatch.setattr(views.subprocess, 'run', _successful_restore_recorder(calls))
+
+    with pytest.raises(DjangoValidationError, match='no Trustpoint manifest sidecar'):
+        views.restore_operational_database_from_backup(_restore_config(backup_path))
+
+    assert calls == []
+
+
 def test_restore_rejects_plain_sql_payloads(monkeypatch: Any, tmp_path: Path) -> None:
     """Plain SQL (and gzipped SQL) payloads are refused; only custom-format dumps are restored."""
     calls: list[dict[str, Any]] = []
@@ -116,12 +132,15 @@ def test_restore_rejects_plain_sql_payloads(monkeypatch: Any, tmp_path: Path) ->
     plain_path = tmp_path / 'backup.dump'
     plain_path.write_bytes(b'CREATE TABLE restored(id integer);\n')
     with pytest.raises(DjangoValidationError, match='Plain SQL archives are not accepted'):
-        views.restore_operational_database_from_backup(_restore_config(plain_path))
+        views.restore_operational_database_from_backup(_restore_config(plain_path), confirm_unverified_raw_dump=True)
 
     gzipped_path = tmp_path / 'backup.dump.gz'
     gzipped_path.write_bytes(gzip.compress(b'CREATE TABLE restored(id integer);\n'))
     with pytest.raises(DjangoValidationError, match='Plain SQL archives are not accepted'):
-        views.restore_operational_database_from_backup(_restore_config(gzipped_path))
+        views.restore_operational_database_from_backup(
+            _restore_config(gzipped_path),
+            confirm_unverified_raw_dump=True,
+        )
 
     assert calls == []
 
@@ -139,7 +158,7 @@ def test_restore_refuses_target_with_existing_installation(monkeypatch: Any, tmp
     monkeypatch.setattr(views.subprocess, 'run', _successful_restore_recorder(calls))
 
     with pytest.raises(DjangoValidationError, match='target database is not empty'):
-        views.restore_operational_database_from_backup(config_model)
+        views.restore_operational_database_from_backup(config_model, confirm_unverified_raw_dump=True)
 
     assert calls == []
 
@@ -156,7 +175,7 @@ def test_restore_allows_an_empty_target(monkeypatch: Any, tmp_path: Path) -> Non
     monkeypatch.setattr(views, 'OperationalTargetInspector', _inspector_with_objects(has_objects=False))
     monkeypatch.setattr(views.subprocess, 'run', _successful_restore_recorder(calls))
 
-    views.restore_operational_database_from_backup(config_model)
+    views.restore_operational_database_from_backup(config_model, confirm_unverified_raw_dump=True)
 
     assert len(calls) == 1
 
@@ -202,7 +221,7 @@ def test_restore_custom_dump_retries_without_transaction_timeout(monkeypatch: An
     monkeypatch.setattr(views, 'OperationalTargetInspector', _inspector_with_objects(has_objects=False))
     monkeypatch.setattr(views.subprocess, 'run', fake_run)
 
-    views.restore_operational_database_from_backup(_restore_config(backup_path))
+    views.restore_operational_database_from_backup(_restore_config(backup_path), confirm_unverified_raw_dump=True)
 
     assert [call['command'][0] for call in calls] == ['pg_restore', 'pg_restore', 'psql']
     assert '--clean' not in calls[1]['command']

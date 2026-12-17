@@ -3,10 +3,14 @@
 
 """Tests for the url module."""
 
+import pytest
 from django.contrib import admin
+from django.http import Http404
+from django.test import RequestFactory
 from django.urls import resolve, reverse
 from home.views import IndexView
 from pki.views.issuing_cas import CrlDownloadView
+from trustpoint.urls import _debug_media
 
 # ruff: noqa: ANN201, ANN001
 
@@ -59,3 +63,13 @@ class TestUrls:
         url = reverse('javascript-catalog')
         resolver = resolve(url)
         assert resolver.func.view_class.__name__ == 'JavaScriptCatalog'
+
+    def test_debug_media_blocks_backup_directory(self, settings, tmp_path):
+        """Debug media serving must not expose private backup artifacts."""
+        settings.MEDIA_ROOT = tmp_path
+        (tmp_path / 'backups').mkdir()
+        (tmp_path / 'backups' / 'backup_1.dump.gz').write_bytes(b'secret')
+        request = RequestFactory().get('/media/backups/backup_1.dump.gz')
+
+        with pytest.raises(Http404):
+            _debug_media(request, 'backups/backup_1.dump.gz')

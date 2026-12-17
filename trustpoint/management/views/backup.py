@@ -37,7 +37,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from management.backup_artifacts import backup_manifest_path
+from management.backup_artifacts import BackupManifestError, backup_manifest_path, load_backup_manifest
 from management.forms import BackupOptionsForm
 from management.models import BackupOptions, NotificationModel
 from management.models.audit_log import AuditLog
@@ -86,10 +86,20 @@ def get_backup_file_data(filename: str) -> dict[str, Any]:
     except FileNotFoundError:
         return {}
     modified_dt = dt.datetime.fromtimestamp(stat.st_mtime, dt.UTC)
+    created_dt = modified_dt
+    manifest_path = backup_manifest_path(file_path)
+    if manifest_path.is_file():
+        try:
+            manifest_created_at = load_backup_manifest(file_path).created_at
+            if manifest_created_at:
+                parsed = dt.datetime.fromisoformat(manifest_created_at)
+                created_dt = parsed.astimezone(dt.UTC) if parsed.tzinfo is not None else parsed.replace(tzinfo=dt.UTC)
+        except (BackupManifestError, OSError, ValueError):
+            pass
     size_kb = stat.st_size / 1024
     return {
         'filename': filename,
-        'created_at': modified_dt.strftime('%Y-%m-%d %H:%M:%S'),
+        'created_at': created_dt.strftime('%Y-%m-%d %H:%M:%S'),
         'modified_at': modified_dt.strftime('%Y-%m-%d %H:%M:%S'),
         'size_kb': f'{size_kb:.1f}',
         'size_bytes': stat.st_size,
@@ -162,7 +172,19 @@ def sync_backup_schedule(*, enabled: bool, interval_minutes: int | None) -> bool
 @transaction.atomic
 def queue_backup(*, upload: bool = False) -> str:
     """Record accepted work in the same transaction as the ORM queue message."""
-    BackupJob.objects.filter(created_at__lt=timezone.now() - BACKUP_JOB_RETENTION).delete()
+    now = timezone.now()
+    BackupJob.objects.filter(created_at__lt=now - BACKUP_JOB_RETENTION).delete()
+    existing_job = (
+        BackupJob.objects.filter(
+            succeeded__isnull=True,
+            created_at__gte=now - BACKUP_JOB_STALE_AFTER,
+        )
+        .order_by('-created_at')
+        .values_list('pk', flat=True)
+        .first()
+    )
+    if existing_job is not None:
+        return existing_job
     task_id = str(
         async_task(
             BACKUP_JOB_FUNCTION,
@@ -540,8 +562,8 @@ def _backup_payload_paths(backup_dir: Path, filename: str) -> tuple[Path, Path |
 
 
 def _build_zip_backup_artifact(filename: str, path: Path, manifest_path: Path | None, output: BinaryIO) -> None:
-    """Write one self-contained ZIP artifact to the supplied file."""
-    with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as zip_archive:
+    """Write one self-contained ZIP artifact without recompressing backup payloads."""
+    with zipfile.ZipFile(output, 'w', zipfile.ZIP_STORED) as zip_archive:
         zip_archive.write(path, arcname=filename)
         if manifest_path is not None:
             zip_archive.write(manifest_path, arcname=manifest_path.name)
@@ -583,7 +605,11 @@ class BackupFilesDownloadMultipleView(UserPermissionRequiredMixin, View):
         with ExitStack() as stack:
             output = stack.enter_context(TemporaryFile(dir=backup_dir))
             has_files = False
-            with zipfile.ZipFile(output, 'w') if ext == 'zip' else tarfile.open(fileobj=output, mode='w:gz') as archive:
+            with (
+                zipfile.ZipFile(output, 'w', zipfile.ZIP_STORED)
+                if ext == 'zip'
+                else tarfile.open(fileobj=output, mode='w:gz', compresslevel=1)
+            ) as archive:
                 for filename in filenames:
                     payload_paths = _backup_payload_paths(backup_dir, filename)
                     if payload_paths is None:

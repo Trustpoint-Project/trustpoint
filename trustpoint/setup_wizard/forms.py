@@ -727,6 +727,14 @@ class RestoreBackupImportForm(forms.Form):
         help_text=gettext_lazy('Optional. Required only for password-encrypted GPG backup archives.'),
         widget=forms.PasswordInput(),
     )
+    confirm_unverified_raw_dump = forms.BooleanField(
+        required=False,
+        label=gettext_lazy('Confirm unverified raw dump restore'),
+        help_text=gettext_lazy(
+            'Required for a raw .dump or .dump.gz archive without a Trustpoint manifest sidecar. '
+            'Raw dumps are not checked for Trustpoint release or backend compatibility.'
+        ),
+    )
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Initialize upload styling and remember any already staged archive."""

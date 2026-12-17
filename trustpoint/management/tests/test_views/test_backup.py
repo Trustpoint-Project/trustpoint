@@ -103,6 +103,24 @@ class GetBackupFileDataTest(TestCase):
 
         self.assertEqual(data, {})
 
+    def test_get_backup_file_data_uses_manifest_created_at(self) -> None:
+        """Creation time comes from the manifest when available."""
+        from management.backup_artifacts import backup_manifest_path
+
+        payload = self.backup_dir / 'backup_manifest.dump.gz'
+        payload.write_bytes(b'payload')
+        backup_manifest_path(payload).write_text(
+            '{"manifest_version":1,"trustpoint_version":"1.0.0","database_engine":"postgresql",'
+            '"crypto_backend_kind":"software","app_secret_backend_kind":"software",'
+            '"payload_sha256":"' + 'a' * 64 + '","created_at":"2026-01-02T03:04:05Z"}'
+        )
+
+        with patch('management.views.backup.settings') as mock_settings:
+            mock_settings.BACKUP_FILE_PATH = self.backup_dir
+            data = get_backup_file_data(payload.name)
+
+        self.assertEqual(data['created_at'], '2026-01-02 03:04:05')
+
     def tearDown(self) -> None:
         """Clean up temporary directory."""
         self.temp_dir.cleanup()

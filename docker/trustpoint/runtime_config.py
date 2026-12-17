@@ -356,7 +356,7 @@ def run_application(job: str) -> None:
             '--max-requests-jitter',
             '100',
             '--timeout',
-            '300',
+            '3600' if phase == 'bootstrap' else os.environ.get('TRUSTPOINT_GUNICORN_TIMEOUT', '300'),
             '--limit-request-line',
             '8190',
             '--limit-request-field_size',

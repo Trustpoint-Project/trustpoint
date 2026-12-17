@@ -41,9 +41,11 @@ for the separate signing-key, software KEK, and HSM recovery requirements.
 
 The setup wizard accepts restore uploads up to 8 GiB. The same limit applies to
 the decrypted or decompressed payload. The bundled HTTPS proxy allows an
-additional 1 MiB for multipart form data. If the wizard already restored to the
-configured database, select **Replace the backup previously restored by this
-wizard** to restore another backup to that database.
+additional 1 MiB for multipart form data. Restore requires an empty target
+database. Uploading a raw `.dump` or `.dump.gz` without a manifest requires
+confirming an unverified raw dump; Trustpoint ZIP bundles and manifest-checked
+backups skip that confirmation. If a restore has already populated the target
+database, create or empty a database before restoring again.
 
 ## SFTP backup
 
