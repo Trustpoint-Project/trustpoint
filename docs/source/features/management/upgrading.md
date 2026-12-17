@@ -208,6 +208,15 @@ If present, also pull `trustpoint-worker` with the same image selection. Keep
 the previous image available; pulling or rebuilding a mutable tag can replace
 its local tag association.
 
+:::{important}
+Trustpoint 1.0.4 bundles PostgreSQL 19. Trustpoint 1.0.3 bundled PostgreSQL 18.
+When upgrading Trustpoint alone, keep your current PostgreSQL server and pull
+only the application services. A PostgreSQL 19 server needs a migrated cluster
+before it can use data from PostgreSQL 18. Plan that change separately with
+`pg_upgrade` or a logical dump and restore into a PostgreSQL 19 cluster.
+[PostgreSQL cluster upgrade documentation](https://www.postgresql.org/docs/19/upgrading.html)
+:::
+
 ## 5. Recreate The Application And Validate
 
 Keep PostgreSQL and the HSM on their current versions. If you stopped SoftHSM for
