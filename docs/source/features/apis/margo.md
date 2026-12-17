@@ -100,6 +100,27 @@ signatures, ECC keys may use P-256 with SHA-256 or P-384 with SHA-384, ML-DSA
 is rejected, and Ed25519 signatures are accepted if a future backend supports
 them. Renew the SVID before expiry using the same SPIFFE ID.
 
+## Out-of-band bootstrap and provisioning
+
+MIAF requires an operator out-of-band channel before a principal's first
+connection. Trustpoint supports this through
+[manual onboarding](../devices/onboarding.md#manual-onboarding-out-of-band)
+and manual credential issuance.
+
+1. Register the device with **Manual Onboarding** (or enable **Manual** on a
+   no-onboarding device) in the domain named by the SPIFFE Trust Domain.
+2. Enable `margo_wfm` or `margo_wfm_client`. Under **Certificate Lifecycle
+   Management**, issue the credential from a Trustpoint-generated key or an
+   uploaded CSR, then download and install the bundle and issuer chain out of
+   band. For MIAF, supply an operator-generated key as unencrypted PKCS#8 PEM.
+3. Deliver trust material as a static SPIFFE bundle from
+   `https://<origin>/.well-known/margo/<domain>/bundle.json`, or provision
+   `trustBundleUri` (and optionally the discovery URL) for authenticated HTTPS
+   refresh. For HTTPS retrieval, provision PKI anchors with RFC 9525 name
+   validation or SPKI SHA-256 pins (prefer a CA pin). Public-PKI clients must
+   reject a `trustBundleUri` on another origin. Authenticate every retrieval;
+   never use trust on first use.
+
 ## MIAF and MIS compliance findings
 
 Reviewed against the current
@@ -139,6 +160,11 @@ Reviewed against the current
   signatures, ECC P-256/SHA-256 or P-384/SHA-384 only, SHA-224/512 and weaker
   hashes rejected, and ML-DSA rejected. Ed25519 remains dependent on crypto
   backend support.
+- Manual onboarding provides an out-of-band operator channel for provisioning
+  a domain credential (and manual issuance for application profiles), and this
+  guidance documents the bootstrap precondition, static versus HTTPS refresh,
+  initial-trust anchors/pins, authenticated retrieval, same-origin handling,
+  and provisioning inputs.
 
 ### Missing or not yet enforced
 
@@ -153,18 +179,7 @@ Reviewed against the current
    There is no first-class configuration or validation for operator-assigned,
    unique and stable `wfm-id` and `wfm-client-id` values; provisioning another
    WFM requires cloning and editing the profile JSON as described above.
-3. **Deployment guidance omits the mandatory bootstrap precondition and
-   client bootstrap details.** MIAF's provisioning contract requires
-   deployment guidance to state that an out-of-band channel must reach each
-   principal before its first connection. This document only says clients need
-   bootstrap trust. It should also cover the initial-trust options (PKI-anchored
-   validation with RFC 9525 name checks, or SPKI SHA-256 pins), static
-   out-of-band bundle delivery versus authenticated HTTPS retrieval, the
-   requirement to authenticate every retrieval and never use trust on first
-   use, the public-PKI same-origin rule for `trustBundleUri`, and the required
-   client provisioning inputs (static bundle, `trustBundleUri`, and discovery
-   document URL).
-4. **Principal-side acquisition and key-protection declarations are
+3. **Principal-side acquisition and key-protection declarations are
    undocumented.** MIAF requires a principal's product documentation to declare
    its installed/enrolled acquisition modes, how it stores and protects its
    private key, and its provisioning input formats, and to state MIS
@@ -172,17 +187,17 @@ Reviewed against the current
    be stated explicitly, with those declarations owned by the WFM/WFM Client
    products, or added for Trustpoint if it is also intended to act as a MIAF
    principal.
-5. **Bundled Nginx enables TLS 1.2 by default.** This does not block the MIS
+4. **Bundled Nginx enables TLS 1.2 by default.** This does not block the MIS
    trust endpoints because MIAF exempts those endpoints from the server-side
    TLS 1.2 fallback rule. It would not satisfy the MIAF mTLS baseline if
    Trustpoint later serves a MIAF mTLS interface, where TLS 1.3 must be the
    default and TLS 1.2 must be disabled unless explicitly enabled by the
    operator.
-6. **Rate limiting depends on the reverse proxy.** The application itself does
+5. **Rate limiting depends on the reverse proxy.** The application itself does
    not rate-limit the trusted endpoints; the SHOULD-level requirement is met
    only by the bundled Nginx deployment or an external proxy configured with a
    suitable limit.
-7. **Rollover completion removes the old anchor immediately.** The dual-root
+6. **Rollover completion removes the old anchor immediately.** The dual-root
    publication during preparation and transition supports the rotation
    playbook, but finalizing rollover stops publishing the old root. Operators
    must ensure all SVIDs chaining to the old root have renewed or expired
