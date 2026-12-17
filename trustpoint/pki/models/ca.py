@@ -880,7 +880,7 @@ class CaModel(LoggerMixin, CustomDeleteActionModel):
         """
         from pki.models.crl import CrlModel  # noqa: PLC0415
 
-        return CrlModel.objects.filter(ca=self, is_active=True).order_by('-this_update').first()
+        return CrlModel.objects.filter(ca=self, is_active=True).order_by('-this_update', '-pk').first()
 
     def get_latest_crl(self) -> CrlModel | None:
         """Returns the most recent CRL for this CA (by this_update).
@@ -890,7 +890,7 @@ class CaModel(LoggerMixin, CustomDeleteActionModel):
         """
         from pki.models.crl import CrlModel  # noqa: PLC0415
 
-        return CrlModel.objects.filter(ca=self).order_by('-this_update').first()
+        return CrlModel.objects.filter(ca=self).order_by('-this_update', '-pk').first()
 
     def get_crl_as_crypto(self) -> x509.CertificateRevocationList | None:
         """Returns the active CRL as a cryptography CertificateRevocationList object.
