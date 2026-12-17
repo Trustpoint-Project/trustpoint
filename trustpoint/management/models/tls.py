@@ -27,4 +27,4 @@ class TlsSettings(models.Model):
         except cls.DoesNotExist:
             return '127.0.0.1'
         else:
-            return ipv4_address
+            return str(ipv4_address)

@@ -26,7 +26,7 @@ class BackupJob(models.Model):
 
     def __str__(self) -> str:
         """Identify the backup job by its queue reference."""
-        return self.pk
+        return str(self.pk)
 
 
 class BackupOptions(models.Model):
