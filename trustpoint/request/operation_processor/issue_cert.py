@@ -358,7 +358,7 @@ class LocalCaCertificateIssueProcessor(CertificateIssueProcessor, LoggerMixin):
                 )
                 raise TypeError(err_msg)
 
-        hash_algorithm = resolve_issuer_signing_hash(issuer_certificate, hash_algorithm)
+        hash_algorithm = resolve_issuer_signing_hash(ca, issuer_certificate, hash_algorithm)
 
         certificate_builder = context.cert_requested_profile_validated
         if certificate_builder is None:

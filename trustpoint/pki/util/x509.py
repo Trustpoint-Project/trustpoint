@@ -39,6 +39,7 @@ from pki.security_policy import (
     CryptographicPolicyError,
     enforce_cryptographic_policy,
     evaluate_miaf_certificate_pair,
+    find_certificate_signer,
     public_key_facts,
     signature_facts,
 )
@@ -527,9 +528,8 @@ class CertificateVerifier:
         certificate: x509.Certificate,
         *,
         policy: CryptographicPolicy | None = None,
-        issuer_public_key: object | None = None,
     ) -> None:
-        """Apply every cryptographic policy rule, including MIAF pairing and ML-DSA."""
+        """Check the certificate's public key and signature algorithm."""
         if policy is None:
             policy = CertificateVerifier._active_cryptographic_policy()
         enforce_cryptographic_policy(
@@ -537,21 +537,22 @@ class CertificateVerifier:
             key=public_key_facts(certificate.public_key()),
             signature=signature_facts(certificate),
         )
-        if issuer_public_key is None and certificate.issuer == certificate.subject:
-            issuer_public_key = certificate.public_key()
-        if issuer_public_key is not None:
-            CertificateVerifier._check_miaf_pairing(policy, certificate, issuer_public_key)
 
     @staticmethod
-    def _check_miaf_pairing(
+    def _check_miaf_chain_pairing(
         policy: CryptographicPolicy,
-        certificate: x509.Certificate,
-        issuer_public_key: object,
+        chain: list[x509.Certificate],
     ) -> None:
-        """Reject a certificate whose signature hash does not match its signer key."""
-        violations = evaluate_miaf_certificate_pair(policy, certificate, issuer_public_key)
-        if violations:
-            raise CryptographicPolicyError(violations)
+        """Check signature pairings for the known signers on the verified path."""
+        if not policy.enforce_miaf:
+            return
+        anchor = chain[-1]
+        signer = find_certificate_signer(anchor, (anchor,))
+        pairs = itertools.chain(itertools.pairwise(chain), ((anchor, signer),) if signer is not None else ())
+        for certificate, issuer in pairs:
+            violations = evaluate_miaf_certificate_pair(policy, certificate, issuer.public_key())
+            if violations:
+                raise CryptographicPolicyError(violations)
 
     @staticmethod
     def _check_ca_key_usage(certificate: x509.Certificate, required_key_usage: x509.KeyUsage | None = None) -> None:
@@ -684,9 +685,7 @@ class CertificateVerifier:
             untrusted_intermediates = []
 
         chain = verifier.verify(cert, untrusted_intermediates)
-        for index, certificate in enumerate(chain):
-            issuer_key = chain[index + 1].public_key() if index + 1 < len(chain) else certificate.public_key()
-            CertificateVerifier._check_miaf_pairing(policy, certificate, issuer_key)
+        CertificateVerifier._check_miaf_chain_pairing(policy, chain)
         return chain
 
     @staticmethod
@@ -808,9 +807,8 @@ class CertificateVerifier:
             untrusted_intermediates = []
 
         chain = CertificateVerifier._build_ca_chain(cert, trusted_roots, untrusted_intermediates)
+        CertificateVerifier._check_miaf_chain_pairing(policy, chain)
         for index, certificate in enumerate(chain):
-            issuer_key = chain[index + 1].public_key() if index + 1 < len(chain) else certificate.public_key()
-            CertificateVerifier._check_miaf_pairing(policy, certificate, issuer_key)
             if certificate is not cert:
                 CertificateVerifier._check_ca_basic_constraints(certificate)
                 CertificateVerifier._check_ca_key_usage(certificate)

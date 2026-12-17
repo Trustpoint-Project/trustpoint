@@ -144,6 +144,40 @@ def test_verify_ca_cert_rejects_end_entity() -> None:
         CertificateVerifier._check_ca_basic_constraints(leaf)
 
 
+def test_miaf_verification_accepts_trusted_intermediate() -> None:
+    """An explicitly trusted intermediate keeps the signature made by its own issuer."""
+    SecurityConfig.objects.create(security_mode=SecurityConfig.SecurityModeChoices.MIAF)
+    root, root_key = CertificateGenerator.create_root_ca(
+        'Offline root', private_key=ec.generate_private_key(ec.SECP384R1()), hash_algorithm=hashes.SHA384()
+    )
+    anchor, anchor_key = CertificateGenerator.create_issuing_ca(
+        root_key,
+        'Offline root',
+        'Pinned intermediate',
+        private_key=ec.generate_private_key(ec.SECP256R1()),
+        hash_algorithm=hashes.SHA384(),
+    )
+    issuing, _ = CertificateGenerator.create_issuing_ca(
+        anchor_key,
+        'Pinned intermediate',
+        'Issuing CA',
+        private_key=ec.generate_private_key(ec.SECP256R1()),
+        hash_algorithm=hashes.SHA256(),
+    )
+
+    assert CertificateVerifier.verify_ca_cert(issuing, [root], [anchor]) == [issuing, anchor, root]
+    assert CertificateVerifier.verify_ca_cert(issuing, [anchor]) == [issuing, anchor]
+
+    server, _ = CertificateGenerator.create_ee(
+        anchor_key,
+        anchor.subject,
+        'TLS server',
+        private_key=ec.generate_private_key(ec.SECP256R1()),
+        extensions=[(x509.SubjectAlternativeName([x509.DNSName('server.example')]), False)],
+    )
+    assert CertificateVerifier.verify_server_cert(server, 'server.example', [anchor]) == [server, anchor]
+
+
 def test_verify_ca_cert_rejects_untrusted_chain(settings) -> None:
     """CA verification rejects a chain without a trusted root."""
     settings.TRUSTPOINT_SECURITY_MODE = 'permissive'

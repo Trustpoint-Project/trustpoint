@@ -7,6 +7,7 @@ import logging
 import smtplib
 from unittest.mock import Mock, patch
 
+from cryptography.hazmat.primitives.asymmetric import rsa
 from django.conf import settings as django_settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
@@ -17,7 +18,8 @@ from django.urls import reverse
 from management.forms import SecurityConfigForm, SmtpEmailConfigForm, SmtpEmailTestForm
 from management.models import LoggingConfig, SecurityConfig, SmtpEmailConfig
 from management.views.settings import ChangeLogLevelView, SecuritySettingsView, SettingsTabView, MetricsSettingsView
-from pki.models import CaModel, DomainModel
+from pki.models import CaModel, CertificateModel, CredentialModel, DomainModel
+from pki.util.x509 import CertificateGenerator
 
 LOG_LEVELS = ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL']
 
@@ -234,26 +236,36 @@ class SecuritySettingsViewTest(TestCase):
         messages_list = list(get_messages(self.view.request))
         self.assertTrue(any('missing' in str(msg).lower() for msg in messages_list))
 
-    def test_form_valid_rejects_invalid_security_mode_transition(self):
-        """A mode change is rejected when existing CAs violate the target policy."""
-        from django.http import HttpResponse  # noqa: PLC0415
+    def test_security_mode_transition_checks_submitted_rsa_minimum(self):
+        """A stricter submitted minimum cannot leave the active CA unable to sign."""
+        key = rsa.generate_private_key(public_exponent=65537, key_size=3072)
+        certificate, _ = CertificateGenerator.create_root_ca('Existing CA', private_key=key)
+        credential = CredentialModel.objects.create(
+            certificate=CertificateModel.save_certificate(certificate),
+            credential_type=CredentialModel.CredentialTypeChoice.ISSUING_CA,
+        )
+        CaModel.objects.create(
+            unique_name='existing-ca', credential=credential, ca_type=CaModel.CaTypeChoice.LOCAL_UNPROTECTED
+        )
+        self.client.force_login(self.view.request.user)
+        url = reverse('management:settings-security')
+        data = {
+            'security_mode': SecurityConfig.SecurityModeChoices.MIAF,
+            'rsa_minimum_key_size': '4096',
+            'allow_self_signed_ca': 'on',
+        }
 
-        form = Mock(spec=SecurityConfigForm)
-        form.instance = self.security_config
-        form.instance.pk = 1
-        form.changed_data = ['security_mode']
-        form.cleaned_data = {'security_mode': SecurityConfig.SecurityModeChoices.MIAF}
-        form.save = Mock()
+        rejected = self.client.post(url, data)
+        self.assertContains(rejected, 'minimum of 4096 bits')
+        self.security_config.refresh_from_db()
+        self.assertEqual(self.security_config.security_mode, SecurityConfig.SecurityModeChoices.BROWNFIELD)
 
-        with (
-            patch.object(SecurityConfig, 'check_mode_transition', return_value=['CA uses RSA 2048']),
-            patch.object(self.view, 'form_invalid', return_value=HttpResponse()) as form_invalid,
-        ):
-            self.view.form_valid(form)
-
-        form.save.assert_not_called()
-        form_invalid.assert_called_once_with(form)
-        self.assertEqual(self.view._policy_violations, ['CA uses RSA 2048'])  # noqa: SLF001
+        data['rsa_minimum_key_size'] = '3072'
+        accepted = self.client.post(url, data)
+        self.assertRedirects(accepted, self.view.success_url, fetch_redirect_response=False)
+        self.security_config.refresh_from_db()
+        self.assertEqual(self.security_config.security_mode, SecurityConfig.SecurityModeChoices.MIAF)
+        self.assertEqual(self.security_config.rsa_minimum_key_size, 3072)
 
     def test_form_invalid_shows_error_message(self):
         """Test form_invalid displays error message."""

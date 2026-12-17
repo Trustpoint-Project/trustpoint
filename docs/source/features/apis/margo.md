@@ -74,6 +74,11 @@ Trustpoint ships two opt-in application profiles for the
 | `margo_wfm` | `spiffe://{{ domain.unique_name }}/margo/wfm/wfm` |
 | `margo_wfm_client` | `spiffe://{{ domain.unique_name }}/margo/wfm/wfm/client/{{ device.rfc_4122_uuid }}` |
 
+Use operator-controlled issuance for `margo_wfm`. This profile assigns the
+same WFM identity to every eligible requester in the domain. Enable it only
+where enrollment is restricted to the intended WFM, and use
+`margo_wfm_client` for client enrollment.
+
 1. Enable the profile under **PKI → Domains → Allowed certificate profiles**.
    In native installations, `uv run trustpoint/manage.py create_default_cert_profiles`
    loads the shipped profiles.

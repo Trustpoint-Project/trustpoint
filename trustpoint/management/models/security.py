@@ -23,7 +23,7 @@ from pki.opc_ua_security_policy import (
 from pki.security_policy import (
     CryptographicPolicy,
     evaluate_cryptographic_policy,
-    evaluate_miaf_certificate_pair,
+    evaluate_miaf_ca_certificate_pair,
     stored_public_key_facts,
     stored_signature_facts,
 )
@@ -676,10 +676,16 @@ class SecurityConfig(models.Model):
         violations.extend(self._check_onboarding_protocols(requested_policy, mode_label, DeviceModel))
         return violations
 
-    def check_mode_transition(self, target_mode: str) -> list[str]:
-        """Check whether existing data satisfies the effective policy for *target_mode*."""
-        defaults = cast('_SecurityModeDefaults', effective_security_defaults(target_mode))
-        return self.check_policy_transition(defaults, target_mode)
+    def check_mode_transition(self, proposed: SecurityConfig) -> list[str]:
+        """Check existing data against the submitted policy and deployment restrictions."""
+        target_mode = proposed.security_mode
+        defaults = self._MODE_DEFAULTS[target_mode]
+        effective = cast('_SecurityModeDefaults', effective_security_defaults(target_mode))
+        requested = cast('_SecurityModeDefaults', {field: getattr(proposed, field) for field in defaults})
+        violations = proposed.check_policy_transition(requested, target_mode)
+        if not violations and effective not in (defaults, requested):
+            return self.check_policy_transition(effective, target_mode)
+        return violations
 
     # ------------------------------------------------------------------
     # Private helpers — one method per check group
@@ -743,7 +749,7 @@ class SecurityConfig(models.Model):
             )
             if policy.enforce_miaf:
                 policy_certificate = certificate.get_certificate_serializer().as_crypto()
-                failures += evaluate_miaf_certificate_pair(policy, policy_certificate)
+                failures += evaluate_miaf_ca_certificate_pair(policy, ca, policy_certificate)
             violations.extend(
                 str(
                     _('Issuing CA "%(ca)s": %(violation)s Requested mode: %(mode)s.')

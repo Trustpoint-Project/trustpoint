@@ -683,13 +683,19 @@ class SecuritySettingsView(UserPermissionRequiredMixin, SettingsFormViewMixin[Se
         return kwargs
 
     def _validate_mode_transition(self, form: SecurityConfigForm, old_conf: SecurityConfig | None) -> bool:
-        """Return whether a requested security-mode change violates existing PKI state."""
+        """Apply preset-only fields and check the proposed policy against existing PKI state."""
         if 'security_mode' not in form.changed_data or old_conf is None:
             return False
         new_mode = form.cleaned_data.get('security_mode')
         if new_mode is None:
             return False
-        violations = old_conf.check_mode_transition(str(new_mode))
+        proposed = form.instance
+        defaults = SecurityConfig._MODE_DEFAULTS[str(new_mode)]  # noqa: SLF001
+        proposed.allow_self_signed_ca_creation = defaults['allow_self_signed_ca_creation']
+        proposed.not_permitted_ecc_curve_oids = list(defaults['not_permitted_ecc_curve_oids'])
+        proposed.not_permitted_mldsa_variant_oids = list(defaults['not_permitted_mldsa_variant_oids'])
+        proposed.not_permitted_signature_algorithm_oids = list(defaults['not_permitted_signature_algorithm_oids'])
+        violations = old_conf.check_mode_transition(proposed)
         if not violations:
             return False
         self._policy_violations = violations
@@ -702,11 +708,11 @@ class SecuritySettingsView(UserPermissionRequiredMixin, SettingsFormViewMixin[Se
             raise PermissionDenied
 
         self._policy_violations = []
-        old_conf = SecurityConfig.objects.get(pk=form.instance.pk) if form.instance.pk else None
-        if self._validate_mode_transition(form, old_conf):
-            return self.form_invalid(form)
-
         with security_change(target=form.instance, actor=self.request.user):
+            old_conf = SecurityConfig.objects.get(pk=form.instance.pk) if form.instance.pk else None
+            if self._validate_mode_transition(form, old_conf):
+                return self.form_invalid(form)
+
             if 'auto_gen_pki' in form.changed_data:
                 old_auto = getattr(old_conf, 'auto_gen_pki', None) if old_conf else None
                 new_auto = form.cleaned_data.get('auto_gen_pki', None)
@@ -737,25 +743,6 @@ class SecuritySettingsView(UserPermissionRequiredMixin, SettingsFormViewMixin[Se
 
                 old_int = int(old_value) if old_value is not None else 0
                 new_int = int(new_value)
-
-                mode_defaults = SecurityConfig._MODE_DEFAULTS.get(str(new_value))  # noqa: SLF001
-                if mode_defaults is not None:
-                    form.instance.allow_self_signed_ca_creation = mode_defaults['allow_self_signed_ca_creation']
-                    form.instance.not_permitted_ecc_curve_oids = list(mode_defaults['not_permitted_ecc_curve_oids'])
-                    form.instance.not_permitted_mldsa_variant_oids = list(
-                        mode_defaults['not_permitted_mldsa_variant_oids']
-                    )
-                    form.instance.not_permitted_signature_algorithm_oids = list(
-                        mode_defaults['not_permitted_signature_algorithm_oids']
-                    )
-                    form.instance.save(
-                        update_fields=[
-                            'allow_self_signed_ca_creation',
-                            'not_permitted_ecc_curve_oids',
-                            'not_permitted_mldsa_variant_oids',
-                            'not_permitted_signature_algorithm_oids',
-                        ]
-                    )
 
                 if new_int > old_int:
                     self.sec.reset_settings(new_value)

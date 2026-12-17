@@ -13,17 +13,18 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
-from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, mldsa, rsa
 from cryptography.x509.oid import SignatureAlgorithmOID
 from trustpoint_core.oid import AlgorithmIdentifier, HashAlgorithm, NamedCurve, PublicKeyAlgorithmOid
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
     from cryptography import x509
 
+    from pki.models.ca import CaModel
     from pki.models.certificate import CertificateModel
 
 
@@ -120,6 +121,7 @@ class PolicyViolationCode(StrEnum):
     SIGNATURE_UNKNOWN = 'signature_unknown'
     SIGNATURE_BLOCKED = 'signature_blocked'
     SIGNATURE_HASH_BLOCKED = 'signature_hash_blocked'
+    SIGNER_UNAVAILABLE = 'signer_unavailable'
 
 
 @dataclass(frozen=True)
@@ -422,15 +424,9 @@ def evaluate_miaf_key_signature_pair(  # noqa: PLR0911 - One result per key fami
 def evaluate_miaf_certificate_pair(
     policy: CryptographicPolicy,
     certificate: x509.Certificate,
-    issuer_public_key: object | None = None,
+    issuer_public_key: object,
 ) -> tuple[PolicyViolation, ...]:
     """Check a certificate signature against its signer key under MIAF."""
-    if not policy.enforce_miaf:
-        return ()
-    if issuer_public_key is None:
-        if certificate.issuer != certificate.subject:
-            return ()
-        issuer_public_key = certificate.public_key()
     return evaluate_miaf_key_signature_pair(
         policy,
         public_key_facts(issuer_public_key),
@@ -438,7 +434,53 @@ def evaluate_miaf_certificate_pair(
     )
 
 
-def resolve_issuer_signing_hash(issuer_certificate: x509.Certificate, fallback: Any) -> Any:
+def find_certificate_signer(
+    certificate: x509.Certificate,
+    candidates: Iterable[x509.Certificate],
+) -> x509.Certificate | None:
+    """Find a certificate that actually signed the given certificate."""
+    for candidate in candidates:
+        if candidate.subject != certificate.issuer:
+            continue
+        try:
+            certificate.verify_directly_issued_by(candidate)
+        except (InvalidSignature, UnsupportedAlgorithm, ValueError, TypeError):
+            continue
+        return candidate
+    return None
+
+
+def evaluate_miaf_ca_certificate_pair(
+    policy: CryptographicPolicy,
+    ca: CaModel,
+    certificate: x509.Certificate,
+) -> tuple[PolicyViolation, ...]:
+    """Check a configured CA using its verified signer from the stored chain."""
+    signer = find_certificate_signer(certificate, (certificate,))
+    if signer is None:
+        credential = ca.get_credential()
+        if credential is not None:
+            signer = find_certificate_signer(certificate, credential.get_certificate_chain())
+    if signer is None and ca.chain_truststore is not None:
+        chain = ca.chain_truststore.get_certificate_collection_serializer().as_crypto()
+        signer = find_certificate_signer(certificate, chain)
+    if signer is None and ca.parent_ca is not None:
+        parent = ca.parent_ca.get_certificate()
+        if parent is not None:
+            signer = find_certificate_signer(certificate, (parent,))
+    if signer is None:
+        return (
+            PolicyViolation(
+                PolicyViolationCode.SIGNER_UNAVAILABLE,
+                'MIAF requires the issuing certificate of this CA to verify its signature algorithm.',
+            ),
+        )
+    signer_key = signer.public_key()
+    violations = evaluate_public_key(policy, public_key_facts(signer_key)) if signer != certificate else ()
+    return violations + evaluate_miaf_certificate_pair(policy, certificate, signer_key)
+
+
+def resolve_issuer_signing_hash(ca: CaModel, issuer_certificate: x509.Certificate, fallback: Any) -> Any:
     """Select the issuer signing hash and enforce MIAF CA key rules when active."""
     from management.models import SecurityConfig  # noqa: PLC0415 - avoid import cycle
 
@@ -450,10 +492,12 @@ def resolve_issuer_signing_hash(issuer_certificate: x509.Certificate, fallback: 
         return fallback
     policy = CryptographicPolicy.from_config(config)
     issuer_public_key = issuer_certificate.public_key()
-    violations = evaluate_public_key(policy, public_key_facts(issuer_public_key))
+    violations = evaluate_cryptographic_policy(
+        policy, key=public_key_facts(issuer_public_key), signature=signature_facts(issuer_certificate)
+    )
     if violations:
         raise CryptographicPolicyError(violations)
-    pair_violations = evaluate_miaf_certificate_pair(policy, issuer_certificate)
+    pair_violations = evaluate_miaf_ca_certificate_pair(policy, ca, issuer_certificate)
     if pair_violations:
         raise CryptographicPolicyError(pair_violations)
     if isinstance(issuer_public_key, rsa.RSAPublicKey):

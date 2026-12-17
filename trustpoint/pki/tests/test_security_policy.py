@@ -21,6 +21,7 @@ from trustpoint_core.oid import HashAlgorithm, NamedCurve, PublicKeyAlgorithmOid
 from management.models import NotificationModel, NotificationStatus, SecurityConfig
 from pki.authorization import PkiSecurityAuthorization
 from pki.models import CaModel, CertificateModel, CredentialModel
+from pki.models.credential import CertificateChainOrderModel
 from pki.security_policy import (
     CryptographicPolicy,
     CryptographicPolicyError,
@@ -37,7 +38,7 @@ from pki.security_policy import (
     stored_public_key_facts,
     stored_signature_facts,
 )
-from pki.util.x509 import CertificateVerifier
+from pki.util.x509 import CertificateGenerator, CertificateVerifier
 from request.authorization.base import SecurityConfigAuthorization
 from request.request_context import BaseCertificateRequestContext
 
@@ -460,19 +461,54 @@ def test_miaf_resolve_issuer_signing_hash_checks_ca_material(monkeypatch):
     """MIAF selects the matching issuer hash and rejects non-MIAF CA keys."""
     config = SecurityConfig(security_mode=SecurityConfig.SecurityModeChoices.MIAF, rsa_minimum_key_size=3072)
     monkeypatch.setattr(SecurityConfig, 'get_single', classmethod(lambda cls: config))
+    ca = CaModel()
 
     p384_key = ec.generate_private_key(ec.SECP384R1())
     good_cert, _ = _material(p384_key, digest=hashes.SHA384())
-    assert isinstance(resolve_issuer_signing_hash(good_cert, None), hashes.SHA384)
+    assert isinstance(resolve_issuer_signing_hash(ca, good_cert, None), hashes.SHA384)
 
     bad_cert, _ = _material(p384_key, digest=hashes.SHA256())
     with pytest.raises(CryptographicPolicyError, match='MIAF requires'):
-        resolve_issuer_signing_hash(bad_cert, None)
+        resolve_issuer_signing_hash(ca, bad_cert, None)
 
     rsa_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     rsa_cert, _ = _material(rsa_key)
     with pytest.raises(CryptographicPolicyError, match='RSA key size'):
-        resolve_issuer_signing_hash(rsa_cert, None)
+        resolve_issuer_signing_hash(ca, rsa_cert, None)
+
+
+@pytest.mark.parametrize('digest', [hashes.SHA256(), hashes.SHA384()])
+def test_miaf_subordinate_ca_signer_used_for_transition_and_issuance(policy_keys, digest):
+    """Both entry points check the signature against the parent rather than the CA's own key."""
+    root, root_key = CertificateGenerator.create_root_ca(
+        'Root', private_key=policy_keys['ec384'], hash_algorithm=hashes.SHA384()
+    )
+    certificate, _ = CertificateGenerator.create_issuing_ca(
+        root_key, 'Root', 'Subordinate', private_key=policy_keys['ec256'], hash_algorithm=digest
+    )
+    model = CertificateModel.save_certificate(certificate)
+    credential = CredentialModel.objects.create(
+        certificate=model, credential_type=CredentialModel.CredentialTypeChoice.ISSUING_CA
+    )
+    CertificateChainOrderModel.objects.create(
+        credential=credential, certificate=CertificateModel.save_certificate(root), primary_certificate=model, order=0
+    )
+    ca = CaModel.objects.create(
+        unique_name='subordinate-ca', credential=credential, ca_type=CaModel.CaTypeChoice.LOCAL_UNPROTECTED
+    )
+    config = _config()
+    proposed = SecurityConfig(security_mode=SecurityConfig.SecurityModeChoices.MIAF)
+    proposed.apply_security_settings(save=False)
+
+    violations = config.check_mode_transition(proposed)
+    with patch.object(SecurityConfig, 'get_single', return_value=proposed):
+        if isinstance(digest, hashes.SHA256):
+            assert any('subordinate-ca' in violation and 'MIAF requires' in violation for violation in violations)
+            with pytest.raises(CryptographicPolicyError, match='MIAF requires'):
+                resolve_issuer_signing_hash(ca, certificate, None)
+        else:
+            assert not violations
+            assert isinstance(resolve_issuer_signing_hash(ca, certificate, None), hashes.SHA256)
 
 
 def test_miaf_ca_authorization_rejects_key_hash_mismatch(policy_keys):
