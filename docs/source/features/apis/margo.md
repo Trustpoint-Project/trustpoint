@@ -11,8 +11,10 @@ Configure SVID issuance and client bootstrap trust separately.
    to an authoritative root for the SPIFFE trust domain.
 2. Set `TRUSTPOINT_PUBLIC_ORIGIN` to the external HTTPS origin clients use.
    If you use an external reverse proxy, forward that host and the HTTPS scheme
-   to Trustpoint and rate-limit the discovery and bundle paths. The bundled
-   Nginx configuration applies its per-client PKI limit.
+   to Trustpoint, and forward the client address as `X-Real-IP` from peers
+   listed in `TRUSTPOINT_TRUSTED_PROXY_IPS`. The application enforces a
+   per-client fixed-window limit on both trust paths; the bundled Nginx
+   configuration adds its own per-client PKI limit.
 3. Configure the following environment variables in the Trustpoint service.
    For Trustpoint's standard Docker Compose deployment, put them in `.env`
    and recreate the service to apply changes. If you deploy the
@@ -25,6 +27,7 @@ TRUSTPOINT_PUBLIC_ORIGIN=https://trustpoint.example.com
 TRUSTPOINT_MARGO_DOMAINS=domain_abc
 TRUSTPOINT_MARGO_DEFAULT_DOMAIN=domain_abc
 TRUSTPOINT_MARGO_REFRESH_HINT=3600
+TRUSTPOINT_MARGO_RATE_PER_MINUTE=60
 ```
 
 List multiple domain names with commas. Trustpoint uses each existing domain
@@ -50,6 +53,12 @@ certificate before contacting either endpoint.
 seconds and defaults to `3600`. Each bundle also carries a monotonically
 increasing `spiffe_sequence` that changes whenever the published bundle
 contents change, including trust anchor rollover and refresh-hint changes.
+
+`TRUSTPOINT_MARGO_RATE_PER_MINUTE` defaults to `60` requests per client
+address per endpoint. Discovery and bundle endpoints use separate buckets;
+exceeding the budget returns `429 Too Many Requests` with `Retry-After: 60`.
+Counters use the shared file cache so limits apply across workers; a cache
+failure fails closed.
 
 ## Trust anchor rotation
 
@@ -140,8 +149,9 @@ Reviewed against the current
 
 - The discovery and bundle endpoints are HTTPS-only on the configured public
   origin, scoped to active configured domains, return 404 for unavailable
-  material, support `ETag`/`If-None-Match` revalidation, and are rate-limited
-  by the bundled Nginx configuration.
+  material, support `ETag`/`If-None-Match` revalidation, enforce an in-app
+  shared-cache per-client rate limit per endpoint, and are additionally
+  rate-limited by the bundled Nginx configuration.
 - Bundles follow the SPIFFE JWK Set format: `keys` entries use
   `"use": "x509-svid"`, carry one self-signed root CA certificate in `x5c`,
   omit `kid`, and do not carry intermediates, which remain in the SVID chain.
@@ -194,11 +204,7 @@ Reviewed against the current
    Trustpoint later serves a MIAF mTLS interface, where TLS 1.3 must be the
    default and TLS 1.2 must be disabled unless explicitly enabled by the
    operator.
-3. **Rate limiting depends on the reverse proxy.** The application itself does
-   not rate-limit the trusted endpoints; the SHOULD-level requirement is met
-   only by the bundled Nginx deployment or an external proxy configured with a
-   suitable limit.
-4. **Rollover completion removes the old anchor immediately.** The dual-root
+3. **Rollover completion removes the old anchor immediately.** The dual-root
    publication during preparation and transition supports the rotation
    playbook, but finalizing rollover stops publishing the old root. Operators
    must ensure all SVIDs chaining to the old root have renewed or expired

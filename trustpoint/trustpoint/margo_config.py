@@ -8,21 +8,41 @@ import re
 from django.core.exceptions import ImproperlyConfigured
 
 DEFAULT_MARGO_REFRESH_HINT = 3600
+DEFAULT_MARGO_RATE_PER_MINUTE = 60
+
+
+def _parse_positive_integer(raw: str, *, default: int, name: str, unit: str) -> int:
+    value = raw.strip()
+    if not value:
+        return default
+    try:
+        parsed = int(value)
+    except ValueError:
+        parsed = 0
+    if parsed <= 0:
+        msg = f'{name} must be a positive integer number of {unit}.'
+        raise ImproperlyConfigured(msg)
+    return parsed
 
 
 def parse_margo_refresh_hint(raw: str) -> int:
     """Validate the bundle refresh hint in seconds."""
-    value = raw.strip()
-    if not value:
-        return DEFAULT_MARGO_REFRESH_HINT
-    try:
-        hint = int(value)
-    except ValueError:
-        hint = 0
-    if hint <= 0:
-        msg = 'TRUSTPOINT_MARGO_REFRESH_HINT must be a positive integer number of seconds.'
-        raise ImproperlyConfigured(msg)
-    return hint
+    return _parse_positive_integer(
+        raw,
+        default=DEFAULT_MARGO_REFRESH_HINT,
+        name='TRUSTPOINT_MARGO_REFRESH_HINT',
+        unit='seconds',
+    )
+
+
+def parse_margo_rate_per_minute(raw: str) -> int:
+    """Validate the per-client trust endpoint request budget."""
+    return _parse_positive_integer(
+        raw,
+        default=DEFAULT_MARGO_RATE_PER_MINUTE,
+        name='TRUSTPOINT_MARGO_RATE_PER_MINUTE',
+        unit='requests per minute',
+    )
 
 
 def parse_margo_domains(raw: str, default: str) -> frozenset[str]:

@@ -4,6 +4,7 @@
 """Margo publication configuration and public endpoint tests."""
 
 import base64
+from unittest.mock import patch
 
 import pytest
 from cryptography import x509
@@ -17,8 +18,10 @@ from pki.models.ca_rollover import CaRolloverModel, CaRolloverState, CaRolloverS
 from pki.models.domain import DomainModel
 from pki.util.x509 import CertificateGenerator
 from trustpoint.margo_config import (
+    DEFAULT_MARGO_RATE_PER_MINUTE,
     DEFAULT_MARGO_REFRESH_HINT,
     parse_margo_domains,
+    parse_margo_rate_per_minute,
     parse_margo_refresh_hint,
 )
 
@@ -192,6 +195,46 @@ def test_refresh_hint_configuration_defaults_and_validates():
     for raw in ('0', '-1', 'abc', '1.5'):
         with pytest.raises(ImproperlyConfigured, match='TRUSTPOINT_MARGO_REFRESH_HINT'):
             parse_margo_refresh_hint(raw)
+
+
+def test_rate_limit_configuration_defaults_and_validates():
+    assert parse_margo_rate_per_minute('') == DEFAULT_MARGO_RATE_PER_MINUTE
+    assert parse_margo_rate_per_minute(' 120 ') == 120
+    for raw in ('0', '-1', 'abc', '1.5'):
+        with pytest.raises(ImproperlyConfigured, match='TRUSTPOINT_MARGO_RATE_PER_MINUTE'):
+            parse_margo_rate_per_minute(raw)
+
+
+def test_trust_endpoints_enforce_shared_rate_limit(client, settings, publications):
+    settings.TRUSTPOINT_MARGO_RATE_PER_MINUTE = 1
+    discovery_url = f'{ROOT}/domain_abc'
+    bundle_url = f'{ROOT}/domain_abc/bundle.json'
+    assert client.get(discovery_url, secure=True, HTTP_HOST=HOST).status_code == 200
+    limited = client.get(discovery_url, secure=True, HTTP_HOST=HOST)
+    assert limited.status_code == 429
+    assert limited['Retry-After'] == '60'
+    assert limited['Cache-Control'] == 'no-store'
+
+    assert client.get(bundle_url, secure=True, HTTP_HOST=HOST).status_code == 200
+    assert client.get(bundle_url, secure=True, HTTP_HOST=HOST).status_code == 429
+    assert client.get(discovery_url, secure=True, HTTP_HOST=HOST, REMOTE_ADDR='198.51.100.7').status_code == 200
+    assert (
+        client.get(
+            discovery_url,
+            secure=True,
+            HTTP_HOST=HOST,
+            HTTP_X_REAL_IP='203.0.113.8',
+        ).status_code
+        == 200
+    )
+
+
+def test_trust_endpoint_rate_limit_fails_closed_when_cache_is_unavailable(client, settings, publications):
+    settings.TRUSTPOINT_MARGO_RATE_PER_MINUTE = 60
+    with patch('trustpoint.views.margo.increment_counter_below', return_value=False):
+        response = client.get(f'{ROOT}/domain_abc', secure=True, HTTP_HOST=HOST)
+    assert response.status_code == 429
+    assert response['Retry-After'] == '60'
 
 
 @pytest.mark.parametrize('raw', ['{"domain_abc":{"trust_domain":"factory.example"}}', '{"domain_abc":{}}'])

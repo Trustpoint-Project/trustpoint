@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import time
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -17,7 +18,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, mldsa, rsa
 from django.conf import settings
 from django.db import transaction
-from django.http import Http404, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils.cache import get_conditional_response
@@ -28,9 +29,11 @@ from trustpoint_core.oid import PublicKeyAlgorithmOid
 
 from pki.models.domain import DomainModel
 from pki.services.ca_rollover import CaRolloverService
+from util.client_address import client_address
+from util.rate_limit import increment_counter_below
 
 if TYPE_CHECKING:
-    from django.http import HttpRequest, HttpResponse
+    from django.http import HttpRequest
 
     from pki.models.ca import CaModel
 
@@ -130,6 +133,19 @@ def _anchor_jwk(certificate: x509.Certificate) -> dict[str, object]:
     return {**jwk, 'use': 'x509-svid', 'x5c': [base64.b64encode(der).decode('ascii')]}
 
 
+def _rate_limited(request: HttpRequest, endpoint: str) -> HttpResponse | None:
+    """Apply the shared per-client fixed-window budget to a trust endpoint."""
+    limit = int(getattr(settings, 'TRUSTPOINT_MARGO_RATE_PER_MINUTE', 60))
+    minute = int(time.time()) // 60
+    key = f'margo-rate:{endpoint}:{client_address(request)}:{minute}'
+    if increment_counter_below(key, limit):
+        return None
+    response = HttpResponse(status=429)
+    response.headers['Retry-After'] = '60'
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
 def _json_response(request: HttpRequest, payload: dict[str, object]) -> HttpResponse:
     response = JsonResponse(payload)
     etag = f'"{hashlib.sha256(response.content).hexdigest()}"'
@@ -158,6 +174,9 @@ def _bundle_sequence(domain: DomainModel, digest: str) -> int:
 @require_safe
 def discovery(request: HttpRequest, slug: str | None = None) -> HttpResponse:
     """Return one trust domain and its canonical bundle URL."""
+    limited = _rate_limited(request, 'discovery')
+    if limited is not None:
+        return limited
     slug = slug if slug is not None else settings.TRUSTPOINT_MARGO_DEFAULT_DOMAIN
     domain = _published_domain(request, slug)
     bundle_path = reverse('margo-bundle', kwargs={'slug': slug})
@@ -173,6 +192,9 @@ def discovery(request: HttpRequest, slug: str | None = None) -> HttpResponse:
 @require_safe
 def bundle(request: HttpRequest, slug: str) -> HttpResponse:
     """Return the public trust anchors from the domain's CA chains."""
+    limited = _rate_limited(request, 'bundle')
+    if limited is not None:
+        return limited
     domain = _published_domain(request, slug)
     try:
         keys = [_anchor_jwk(certificate) for certificate in _domain_anchors(domain)]
