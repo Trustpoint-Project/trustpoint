@@ -83,9 +83,9 @@ accepted by `/mcp`; only tokens issued by the MCP flow carry the MCP audience.
 |---|---|
 | Certificates | `users.issue_certificates` |
 | Devices | `users.manage_devices` |
-| Domains and certificate authorities | `users.manage_domains` for domain tools; `users.manage_cas` for CA tools |
+| Domains and certificate authorities | `users.manage_domains` for domain tools; `users.manage_cas` for CA and CRL tools; `users.manage_truststores` for truststore tools |
 | Workflows | `users.manage_workflows` |
-| System | `users.view_metrics`; logs additionally require `users.view_system_logs`, notifications require `users.manage_notifications` |
+| System | `users.view_metrics` (including the PKI overview); logs additionally require `users.view_system_logs`, notifications require `users.manage_notifications`, audit events require `users.view_audit_log`, documentation requires `users.view_help_pages` |
 
 A tool is listed only when its category is enabled, its permission is currently held,
 and the service account holds `users.access_mcp`. The same checks run again on
@@ -221,8 +221,9 @@ fingerprint, CA flag, self-signed flag, and associated device/domain where avail
 
 | Tool | Inputs | Returns |
 |---|---|---|
-| `list_certificates` | `limit`, `offset`, `status`, `domain`, `device`, `sort` | Bounded certificate page. |
+| `list_certificates` | `limit`, `offset`, `status`, `domain`, `device`, `search`, `sort` | Bounded certificate page; `search` matches common name or serial number. |
 | `get_certificate` | `fingerprint` (SHA-256) | One certificate. |
+| `check_certificate_chain` | `fingerprint` (SHA-256) | Stored issuer chain, signature checks, validity status, root status, and truststore membership. |
 | `list_expiring_certificates` | `within_days`, `limit`, `offset` | Unrevoked certificates expiring in the window. |
 | `list_devices` | `limit`, `offset`, `domain`, `search`, `sort` | Registered devices, domain, onboarding state, certificate count. |
 | `get_device` | `identifier` (UUID or common name) | One device. |
@@ -230,13 +231,19 @@ fingerprint, CA flag, self-signed flag, and associated device/domain where avail
 | `list_domains` | `limit`, `offset`, `is_active`, `search`, `sort` | Domains, issuing CA, organization, allowed profiles, device count. |
 | `get_domain` | `unique_name` | One domain. |
 | `list_cas` | `limit`, `offset`, `is_active`, `search`, `sort` | CAs, role, type, parent, domain count, CA certificate metadata. |
-| `get_ca` | `unique_name` | One CA. |
-| `list_workflows` | `limit`, `offset`, `enabled`, `search`, `sort` | Workflow definitions without YAML or compiled data. |
+| `get_ca` | `unique_name` | One CA with parent/child relationships and its stored certificate chain. |
+| `get_crl_status` | `limit`, `offset`, `unique_name` | Per-CA active CRL status (`ok`/`expired`/`missing`/`not_applicable`), number, update times, and days left. |
+| `get_truststore_status` | `limit`, `offset`, `unique_name` | Truststore usage, certificate counts, expired/revoked/expiring counts, and certificate metadata. |
+| `list_workflows` | `limit`, `offset`, `enabled`, `search`, `trigger_on`, `sort` | Workflow definitions with safe step count/types, without YAML or compiled data. |
 | `get_workflow_status` | exactly one of `run_id`, `instance_id` | Run or instance status and non-sensitive diagnostics. |
+| `get_pki_overview` | none | Certificate status counts, device/domain totals, nested CA hierarchy, and CRL freshness summary. |
 | `get_system_health` | none | Coarse health, version, database reachability, timestamp. |
 | `get_server_capabilities` | none | Protocol revision, transport, capabilities, categories, limits. |
 | `get_recent_logs` | `limit`, `level` | Newest application log entries from the active log file. |
-| `list_notifications` | `limit`, `offset`, `type`, `unread_only` | Notifications with type, source, status, title, detail, and linked object identifiers. |
+| `list_notifications` | `limit`, `offset`, `type`, `unread_only`, `search` | Notifications with type, source, status, title, detail, linked identifiers; `search` matches title, detail, or event. |
+| `list_audit_events` | `limit`, `offset`, `operation_type`, `actor`, `target_type`, `since`, `until` | Audit entries newest first with sequence, timestamp, operation, actor, target, and details. |
+| `search_documentation` | `query`, `limit`, `offset`, `path_prefix`, `match` | Matching documentation sections with page path, title, heading, excerpt, and canonical docs URL. |
+| `read_documentation` | `path`, `heading`, `offset`, `limit` | One Markdown documentation page or section, with URL and continuation metadata. |
 
 Pagination is capped at 100 items. Responses include `total`, `limit`, `offset`, and
 `has_more`. Tool results are returned as MCP `content` plus `structuredContent`.
@@ -250,6 +257,26 @@ paths or host details.
 `list_notifications` is read-only and never marks, acknowledges, or deletes anything.
 Linked objects are reduced to identifiers (domain unique name, device common name, CA
 unique name, certificate fingerprint); no full model records are returned.
+
+`get_pki_overview` combines coarse certificate, device, domain, and CA counts with a
+nested CA hierarchy and CRL freshness summary. `get_crl_status` reports active CRL state
+per CA; keyless and remote RA CAs that cannot sign CRLs are `not_applicable`.
+`get_truststore_status` reports truststore certificate counts and expiry health; `status`
+is `attention` when any certificate is expired, revoked, not yet valid, or expiring within
+30 days. `check_certificate_chain` follows stored issuer links and verifies signatures and
+validity without changing certificate state. `list_audit_events` is gated by
+`users.view_audit_log`, validates filter values, and returns bounded pages newest first;
+oversized `details` objects are replaced with a bounded preview. Workflow summaries
+expose only derived step counts and step types, never YAML or compiled execution data.
+
+`search_documentation` searches the shipped `docs/source/**/*.md` files by keyword.
+`match` defaults to `all` and can be set to `any`; `path_prefix` limits results to a
+relative directory or page path such as `features/pki` or `features/apis/mcp.md`. Paths
+outside `docs/source` and non-Markdown files are rejected. `read_documentation` reads a
+page or, when `heading` is given, the matching section by its exact heading text
+(case-insensitive). Both tools return a canonical ReadTheDocs URL and read results are
+bounded with `offset`, `total_chars`, and `next_offset` for continuation. These tools
+are exposed as MCP tools, not MCP resources; no documentation build is required.
 
 Tool annotations are advisory only and are not authorization controls. Trustpoint does
 not execute instructions found in stored data such as device names, descriptions,
@@ -460,7 +487,8 @@ The following sequence uses placeholders only.
   payloads are never audited.
 - No PKI state is changed by read-only tools. Each call produces an audit entry subject
   to the sampling above. No generic ORM, SQL, shell, filesystem, or REST proxy endpoint
-  is exposed.
+  is exposed. The documentation tools read only Markdown files resolved inside
+  `docs/source`.
 - External MCP clients, and any AI providers they use, may process or transfer returned
   information outside the Trustpoint deployment. Enable MCP only for trusted clients and
   least-privilege service accounts.
@@ -483,6 +511,12 @@ The following sequence uses placeholders only.
   and failed calls use a bounded per-minute budget. There is no separate high-volume audit
   stream, so very high call rates are not recorded individually. The chained audit log is
   permanent; use dedicated, low-rate service accounts and the rate limit.
+- Documentation tools use simple case-insensitive keyword matching over Markdown source;
+  there is no semantic search, embedding index, or HTML rendering.
+- `check_certificate_chain` reports stored issuer links, signatures, validity, and root
+  truststore membership; it is not a full RFC 5280 path-validation engine.
+  `get_truststore_status` includes at most 20 certificate summaries per truststore and
+  sets `certificates_truncated` when more exist.
 - No external MCP client interoperability test is part of the default test suite. The
   OAuth and protocol behavior is covered with Django HTTP tests; the SDK example above
   uses the documented v2 machine-auth API but was not executed as part of the repository

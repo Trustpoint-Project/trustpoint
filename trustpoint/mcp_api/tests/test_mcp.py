@@ -10,7 +10,7 @@ import hashlib
 import json
 import secrets
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -33,13 +33,23 @@ from management.models import (
 from mcp_api.constants import MAX_REQUEST_BYTES
 from mcp_api.models import McpOAuthClient, McpServerConfig, McpUserRevocation
 from mcp_api.revocation import is_token_revoked
-from pki.models import CertificateModel, RevokedCertificateModel
+from mcp_api.tools.system import MAX_AUDIT_DETAILS_CHARS, get_pki_overview
+from pki.models import (
+    CaModel,
+    CertificateModel,
+    CrlModel,
+    RevokedCertificateModel,
+    TruststoreModel,
+    TruststoreOrderModel,
+)
 from users.models import BuiltinRole, GroupProfile, ServiceAccountCredential, TrustpointUser
 from users.permissions import AppPermissions
 from workflows2.models import Workflow2Definition, Workflow2Instance, Workflow2Run
 
 RESOURCE = 'https://testserver/mcp'
 ISSUER = 'https://testserver'
+TEST_WORKFLOW_STEP_COUNT = 2
+TEST_CRL_NUMBER = 10
 
 
 @pytest.fixture(autouse=True)
@@ -689,10 +699,13 @@ def test_all_read_only_tools_execute_on_empty_inventory(client: Any, enabled_con
     token = _token(client, client_id, secret)
     tools = _mcp(client, token, {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'}).json()['result']['tools']
     assert {tool['name'] for tool in tools} == {
+        'check_certificate_chain',
         'get_ca',
         'get_certificate',
+        'get_crl_status',
         'get_device',
         'get_domain',
+        'get_pki_overview',
         'get_server_capabilities',
         'get_system_health',
         'get_workflow_status',
@@ -860,6 +873,10 @@ def test_list_notifications_tool_filters_and_paginates(client: Any, enabled_conf
     warnings = call({'type': 'warning'}, 4)
     assert warning.pk in {item['id'] for item in warnings['items']}
     assert all(item['type'] == 'WARNING' for item in warnings['items'])
+
+    searched = call({'search': title}, 5)
+    assert searched['total'] >= 1
+    assert title in {item['title'] for item in searched['items']}
 
 
 def test_device_domain_and_ca_tools_return_allowlisted_metadata(
@@ -1491,6 +1508,71 @@ def test_failed_tool_call_audits_are_capped_per_minute(client: Any, enabled_conf
     assert AuditLog.objects.filter(operation_type=AuditLog.OperationType.MCP_TOOL_DENIED, actor=user).count() == 10
 
 
+def test_documentation_tools_search_read_and_reject_traversal(client: Any, enabled_config: McpServerConfig) -> None:
+    """Documentation tools search, read, and reject paths outside docs/source."""
+    assert enabled_config.enabled
+    _user, client_id, secret = _service_account({'view_help_pages'})
+    token = _token(client, client_id, secret)
+
+    def call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        response = _mcp(
+            client,
+            token,
+            {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': arguments}},
+        )
+        return cast('dict[str, Any]', response.json()['result'])
+
+    search = call('search_documentation', {'query': 'MCP server', 'limit': 5})
+    assert search['isError'] is False
+    items = search['structuredContent']['items']
+    assert items
+    mcp_item = next(item for item in items if item['path'] == 'features/apis/mcp.md')
+    assert all(item['url'].startswith('https://trustpoint.readthedocs.io/en/latest/') for item in items)
+    assert all(item['url'].endswith('.html') for item in items)
+
+    scoped = call('search_documentation', {'query': 'certificate', 'path_prefix': 'features/pki'})
+    assert scoped['isError'] is False
+    scoped_items = scoped['structuredContent']['items']
+    assert scoped_items
+    assert all(item['path'].startswith('features/pki/') for item in scoped_items)
+
+    any_match = call('search_documentation', {'query': 'definitelynotaword mcp', 'match': 'any'})
+    all_match = call('search_documentation', {'query': 'definitelynotaword mcp', 'match': 'all'})
+    assert any_match['structuredContent']['items']
+    assert all_match['structuredContent']['items'] == []
+
+    read = call('read_documentation', {'path': 'getting_started/introduction.md'})
+    assert read['isError'] is False
+    assert 'Trustpoint' in read['structuredContent']['content']
+    assert read['structuredContent']['path'] == 'getting_started/introduction.md'
+    assert read['structuredContent']['url'].endswith('getting_started/introduction.html')
+
+    section = call('read_documentation', {'path': 'features/apis/mcp.md', 'heading': mcp_item['heading']})
+    assert section['isError'] is False
+    assert section['structuredContent']['heading'] == mcp_item['heading']
+    missing_heading = call('read_documentation', {'path': 'features/apis/mcp.md', 'heading': 'No Such Section'})
+    assert missing_heading['isError'] is True
+    fake_fence_heading = 'Username: device123, Password: secret'
+    fenced_heading = call('read_documentation', {'path': 'features/apis/est.md', 'heading': fake_fence_heading})
+    assert fenced_heading['isError'] is True
+    fenced_search = call('search_documentation', {'query': 'Username device123'})
+    assert all(item['heading'] != fake_fence_heading for item in fenced_search['structuredContent']['items'])
+    from mcp_api.tools.docs import _parse_sections  # noqa: PLC0415
+
+    nested = _parse_sections(
+        'nested.md',
+        '# Real title\n\n````markdown\n```text\n# Not a heading\n```\n````\n\n## Real section\nBody\n',
+    )
+    assert [section.heading for section in nested] == ['Real title', 'Real section']
+
+    traversal = call('read_documentation', {'path': '../conf.py'})
+    assert traversal['isError'] is True
+    non_markdown = call('read_documentation', {'path': 'conf.py'})
+    assert non_markdown['isError'] is True
+    bad_prefix = call('search_documentation', {'query': 'mcp', 'path_prefix': '../features'})
+    assert bad_prefix['isError'] is True
+
+
 def test_log_redaction_masks_url_credentials_and_private_keys() -> None:
     from mcp_api.tools.system import _redact  # noqa: PLC0415
 
@@ -1611,6 +1693,8 @@ def test_certificate_list_filters_by_domain_and_device(
 
     assert certificate.sha256_fingerprint in fingerprints({'domain': domain.unique_name, 'limit': 10})
     assert certificate.sha256_fingerprint in fingerprints({'device': device.common_name, 'limit': 10})
+    assert certificate.sha256_fingerprint in fingerprints({'search': certificate.common_name, 'limit': 10})
+    assert certificate.sha256_fingerprint in fingerprints({'search': certificate.serial_number, 'limit': 10})
 
 
 def test_device_domain_ca_search_and_ordering(
@@ -1637,6 +1721,11 @@ def test_device_domain_ca_search_and_ordering(
 
     cas = call('list_cas', {'search': issuing_ca.unique_name})['items']
     assert cas[0]['unique_name'] == issuing_ca.unique_name
+
+    ca_detail = call('get_ca', {'unique_name': issuing_ca.unique_name})
+    assert ca_detail['child_cas'] == []
+    assert ca_detail['certificate_chain']
+    assert ca_detail['certificate_chain'][0]['fingerprint_sha256'] == issuing_ca.ca_certificate_model.sha256_fingerprint
 
 
 def test_workflow_status_returns_run_and_instance(client: Any, enabled_config: McpServerConfig) -> None:
@@ -1680,3 +1769,302 @@ def test_workflow_status_returns_run_and_instance(client: Any, enabled_config: M
     assert instance_status['definition']['name'] == 'mcp-status'
     assert instance_status['current_step'] == 'approve'
     assert instance_status['run_count'] == 2
+
+    summary_definition = Workflow2Definition.objects.create(
+        name='mcp-summary',
+        yaml_text='',
+        trigger_on='device.created',
+        ir_json={'workflow': {'steps': {'notify': {'type': 'email'}, 'decide': {'type': 'approval'}}}},
+        ir_hash='1' * 64,
+    )
+    token = _token(client, client_id, secret)
+    workflows = _mcp(
+        client,
+        token,
+        {
+            'jsonrpc': '2.0',
+            'id': 2,
+            'method': 'tools/call',
+            'params': {'name': 'list_workflows', 'arguments': {'trigger_on': 'device.created'}},
+        },
+    ).json()['result']['structuredContent']['items']
+    summary = next(item for item in workflows if item['id'] == str(summary_definition.id))
+    assert summary['step_count'] == TEST_WORKFLOW_STEP_COUNT
+    assert summary['step_types'] == ['approval', 'email']
+
+
+def test_pki_overview_counts_certificates_at_reported_timestamp() -> None:
+    """Evaluate certificate expiry at the timestamp returned by the overview."""
+    expires_at = timezone.now() - timedelta(days=1)
+    before_expiry = expires_at - timedelta(microseconds=1)
+    _certificate_with_window('mcp-expiry-boundary', expires_at - timedelta(days=1), expires_at)
+    user = TrustpointUser()
+    with patch('mcp_api.tools.system.timezone') as overview_clock:
+        overview_clock.now.side_effect = [before_expiry, expires_at]
+        before = get_pki_overview(user, {})
+        at_expiry = get_pki_overview(user, {})
+
+    assert before['timestamp'] == before_expiry.isoformat()
+    assert before['counts']['certificates']['valid'] == 1
+    assert at_expiry['timestamp'] == expires_at.isoformat()
+    assert at_expiry['counts']['certificates']['expired'] == 1
+
+
+def test_pki_overview_crl_truststore_and_chain_checks(
+    client: Any,
+    enabled_config: McpServerConfig,
+    tls_client_credential_instance: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """PKI status tools report overview counts, CRL freshness, truststore health, and chain checks."""
+    assert enabled_config.enabled
+    ca = tls_client_credential_instance['issuing_ca']
+    issued = tls_client_credential_instance['issued_credential']
+    certificate = issued.credential.certificates.first()
+    assert certificate is not None
+    now = timezone.now()
+    CrlModel.objects.create(
+        ca=ca,
+        crl_pem='',
+        crl_number=TEST_CRL_NUMBER,
+        this_update=now,
+        next_update=now + timedelta(days=1),
+        is_active=True,
+    )
+    truststore = TruststoreModel.objects.create(
+        unique_name='mcp-truststore', intended_usage=TruststoreModel.IntendedUsage.TLS
+    )
+    TruststoreOrderModel.objects.create(trust_store=truststore, certificate=certificate, order=0)
+    _user, client_id, secret = _service_account(
+        {'view_metrics', 'manage_cas', 'manage_truststores', 'issue_certificates'}
+    )
+    token = _token(client, client_id, secret)
+
+    def call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        response = _mcp(
+            client,
+            token,
+            {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': arguments}},
+        )
+        return cast('dict[str, Any]', response.json()['result'])
+
+    overview = call('get_pki_overview', {})
+    assert overview['isError'] is False
+    overview_data = overview['structuredContent']
+    assert overview_data['counts']['certificates']['total'] >= 1
+    assert overview_data['counts']['cas']['total'] >= 1
+    assert overview_data['crl_summary']['ok'] >= 1
+    ca_names = []
+
+    def collect(nodes: list[dict[str, Any]]) -> None:
+        for node in nodes:
+            ca_names.append(node['unique_name'])
+            collect(node['children'])
+
+    collect(overview_data['ca_hierarchy'])
+    assert ca.unique_name in ca_names
+
+    crl_status = call('get_crl_status', {'unique_name': ca.unique_name})
+    assert crl_status['isError'] is False
+    crl_item = crl_status['structuredContent']['items'][0]
+    assert crl_item['status'] == 'ok'
+    assert crl_item['crl_number'] == TEST_CRL_NUMBER
+
+    truststore_status = call('get_truststore_status', {'unique_name': truststore.unique_name})
+    assert truststore_status['isError'] is False
+    trust_item = truststore_status['structuredContent']['items'][0]
+    assert trust_item['certificate_count'] == 1
+    assert trust_item['status'] == 'attention'
+    assert trust_item['expiring_within_30_days_count'] == 1
+    assert trust_item['certificates'][0]['fingerprint_sha256'] == certificate.sha256_fingerprint
+
+    ok_certificate = _certificate_with_window('mcp-ok-cert', now - timedelta(days=1), now + timedelta(days=60))
+    ok_store = TruststoreModel.objects.create(
+        unique_name='mcp-ok-truststore', intended_usage=TruststoreModel.IntendedUsage.GENERIC
+    )
+    TruststoreOrderModel.objects.create(trust_store=ok_store, certificate=ok_certificate, order=0)
+    ok_status = call('get_truststore_status', {'unique_name': ok_store.unique_name})
+    assert ok_status['structuredContent']['items'][0]['status'] == 'ok'
+
+    child_ca = CaModel.objects.create(
+        unique_name='mcp-keyless-child',
+        parent_ca=ca,
+        certificate=ca.ca_certificate_model,
+        ca_type=CaModel.CaTypeChoice.KEYLESS,
+    )
+    missing_ca = CaModel.objects.create(
+        unique_name='mcp-keyless-missing',
+        certificate=ca.ca_certificate_model,
+        ca_type=CaModel.CaTypeChoice.KEYLESS,
+    )
+    assert call('get_ca', {'unique_name': ca.unique_name})['structuredContent']['child_cas'] == [child_ca.unique_name]
+    child_crl = call('get_crl_status', {'unique_name': child_ca.unique_name})
+    assert child_crl['structuredContent']['items'][0]['status'] == 'not_applicable'
+    missing_crl = call('get_crl_status', {'unique_name': missing_ca.unique_name})
+    assert missing_crl['structuredContent']['items'][0]['status'] == 'not_applicable'
+
+    attention_store = TruststoreModel.objects.create(
+        unique_name='mcp-attention-truststore', intended_usage=TruststoreModel.IntendedUsage.GENERIC
+    )
+    expired_certificate = _certificate_with_window('mcp-expired-cert', now - timedelta(days=2), now - timedelta(days=1))
+    expiring_certificate = _certificate_with_window(
+        'mcp-expiring-cert', now - timedelta(days=1), now + timedelta(days=5)
+    )
+    TruststoreOrderModel.objects.create(trust_store=attention_store, certificate=expired_certificate, order=0)
+    TruststoreOrderModel.objects.create(trust_store=attention_store, certificate=expiring_certificate, order=1)
+    attention = call('get_truststore_status', {'unique_name': attention_store.unique_name})
+    attention_item = attention['structuredContent']['items'][0]
+    assert attention_item['status'] == 'attention'
+    assert attention_item['expired_certificate_count'] == 1
+    assert attention_item['expiring_within_30_days_count'] == 1
+
+    expiring_store = TruststoreModel.objects.create(
+        unique_name='mcp-expiring-truststore', intended_usage=TruststoreModel.IntendedUsage.GENERIC
+    )
+    TruststoreOrderModel.objects.create(trust_store=expiring_store, certificate=expiring_certificate, order=0)
+    expiring_status = call('get_truststore_status', {'unique_name': expiring_store.unique_name})
+    assert expiring_status['structuredContent']['items'][0]['status'] == 'attention'
+
+    chain = call('check_certificate_chain', {'fingerprint': certificate.sha256_fingerprint})
+    assert chain['isError'] is False
+    chain_data = chain['structuredContent']
+    assert chain_data['chain'][0]['fingerprint_sha256'] == certificate.sha256_fingerprint
+    assert chain_data['chain_complete'] is True
+    assert chain_data['signatures_valid'] is True
+    assert chain_data['certificates_valid'] is True
+
+    expired_chain = call('check_certificate_chain', {'fingerprint': expired_certificate.sha256_fingerprint})
+    assert expired_chain['isError'] is False
+    assert expired_chain['structuredContent']['certificates_valid'] is False
+    assert expired_chain['structuredContent']['issues']
+    cycle_name_certificate = _certificate_with_window(
+        'bicycle-gateway', now - timedelta(days=2), now - timedelta(days=1)
+    )
+    cycle_name_chain = call('check_certificate_chain', {'fingerprint': cycle_name_certificate.sha256_fingerprint})
+    assert cycle_name_chain['structuredContent']['chain_complete'] is True
+    assert cycle_name_chain['structuredContent']['certificates_valid'] is False
+    unknown_chain = call('check_certificate_chain', {'fingerprint': '0' * 64})
+    assert unknown_chain['isError'] is True
+
+    CertificateModel.objects.filter(pk=certificate.pk).update(issuer_id=None)
+    missing_issuer = call('check_certificate_chain', {'fingerprint': certificate.sha256_fingerprint})
+    assert missing_issuer['structuredContent']['chain_complete'] is False
+    assert missing_issuer['structuredContent']['chain'][0]['issuer_fingerprint_sha256'] is None
+
+    ca_certificate = ca.ca_certificate_model
+    assert ca_certificate is not None
+    CertificateModel.objects.filter(pk=ca_certificate.pk).update(issuer_id=certificate)
+    CertificateModel.objects.filter(pk=certificate.pk).update(issuer_id=ca_certificate)
+    cyclic_ca = call('get_ca', {'unique_name': ca.unique_name})
+    assert cyclic_ca['isError'] is True
+    assert 'Certificate issuer chain contains a cycle.' in caplog.text
+
+
+def test_crl_status_missing_expired_and_ok_for_issuing_ca(
+    client: Any, enabled_config: McpServerConfig, issuing_ca_instance: dict[str, Any]
+) -> None:
+    """Issuing CA CRL status moves through missing, expired, and ok."""
+    assert enabled_config.enabled
+    ca = issuing_ca_instance['issuing_ca']
+    _user, client_id, secret = _service_account({'manage_cas'})
+    token = _token(client, client_id, secret)
+
+    def status() -> str:
+        response = _mcp(
+            client,
+            token,
+            {
+                'jsonrpc': '2.0',
+                'id': 1,
+                'method': 'tools/call',
+                'params': {'name': 'get_crl_status', 'arguments': {'unique_name': ca.unique_name}},
+            },
+        )
+        return cast('str', response.json()['result']['structuredContent']['items'][0]['status'])
+
+    now = timezone.now()
+    assert status() == 'missing'
+    CrlModel.objects.create(
+        ca=ca,
+        crl_pem='',
+        crl_number=1,
+        this_update=now - timedelta(days=2),
+        next_update=now - timedelta(days=1),
+        is_active=True,
+    )
+    assert status() == 'expired'
+    CrlModel.objects.create(
+        ca=ca,
+        crl_pem='',
+        crl_number=2,
+        this_update=now,
+        next_update=now + timedelta(days=1),
+        is_active=True,
+    )
+    assert status() == 'ok'
+
+
+def test_list_audit_events_filters_and_validates(client: Any, enabled_config: McpServerConfig) -> None:
+    """Audit events are readable with bounded filters and reject invalid filter values."""
+    assert enabled_config.enabled
+    user, client_id, secret = _service_account({'view_audit_log'})
+    AuditLog.objects.create(
+        operation_type=AuditLog.OperationType.MCP_TOOL_INVOKED,
+        target_display='Target A',
+        target_type='test.target',
+        target_object_id='1',
+        actor=user,
+        details={'event': 'mcp.tool.call'},
+    )
+    AuditLog.objects.create(
+        operation_type=AuditLog.OperationType.MCP_SERVER_ENABLED,
+        target_display='Target B',
+        target_type='test.other',
+        target_object_id='2',
+        details={'enabled': True},
+    )
+    AuditLog.objects.create(
+        operation_type=AuditLog.OperationType.EXTERNAL_EVENT,
+        target_display='Large target',
+        target_type='test.large',
+        target_object_id='3',
+        details={'payload': 'x' * (MAX_AUDIT_DETAILS_CHARS * 2)},
+    )
+    token = _token(client, client_id, secret)
+
+    def call(arguments: dict[str, Any]) -> dict[str, Any]:
+        response = _mcp(
+            client,
+            token,
+            {
+                'jsonrpc': '2.0',
+                'id': 1,
+                'method': 'tools/call',
+                'params': {'name': 'list_audit_events', 'arguments': arguments},
+            },
+        )
+        return cast('dict[str, Any]', response.json()['result'])
+
+    filtered = call({'operation_type': 'MCP_TOOL_INVOKED', 'actor': user.username})
+    assert filtered['isError'] is False
+    assert filtered['structuredContent']['total'] == 1
+    item = filtered['structuredContent']['items'][0]
+    assert item['target_display'] == 'Target A'
+    assert item['details']['event'] == 'mcp.tool.call'
+
+    recent = call({'target_type': 'test.other', 'since': (timezone.now() - timedelta(minutes=1)).isoformat()})
+    assert recent['structuredContent']['total'] == 1
+    assert recent['structuredContent']['items'][0]['target_display'] == 'Target B'
+
+    old = call({'until': (timezone.now() - timedelta(days=1)).isoformat()})
+    assert old['structuredContent']['total'] == 0
+
+    large = call({'target_type': 'test.large'})
+    large_item = large['structuredContent']['items'][0]
+    assert large_item['details']['truncated'] is True
+    assert len(large_item['details']['preview']) == MAX_AUDIT_DETAILS_CHARS
+
+    bad_operation = call({'operation_type': 'NOT_A_REAL_OPERATION'})
+    assert bad_operation['isError'] is True
+    bad_timestamp = call({'since': 'not-a-date'})
+    assert bad_timestamp['isError'] is True

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 import re
 from functools import lru_cache
@@ -14,14 +15,20 @@ from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
 from django.db import connection
+from django.db.models import Q
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+from django.utils.translation import gettext as _
 
-from management.models import NotificationModel, NotificationStatus
+from devices.models import DeviceModel
+from management.models import AuditLog, NotificationModel, NotificationStatus
 from mcp_api.config import enabled_categories, platform_version
 from mcp_api.constants import MAX_PAGE_SIZE, MAX_REQUEST_BYTES, MCP_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS
 from mcp_api.models import McpServerConfig
-from mcp_api.registry import Tool, register_tool, tools_for
+from mcp_api.registry import Tool, ToolError, register_tool, tools_for
 from mcp_api.tools.common import PAGING_PROPERTIES, iso, page_args, page_result
+from pki.models import CaModel, CertificateModel, CrlModel, DomainModel
+from pki.services.certificate_health import certificate_health_counts
 from users.permissions import AppPermissions
 
 if TYPE_CHECKING:
@@ -31,6 +38,7 @@ DEFAULT_LOG_ENTRIES = 50
 MAX_LOG_ENTRIES = 100
 MAX_LOG_TAIL_BYTES = 262_144
 MAX_LOG_MESSAGE_LENGTH = 500
+MAX_AUDIT_DETAILS_CHARS = 2000
 LOG_LEVELS = ('debug', 'info', 'warning', 'error', 'critical')
 LOG_LEVEL_VALUES = frozenset(value.upper() for value in LOG_LEVELS)
 LOG_TIMESTAMP_FORMATS = ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M:%S,%f')
@@ -68,6 +76,123 @@ def get_system_health(_user: TrustpointUser, _arguments: dict[str, Any]) -> dict
         'database': 'ok' if database_ok else 'unavailable',
         'timestamp': iso(timezone.now()),
     }
+
+
+def get_pki_overview(_user: TrustpointUser, _arguments: dict[str, Any]) -> dict[str, Any]:
+    """Return coarse PKI counts, CA hierarchy, and CRL freshness."""
+    now = timezone.now()
+    health_counts = certificate_health_counts(CertificateModel.objects.all(), as_of=now)
+    certificate_counts = {
+        'total': health_counts['total'],
+        'valid': health_counts['valid'] + health_counts['expiring'],
+        'expired': health_counts['expired'],
+        'not_yet_valid': health_counts['not_yet_valid'],
+        'revoked': health_counts['revoked'],
+        'expiring_within_30_days': health_counts['expiring'],
+    }
+
+    active_crls = {
+        crl.ca_id: crl for crl in CrlModel.objects.filter(is_active=True, ca__isnull=False).order_by('this_update')
+    }
+    crl_summary = {'ok': 0, 'expired': 0, 'missing': 0, 'not_applicable': 0}
+    ca_nodes: dict[str, dict[str, Any]] = {}
+    cas = list(CaModel.objects.select_related('parent_ca').order_by('unique_name'))
+    for ca in cas:
+        crl = active_crls.get(ca.pk)
+        if not ca.is_issuing_ca:
+            crl_status = 'not_applicable'
+        elif crl is None:
+            crl_status = 'missing'
+        elif crl.is_expired():
+            crl_status = 'expired'
+        else:
+            crl_status = 'ok'
+        crl_summary[crl_status] += 1
+        parent_name = ca.parent_ca.unique_name if ca.parent_ca is not None else None
+        ca_nodes[ca.unique_name] = {
+            'unique_name': ca.unique_name,
+            'parent_ca': parent_name,
+            'is_active': ca.is_active,
+            'ca_role': str(ca.CaRole(ca.ca_role).label) if ca.ca_role is not None else None,
+            'crl_status': crl_status,
+            'children': [],
+        }
+    ca_hierarchy = []
+    for ca in cas:
+        node = ca_nodes[ca.unique_name]
+        parent = ca_nodes.get(ca.parent_ca.unique_name) if ca.parent_ca is not None else None
+        if parent is None:
+            ca_hierarchy.append(node)
+        else:
+            parent['children'].append(node)
+
+    return {
+        'counts': {
+            'certificates': certificate_counts,
+            'devices': {'total': DeviceModel.objects.count()},
+            'domains': {
+                'total': DomainModel.objects.count(),
+                'active': DomainModel.objects.filter(is_active=True).count(),
+            },
+            'cas': {'total': len(ca_nodes)},
+        },
+        'ca_hierarchy': ca_hierarchy,
+        'crl_summary': crl_summary,
+        'timestamp': iso(now),
+    }
+
+
+def _bounded_audit_details(details: object) -> object:
+    if not isinstance(details, dict) or not details:
+        return {}
+    encoded = json.dumps(details, ensure_ascii=False, sort_keys=True, default=str)
+    if len(encoded) <= MAX_AUDIT_DETAILS_CHARS:
+        return details
+    return {'truncated': True, 'size_chars': len(encoded), 'preview': encoded[:MAX_AUDIT_DETAILS_CHARS]}
+
+
+def list_audit_events(_user: TrustpointUser, arguments: dict[str, Any]) -> dict[str, Any]:
+    """List bounded audit log entries with safe filters."""
+    limit, offset = page_args(arguments)
+    queryset = AuditLog.objects.select_related('actor', 'target_content_type')
+    operation_type = arguments.get('operation_type')
+    if isinstance(operation_type, str) and operation_type:
+        if operation_type not in AuditLog.OperationType.values:
+            message = _('Unknown audit operation type.')
+            raise ToolError(message)
+        queryset = queryset.filter(operation_type=operation_type)
+    actor = arguments.get('actor')
+    if isinstance(actor, str) and actor:
+        queryset = queryset.filter(actor__username=actor)
+    target_type = arguments.get('target_type')
+    if isinstance(target_type, str) and target_type:
+        queryset = queryset.filter(target_type=target_type)
+    for key, lookup in (('since', 'timestamp__gte'), ('until', 'timestamp__lte')):
+        raw = arguments.get(key)
+        if isinstance(raw, str) and raw:
+            parsed = parse_datetime(raw)
+            if parsed is None:
+                raise ToolError(_('Invalid audit timestamp; use ISO 8601.'))
+            if timezone.is_naive(parsed):
+                parsed = timezone.make_aware(parsed, dt.UTC)
+            queryset = queryset.filter(**{lookup: parsed})
+    queryset = queryset.order_by('-timestamp', '-sequence')
+    total = queryset.count()
+    items = [
+        {
+            'id': entry.pk,
+            'sequence': entry.sequence,
+            'timestamp': iso(entry.timestamp),
+            'operation_type': entry.operation_type,
+            'actor': entry.actor_label or (entry.actor.get_username() if entry.actor is not None else None),
+            'target_type': entry.target_type or None,
+            'target_object_id': entry.target_object_id or None,
+            'target_display': entry.target_display or None,
+            'details': _bounded_audit_details(entry.details),
+        }
+        for entry in queryset[offset : offset + limit]
+    ]
+    return page_result(items, total, limit, offset)
 
 
 def get_server_capabilities(user: TrustpointUser, _arguments: dict[str, Any]) -> dict[str, Any]:
@@ -126,6 +251,13 @@ def list_notifications(_user: TrustpointUser, arguments: dict[str, Any]) -> dict
         queryset = queryset.filter(notification_type=NOTIFICATION_TYPE_FILTERS[requested_type])
     if arguments.get('unread_only'):
         queryset = queryset.filter(statuses__status=NotificationStatus.StatusChoices.NEW).distinct()
+    search = arguments.get('search')
+    if isinstance(search, str) and search:
+        queryset = queryset.filter(
+            Q(message__short_description__icontains=search)
+            | Q(message__long_description__icontains=search)
+            | Q(event__icontains=search)
+        )
 
     total = queryset.count()
     rows = (
@@ -251,6 +383,45 @@ register_tool(
 )
 register_tool(
     Tool(
+        name='get_pki_overview',
+        description=(
+            'Return a coarse PKI overview: certificate status counts including expiring and revoked, '
+            'device/domain totals, nested CA hierarchy with CRL freshness, and CRL status summary. '
+            'Read-only and non-sensitive.'
+        ),
+        category='system',
+        permission=AppPermissions.VIEW_METRICS,
+        input_schema={'type': 'object', 'properties': {}, 'additionalProperties': False},
+        handler=get_pki_overview,
+    )
+)
+register_tool(
+    Tool(
+        name='list_audit_events',
+        description=(
+            'List audit log entries newest first with sequence, timestamp, operation type, actor, target '
+            'identifiers, and details. Filter by operation_type, actor username, target_type, and ISO 8601 '
+            'since/until timestamps. Read-only.'
+        ),
+        category='system',
+        permission=AppPermissions.VIEW_AUDIT_LOG,
+        input_schema={
+            'type': 'object',
+            'properties': {
+                **PAGING_PROPERTIES,
+                'operation_type': {'type': 'string', 'maxLength': 48},
+                'actor': {'type': 'string', 'maxLength': 150},
+                'target_type': {'type': 'string', 'maxLength': 255},
+                'since': {'type': 'string', 'maxLength': 64},
+                'until': {'type': 'string', 'maxLength': 64},
+            },
+            'additionalProperties': False,
+        },
+        handler=list_audit_events,
+    )
+)
+register_tool(
+    Tool(
         name='get_server_capabilities',
         description=(
             'Return the implemented MCP protocol revision, transport, capability advertisement, '
@@ -302,6 +473,7 @@ register_tool(
                 **PAGING_PROPERTIES,
                 'type': {'type': 'string', 'enum': sorted(NOTIFICATION_TYPE_FILTERS)},
                 'unread_only': {'type': 'boolean', 'default': False},
+                'search': {'type': 'string', 'maxLength': 100},
             },
             'additionalProperties': False,
         },

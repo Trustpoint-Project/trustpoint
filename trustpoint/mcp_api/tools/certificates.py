@@ -8,13 +8,21 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
+from cryptography.exceptions import InvalidSignature
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from mcp_api.registry import Tool, ToolError, register_tool
-from mcp_api.tools.common import PAGING_PROPERTIES, apply_ordering, certificate_summary, page_args, page_result
-from pki.models import CertificateModel
+from mcp_api.tools.common import (
+    PAGING_PROPERTIES,
+    apply_ordering,
+    certificate_summary,
+    issuer_chain,
+    page_args,
+    page_result,
+)
+from pki.models import CertificateModel, TruststoreModel
 from users.permissions import AppPermissions
 
 if TYPE_CHECKING:
@@ -66,6 +74,9 @@ def list_certificates(_user: TrustpointUser, arguments: dict[str, Any]) -> dict[
             Q(credential__issued_credential__device__common_name=device)
             | Q(credential__remote_issued_credential__device__common_name=device)
         )
+    search = arguments.get('search')
+    if isinstance(search, str) and search:
+        queryset = queryset.filter(Q(common_name__icontains=search) | Q(serial_number__icontains=search))
     # pk order matches insertion order and uses the primary-key index; created_at is not indexed.
     queryset = apply_ordering(queryset, arguments, '-pk').distinct()
     total = queryset.count()
@@ -102,6 +113,69 @@ def list_expiring_certificates(_user: TrustpointUser, arguments: dict[str, Any])
     return result
 
 
+def check_certificate_chain(_user: TrustpointUser, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Return safe chain, signature, validity, and truststore diagnostics for one certificate."""
+    fingerprint = str(arguments['fingerprint']).upper()
+    certificate = _base_queryset().filter(sha256_fingerprint=fingerprint).first()
+    if certificate is None:
+        raise ToolError(_('No certificate exists with this fingerprint.'))
+
+    chain, has_cycle = issuer_chain(certificate)
+    issues: list[str] = []
+    if has_cycle:
+        issues.append('Certificate issuer chain contains a cycle.')
+
+    items = []
+    signatures_valid = True
+    for index, chain_certificate in enumerate(chain):
+        summary = certificate_summary(chain_certificate, include_owner=False)
+        parent = chain[index + 1] if index + 1 < len(chain) else None
+        signature_verified: bool | None = None
+        if parent is not None:
+            try:
+                chain_certificate.get_certificate_serializer().as_crypto().verify_directly_issued_by(
+                    parent.get_certificate_serializer().as_crypto()
+                )
+                signature_verified = True
+            except (InvalidSignature, ValueError, TypeError):
+                signature_verified = False
+                signatures_valid = False
+                issues.append(f'Signature of {summary["subject_common_name"]} is not valid for its issuer.')
+        if summary['status'] != CertificateModel.CertificateStatus.OK:
+            issues.append(f'Certificate {summary["subject_common_name"]} status is {summary["status"]}.')
+        if parent is not None:
+            issuer_fingerprint = parent.sha256_fingerprint
+        elif summary['is_self_signed']:
+            issuer_fingerprint = summary['fingerprint_sha256']
+        else:
+            issuer_fingerprint = None
+        items.append(
+            {
+                **summary,
+                'issuer_fingerprint_sha256': issuer_fingerprint,
+                'signature_verified_by_parent': signature_verified,
+            }
+        )
+
+    root = chain[-1]
+    root_summary = certificate_summary(root, include_owner=False)
+    chain_complete = bool(root_summary['is_self_signed']) and not has_cycle
+    trusted_roots = sorted(
+        TruststoreModel.objects.filter(certificates=root).values_list('unique_name', flat=True).distinct()
+    )
+    if not chain_complete:
+        issues.append('Certificate chain does not end at a self-signed root certificate.')
+    return {
+        'fingerprint_sha256': certificate.sha256_fingerprint,
+        'chain': items,
+        'chain_complete': chain_complete,
+        'signatures_valid': signatures_valid,
+        'certificates_valid': all(item['status'] == CertificateModel.CertificateStatus.OK for item in items),
+        'trusted_in_truststores': trusted_roots,
+        'issues': issues,
+    }
+
+
 _LIST_SCHEMA: dict[str, Any] = {
     'type': 'object',
     'properties': {
@@ -109,6 +183,7 @@ _LIST_SCHEMA: dict[str, Any] = {
         'status': {'type': 'string', 'enum': ['valid', 'expired', 'revoked', 'not_yet_valid']},
         'domain': {'type': 'string', 'maxLength': 100},
         'device': {'type': 'string', 'maxLength': 100},
+        'search': {'type': 'string', 'maxLength': 100},
         'sort': {'type': 'string', 'enum': ['created_at', '-created_at', 'common_name', '-common_name']},
     },
     'additionalProperties': False,
@@ -141,6 +216,25 @@ register_tool(
             'additionalProperties': False,
         },
         handler=get_certificate,
+    )
+)
+register_tool(
+    Tool(
+        name='check_certificate_chain',
+        description=(
+            'Inspect the stored issuer chain for one certificate by SHA-256 fingerprint: chain metadata, '
+            'signature verification, validity status, self-signed root status, and truststore membership. '
+            'Read-only.'
+        ),
+        category='certificates',
+        permission=AppPermissions.ISSUE_CERTIFICATES,
+        input_schema={
+            'type': 'object',
+            'properties': {'fingerprint': {'type': 'string', 'pattern': '^[0-9A-Fa-f]{64}$'}},
+            'required': ['fingerprint'],
+            'additionalProperties': False,
+        },
+        handler=check_certificate_chain,
     )
 )
 register_tool(

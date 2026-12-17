@@ -3,4 +3,4 @@
 
 """Import all statically registered MCP tool modules."""
 
-from mcp_api.tools import cas, certificates, devices, domains, system, workflows  # noqa: F401
+from mcp_api.tools import cas, certificates, devices, docs, domains, system, workflows  # noqa: F401

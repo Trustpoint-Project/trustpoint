@@ -69,7 +69,7 @@ class CrlModel(LoggerMixin, CustomDeleteActionModel):
 
         verbose_name = _('Certificate Revocation List')
         verbose_name_plural = _('Certificate Revocation Lists')
-        ordering: ClassVar[list[str]] = ['-this_update']
+        ordering: ClassVar[list[str]] = ['-this_update', '-pk']
         unique_together: ClassVar[list[list[str]]] = [['ca', 'crl_number']]
         indexes: ClassVar[list[models.Index]] = [
             models.Index(fields=['ca', '-this_update']),
@@ -127,7 +127,7 @@ class CrlModel(LoggerMixin, CustomDeleteActionModel):
             for extension in crl.extensions
         ):
             raise ValidationError(_('An indirect CRL cannot be published as the active CRL.'))
-        active = cls.objects.filter(ca=ca, is_active=True).order_by('-this_update').first()
+        active = cls.objects.filter(ca=ca, is_active=True).order_by('-this_update', '-pk').first()
         if crl_number is not None and crl_number < ca.last_crl_number:
             raise ValidationError(_('The imported CRL number is older than the active CRL number for this CA.'))
         if active is not None and (
