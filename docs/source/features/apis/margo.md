@@ -77,19 +77,22 @@ Trustpoint ships two opt-in application certificate profiles for the
    the WFM profile receives the WFM identity for that domain. In a native
    installation, `uv run trustpoint/manage.py create_default_cert_profiles`
    loads the shipped profiles.
-2. Use the existing device certificate issuance workflow. For a principal
-   with its own key, upload its CSR. If the CSR includes a URI SAN, use the
-   resolved SPIFFE ID in a critical SAN extension. For a Trustpoint-generated
+2. Use the existing device certificate issuance workflow. Clients can request
+   the selected certificate profile via EST or CMP; the profile is
+   authoritative for the SPIFFE ID, so a CSR URI SAN is advisory and the
+   resolved identity replaces it. For manual issuance with an uploaded CSR,
+   strict validation rejects a mismatched URI SAN. For a Trustpoint-generated
    credential, the issuance form displays the resolved, read-only URI SAN.
 3. Install the SVID and its intermediate CA chain on the principal. Provision
    trust through the domain's bundle and add the client's SPIFFE ID to the WFM's
    accepted-client policy.
 
 The shipped pair uses the WFM ID `wfm` and the registered client's UUID.
-To provision another WFM, use a matching pair of profiles with a distinct,
-stable WFM ID in both SAN URI templates. The trust domain comes from the
-issuing domain's name. Each profile issues a single URI SAN, critical digital
-signature key usage, both TLS EKUs, and a one-day configured validity.
+To provision another WFM, create a matching profile pair in
+**PKI → Certificate Profiles** with a distinct, stable WFM ID in both SAN URI
+templates. The trust domain comes from the issuing domain's name. Each profile
+issues a single URI SAN, critical digital signature key usage, both TLS EKUs,
+and a one-day configured validity.
 
 Select the **Margo MIAF** security mode under **Management → Settings →
 Security Configuration** (or set `TP_SECURITY_MODE=MIAF`). It enforces the
@@ -165,6 +168,10 @@ Reviewed against the current
   guidance documents the bootstrap precondition, static versus HTTPS refresh,
   initial-trust anchors/pins, authenticated retrieval, same-origin handling,
   and provisioning inputs.
+- Clients can request their selected WFM or WFM Client certificate profile via
+  EST or CMP. Operator-created profile pairs supply distinct stable `wfm-id`
+  and `wfm-client-id` values through the profile URI templates, while the
+  issuer remains authoritative over the CSR SAN.
 
 ### Missing or not yet enforced
 
@@ -174,12 +181,7 @@ Reviewed against the current
    `/margo/` that does not conform to a MIAF identity profile. MIAF requires
    the MIS not to issue such SVIDs; an explicit namespace/profile check before
    issuance is still missing.
-2. **WFM identifier handling is manual.** The shipped profiles hard-code the
-   WFM ID `wfm` and derive the client ID from the registered device UUID.
-   There is no first-class configuration or validation for operator-assigned,
-   unique and stable `wfm-id` and `wfm-client-id` values; provisioning another
-   WFM requires cloning and editing the profile JSON as described above.
-3. **Principal-side acquisition and key-protection declarations are
+2. **Principal-side acquisition and key-protection declarations are
    undocumented.** MIAF requires a principal's product documentation to declare
    its installed/enrolled acquisition modes, how it stores and protects its
    private key, and its provisioning input formats, and to state MIS
@@ -187,17 +189,17 @@ Reviewed against the current
    be stated explicitly, with those declarations owned by the WFM/WFM Client
    products, or added for Trustpoint if it is also intended to act as a MIAF
    principal.
-4. **Bundled Nginx enables TLS 1.2 by default.** This does not block the MIS
+3. **Bundled Nginx enables TLS 1.2 by default.** This does not block the MIS
    trust endpoints because MIAF exempts those endpoints from the server-side
    TLS 1.2 fallback rule. It would not satisfy the MIAF mTLS baseline if
    Trustpoint later serves a MIAF mTLS interface, where TLS 1.3 must be the
    default and TLS 1.2 must be disabled unless explicitly enabled by the
    operator.
-5. **Rate limiting depends on the reverse proxy.** The application itself does
+4. **Rate limiting depends on the reverse proxy.** The application itself does
    not rate-limit the trusted endpoints; the SHOULD-level requirement is met
    only by the bundled Nginx deployment or an external proxy configured with a
    suitable limit.
-6. **Rollover completion removes the old anchor immediately.** The dual-root
+5. **Rollover completion removes the old anchor immediately.** The dual-root
    publication during preparation and transition supports the rotation
    playbook, but finalizing rollover stops publishing the old root. Operators
    must ensure all SVIDs chaining to the old root have renewed or expired

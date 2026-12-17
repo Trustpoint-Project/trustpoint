@@ -201,6 +201,26 @@ def test_margo_profiles_issue_domain_scoped_svids(device_instance, profile_name,
         with pytest.raises(ValueError, match="Field 'uris' is not mutable"):
             ProfileValidator.validate(context)
 
+    mismatched_csr = (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(x509.Name([]))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.UniformResourceIdentifier(f'spiffe://other.example/{path}')]),
+            critical=True,
+        )
+        .sign(key, hashes.SHA256())
+    )
+    protocol_context = ManualCredentialRequestContext(
+        device=device, domain=domain, certificate_profile_model=profile, cert_requested=mismatched_csr
+    )
+    ProfileValidator.validate(protocol_context)
+    protocol_san = next(
+        extension.value
+        for extension in protocol_context.cert_requested_profile_validated._extensions  # noqa: SLF001
+        if isinstance(extension.value, x509.SubjectAlternativeName)
+    )
+    assert list(protocol_san) == [x509.UniformResourceIdentifier(identity)]
+
 
 def test_opc_ua_domain_profile_loads_with_required_uri(domain_instance: dict[str, object]) -> None:
     """The dedicated domain profile can be selected and requires a URI through the standard form."""
