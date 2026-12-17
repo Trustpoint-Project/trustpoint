@@ -51,7 +51,11 @@ with TemporaryDirectory(prefix='encrypted-backup-', dir=staging_root) as directo
         check=True,
     )
     config.restore_backup_archive_path = str(archive)
-    restore_operational_database_from_backup(config, backup_password=password)
+    restore_operational_database_from_backup(
+        config,
+        backup_password=password,
+        confirm_unverified_raw_dump=True,
+    )
 
 with (
     psycopg.connect(

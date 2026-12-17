@@ -60,7 +60,9 @@ def test_encrypted_zip_is_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         backup_restore._extract_restore_bundle_if_needed(archive)  # noqa: SLF001
 
 
-def test_truncated_gzip_is_wrapped_and_cleans_materialized_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_truncated_gzip_is_wrapped_and_cleans_materialized_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A truncated gzip upload becomes a validation error and leaves no temp dump."""
     archive = tmp_path / 'backup.dump.gz'
     archive.write_bytes(gzip.compress(b'PGDMP' + b'x' * 100)[:15])
