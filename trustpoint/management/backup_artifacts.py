@@ -55,21 +55,13 @@ def _normalized_database_engine() -> str:
 
 def _active_crypto_backend_kind() -> str:
     """Return the active crypto backend kind, or ``unconfigured``."""
-    backend_kind = (
-        CryptoProviderProfileModel.objects.filter(active=True)
-        .values_list('backend_kind', flat=True)
-        .first()
-    )
+    backend_kind = CryptoProviderProfileModel.objects.filter(active=True).values_list('backend_kind', flat=True).first()
     return str(backend_kind or 'unconfigured')
 
 
 def _active_app_secret_backend_kind() -> str:
     """Return the active app-secret backend kind, or ``unconfigured``."""
-    backend_kind = (
-        AppSecretBackendModel.objects.order_by('singleton_id')
-        .values_list('backend_kind', flat=True)
-        .first()
-    )
+    backend_kind = AppSecretBackendModel.objects.order_by('singleton_id').values_list('backend_kind', flat=True).first()
     return str(backend_kind or 'unconfigured')
 
 
