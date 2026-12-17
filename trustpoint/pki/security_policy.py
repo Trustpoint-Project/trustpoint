@@ -34,6 +34,25 @@ class CryptographicPolicySource(Protocol):
     not_permitted_mldsa_variant_oids: list[str]
     not_permitted_signature_algorithm_oids: list[str]
 
+    @property
+    def enforce_miaf_cryptography(self) -> bool:
+        """Whether this policy enforces MIAF cryptographic requirements."""
+        ...
+
+
+MIAF_MIN_RSA_KEY_SIZE = 3072
+MIAF_MIN_RSA_EXPONENT = 65537
+_MIAF_ECC_CURVES = frozenset({NamedCurve.SECP256R1.dotted_string, NamedCurve.SECP384R1.dotted_string})
+_MIAF_SIGNATURE_OIDS = frozenset(
+    {
+        SignatureAlgorithmOID.RSA_WITH_SHA256.dotted_string,
+        SignatureAlgorithmOID.RSASSA_PSS.dotted_string,
+        SignatureAlgorithmOID.ECDSA_WITH_SHA256.dotted_string,
+        SignatureAlgorithmOID.ECDSA_WITH_SHA384.dotted_string,
+        SignatureAlgorithmOID.ED25519.dotted_string,
+    }
+)
+
 
 @dataclass(frozen=True)
 class CryptographicPolicy:
@@ -43,6 +62,7 @@ class CryptographicPolicy:
     blocked_curve_oids: frozenset[str] = frozenset()
     blocked_mldsa_oids: frozenset[str] = frozenset()
     blocked_signature_oids: frozenset[str] = frozenset()
+    enforce_miaf: bool = False
 
     @classmethod
     def from_config(cls, config: CryptographicPolicySource) -> CryptographicPolicy:
@@ -52,16 +72,18 @@ class CryptographicPolicy:
             blocked_curve_oids=frozenset(config.not_permitted_ecc_curve_oids or []),
             blocked_mldsa_oids=frozenset(config.not_permitted_mldsa_variant_oids or []),
             blocked_signature_oids=frozenset(config.not_permitted_signature_algorithm_oids or []),
+            enforce_miaf=config.enforce_miaf_cryptography,
         )
 
     @classmethod
-    def from_mapping(cls, policy: Mapping[str, object]) -> CryptographicPolicy:
+    def from_mapping(cls, policy: Mapping[str, object], *, enforce_miaf: bool = False) -> CryptographicPolicy:
         """Copy an explicitly requested policy, including deployment restrictions."""
         return cls(
             rsa_minimum_key_size=cast('int | None', policy['rsa_minimum_key_size']),
             blocked_curve_oids=frozenset(cast('list[str]', policy['not_permitted_ecc_curve_oids'])),
             blocked_mldsa_oids=frozenset(cast('list[str]', policy['not_permitted_mldsa_variant_oids'])),
             blocked_signature_oids=frozenset(cast('list[str]', policy['not_permitted_signature_algorithm_oids'])),
+            enforce_miaf=enforce_miaf,
         )
 
 
@@ -72,6 +94,7 @@ class PublicKeyFacts:
     algorithm_oid: str
     key_size: int | None = None
     curve_oid: str | None = None
+    public_exponent: int | None = None
 
 
 @dataclass(frozen=True)
@@ -88,6 +111,7 @@ class PolicyViolationCode(StrEnum):
 
     RSA_FORBIDDEN = 'rsa_forbidden'
     RSA_KEY_TOO_SMALL = 'rsa_key_too_small'
+    RSA_EXPONENT_TOO_SMALL = 'rsa_exponent_too_small'
     ECC_CURVE_UNKNOWN = 'ecc_curve_unknown'
     ECC_CURVE_BLOCKED = 'ecc_curve_blocked'
     MLDSA_VARIANT_BLOCKED = 'mldsa_variant_blocked'
@@ -150,7 +174,11 @@ _MLDSA_OIDS = frozenset(_MLDSA_PUBLIC_KEY_OIDS.values())
 def public_key_facts(key: object) -> PublicKeyFacts:
     """Normalize a public key without exposing or loading private key material."""
     if isinstance(key, rsa.RSAPublicKey):
-        return PublicKeyFacts(PublicKeyAlgorithmOid.RSA.dotted_string, key_size=key.key_size)
+        return PublicKeyFacts(
+            PublicKeyAlgorithmOid.RSA.dotted_string,
+            key_size=key.key_size,
+            public_exponent=key.public_numbers().e,
+        )
     if isinstance(key, ec.EllipticCurvePublicKey):
         return PublicKeyFacts(PublicKeyAlgorithmOid.ECC.dotted_string, curve_oid=curve_oid_for_key(key))
     for key_type, oid in _MLDSA_PUBLIC_KEY_OIDS.items():
@@ -160,12 +188,21 @@ def public_key_facts(key: object) -> PublicKeyFacts:
 
 
 def stored_public_key_facts(certificate: CertificateModel) -> PublicKeyFacts:
-    """Normalize indexed certificate metadata without reparsing its PEM."""
+    """Normalize indexed certificate metadata, reading RSA exponent when needed."""
     algorithm = certificate.spki_algorithm_oid
+    exponent: int | None = None
+    if algorithm == PublicKeyAlgorithmOid.RSA.dotted_string:
+        try:
+            public_key = certificate.get_certificate_serializer().as_crypto().public_key()
+            if isinstance(public_key, rsa.RSAPublicKey):
+                exponent = public_key.public_numbers().e
+        except (ValueError, TypeError, UnsupportedAlgorithm):
+            pass
     return PublicKeyFacts(
         algorithm,
         key_size=certificate.spki_key_size if algorithm == PublicKeyAlgorithmOid.RSA.dotted_string else None,
         curve_oid=certificate.spki_ec_curve_oid if algorithm == PublicKeyAlgorithmOid.ECC.dotted_string else None,
+        public_exponent=exponent,
     )
 
 
@@ -201,7 +238,7 @@ def stored_signature_facts(certificate: CertificateModel) -> SignatureFacts:
     )
 
 
-def evaluate_public_key(  # noqa: PLR0911 - One result per independent key policy rule.
+def evaluate_public_key(  # noqa: C901, PLR0911 - One result per independent key policy rule.
     policy: CryptographicPolicy,
     key: PublicKeyFacts,
 ) -> tuple[PolicyViolation, ...]:
@@ -211,12 +248,21 @@ def evaluate_public_key(  # noqa: PLR0911 - One result per independent key polic
         minimum = policy.rsa_minimum_key_size
         if minimum is None:
             return (PolicyViolation(code.RSA_FORBIDDEN, 'RSA keys are not permitted by the active security policy.'),)
+        if policy.enforce_miaf:
+            minimum = max(minimum, MIAF_MIN_RSA_KEY_SIZE)
         if minimum > 0 and (key.key_size is None or key.key_size < minimum):
             return (
                 PolicyViolation(
                     code.RSA_KEY_TOO_SMALL,
                     f'RSA key size {key.key_size} bits is below the minimum of {minimum} bits '
                     'required by the active security policy.',
+                ),
+            )
+        if policy.enforce_miaf and (key.public_exponent is None or key.public_exponent < MIAF_MIN_RSA_EXPONENT):
+            return (
+                PolicyViolation(
+                    code.RSA_EXPONENT_TOO_SMALL,
+                    f'RSA public exponent {key.public_exponent} is below the MIAF minimum of {MIAF_MIN_RSA_EXPONENT}.',
                 ),
             )
     elif key.algorithm_oid == PublicKeyAlgorithmOid.ECC.dotted_string:
@@ -227,7 +273,9 @@ def evaluate_public_key(  # noqa: PLR0911 - One result per independent key polic
                     'ECC key has no curve OID. The active security policy cannot be evaluated safely.',
                 ),
             )
-        if key.curve_oid in policy.blocked_curve_oids:
+        if key.curve_oid in policy.blocked_curve_oids or (
+            policy.enforce_miaf and key.curve_oid not in _MIAF_ECC_CURVES
+        ):
             return (
                 PolicyViolation(
                     code.ECC_CURVE_BLOCKED,
@@ -235,7 +283,7 @@ def evaluate_public_key(  # noqa: PLR0911 - One result per independent key polic
                 ),
             )
     elif key.algorithm_oid in _MLDSA_OIDS:
-        if key.algorithm_oid in policy.blocked_mldsa_oids:
+        if key.algorithm_oid in policy.blocked_mldsa_oids or (policy.enforce_miaf and key.algorithm_oid in _MLDSA_OIDS):
             return (
                 PolicyViolation(
                     code.MLDSA_VARIANT_BLOCKED,
@@ -287,6 +335,29 @@ def evaluate_signature(policy: CryptographicPolicy, signature: SignatureFacts) -
                 f'Signature hash algorithm {signature.hash_name!r} is not permitted by the active security policy.',
             ),
         )
+    if policy.enforce_miaf:
+        oid = signature.algorithm_oid
+        expected_hash = {
+            SignatureAlgorithmOID.RSA_WITH_SHA256.dotted_string: HashAlgorithm.SHA256.dotted_string,
+            SignatureAlgorithmOID.RSASSA_PSS.dotted_string: HashAlgorithm.SHA256.dotted_string,
+            SignatureAlgorithmOID.ECDSA_WITH_SHA256.dotted_string: HashAlgorithm.SHA256.dotted_string,
+            SignatureAlgorithmOID.ECDSA_WITH_SHA384.dotted_string: HashAlgorithm.SHA384.dotted_string,
+            SignatureAlgorithmOID.ED25519.dotted_string: None,
+        }.get(oid)
+        if oid not in _MIAF_SIGNATURE_OIDS or (expected_hash is not None and signature.hash_oid != expected_hash):
+            return (
+                PolicyViolation(
+                    PolicyViolationCode.SIGNATURE_BLOCKED,
+                    f'Signature algorithm OID {oid!r} with hash {signature.hash_name!r} is not permitted by MIAF.',
+                ),
+            )
+        if oid == SignatureAlgorithmOID.ED25519.dotted_string and signature.hash_oid is not None:
+            return (
+                PolicyViolation(
+                    PolicyViolationCode.SIGNATURE_BLOCKED,
+                    'Ed25519 signatures must not use a separate hash algorithm.',
+                ),
+            )
     return ()
 
 
@@ -300,6 +371,47 @@ def evaluate_cryptographic_policy(
     return (evaluate_public_key(policy, key) if key is not None else ()) + (
         evaluate_signature(policy, signature) if signature is not None else ()
     )
+
+
+def evaluate_miaf_key_signature_pair(  # noqa: PLR0911 - One result per key family.
+    policy: CryptographicPolicy,
+    key: PublicKeyFacts,
+    signature: SignatureFacts,
+) -> tuple[PolicyViolation, ...]:
+    """Require a signing key's JOSE-style hash pairing under the MIAF profile."""
+    if not policy.enforce_miaf:
+        return ()
+    expected: str | None
+    if key.algorithm_oid == PublicKeyAlgorithmOid.ECC.dotted_string:
+        if key.curve_oid == NamedCurve.SECP256R1.dotted_string:
+            expected = SignatureAlgorithmOID.ECDSA_WITH_SHA256.dotted_string
+        elif key.curve_oid == NamedCurve.SECP384R1.dotted_string:
+            expected = SignatureAlgorithmOID.ECDSA_WITH_SHA384.dotted_string
+        else:
+            return ()
+    elif key.algorithm_oid == PublicKeyAlgorithmOid.RSA.dotted_string:
+        if signature.algorithm_oid == SignatureAlgorithmOID.RSASSA_PSS.dotted_string:
+            allowed = signature.hash_oid == HashAlgorithm.SHA256.dotted_string
+        else:
+            allowed = signature.algorithm_oid == SignatureAlgorithmOID.RSA_WITH_SHA256.dotted_string
+        if not allowed:
+            return (
+                PolicyViolation(
+                    PolicyViolationCode.SIGNATURE_BLOCKED,
+                    'RSA signatures must use SHA-256 with RSASSA-PSS or RSASSA-PKCS1-v1_5 under MIAF.',
+                ),
+            )
+        return ()
+    else:
+        return ()
+    if signature.algorithm_oid != expected:
+        return (
+            PolicyViolation(
+                PolicyViolationCode.SIGNATURE_BLOCKED,
+                f'MIAF requires {expected} for this ECC curve, got {signature.algorithm_oid!r}.',
+            ),
+        )
+    return ()
 
 
 def enforce_cryptographic_policy(

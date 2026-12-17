@@ -91,10 +91,14 @@ stable WFM ID in both SAN URI templates. The trust domain comes from the
 issuing domain's name. Each profile issues a single URI SAN, critical digital
 signature key usage, both TLS EKUs, and a one-day configured validity.
 
-Select key material and issuing CAs that meet the
-[Margo SVID cryptographic requirements](https://docs.margo.org/specification/identity/svids#cryptographic-requirements).
-For the interoperable default, use ECDSA P-256 with SHA-256 for the CA chain
-and the principal. Renew the SVID before expiry using the same SPIFFE ID.
+Select the **Margo MIAF** security mode under **Management → Settings →
+Security Configuration** (or set `TP_SECURITY_MODE=MIAF`). It enforces the
+[Margo SVID cryptographic requirements](https://docs.margo.org/specification/identity/svids#cryptographic-requirements)
+for certificate requests, issued certificates, and configured CAs: RSA keys
+must be at least 3072 bits with public exponent at least 65537 and SHA-256
+signatures, ECC keys may use P-256 with SHA-256 or P-384 with SHA-384, ML-DSA
+is rejected, and Ed25519 signatures are accepted if a future backend supports
+them. Renew the SVID before expiry using the same SPIFFE ID.
 
 ## MIAF and MIS compliance findings
 
@@ -128,34 +132,28 @@ Reviewed against the current
   EKUs, and a one-day validity. Strict CSR validation rejects invalid or
   mismatched identities, and the profiles are opt-in rather than enabled by
   default.
+- The **Margo MIAF** security mode enforces the MIAF cryptographic
+  requirements through the central security configuration for every
+  certificate request and configured CA, so the Margo profiles inherit the
+  enforcement: RSA keys >= 3072 bits with public exponent >= 65537 and SHA-256
+  signatures, ECC P-256/SHA-256 or P-384/SHA-384 only, SHA-224/512 and weaker
+  hashes rejected, and ML-DSA rejected. Ed25519 remains dependent on crypto
+  backend support.
 
 ### Missing or not yet enforced
 
-1. **The Margo profiles do not enforce the MIAF cryptographic requirements.**
-   The certificate profiles do not constrain the requester leaf key or the
-   issuing CA key/signature, and the default security-policy presets are not
-   MIAF-compliant: Lab and Brownfield allow RSA keys below 3072 bits, the
-   built-in modes do not restrict ECC keys to P-256/P-384 (for example,
-   Industrial still permits P-521 and Brainpool curves), the policy checks RSA
-   key size but not the public exponent >= 65537, and the signature blocklist
-   cannot enforce the required key/hash pairings. Trustpoint supports the
-   mandatory ECDSA P-256 path, but enforcing MIAF cryptography currently relies
-   on operator configuration and the guidance above rather than a dedicated
-   MIAF policy. Ed25519 (an optional MIAF algorithm) is rejected by the
-   policy evaluator, while ML-DSA is permitted by Trustpoint even though it is
-   outside the current MIAF permitted algorithm set.
-2. **The reserved `/margo/` path namespace is not globally guarded.** SPIFFE
+1. **The reserved `/margo/` path namespace is not globally guarded.** SPIFFE
    URI validation runs only for template-based `spiffe://` values. A literal
    URI, or a custom operator-created profile, can issue a SPIFFE ID under
    `/margo/` that does not conform to a MIAF identity profile. MIAF requires
    the MIS not to issue such SVIDs; an explicit namespace/profile check before
    issuance is still missing.
-3. **WFM identifier handling is manual.** The shipped profiles hard-code the
+2. **WFM identifier handling is manual.** The shipped profiles hard-code the
    WFM ID `wfm` and derive the client ID from the registered device UUID.
    There is no first-class configuration or validation for operator-assigned,
    unique and stable `wfm-id` and `wfm-client-id` values; provisioning another
    WFM requires cloning and editing the profile JSON as described above.
-4. **Deployment guidance omits the mandatory bootstrap precondition and
+3. **Deployment guidance omits the mandatory bootstrap precondition and
    client bootstrap details.** MIAF's provisioning contract requires
    deployment guidance to state that an out-of-band channel must reach each
    principal before its first connection. This document only says clients need
@@ -166,7 +164,7 @@ Reviewed against the current
    use, the public-PKI same-origin rule for `trustBundleUri`, and the required
    client provisioning inputs (static bundle, `trustBundleUri`, and discovery
    document URL).
-5. **Principal-side acquisition and key-protection declarations are
+4. **Principal-side acquisition and key-protection declarations are
    undocumented.** MIAF requires a principal's product documentation to declare
    its installed/enrolled acquisition modes, how it stores and protects its
    private key, and its provisioning input formats, and to state MIS
@@ -174,17 +172,17 @@ Reviewed against the current
    be stated explicitly, with those declarations owned by the WFM/WFM Client
    products, or added for Trustpoint if it is also intended to act as a MIAF
    principal.
-6. **Bundled Nginx enables TLS 1.2 by default.** This does not block the MIS
+5. **Bundled Nginx enables TLS 1.2 by default.** This does not block the MIS
    trust endpoints because MIAF exempts those endpoints from the server-side
    TLS 1.2 fallback rule. It would not satisfy the MIAF mTLS baseline if
    Trustpoint later serves a MIAF mTLS interface, where TLS 1.3 must be the
    default and TLS 1.2 must be disabled unless explicitly enabled by the
    operator.
-7. **Rate limiting depends on the reverse proxy.** The application itself does
+6. **Rate limiting depends on the reverse proxy.** The application itself does
    not rate-limit the trusted endpoints; the SHOULD-level requirement is met
    only by the bundled Nginx deployment or an external proxy configured with a
    suitable limit.
-8. **Rollover completion removes the old anchor immediately.** The dual-root
+7. **Rollover completion removes the old anchor immediately.** The dual-root
    publication during preparation and transition supports the rotation
    playbook, but finalizing rollover stops publishing the old root. Operators
    must ensure all SVIDs chaining to the old root have renewed or expired

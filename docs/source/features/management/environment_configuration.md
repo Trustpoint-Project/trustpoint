@@ -171,7 +171,7 @@ If `EMAIL_HOST` is not configured, Trustpoint uses Django's console email backen
 
 | Variable | Values | Description |
 |---|---|---|
-| `TP_SECURITY_MODE` | `LAB`, `BROWNFIELD`, `INDUSTRIAL`, `HARDENED`, `CRITICAL` | Selects the security preset. Unset keeps the stored preset. |
+| `TP_SECURITY_MODE` | `LAB`, `BROWNFIELD`, `INDUSTRIAL`, `HARDENED`, `CRITICAL`, `MIAF` | Selects the security preset. `MIAF` enforces the Margo Identity and Authorization Framework cryptographic requirements (RSA >= 3072 with exponent >= 65537 and SHA-256, ECC P-256/SHA-256 or P-384/SHA-384, no ML-DSA). Unset keeps the stored preset. |
 | `TP_SECURITY_RSA_MINIMUM_KEY_SIZE` | Integer / `null` | Minimum allowed RSA key size. |
 | `TP_SECURITY_MAX_CERT_VALIDITY_DAYS` | Integer / `null` | Maximum certificate validity period. |
 | `TP_SECURITY_MAX_CRL_VALIDITY_DAYS` | Integer / `null` | Maximum CRL validity period. |

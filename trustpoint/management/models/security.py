@@ -104,6 +104,7 @@ class SecurityConfig(models.Model):
         INDUSTRIAL = '2', _('Industrial Standard')
         HARDENED = '3', _('Hardened Production')
         CRITICAL = '4', _('Critical Infrastructure')
+        MIAF = '5', _('Margo MIAF')
 
     # ------------------------------------------------------------------
     # Choices derived from trustpoint_core.oid enums
@@ -465,6 +466,44 @@ class SecurityConfig(models.Model):
             'permitted_no_onboarding_pki_protocols': [1, 4],  # CMP_SHARED_SECRET, EST_USERNAME_PASSWORD only
             'permitted_onboarding_protocols': _ONBOARDING_PROTOCOLS_NO_MANUAL,
         },
+        # ----------------------------------------------------------------
+        # Margo Identity and Authorization Framework
+        # ----------------------------------------------------------------
+        SecurityModeChoices.MIAF: {
+            'rsa_minimum_key_size': 3072,
+            'not_permitted_ecc_curve_oids': [
+                NamedCurveChoices.SECP192R1,
+                NamedCurveChoices.SECP224R1,
+                NamedCurveChoices.SECP256K1,
+                NamedCurveChoices.SECP521R1,
+                NamedCurveChoices.BRAINPOOLP256R1,
+                NamedCurveChoices.BRAINPOOLP384R1,
+                NamedCurveChoices.BRAINPOOLP512R1,
+            ],
+            'not_permitted_mldsa_variant_oids': [
+                MlDsaVariantChoices.MLDSA44,
+                MlDsaVariantChoices.MLDSA65,
+                MlDsaVariantChoices.MLDSA87,
+            ],
+            'not_permitted_signature_algorithm_oids': [
+                HashAlgorithmChoices.MD5,
+                HashAlgorithmChoices.SHA1,
+                HashAlgorithmChoices.SHA224,
+                HashAlgorithmChoices.SHA512,
+            ],
+            'max_cert_validity_days': None,
+            'max_crl_validity_days': None,
+            'credential_ttl_seconds': None,
+            'allow_user_defined_device_secrets': False,
+            'allow_ca_issuance': True,
+            'allow_self_signed_ca_creation': True,
+            'allow_self_signed_ca': True,
+            'allow_imported_private_keys': True,
+            'permitted_cmp_hmac_algorithms': default_cmp_hmac_algorithms(),
+            'permitted_opc_ua_security_policies': default_opc_ua_security_policies(),
+            'permitted_no_onboarding_pki_protocols': [1, 4, 16, 32, 64],
+            'permitted_onboarding_protocols': _ALL_ONBOARDING_PROTOCOLS,
+        },
     }
 
     class Meta:
@@ -507,6 +546,11 @@ class SecurityConfig(models.Model):
                         ),
                     }
                 )
+
+    @property
+    def enforce_miaf_cryptography(self) -> bool:
+        """Whether this policy enforces the Margo MIAF cryptographic requirements."""
+        return self.security_mode == self.SecurityModeChoices.MIAF
 
     @classmethod
     def get_single(cls) -> SecurityConfig:
@@ -618,7 +662,14 @@ class SecurityConfig(models.Model):
 
         violations.extend(self._check_auto_gen_pki(requested_policy, mode_label))
         violations.extend(self._check_self_signed_cas(requested_policy, mode_label, CaModel))
-        violations.extend(self._check_cryptographic_policy(requested_policy, mode_label, CaModel))
+        violations.extend(
+            self._check_cryptographic_policy(
+                requested_policy,
+                mode_label,
+                CaModel,
+                enforce_miaf=target_mode == self.SecurityModeChoices.MIAF,
+            )
+        )
         violations.extend(self._check_crl_validity(requested_policy, mode_label, CaModel))
         violations.extend(self._check_no_onboarding_protocols(requested_policy, mode_label, CaModel, DeviceModel))
         violations.extend(self._check_onboarding_protocols(requested_policy, mode_label, DeviceModel))
@@ -673,9 +724,11 @@ class SecurityConfig(models.Model):
         defaults: _SecurityModeDefaults,
         mode_label: str,
         ca_model: type[CaModel],
+        *,
+        enforce_miaf: bool = False,
     ) -> list[str]:
         """Evaluate existing CA material against the requested immutable policy."""
-        policy = CryptographicPolicy.from_mapping(defaults)
+        policy = CryptographicPolicy.from_mapping(defaults, enforce_miaf=enforce_miaf)
         violations: list[str] = []
         cas = ca_model.objects.filter(credential__certificate__isnull=False).select_related('credential__certificate')
         for ca in cas:

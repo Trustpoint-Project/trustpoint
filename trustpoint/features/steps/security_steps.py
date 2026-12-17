@@ -83,6 +83,7 @@ def _mode_from_name(mode_name: str) -> str:
         'INDUSTRIAL': SecurityConfig.SecurityModeChoices.INDUSTRIAL,
         'HARDENED': SecurityConfig.SecurityModeChoices.HARDENED,
         'CRITICAL': SecurityConfig.SecurityModeChoices.CRITICAL,
+        'MIAF': SecurityConfig.SecurityModeChoices.MIAF,
     }
     try:
         return str(mapping[normalized])
