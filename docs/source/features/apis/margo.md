@@ -24,6 +24,7 @@ Configure SVID issuance and client bootstrap trust separately.
 TRUSTPOINT_PUBLIC_ORIGIN=https://trustpoint.example.com
 TRUSTPOINT_MARGO_DOMAINS=domain_abc
 TRUSTPOINT_MARGO_DEFAULT_DOMAIN=domain_abc
+TRUSTPOINT_MARGO_REFRESH_HINT=3600
 ```
 
 List multiple domain names with commas. Trustpoint uses each existing domain
@@ -44,6 +45,11 @@ domains for `GET /.well-known/margo`. With it unset, the root path returns
 `404`. On a shared origin, provision each client with its domain-specific
 discovery or bundle URL. Clients need bootstrap trust for the HTTPS server
 certificate before contacting either endpoint.
+
+`TRUSTPOINT_MARGO_REFRESH_HINT` is the bundle's `spiffe_refresh_hint` in
+seconds and defaults to `3600`. Each bundle also carries a monotonically
+increasing `spiffe_sequence` that changes whenever the published bundle
+contents change, including trust anchor rollover and refresh-hint changes.
 
 ## Trust anchor rotation
 
@@ -89,3 +95,104 @@ Select key material and issuing CAs that meet the
 [Margo SVID cryptographic requirements](https://docs.margo.org/specification/identity/svids#cryptographic-requirements).
 For the interoperable default, use ECDSA P-256 with SHA-256 for the CA chain
 and the principal. Renew the SVID before expiry using the same SPIFFE ID.
+
+## MIAF and MIS compliance findings
+
+Reviewed against the current
+[Margo Identity and Authorization Framework](https://docs.margo.org/specification/identity/identity-framework),
+[SVIDs](https://docs.margo.org/specification/identity/svids),
+[TLS requirements](https://docs.margo.org/specification/identity/tls-requirements),
+[Trust Bundle and Discovery](https://docs.margo.org/specification/identity/trust-bundle-and-discovery),
+[Credential Provisioning and Acquisition](https://docs.margo.org/specification/identity/credential-provisioning),
+[Identity Lifecycle and Operator Playbooks](https://docs.margo.org/specification/identity/identity-lifecycle),
+[WFM Identity Profile](https://docs.margo.org/specification/identity/wfm-identity-profile), and
+[Identity Security Considerations](https://docs.margo.org/specification/identity/identity-security-considerations).
+
+### Already met
+
+- The discovery and bundle endpoints are HTTPS-only on the configured public
+  origin, scoped to active configured domains, return 404 for unavailable
+  material, support `ETag`/`If-None-Match` revalidation, and are rate-limited
+  by the bundled Nginx configuration.
+- Bundles follow the SPIFFE JWK Set format: `keys` entries use
+  `"use": "x509-svid"`, carry one self-signed root CA certificate in `x5c`,
+  omit `kid`, and do not carry intermediates, which remain in the SVID chain.
+  Both old and new roots are published during the preparation and transition
+  phases of CA rollover. Bundles include a persisted `spiffe_sequence` and the
+  configurable `spiffe_refresh_hint`.
+- The shipped WFM and WFM Client profiles use the required
+  `/margo/wfm/<wfm-id>` and `/margo/wfm/<wfm-id>/client/<wfm-client-id>`
+  path shapes, derive the trust domain from the issuing domain, issue one
+  critical URI SAN, critical `basicConstraints` with `cA=false`, critical
+  `keyUsage` with `digitalSignature` only, `serverAuth` and `clientAuth`
+  EKUs, and a one-day validity. Strict CSR validation rejects invalid or
+  mismatched identities, and the profiles are opt-in rather than enabled by
+  default.
+
+### Missing or not yet enforced
+
+1. **The Margo profiles do not enforce the MIAF cryptographic requirements.**
+   The certificate profiles do not constrain the requester leaf key or the
+   issuing CA key/signature, and the default security-policy presets are not
+   MIAF-compliant: Lab and Brownfield allow RSA keys below 3072 bits, the
+   built-in modes do not restrict ECC keys to P-256/P-384 (for example,
+   Industrial still permits P-521 and Brainpool curves), the policy checks RSA
+   key size but not the public exponent >= 65537, and the signature blocklist
+   cannot enforce the required key/hash pairings. Trustpoint supports the
+   mandatory ECDSA P-256 path, but enforcing MIAF cryptography currently relies
+   on operator configuration and the guidance above rather than a dedicated
+   MIAF policy. Ed25519 (an optional MIAF algorithm) is rejected by the
+   policy evaluator, while ML-DSA is permitted by Trustpoint even though it is
+   outside the current MIAF permitted algorithm set.
+2. **The reserved `/margo/` path namespace is not globally guarded.** SPIFFE
+   URI validation runs only for template-based `spiffe://` values. A literal
+   URI, or a custom operator-created profile, can issue a SPIFFE ID under
+   `/margo/` that does not conform to a MIAF identity profile. MIAF requires
+   the MIS not to issue such SVIDs; an explicit namespace/profile check before
+   issuance is still missing.
+3. **WFM identifier handling is manual.** The shipped profiles hard-code the
+   WFM ID `wfm` and derive the client ID from the registered device UUID.
+   There is no first-class configuration or validation for operator-assigned,
+   unique and stable `wfm-id` and `wfm-client-id` values; provisioning another
+   WFM requires cloning and editing the profile JSON as described above.
+4. **Deployment guidance omits the mandatory bootstrap precondition and
+   client bootstrap details.** MIAF's provisioning contract requires
+   deployment guidance to state that an out-of-band channel must reach each
+   principal before its first connection. This document only says clients need
+   bootstrap trust. It should also cover the initial-trust options (PKI-anchored
+   validation with RFC 9525 name checks, or SPKI SHA-256 pins), static
+   out-of-band bundle delivery versus authenticated HTTPS retrieval, the
+   requirement to authenticate every retrieval and never use trust on first
+   use, the public-PKI same-origin rule for `trustBundleUri`, and the required
+   client provisioning inputs (static bundle, `trustBundleUri`, and discovery
+   document URL).
+5. **Principal-side acquisition and key-protection declarations are
+   undocumented.** MIAF requires a principal's product documentation to declare
+   its installed/enrolled acquisition modes, how it stores and protects its
+   private key, and its provisioning input formats, and to state MIS
+   independence. Trustpoint is documented here as an MIS only. That scope should
+   be stated explicitly, with those declarations owned by the WFM/WFM Client
+   products, or added for Trustpoint if it is also intended to act as a MIAF
+   principal.
+6. **Bundled Nginx enables TLS 1.2 by default.** This does not block the MIS
+   trust endpoints because MIAF exempts those endpoints from the server-side
+   TLS 1.2 fallback rule. It would not satisfy the MIAF mTLS baseline if
+   Trustpoint later serves a MIAF mTLS interface, where TLS 1.3 must be the
+   default and TLS 1.2 must be disabled unless explicitly enabled by the
+   operator.
+7. **Rate limiting depends on the reverse proxy.** The application itself does
+   not rate-limit the trusted endpoints; the SHOULD-level requirement is met
+   only by the bundled Nginx deployment or an external proxy configured with a
+   suitable limit.
+8. **Rollover completion removes the old anchor immediately.** The dual-root
+   publication during preparation and transition supports the rotation
+   playbook, but finalizing rollover stops publishing the old root. Operators
+   must ensure all SVIDs chaining to the old root have renewed or expired
+   before completing rollover; the deployment guidance should call this out.
+
+### Out of scope for the MIS-only role
+
+Trustpoint publishes trust bundles and issues WFM/WFM Client certificates for
+an external WFM. It does not serve the WFM Management Interface, perform the
+WFM's SPIFFE-ID recognition, or maintain the WFM accepted-client policy. Those
+WFM requirements apply to the WFM product, not to Trustpoint in its MIS role.

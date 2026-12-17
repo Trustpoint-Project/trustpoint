@@ -7,6 +7,23 @@ import re
 
 from django.core.exceptions import ImproperlyConfigured
 
+DEFAULT_MARGO_REFRESH_HINT = 3600
+
+
+def parse_margo_refresh_hint(raw: str) -> int:
+    """Validate the bundle refresh hint in seconds."""
+    value = raw.strip()
+    if not value:
+        return DEFAULT_MARGO_REFRESH_HINT
+    try:
+        hint = int(value)
+    except ValueError:
+        hint = 0
+    if hint <= 0:
+        msg = 'TRUSTPOINT_MARGO_REFRESH_HINT must be a positive integer number of seconds.'
+        raise ImproperlyConfigured(msg)
+    return hint
+
 
 def parse_margo_domains(raw: str, default: str) -> frozenset[str]:
     """Validate the comma-separated domain names and optional root alias."""

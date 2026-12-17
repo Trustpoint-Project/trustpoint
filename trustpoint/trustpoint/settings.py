@@ -25,7 +25,7 @@ import django_stubs_ext
 from django.utils.csp import CSP
 from django.utils.translation import gettext_lazy as _
 
-from trustpoint.margo_config import parse_margo_domains
+from trustpoint.margo_config import parse_margo_domains, parse_margo_refresh_hint
 from trustpoint.secret_key import development_secret_key, load_secret_key
 
 try:
@@ -340,6 +340,7 @@ TRUSTPOINT_MARGO_DOMAINS = parse_margo_domains(
     os.getenv('TRUSTPOINT_MARGO_DOMAINS', ''),
     TRUSTPOINT_MARGO_DEFAULT_DOMAIN,
 )
+TRUSTPOINT_MARGO_REFRESH_HINT = parse_margo_refresh_hint(os.getenv('TRUSTPOINT_MARGO_REFRESH_HINT', ''))
 TRUSTPOINT_OAUTH_ISSUER = os.getenv('TRUSTPOINT_OAUTH_ISSUER', '').strip().rstrip('/') or TRUSTPOINT_PUBLIC_ORIGIN
 TRUSTPOINT_MCP_RESOURCE_URL = os.getenv('TRUSTPOINT_MCP_RESOURCE_URL', '').strip() or f'{TRUSTPOINT_PUBLIC_ORIGIN}/mcp'
 TRUSTPOINT_MCP_RATE_PER_MINUTE = int(os.getenv('TRUSTPOINT_MCP_RATE_PER_MINUTE', '300'))

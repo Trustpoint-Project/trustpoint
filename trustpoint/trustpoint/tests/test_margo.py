@@ -16,7 +16,11 @@ from pki.models.ca import CaModel
 from pki.models.ca_rollover import CaRolloverModel, CaRolloverState, CaRolloverStrategyType
 from pki.models.domain import DomainModel
 from pki.util.x509 import CertificateGenerator
-from trustpoint.margo_config import parse_margo_domains
+from trustpoint.margo_config import (
+    DEFAULT_MARGO_REFRESH_HINT,
+    parse_margo_domains,
+    parse_margo_refresh_hint,
+)
 
 ORIGIN = 'https://trustpoint.example.com'
 HOST = 'trustpoint.example.com'
@@ -71,11 +75,13 @@ def test_discovery_is_domain_scoped_and_root_is_explicit(client, settings, publi
     assert client.post(ROOT, secure=True, HTTP_HOST=HOST).status_code == 405
 
 
-def test_bundles_are_isolated_and_revalidate_by_etag(client, publications):
+def test_bundles_are_isolated_and_revalidate_by_etag(client, settings, publications):
     for slug, kty in (('domain_abc', 'RSA'), ('domain_xyz', 'EC')):
         _, certificate = publications[slug]
         response = client.get(f'{ROOT}/{slug}/bundle.json', secure=True, HTTP_HOST=HOST)
         assert response.status_code == 200
+        assert response.json()['spiffe_sequence'] == 1
+        assert response.json()['spiffe_refresh_hint'] == settings.TRUSTPOINT_MARGO_REFRESH_HINT
         [key] = response.json()['keys']
         assert key['use'] == 'x509-svid'
         assert key['kty'] == kty
@@ -85,9 +91,16 @@ def test_bundles_are_isolated_and_revalidate_by_etag(client, publications):
 
     url = f'{ROOT}/domain_abc/bundle.json'
     before = client.get(url, secure=True, HTTP_HOST=HOST)
+    assert before.json()['spiffe_sequence'] == 1
     cached = client.get(url, secure=True, HTTP_HOST=HOST, HTTP_IF_NONE_MATCH=before['ETag'])
     assert cached.status_code == 304
     assert cached.content == b''
+
+    settings.TRUSTPOINT_MARGO_REFRESH_HINT = 900
+    changed = client.get(url, secure=True, HTTP_HOST=HOST, HTTP_IF_NONE_MATCH=before['ETag'])
+    assert changed.status_code == 200
+    assert changed.json()['spiffe_sequence'] == 2
+    assert changed.json()['spiffe_refresh_hint'] == 900
 
 
 def test_domain_names_publish_the_issuing_ca_root_and_follow_rollover(client, settings, domain_instance):
@@ -114,6 +127,7 @@ def test_domain_names_publish_the_issuing_ca_root_and_follow_rollover(client, se
     }
     url = f'{ROOT}/factory.example/bundle.json'
     response = client.get(url, secure=True, HTTP_HOST=HOST)
+    assert response.json()['spiffe_sequence'] == 1
     [key] = response.json()['keys']
     assert x509.load_der_x509_certificate(base64.b64decode(key['x5c'][0])) == root
 
@@ -126,6 +140,7 @@ def test_domain_names_publish_the_issuing_ca_root_and_follow_rollover(client, se
     )
     response = client.get(url, secure=True, HTTP_HOST=HOST, HTTP_IF_NONE_MATCH=response['ETag'])
     assert response.status_code == 200
+    assert response.json()['spiffe_sequence'] == 2
     assert {x509.load_der_x509_certificate(base64.b64decode(key['x5c'][0])) for key in response.json()['keys']} == {
         root,
         next_root,
@@ -169,6 +184,14 @@ def test_configuration_accepts_domain_names_and_validates_default():
         parse_margo_domains(raw, 'unknown')
     with pytest.raises(ImproperlyConfigured, match='Duplicate domain'):
         parse_margo_domains('domain_abc,domain_abc', '')
+
+
+def test_refresh_hint_configuration_defaults_and_validates():
+    assert parse_margo_refresh_hint('') == DEFAULT_MARGO_REFRESH_HINT
+    assert parse_margo_refresh_hint(' 900 ') == 900
+    for raw in ('0', '-1', 'abc', '1.5'):
+        with pytest.raises(ImproperlyConfigured, match='TRUSTPOINT_MARGO_REFRESH_HINT'):
+            parse_margo_refresh_hint(raw)
 
 
 @pytest.mark.parametrize('raw', ['{"domain_abc":{"trust_domain":"factory.example"}}', '{"domain_abc":{}}'])

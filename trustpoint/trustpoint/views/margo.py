@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -15,6 +16,7 @@ from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, mldsa, rsa
 from django.conf import settings
+from django.db import transaction
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
@@ -136,6 +138,23 @@ def _json_response(request: HttpRequest, payload: dict[str, object]) -> HttpResp
     return get_conditional_response(request, etag=etag, response=response) or response
 
 
+def _bundle_sequence(domain: DomainModel, digest: str) -> int:
+    with transaction.atomic():
+        row = (
+            DomainModel.objects.select_for_update()
+            .only('pk', 'margo_bundle_sequence', 'margo_bundle_digest')
+            .get(pk=domain.pk)
+        )
+        if row.margo_bundle_digest == digest:
+            return row.margo_bundle_sequence
+        sequence = row.margo_bundle_sequence + 1
+        DomainModel.objects.filter(pk=row.pk).update(
+            margo_bundle_sequence=sequence,
+            margo_bundle_digest=digest,
+        )
+        return sequence
+
+
 @require_safe
 def discovery(request: HttpRequest, slug: str | None = None) -> HttpResponse:
     """Return one trust domain and its canonical bundle URL."""
@@ -166,4 +185,10 @@ def bundle(request: HttpRequest, slug: str) -> HttpResponse:
     ) as exc:
         # A partial bundle would replace the client's complete set of anchors.
         raise Http404 from exc
-    return _json_response(request, {'keys': keys})
+    bundle: dict[str, object] = {
+        'keys': keys,
+        'spiffe_refresh_hint': settings.TRUSTPOINT_MARGO_REFRESH_HINT,
+    }
+    canonical = json.dumps(bundle, sort_keys=True, separators=(',', ':')).encode()
+    sequence = _bundle_sequence(domain, hashlib.sha256(canonical).hexdigest())
+    return _json_response(request, {'spiffe_sequence': sequence, **bundle})
