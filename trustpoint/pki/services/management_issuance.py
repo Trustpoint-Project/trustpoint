@@ -18,6 +18,7 @@ from trustpoint_core.oid import PublicKeyAlgorithmOid, SignatureSuite
 
 from pki.key_types import KEY_TYPE_CHOICES
 from pki.models import CaModel
+from pki.security_policy import resolve_issuer_signing_hash
 from pki.services.external_csr import external_csr_profile
 from pki.services.key_generation import supported_key_type_choices
 from pki.util.cert_profile import enforce_profile_validity
@@ -162,6 +163,7 @@ def sign_certificate_builder(  # noqa: C901
     if hash_algorithm is not None and not isinstance(hash_algorithm, get_args(AllowedCertSignHashAlgos)):
         msg = f'Unsupported CA signature hash algorithm: {type(hash_algorithm)}'
         raise TypeError(msg)
+    hash_algorithm = resolve_issuer_signing_hash(issuing_ca, ca_cert, hash_algorithm)
     leaf = builder.sign(private_key=issuer_key, algorithm=hash_algorithm)
     leaf.verify_directly_issued_by(ca_cert)
     return leaf, [ca_cert, *ca_credential.get_certificate_chain()]

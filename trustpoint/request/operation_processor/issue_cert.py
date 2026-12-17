@@ -31,6 +31,7 @@ from management.models.audit_log import AuditLog
 from pki.models import CaModel, CertificateModel, IssuedCredentialModel, RemoteIssuedCredentialModel
 from pki.models.ca_rollover import CaRolloverState
 from pki.models.credential import CredentialModel
+from pki.security_policy import resolve_issuer_signing_hash
 from pki.services.ca_rollover import CaRolloverService
 from pki.util.certificate_path import validate_issued_certificate_path
 from pki.util.keys import is_supported_public_key
@@ -357,6 +358,8 @@ class LocalCaCertificateIssueProcessor(CertificateIssueProcessor, LoggerMixin):
                 )
                 raise TypeError(err_msg)
 
+        hash_algorithm = resolve_issuer_signing_hash(ca, issuer_certificate, hash_algorithm)
+
         certificate_builder = context.cert_requested_profile_validated
         if certificate_builder is None:
             exc_msg = 'The certificate request has not been validated against a profile.'
@@ -417,7 +420,7 @@ class LocalCaCertificateIssueProcessor(CertificateIssueProcessor, LoggerMixin):
 
         signed_cert = certificate_builder.sign(
             private_key=actual_issuer_key,
-            algorithm=hash_algorithm,  # type: ignore[arg-type]
+            algorithm=hash_algorithm,
         )
         self._save_credential(context, signed_cert, issuing_credential)
 

@@ -17,8 +17,10 @@ from pki.models import IssuedCredentialModel, RemoteIssuedCredentialModel
 from pki.models.cert_profile import CertificateProfileModel
 from pki.security_policy import (
     CryptographicPolicy,
+    CryptographicPolicyError,
     curve_oid_for_key,
     enforce_cryptographic_policy,
+    evaluate_miaf_key_signature_pair,
     hash_oid_for_name,
     public_key_facts,
     signature_facts,
@@ -290,11 +292,13 @@ class SecurityConfigAuthorization(AuthorizationComponent, LoggerMixin):
 
         policy = CryptographicPolicy.from_config(cfg)
         key = self._get_public_key(csr) if csr is not None else None
-        enforce_cryptographic_policy(
-            policy,
-            key=public_key_facts(key) if key is not None else None,
-            signature=signature_facts(csr) if isinstance(csr, x509.CertificateSigningRequest) else None,
-        )
+        key_facts = public_key_facts(key) if key is not None else None
+        sig_facts = signature_facts(csr) if isinstance(csr, x509.CertificateSigningRequest) else None
+        enforce_cryptographic_policy(policy, key=key_facts, signature=sig_facts)
+        if policy.enforce_miaf and isinstance(csr, x509.CertificateSigningRequest) and key_facts and sig_facts:
+            violations = evaluate_miaf_key_signature_pair(policy, key_facts, sig_facts)
+            if violations:
+                raise CryptographicPolicyError(violations)
 
         profile_validated = context.cert_requested_profile_validated
         ca_check_target: _CertRequest | None = (

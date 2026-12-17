@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from request.request_context import BaseRequestContext
 
 _TEMPLATE_VAR_RE = re.compile(r'\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}')
+_SPIFFE_SEGMENT_RE = re.compile(r'[A-Za-z0-9._-]+')
 
 
 class TemplateVariableResolver(LoggerMixin):
@@ -122,7 +123,10 @@ class TemplateVariableResolver(LoggerMixin):
         Entries that resolve to an empty string are dropped, as empty X.509 attribute values are invalid.
         """
         if isinstance(obj, str):
-            return cls._resolve_string(obj, variables)
+            resolved = cls._resolve_string(obj, variables)
+            if obj.startswith('spiffe://') and _TEMPLATE_VAR_RE.search(obj):
+                cls._validate_spiffe_template(obj, resolved, variables)
+            return resolved
         if isinstance(obj, list):
             return [
                 cls._resolve_recursively(item, variables) for item in obj if not cls._resolves_to_empty(item, variables)
@@ -134,6 +138,33 @@ class TemplateVariableResolver(LoggerMixin):
                 if not cls._resolves_to_empty(val, variables)
             }
         return obj
+
+    @staticmethod
+    def _validate_spiffe_template(template: str, uri: str, variables: dict[str, str]) -> None:
+        # A substituted value must stay within its original URI component.
+        if any(not _SPIFFE_SEGMENT_RE.fullmatch(variables.get(key, '')) for key in _TEMPLATE_VAR_RE.findall(template)):
+            msg = 'SPIFFE URI template variables must resolve to non-empty names.'
+            raise ValueError(msg)
+        authority, *path = uri.removeprefix('spiffe://').split('/')
+        if not re.fullmatch(r'[a-z0-9._-]{1,255}', authority) or any(
+            segment in {'.', '..'} or not _SPIFFE_SEGMENT_RE.fullmatch(segment) for segment in path
+        ):
+            msg = 'The SPIFFE URI template resolved to an invalid trust domain or path.'
+            raise ValueError(msg)
+
+    @classmethod
+    def resolve_fixed_uri_sans(cls, profile: dict[str, Any], context: BaseRequestContext) -> None:
+        """Render fixed SAN URIs before comparing them with a certificate request."""
+        extensions = profile.get('extensions') or {}
+        san = extensions.get('subject_alternative_name') or {}
+        uris = san.get('uris')
+        inherited_mutable = san.get('mutable', extensions.get('mutable', profile.get('mutable', False)))
+        if (
+            isinstance(uris, dict)
+            and not uris.get('mutable', inherited_mutable)
+            and isinstance(uris.get('value'), list)
+        ):
+            uris['value'] = cls._resolve_recursively(uris['value'], cls._build_variable_map(context))
 
     @classmethod
     def resolve_template_variables(

@@ -43,6 +43,23 @@ To initially secure the client's request for a domain credential, various method
 - **Password**: Onboard a new device with EST protocol using a username and password
 - **One Time Password (OTP)**: Browser onboarding can be carried out using a one-time password
 
+### Manual Onboarding (out-of-band)
+
+Manual onboarding provisions a device's domain credential without an
+enrollment endpoint before its first authenticated connection.
+
+1. Register the device with **Manual Onboarding**; no onboarding PKI protocol
+   is required. Assign it to the domain.
+2. Under **Certificate Lifecycle Management**, choose **Issue Domain
+   Credential** and use a Trustpoint-generated key or uploaded PKCS#10 CSR.
+3. Download the credential (PKCS#12 or PEM archive), transfer it out of band,
+   and install the certificate and issuer chain. For local CAs, issuance marks
+   the device as onboarded.
+
+For a no-onboarding device, enable the **Manual** PKI protocol and use
+**Issue Application Credential → Manual Issuance** to issue a profile such as
+`margo_wfm` the same way.
+
 ### Using the device CLI
 
 Users can also onboard their device manually by executing commands on the device command line interface (CLI).

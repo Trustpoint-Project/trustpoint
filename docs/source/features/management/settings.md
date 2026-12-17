@@ -83,6 +83,7 @@ Available levels:
 - `WARNING`
 - `ERROR`
 - `CRITICAL`
+- `MIAF` (Margo Identity and Authorization Framework cryptographic profile)
 
 Higher verbosity can help during troubleshooting. Secrets, raw key material, and signatures are not logged.
 

@@ -65,6 +65,9 @@ class DomainModel(models.Model):
         default=True,
     )
 
+    margo_bundle_sequence = models.PositiveBigIntegerField(default=0, editable=False)
+    margo_bundle_digest = models.CharField(max_length=64, default='', editable=False)
+
     created_at = models.DateTimeField(verbose_name=_('Created'), auto_now_add=True)
     updated_at = models.DateTimeField(verbose_name=_('Updated'), auto_now=True)
 

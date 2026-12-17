@@ -52,10 +52,10 @@ def test_https_requires_browsers_to_stay_on_tls() -> None:
 
 @pytest.mark.parametrize(
     'location',
-    ['/crl/', '/.well-known/cmp/', '/.well-known/est/', '/.well-known/scep/'],
+    ['/crl/', '/.well-known/cmp/', '/.well-known/est/', '/.well-known/scep/', r'~ ^/\.well-known/margo(/|$)'],
 )
-def test_unauthenticated_enrollment_paths_are_rate_limited(location: str) -> None:
-    """Each public enrollment path has its own per-client request limit."""
+def test_unauthenticated_pki_paths_are_rate_limited(location: str) -> None:
+    """Public PKI paths use the per-client request limit."""
     https_server = CONFIG.read_text().split('# HTTPS server', 1)[1]
     body = https_server.split(f'location {location} {{', 1)[1].split('}', 1)[0]
     assert 'limit_req zone=tp_enroll' in body

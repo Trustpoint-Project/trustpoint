@@ -9,6 +9,10 @@ import json
 from pathlib import Path
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import ExtendedKeyUsageOID
 from django.core.management import call_command
 
 from management.models import SecurityConfig
@@ -16,7 +20,10 @@ from pki.forms.cert_profiles import CertificateIssuanceForm
 from pki.models import DomainModel
 from pki.models.cert_profile import CertificateProfileModel
 from pki.serializer.cert_profile import CertProfileSerializer
+from pki.services.management_issuance import sign_certificate_builder
 from pki.util.cert_profile import CertProfileModel as CertProfilePydanticModel
+from request.profile_validator import ProfileValidator
+from request.request_context import ManualCredentialRequestContext
 
 PROTOCOL_PROFILE_NAMES = {
     'bacnet_sc',
@@ -129,6 +136,90 @@ def test_ipsec_profile_uses_ipsec_ike_extended_key_usage() -> None:
     profile = CertificateProfileModel.objects.get(unique_name='ipsec_ike').profile
 
     assert profile['ext']['extended_key_usage']['usages'] == ['ipsec_ike']
+
+
+@pytest.mark.parametrize(
+    ('profile_name', 'path_suffix'),
+    [
+        ('margo_wfm', ''),
+        ('margo_wfm_client', '/client/{device_uuid}'),
+    ],
+)
+def test_margo_profiles_issue_domain_scoped_svids(device_instance, profile_name, path_suffix):
+    call_command('create_default_cert_profiles')
+    profile = CertificateProfileModel.objects.get(unique_name=profile_name)
+    assert not profile.is_default
+    device = device_instance['device']
+    domain = device.domain
+    assert profile_name not in domain.get_allowed_cert_profile_names()
+
+    path = 'margo/wfm/wfm' + path_suffix.format(device_uuid=device.rfc_4122_uuid)
+    identity = f'spiffe://{domain.unique_name}/{path}'
+    key = ec.generate_private_key(ec.SECP256R1())
+    csr = (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(x509.Name([]))
+        .add_extension(x509.SubjectAlternativeName([x509.UniformResourceIdentifier(identity)]), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    context = ManualCredentialRequestContext(
+        device=device, domain=domain, certificate_profile_model=profile, cert_requested=csr, csr_strict=True
+    )
+    ProfileValidator.validate(context)
+    leaf, _ = sign_certificate_builder(
+        context.cert_requested_profile_validated.public_key(key.public_key()), domain.issuing_ca
+    )
+    san = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName)
+    usage = leaf.extensions.get_extension_for_class(x509.KeyUsage)
+    assert san.critical
+    assert list(san.value) == [x509.UniformResourceIdentifier(identity)]
+    assert usage.critical and usage.value.digital_signature
+    assert not usage.value.key_cert_sign and not usage.value.crl_sign
+    assert not leaf.extensions.get_extension_for_class(x509.BasicConstraints).value.ca
+    assert set(leaf.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value) == {
+        ExtendedKeyUsageOID.SERVER_AUTH,
+        ExtendedKeyUsageOID.CLIENT_AUTH,
+    }
+
+    form = CertificateIssuanceForm(profile=profile.profile, device=device, domain=domain, data={})
+    assert form['uris'].value() == identity
+    assert form.fields['uris'].disabled
+    assert form.is_valid(), form.errors
+    form.get_certificate_builder(request_context=ManualCredentialRequestContext(device=device, domain=domain))
+
+    for bad_uris in (
+        [identity, identity],
+        [f'spiffe://other.example/{path}'],
+        [identity.replace('/wfm/wfm', '/wfm/other')],
+    ):
+        context.cert_requested = (
+            x509.CertificateSigningRequestBuilder()
+            .subject_name(x509.Name([]))
+            .add_extension(x509.SubjectAlternativeName([x509.UniformResourceIdentifier(uri) for uri in bad_uris]), True)
+            .sign(key, hashes.SHA256())
+        )
+        with pytest.raises(ValueError, match="Field 'uris' is not mutable"):
+            ProfileValidator.validate(context)
+
+    mismatched_csr = (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(x509.Name([]))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.UniformResourceIdentifier(f'spiffe://other.example/{path}')]),
+            critical=True,
+        )
+        .sign(key, hashes.SHA256())
+    )
+    protocol_context = ManualCredentialRequestContext(
+        device=device, domain=domain, certificate_profile_model=profile, cert_requested=mismatched_csr
+    )
+    ProfileValidator.validate(protocol_context)
+    protocol_san = next(
+        extension.value
+        for extension in protocol_context.cert_requested_profile_validated._extensions  # noqa: SLF001
+        if isinstance(extension.value, x509.SubjectAlternativeName)
+    )
+    assert list(protocol_san) == [x509.UniformResourceIdentifier(identity)]
 
 
 def test_opc_ua_domain_profile_loads_with_required_uri(domain_instance: dict[str, object]) -> None:

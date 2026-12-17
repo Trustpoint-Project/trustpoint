@@ -49,6 +49,8 @@ Trustpoint includes these application profiles for protocol-specific certificate
 
 All five profiles are loaded from the default profile directory and use the existing database-backed profile selection in domain configuration, issuance UI, and the certificate-profile API. They are marked as default profiles, so newly created domains enable them automatically. Administrators should adjust required SAN values to match their deployment's actual protocol identities.
 
+For Margo identities, see the opt-in [WFM and WFM Client profiles](../apis/margo.md#wfm-and-wfm-client-certificates).
+
 Profiles currently do not select an end-entity key algorithm. For Trustpoint-generated credentials, the generated key uses the domain issuing CA certificate's public-key algorithm and parameters. When a requester supplies a CSR, the CSR supplies the public key. Consequently, these profiles do not override the key algorithm or key parameters.
 
 SSH certificates are not X.509 certificates and cannot be represented by these profiles. Trustpoint currently has no OpenSSH CA or SSH certificate issuance model, so SSH certificate profiles are not available.

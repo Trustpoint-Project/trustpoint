@@ -34,7 +34,15 @@ from crypto.application.private_keys import ManagedECPrivateKey, ManagedMLDSAPri
 from crypto.models import CryptoManagedKeyModel, CryptoProviderSoftwareConfigModel
 from management.models import SecurityConfig
 from pki.models import CaModel, CredentialModel
-from pki.security_policy import CryptographicPolicy, enforce_cryptographic_policy, public_key_facts, signature_facts
+from pki.security_policy import (
+    CryptographicPolicy,
+    CryptographicPolicyError,
+    enforce_cryptographic_policy,
+    evaluate_miaf_certificate_pair,
+    find_certificate_signer,
+    public_key_facts,
+    signature_facts,
+)
 from pki.util.keys import CryptographyUtils
 
 if TYPE_CHECKING:
@@ -516,13 +524,35 @@ class CertificateVerifier:
         return CryptographicPolicy.from_config(config)
 
     @staticmethod
-    def _check_security_policy(certificate: x509.Certificate) -> None:
-        """Apply every cryptographic policy rule, including ML-DSA variants."""
+    def _check_security_policy(
+        certificate: x509.Certificate,
+        *,
+        policy: CryptographicPolicy | None = None,
+    ) -> None:
+        """Check the certificate's public key and signature algorithm."""
+        if policy is None:
+            policy = CertificateVerifier._active_cryptographic_policy()
         enforce_cryptographic_policy(
-            CertificateVerifier._active_cryptographic_policy(),
+            policy,
             key=public_key_facts(certificate.public_key()),
             signature=signature_facts(certificate),
         )
+
+    @staticmethod
+    def _check_miaf_chain_pairing(
+        policy: CryptographicPolicy,
+        chain: list[x509.Certificate],
+    ) -> None:
+        """Check signature pairings for the known signers on the verified path."""
+        if not policy.enforce_miaf:
+            return
+        anchor = chain[-1]
+        signer = find_certificate_signer(anchor, (anchor,))
+        pairs = itertools.chain(itertools.pairwise(chain), ((anchor, signer),) if signer is not None else ())
+        for certificate, issuer in pairs:
+            violations = evaluate_miaf_certificate_pair(policy, certificate, issuer.public_key())
+            if violations:
+                raise CryptographicPolicyError(violations)
 
     @staticmethod
     def _check_ca_key_usage(certificate: x509.Certificate, required_key_usage: x509.KeyUsage | None = None) -> None:
@@ -633,7 +663,8 @@ class CertificateVerifier:
             ValueError: If the certificate is RSA but the key size is below the minimum required by security policy,
                 if the ECC curve is weak according to security policy, or if the signature algorithm is weak.
         """
-        CertificateVerifier._check_security_policy(cert)
+        policy = CertificateVerifier._active_cryptographic_policy()
+        CertificateVerifier._check_security_policy(cert, policy=policy)
 
         if trusted_roots is None:
             trusted_roots = []
@@ -653,7 +684,9 @@ class CertificateVerifier:
         if untrusted_intermediates is None:
             untrusted_intermediates = []
 
-        return verifier.verify(cert, untrusted_intermediates)
+        chain = verifier.verify(cert, untrusted_intermediates)
+        CertificateVerifier._check_miaf_chain_pairing(policy, chain)
+        return chain
 
     @staticmethod
     def _verify_cert_signature(cert: x509.Certificate, issuer_cert: x509.Certificate) -> None:
@@ -755,7 +788,8 @@ class CertificateVerifier:
         CertificateVerifier._check_ca_key_usage(cert, required_key_usage)
 
         # Validate certificate security properties
-        CertificateVerifier._check_security_policy(cert)
+        policy = CertificateVerifier._active_cryptographic_policy()
+        CertificateVerifier._check_security_policy(cert, policy=policy)
 
         if verification_time is None:
             verification_time = dt.datetime.now(UTC)
@@ -773,11 +807,12 @@ class CertificateVerifier:
             untrusted_intermediates = []
 
         chain = CertificateVerifier._build_ca_chain(cert, trusted_roots, untrusted_intermediates)
+        CertificateVerifier._check_miaf_chain_pairing(policy, chain)
         for index, certificate in enumerate(chain):
             if certificate is not cert:
                 CertificateVerifier._check_ca_basic_constraints(certificate)
                 CertificateVerifier._check_ca_key_usage(certificate)
-                CertificateVerifier._check_security_policy(certificate)
+                CertificateVerifier._check_security_policy(certificate, policy=policy)
                 if not (certificate.not_valid_before_utc <= verification_time <= certificate.not_valid_after_utc):
                     err_msg = (
                         f'Certificate {certificate.subject.rfc4514_string()} is not valid at {verification_time}. '
