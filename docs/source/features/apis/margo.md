@@ -172,6 +172,13 @@ Reviewed against the current
   EST or CMP. Operator-created profile pairs supply distinct stable `wfm-id`
   and `wfm-client-id` values through the profile URI templates, while the
   issuer remains authoritative over the CSR SAN.
+- Trustpoint acts as the MIS only. Its CA/issuing private keys are stored and
+  protected by the configured crypto backend: PKCS#11/HSM, or software storage
+  with database encryption using the KEK/DEK hierarchy (see
+  [HSM integration](../security/pkcs11.md) and
+  [database encryption](../security/db_encryption.md)). MIAF principal
+  acquisition-mode, private-key protection, and provisioning-input declarations
+  for WFM and WFM Client identities belong to those principal products.
 
 ### Missing or not yet enforced
 
@@ -181,25 +188,17 @@ Reviewed against the current
    `/margo/` that does not conform to a MIAF identity profile. MIAF requires
    the MIS not to issue such SVIDs; an explicit namespace/profile check before
    issuance is still missing.
-2. **Principal-side acquisition and key-protection declarations are
-   undocumented.** MIAF requires a principal's product documentation to declare
-   its installed/enrolled acquisition modes, how it stores and protects its
-   private key, and its provisioning input formats, and to state MIS
-   independence. Trustpoint is documented here as an MIS only. That scope should
-   be stated explicitly, with those declarations owned by the WFM/WFM Client
-   products, or added for Trustpoint if it is also intended to act as a MIAF
-   principal.
-3. **Bundled Nginx enables TLS 1.2 by default.** This does not block the MIS
+2. **Bundled Nginx enables TLS 1.2 by default.** This does not block the MIS
    trust endpoints because MIAF exempts those endpoints from the server-side
    TLS 1.2 fallback rule. It would not satisfy the MIAF mTLS baseline if
    Trustpoint later serves a MIAF mTLS interface, where TLS 1.3 must be the
    default and TLS 1.2 must be disabled unless explicitly enabled by the
    operator.
-4. **Rate limiting depends on the reverse proxy.** The application itself does
+3. **Rate limiting depends on the reverse proxy.** The application itself does
    not rate-limit the trusted endpoints; the SHOULD-level requirement is met
    only by the bundled Nginx deployment or an external proxy configured with a
    suitable limit.
-5. **Rollover completion removes the old anchor immediately.** The dual-root
+4. **Rollover completion removes the old anchor immediately.** The dual-root
    publication during preparation and transition supports the rotation
    playbook, but finalizing rollover stops publishing the old root. Operators
    must ensure all SVIDs chaining to the old root have renewed or expired
