@@ -13,7 +13,7 @@ from pki.services.csr import csr_to_request
 from pki.util.cert_profile import JSONProfileVerifier, ProfileValidationError, enforce_profile_validity
 from pki.util.cert_req_converter import JSONCertRequestConverter
 from request.request_context import BaseCertificateRequestContext, BaseRequestContext, ManualCredentialRequestContext
-from request.template_vars import resolve_template_variables
+from request.template_vars import TemplateVariableResolver, resolve_template_variables
 from trustpoint.logger import LoggerMixin
 
 
@@ -63,7 +63,10 @@ class ProfileValidator(LoggerMixin):
             raise ValueError(exc_msg) from e
 
         try:
-            validated_request = JSONProfileVerifier(cert_profile).apply_profile_to_request(cert_request_json)
+            verifier = JSONProfileVerifier(cert_profile)
+            if context.csr_strict:
+                TemplateVariableResolver.resolve_fixed_uri_sans(verifier.get_profile(), context)
+            validated_request = verifier.apply_profile_to_request(cert_request_json)
             validated_request = resolve_template_variables(validated_request, context)
             enforce_profile_validity(
                 validated_request.get('validity') or {},

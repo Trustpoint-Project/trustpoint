@@ -22,6 +22,17 @@ _resolve_recursively = TemplateVariableResolver._resolve_recursively
 _resolve_string = TemplateVariableResolver._resolve_string
 
 
+@pytest.mark.parametrize(
+    'context_kwargs',
+    [{'with_device': False}, {'with_domain': False}, {'domain_name': 'example.org/other'}, {'domain_name': 'UPPER'}],
+)
+def test_spiffe_uri_template_rejects_missing_or_invalid_components(context_kwargs):
+    template = 'spiffe://{{ domain.unique_name }}/device/{{ device.rfc_4122_uuid }}'
+    request = {'extensions': {'subject_alternative_name': {'uris': [template]}}}
+    with pytest.raises(ValueError, match='SPIFFE URI template'):
+        resolve_template_variables(request, _make_context(**context_kwargs))
+
+
 def _make_context(
     *,
     device_uuid: uuid.UUID | None = None,

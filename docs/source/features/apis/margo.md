@@ -54,3 +54,38 @@ beyond a single issuing CA.
 
 The bundle URL returns `404` if a CA chain is missing or ambiguous, or if a
 root certificate is unusable. Both endpoints support ETag revalidation.
+
+## WFM and WFM Client certificates
+
+Trustpoint ships two opt-in application certificate profiles for the
+[Margo WFM Identity Profile](https://docs.margo.org/specification/identity/wfm-identity-profile).
+
+| Profile | URI Subject Alternative Name template |
+| --- | --- |
+| `margo_wfm` | `spiffe://{{ domain.unique_name }}/margo/wfm/wfm` |
+| `margo_wfm_client` | `spiffe://{{ domain.unique_name }}/margo/wfm/wfm/client/{{ device.rfc_4122_uuid }}` |
+
+1. Enable the appropriate profiles under **PKI → Domains → Allowed certificate
+   profiles** for the Trustpoint domain that matches the SPIFFE trust domain.
+   Use operator-controlled issuance. An enrollment caller authorized to use
+   the WFM profile receives the WFM identity for that domain. In a native
+   installation, `uv run trustpoint/manage.py create_default_cert_profiles`
+   loads the shipped profiles.
+2. Use the existing device certificate issuance workflow. For a principal
+   with its own key, upload its CSR. If the CSR includes a URI SAN, use the
+   resolved SPIFFE ID in a critical SAN extension. For a Trustpoint-generated
+   credential, the issuance form displays the resolved, read-only URI SAN.
+3. Install the SVID and its intermediate CA chain on the principal. Provision
+   trust through the domain's bundle and add the client's SPIFFE ID to the WFM's
+   accepted-client policy.
+
+The shipped pair uses the WFM ID `wfm` and the registered client's UUID.
+To provision another WFM, use a matching pair of profiles with a distinct,
+stable WFM ID in both SAN URI templates. The trust domain comes from the
+issuing domain's name. Each profile issues a single URI SAN, critical digital
+signature key usage, both TLS EKUs, and a one-day configured validity.
+
+Select key material and issuing CAs that meet the
+[Margo SVID cryptographic requirements](https://docs.margo.org/specification/identity/svids#cryptographic-requirements).
+For the interoperable default, use ECDSA P-256 with SHA-256 for the CA chain
+and the principal. Renew the SVID before expiry using the same SPIFFE ID.
