@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 """TLS Settings Model."""
+
 from __future__ import annotations
 
 from django.db import models
@@ -14,7 +15,7 @@ class TlsSettings(models.Model):
 
     def __str__(self) -> str:
         """Return a string representation of the TLS settings."""
-        return f"TLS Settings (IPv4: {self.ipv4_address or 'None'})"
+        return f'TLS Settings (IPv4: {self.ipv4_address or "None"})'
 
     @classmethod
     def get_first_ipv4_address(cls) -> str:
@@ -27,4 +28,4 @@ class TlsSettings(models.Model):
         except cls.DoesNotExist:
             return '127.0.0.1'
         else:
-            return ipv4_address
+            return str(ipv4_address)
