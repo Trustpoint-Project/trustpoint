@@ -2,10 +2,11 @@
 
 ## 1.0.4
 
-Trustpoint 1.0.4 is the current release. It keeps the existing database, keys, and
-persistent state. Pending migrations apply at startup.
+Trustpoint 1.0.4 adds federated administrator sign-in, a read-only MCP server,
+and preview Margo support. Read the PostgreSQL upgrade note before updating a
+Compose deployment from 1.0.3.
 
-### Changes
+### Changes since 1.0.3
 
 - Added single sign-on for administrators through one external OpenID Connect provider,
   configured under **Management > User Authentication**. Accounts are linked by issuer
@@ -67,11 +68,28 @@ persistent state. Pending migrations apply at startup.
   destination, optional encrypted `Authorization` header, configurable interval and
   timeout; disabled by default. `docker-compose.siem-demo.yml` adds an OpenObserve
   receiver to the demo stack.
+- Added Margo trust bundle discovery and publication, WFM and WFM Client
+  certificate profiles, the MIAF security preset, and a preview Margo Compose
+  deployment package.
+- Added manual, out-of-band device onboarding and domain credential issuance,
+  and extended credential downloads with additional formats and issuer chains.
+- Added management REST endpoints for CAs, notifications, service accounts,
+  and workflow instances.
+- Added scheduled backups, retention and timeouts. Restoring an unverified raw
+  dump now requires explicit confirmation.
+- Improved CMP responses for AOKI devices, certificate validity checks against
+  the issuing CA, and CRL scheduling and validation.
+- Updated the container runtime to Python 3.15 and the bundled PostgreSQL server
+  and client to major version 19.
 
 ### Upgrade notes
 
-- Apply the new `mcp_api`, `users`, and `management` migrations. MCP remains disabled
-  after upgrading. Released 1.0.3 databases need nothing else.
+- For an application-only upgrade from 1.0.3, keep the existing PostgreSQL server,
+  database volume, and original keys. Trustpoint applies pending Django migrations
+  at startup. MCP remains disabled after upgrading.
+- The bundled PostgreSQL image uses PostgreSQL 19. To switch an existing
+  PostgreSQL 18 deployment to that image, migrate the database cluster before
+  starting the new server. Follow the [Trustpoint upgrade guide](https://trustpoint.readthedocs.io/en/latest/features/management/upgrading.html).
 - Existing sessions from development builds with OIDC require a fresh single sign-on.
 - Development builds that already applied the earlier unreleased `mcp_api` migrations
   must drop the four `mcp_api_*` tables and their `django_migrations` rows
