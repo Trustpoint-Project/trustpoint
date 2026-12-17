@@ -281,6 +281,22 @@ def test_sftp_backup_failure_and_recovery(monkeypatch, settings, tmp_path, failu
     assert notification.statuses.filter(status='SOLV').exists()
 
 
+def test_local_backup_without_sftp_resolves_upload_failure(monkeypatch, settings, tmp_path):
+    from management.views import backup
+
+    settings.BACKUP_FILE_PATH = tmp_path
+    notify_operational_issue(
+        'BACKUP_UPLOAD_FAILED',
+        NotificationModel.NotificationMessageType.BACKUP_FAILED,
+        NotificationModel.NotificationTypes.CRITICAL,
+        {'stage': 'SFTP backup upload'},
+    )
+    monkeypatch.setattr(backup, 'create_db_backup', lambda: 'backup.dump.gz')
+    backup.run_backup(upload=False)
+    notification = NotificationModel.objects.get(event='BACKUP_UPLOAD_FAILED')
+    assert notification.statuses.filter(status='SOLV').exists()
+
+
 def test_overdue_cycle_is_detected_by_web_request(config):
     config.notification_cycle_enabled = True
     config.notification_cycle_interval_hours = 1

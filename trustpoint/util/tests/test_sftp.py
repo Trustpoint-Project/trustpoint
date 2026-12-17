@@ -484,3 +484,58 @@ class TestSftpClient:
         sftp.rename.assert_called_once_with(pending_path, '/remote/backups/test.txt')
         sftp.close.assert_called_once()
         ssh.close.assert_called_once()
+
+    def test_prune_backups_removes_expired_payloads_and_manifests(self) -> None:
+        """Remote retention keeps the newest and current backups, ignoring foreign files."""
+        old_name = f'backup_2026-01-01_00-00-00_{"a" * 32}.dump.gz'
+        new_name = f'backup_2026-01-02_00-00-00_{"b" * 32}.dump.gz'
+        current_name = f'backup_2026-01-03_00-00-00_{"c" * 32}.dump.gz'
+        orphan_name = f'backup_2026-01-01_00-00-01_{"d" * 32}.dump.gz.manifest.json'
+        client = SftpClient(
+            overrides={
+                'auth_method': BackupOptions.AuthMethod.PASSWORD,
+                'password': 'test',
+                'remote_directory': '/remote/backups/',
+            }
+        )
+        ssh, sftp = Mock(), Mock()
+        entries = [
+            Mock(filename=old_name, st_mtime=1.0),
+            Mock(filename=new_name, st_mtime=2.0),
+            Mock(filename=current_name, st_mtime=1.0),
+            Mock(filename=orphan_name, st_mtime=1.0),
+            Mock(filename='backup_other.dump.gz', st_mtime=1.0),
+        ]
+        sftp.listdir_attr.return_value = entries
+
+        with patch.object(client, '_connect_sftp', return_value=(ssh, sftp)):
+            removed = client.prune_backups(keep_days=7, keep_filename=current_name)
+
+        assert removed == [old_name]
+        assert sftp.listdir_attr.call_args_list == [call('/remote/backups')]
+        assert sftp.remove.call_args_list == [
+            call(f'/remote/backups/{old_name}'),
+            call(f'/remote/backups/{old_name}.manifest.json'),
+            call(f'/remote/backups/{orphan_name}'),
+        ]
+        sftp.close.assert_called_once()
+        ssh.close.assert_called_once()
+
+    def test_prune_backups_uses_root_directory_when_configured(self) -> None:
+        """A slash remote directory lists and removes files under /, not the home directory."""
+        old_name = f'backup_2026-01-01_00-00-00_{"a" * 32}.dump.gz'
+        client = SftpClient(
+            overrides={
+                'auth_method': BackupOptions.AuthMethod.PASSWORD,
+                'password': 'test',
+                'remote_directory': '/',
+            }
+        )
+        ssh, sftp = Mock(), Mock()
+        sftp.listdir_attr.return_value = [Mock(filename=old_name, st_mtime=1.0)]
+
+        with patch.object(client, '_connect_sftp', return_value=(ssh, sftp)):
+            removed = client.prune_backups(keep_days=7)
+
+        assert removed == []
+        sftp.listdir_attr.assert_called_once_with('/')

@@ -5,6 +5,8 @@
 """Wrapper around Paramiko SFTP functionality and related exceptions."""
 
 import io
+import re
+import time
 from contextlib import ExitStack, suppress
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -19,10 +21,33 @@ from util.ssh import parse_ssh_host_key
 SSH_DEFAULT_PORT = 22
 SFTP_CONNECT_TIMEOUT_SECONDS = 10
 SFTP_OPERATION_TIMEOUT_SECONDS = 60
+BACKUP_FILENAME_PATTERN = re.compile(r'^backup_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_[0-9a-f]{32}\.dump\.gz$')
 
 
 class SftpError(Exception):
     """Custom exception for any SFTP-related failures."""
+
+
+def _remote_backup_layout(remote_directory: str) -> tuple[str, str]:
+    """Return the directory to list and the path prefix for remote backup files."""
+    if not remote_directory:
+        return '.', ''
+    return remote_directory.rstrip('/') or '/', f'{remote_directory.rstrip("/")}/'
+
+
+def _remote_backup_entries(entries: list[Any]) -> tuple[list[tuple[float, str]], list[tuple[float, str]]]:
+    """Split remote directory entries into Trustpoint backup payloads and manifests."""
+    backups: list[tuple[float, str]] = []
+    manifests: list[tuple[float, str]] = []
+    for entry in entries:
+        modified_at = float(entry.st_mtime or 0)
+        if BACKUP_FILENAME_PATTERN.match(entry.filename):
+            backups.append((modified_at, entry.filename))
+        elif entry.filename.endswith('.dump.gz.manifest.json') and BACKUP_FILENAME_PATTERN.match(
+            entry.filename.removesuffix('.manifest.json')
+        ):
+            manifests.append((modified_at, entry.filename))
+    return backups, manifests
 
 
 class SftpClient:
@@ -228,6 +253,43 @@ class SftpClient:
         except (paramiko.SSHException, OSError) as e:
             msg = f'Upload failed: {e}'
             raise SftpError(msg) from e
+        finally:
+            if ssh is not None:
+                ssh.close()
+
+    def prune_backups(self, *, keep_days: int, keep_filename: str | None = None) -> list[str]:
+        """Delete remote backup payloads older than the retention window, always keeping the newest."""
+        if keep_days <= 0:
+            return []
+        ssh: paramiko.SSHClient | None = None
+        try:
+            ssh, sftp = self._connect_sftp()
+            listing, prefix = _remote_backup_layout(self.remote_directory)
+            backups, manifests = _remote_backup_entries(sftp.listdir_attr(listing))
+            newest = max(backups, key=lambda item: (item[0], item[1]))[1] if backups else None
+            cutoff = time.time() - keep_days * 86400
+            removed: list[str] = []
+            expired_names: set[str] = set()
+            for modified_at, name in backups:
+                if name in {keep_filename, newest} or modified_at >= cutoff:
+                    continue
+                expired_names.add(name)
+                sftp.remove(f'{prefix}{name}')
+                with suppress(OSError, paramiko.SSHException):
+                    sftp.remove(f'{prefix}{name}.manifest.json')
+                removed.append(name)
+            payload_names = {name for _, name in backups}
+            for modified_at, name in manifests:
+                payload_name = name.removesuffix('.manifest.json')
+                if modified_at < cutoff and (payload_name not in payload_names or payload_name in expired_names):
+                    with suppress(OSError, paramiko.SSHException):
+                        sftp.remove(f'{prefix}{name}')
+            sftp.close()
+        except (paramiko.SSHException, OSError) as e:
+            msg = f'Remote prune failed: {e}'
+            raise SftpError(msg) from e
+        else:
+            return removed
         finally:
             if ssh is not None:
                 ssh.close()

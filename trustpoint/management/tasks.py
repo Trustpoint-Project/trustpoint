@@ -38,6 +38,23 @@ def forward_audit_events() -> None:
     forward_pending_events()
 
 
+def run_scheduled_backup() -> None:
+    """Queue a backup using the currently configured storage mode."""
+    from management.models import BackupOptions  # noqa: PLC0415
+    from management.models.backup import BackupJob  # noqa: PLC0415
+    from management.views.backup import BACKUP_JOB_STALE_AFTER, queue_backup  # noqa: PLC0415
+
+    options = BackupOptions.objects.filter(pk=1).first()
+    if options is None or not options.backup_schedule_enabled or not options.backup_interval_minutes:
+        return
+    if BackupJob.objects.filter(
+        succeeded__isnull=True,
+        created_at__gte=timezone.now() - BACKUP_JOB_STALE_AFTER,
+    ).exists():
+        return
+    queue_backup(upload=options.enable_sftp_storage)
+
+
 def build_docs_task(lock_path: str) -> None:
     """Build documentation outside the web worker and release the lock."""
     try:

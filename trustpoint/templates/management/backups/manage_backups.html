@@ -441,14 +441,44 @@
                     </div>
 
 
+                    <div class="border-top pt-4 mt-4">
+                        <h3 class="h6 mb-1">
+                            {% trans "Scheduled Backups" %}
+                        </h3>
+
+                        <p class="text-muted mb-3">
+                            {% trans "Automatically queue backups at a fixed interval. SFTP upload is used when SFTP storage is enabled." %}
+                        </p>
+
+                        <div class="form-check form-switch mb-3">
+                            {{ backup_options_form.backup_schedule_enabled }}
+                            {{ backup_options_form.backup_schedule_enabled.label_tag }}
+                            <div class="form-text">{{ backup_options_form.backup_schedule_enabled.help_text }}</div>
+                        </div>
+
+                        <div class="mb-3" id="form-field-backup_interval_minutes">
+                            {{ backup_options_form.backup_interval_minutes.label_tag }}
+                            {{ backup_options_form.backup_interval_minutes }}
+                            <div class="form-text">{{ backup_options_form.backup_interval_minutes.help_text }}</div>
+
+                            {% if backup_options_form.backup_interval_minutes.errors %}
+                                <div class="invalid-feedback d-block">
+                                    {% for error in backup_options_form.backup_interval_minutes.errors %}
+                                        {{ error }}
+                                    {% endfor %}
+                                </div>
+                            {% endif %}
+                        </div>
+                    </div>
+
                     <div class="d-flex flex-column flex-sm-row justify-content-between gap-2 border-top pt-4 mt-4">
                         <button
                             type="submit"
                             name="reset_backup_settings"
                             class="btn btn-outline-danger"
-                            {% if not has_saved_settings %}disabled{% endif %}
+                            {% if not has_saved_settings and not backup_options_form.initial.backup_schedule_enabled and not backup_options_form.initial.backup_interval_minutes %}disabled{% endif %}
                         >
-                            {% trans "Reset SFTP Settings" %}
+                            {% trans "Reset Backup Settings" %}
                         </button>
 
                         <button
@@ -456,7 +486,7 @@
                             name="save_backup_settings"
                             class="btn btn-primary"
                         >
-                            {% trans "Save SFTP Settings" %}
+                            {% trans "Save Backup Settings" %}
                         </button>
                     </div>
                 </form>
@@ -542,6 +572,31 @@
             );
 
             toggleSftpOptions();
+        }
+
+        const backupScheduleCheckbox = document.querySelector(
+            'input[name="backup_schedule_enabled"]'
+        );
+        const backupIntervalField = document.getElementById(
+            'form-field-backup_interval_minutes'
+        );
+
+        function toggleBackupInterval() {
+            if (!backupScheduleCheckbox || !backupIntervalField) {
+                return;
+            }
+            backupIntervalField.classList.toggle(
+                'd-none',
+                !backupScheduleCheckbox.checked
+            );
+        }
+
+        if (backupScheduleCheckbox && backupIntervalField) {
+            backupScheduleCheckbox.addEventListener(
+                'change',
+                toggleBackupInterval
+            );
+            toggleBackupInterval();
         }
     });
 </script>

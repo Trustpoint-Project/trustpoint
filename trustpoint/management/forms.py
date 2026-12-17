@@ -731,6 +731,8 @@ class BackupOptionsForm(ReplacementSecretModelForm[BackupOptions]):
         model = BackupOptions
         fields: ClassVar[list[str]] = [
             'enable_sftp_storage',
+            'backup_schedule_enabled',
+            'backup_interval_minutes',
             'host',
             'host_key',
             'port',
@@ -743,6 +745,8 @@ class BackupOptionsForm(ReplacementSecretModelForm[BackupOptions]):
         ]
         widgets: ClassVar[dict[str, Any]] = {
             'enable_sftp_storage': forms.CheckboxInput(attrs={'class': 'form-check-input', 'role': 'switch'}),
+            'backup_schedule_enabled': forms.CheckboxInput(attrs={'class': 'form-check-input', 'role': 'switch'}),
+            'backup_interval_minutes': forms.NumberInput(attrs={'class': 'form-control', 'min': 1}),
             'host': forms.TextInput(attrs={'class': 'form-control'}),
             'host_key': forms.Textarea(attrs={'class': 'form-control font-monospace', 'rows': 3}),
             'port': forms.NumberInput(attrs={'class': 'form-control'}),
@@ -772,6 +776,8 @@ class BackupOptionsForm(ReplacementSecretModelForm[BackupOptions]):
         if enable_sftp:
             self._validate_sftp_fields(cleaned)
             self._validate_authentication_fields(cleaned, auth)
+        if cleaned.get('backup_schedule_enabled') and not cleaned.get('backup_interval_minutes'):
+            self.add_error('backup_interval_minutes', _('An interval is required when scheduled backups are enabled.'))
 
         return cleaned
 

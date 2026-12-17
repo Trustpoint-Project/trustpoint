@@ -85,7 +85,7 @@ def _check_restored_archive(
         cursor.execute('CREATE SCHEMA public')
 
     config.restore_backup_archive_path = str(archive)
-    restore_operational_database_from_backup(config)
+    restore_operational_database_from_backup(config, confirm_unverified_raw_dump=True)
     snapshot = OperationalTargetInspector().inspect_database(target)
     assert snapshot.app_version == expected_version
     assert snapshot.setup_marker_present
@@ -129,7 +129,7 @@ def main() -> None:
             operational_db_password=settings.DATABASE_PASSWORD,
             restore_backup_archive_path=str(archive_path),
         )
-        restore_operational_database_from_backup(config)
+        restore_operational_database_from_backup(config, confirm_unverified_raw_dump=True)
         version, last_updated = _version_row(config)
         assert Version(version) == Version(settings.APP_VERSION)
 
@@ -138,7 +138,7 @@ def main() -> None:
         assert snapshot.setup_completed
 
         try:
-            restore_operational_database_from_backup(config)
+            restore_operational_database_from_backup(config, confirm_unverified_raw_dump=True)
         except DjangoValidationError as exception:
             if 'not empty' not in str(exception):
                 raise

@@ -103,6 +103,24 @@ class GetBackupFileDataTest(TestCase):
 
         self.assertEqual(data, {})
 
+    def test_get_backup_file_data_uses_manifest_created_at(self) -> None:
+        """Creation time comes from the manifest when available."""
+        from management.backup_artifacts import backup_manifest_path
+
+        payload = self.backup_dir / 'backup_manifest.dump.gz'
+        payload.write_bytes(b'payload')
+        backup_manifest_path(payload).write_text(
+            '{"manifest_version":1,"trustpoint_version":"1.0.0","database_engine":"postgresql",'
+            '"crypto_backend_kind":"software","app_secret_backend_kind":"software",'
+            '"payload_sha256":"' + 'a' * 64 + '","created_at":"2026-01-02T03:04:05Z"}'
+        )
+
+        with patch('management.views.backup.settings') as mock_settings:
+            mock_settings.BACKUP_FILE_PATH = self.backup_dir
+            data = get_backup_file_data(payload.name)
+
+        self.assertEqual(data['created_at'], '2026-01-02 03:04:05')
+
     def tearDown(self) -> None:
         """Clean up temporary directory."""
         self.temp_dir.cleanup()
@@ -266,6 +284,7 @@ class BackupManageViewTest(TestCase):
     ) -> None:
         """Test creating a backup and uploading via SFTP."""
         mock_settings.BACKUP_FILE_PATH = self.backup_dir
+        mock_settings.BACKUP_REMOTE_RETENTION_ENABLED = False
         mock_create_db_backup.return_value = 'backup_2025-10-30_12-00-00.dump.gz'
         mock_client = MagicMock()
         mock_client.remote_directory = '/remote/backups/'
@@ -289,6 +308,7 @@ class BackupManageViewTest(TestCase):
         filename = run_backup(upload=True)
         uploads = [args[1] for args, _ in mock_client.upload_file.call_args_list]
         self.assertEqual(uploads, [f'/remote/backups/{filename}.manifest.json', f'/remote/backups/{filename}'])
+        mock_client.prune_backups.assert_not_called()
 
     @patch('management.views.backup.create_db_backup')
     def test_create_sftp_backup_db_error(self, mock_create_db_backup: MagicMock) -> None:
@@ -540,13 +560,144 @@ class BackupManageViewTest(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn('backup_options_form', response.context)
 
+    def test_save_schedule_interval_creates_and_updates_schedule(self) -> None:
+        """Saving an interval creates one repeating schedule and clearing it removes the schedule."""
+        from django_q.models import Schedule
+
+        data = {
+            'save_backup_settings': '',
+            'backup_schedule_enabled': True,
+            'backup_interval_minutes': 30,
+            'auth_method': BackupOptions.AuthMethod.PASSWORD,
+            'remote_directory': '/remote/backups',
+        }
+        response = self.client.post(self.url, data)
+        self.assertEqual(response.status_code, 302)
+        schedule = Schedule.objects.get(name='scheduled_backup')
+        self.assertEqual(schedule.func, 'management.tasks.run_scheduled_backup')
+        self.assertEqual(schedule.schedule_type, Schedule.MINUTES)
+        self.assertEqual(schedule.minutes, 30)
+        self.assertEqual(schedule.repeats, -1)
+        next_run = schedule.next_run
+
+        response = self.client.post(self.url, data)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Schedule.objects.get(name='scheduled_backup').next_run, next_run)
+
+        data['backup_schedule_enabled'] = False
+        data['backup_interval_minutes'] = ''
+        response = self.client.post(self.url, data)
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Schedule.objects.filter(name='scheduled_backup').exists())
+
+    def test_save_interval_without_enabled_does_not_schedule(self) -> None:
+        """An interval alone does not enable scheduled backups."""
+        from django_q.models import Schedule
+
+        response = self.client.post(
+            self.url,
+            {
+                'save_backup_settings': '',
+                'backup_interval_minutes': 30,
+                'auth_method': BackupOptions.AuthMethod.PASSWORD,
+                'remote_directory': '/remote/backups',
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Schedule.objects.filter(name='scheduled_backup').exists())
+
+    @patch('management.views.backup.sync_backup_schedule', return_value=False)
+    def test_save_settings_reports_schedule_failure(self, _sync: MagicMock) -> None:
+        """Warn the user when the settings save but the schedule cannot be updated."""
+        response = self.client.post(
+            self.url,
+            {
+                'save_backup_settings': '',
+                'backup_schedule_enabled': True,
+                'backup_interval_minutes': 30,
+                'auth_method': BackupOptions.AuthMethod.PASSWORD,
+                'remote_directory': '/remote/backups',
+            },
+            follow=True,
+        )
+        self.assertContains(response, 'backup schedule could not be updated')
+
+    @patch('management.views.backup.queue_backup')
+    def test_scheduled_backup_uses_sftp_setting(self, enqueue: MagicMock) -> None:
+        """The scheduled task reads current options and queues the configured storage mode."""
+        from management.tasks import run_scheduled_backup
+
+        BackupOptions.objects.create(
+            pk=1,
+            enable_sftp_storage=True,
+            backup_schedule_enabled=True,
+            backup_interval_minutes=15,
+            host='localhost',
+            user='user',
+        )
+        run_scheduled_backup()
+        enqueue.assert_called_once_with(upload=True)
+
+    @patch('management.views.backup.queue_backup')
+    def test_scheduled_backup_runs_locally_when_sftp_disabled(self, enqueue: MagicMock) -> None:
+        """The scheduled task queues a local backup when SFTP storage is disabled."""
+        from management.tasks import run_scheduled_backup
+
+        BackupOptions.objects.create(
+            pk=1, enable_sftp_storage=False, backup_schedule_enabled=True, backup_interval_minutes=15
+        )
+        run_scheduled_backup()
+        enqueue.assert_called_once_with(upload=False)
+
+    @patch('management.views.backup.queue_backup')
+    def test_scheduled_backup_skips_while_job_is_pending(self, enqueue: MagicMock) -> None:
+        """A pending backup prevents scheduled runs from piling up in the queue."""
+        from management.models.backup import BackupJob
+        from management.tasks import run_scheduled_backup
+
+        BackupOptions.objects.create(
+            pk=1, enable_sftp_storage=False, backup_schedule_enabled=True, backup_interval_minutes=15
+        )
+        BackupJob.objects.create(pk='a' * 32)
+        run_scheduled_backup()
+        enqueue.assert_not_called()
+
+    def test_stale_pending_backup_job_reports_failed(self) -> None:
+        """A pending job without a running worker is reported as failed after the timeout window."""
+        import datetime as dt
+
+        from django.utils import timezone
+
+        from management.models.backup import BackupJob
+        from management.views.backup import BACKUP_JOB_STALE_AFTER, _backup_job
+
+        job = BackupJob.objects.create(pk='b' * 32)
+        BackupJob.objects.filter(pk=job.pk).update(
+            created_at=timezone.now() - BACKUP_JOB_STALE_AFTER - dt.timedelta(seconds=1)
+        )
+        assert _backup_job(job.pk) == {'job_id': job.pk, 'status': 'failed'}
+        job.refresh_from_db()
+        assert job.succeeded is False
+
     def test_reset_settings(self) -> None:
         """Test resetting backup settings."""
+        from django.utils import timezone
+        from django_q.models import Schedule
+
+        Schedule.objects.create(
+            name='scheduled_backup',
+            func='management.tasks.run_scheduled_backup',
+            schedule_type=Schedule.MINUTES,
+            minutes=30,
+            next_run=timezone.now(),
+        )
         # Create settings first
         BackupOptions.objects.create(
             host_key=SFTP_HOST_KEY,
             pk=1,
             enable_sftp_storage=True,
+            backup_schedule_enabled=True,
+            backup_interval_minutes=30,
             host='localhost',
             port=22,
             user='testuser',
@@ -560,8 +711,9 @@ class BackupManageViewTest(TestCase):
         messages = list(get_messages(response.wsgi_request))
         self.assertTrue(any('Backup settings have been reset' in str(message) for message in messages))
 
-        # Verify settings were deleted
+        # Verify settings and schedule were deleted
         self.assertFalse(BackupOptions.objects.filter(pk=1).exists())
+        self.assertFalse(Schedule.objects.filter(name='scheduled_backup').exists())
 
     def tearDown(self) -> None:
         """Clean up temporary directory."""

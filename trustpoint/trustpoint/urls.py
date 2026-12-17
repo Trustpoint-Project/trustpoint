@@ -21,14 +21,15 @@ Including another URLconf
 """
 
 from django.conf import settings
-from django.conf.urls.static import static
 from django.contrib import admin
-from django.urls import include, path
+from django.http import FileResponse, Http404, HttpRequest, HttpResponse
+from django.urls import include, path, re_path
 from django.utils import timezone
 from django.views.decorators.csp import csp_override
 from django.views.decorators.http import last_modified
 from django.views.decorators.vary import vary_on_cookie
 from django.views.i18n import JavaScriptCatalog
+from django.views.static import serve
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from drf_spectacular.views import (
     SpectacularAPIView,
@@ -61,10 +62,19 @@ class CustomTokenRefreshView(TokenRefreshView):
     serializer_class = RestTokenRefreshSerializer
 
 
+def _debug_media(request: HttpRequest, path: str) -> HttpResponse | FileResponse:
+    """Serve debug media except private backup artifacts."""
+    if path == 'backups' or path.startswith('backups/'):
+        msg = 'Backup files are not served as public media.'
+        raise Http404(msg)
+    return serve(request, path, document_root=str(settings.MEDIA_ROOT))
+
+
 if settings.DEBUG:
+    media_prefix = settings.MEDIA_URL.strip('/')
     urlpatterns = [
         path('admin/', admin.site.urls),
-        *static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT),
+        re_path(rf'^{media_prefix}/(?P<path>.*)$', _debug_media),
     ]
 else:
     urlpatterns = []

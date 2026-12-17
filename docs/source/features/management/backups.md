@@ -15,6 +15,12 @@ Available actions:
 - **Download (zip)** downloads selected backups as a zip archive.
 - **Delete** removes selected local backups.
 
+## Scheduled backups
+
+Enable **Enable scheduled backups** and set **Backup interval (minutes)** to queue
+a backup repeatedly at that interval. Scheduled backups are stored locally, and
+are also uploaded via SFTP when **Use SFTP storage** is enabled.
+
 ## Before upgrading
 
 Create a new local backup through **Management > Backups > Create Local Backup**
@@ -35,9 +41,11 @@ for the separate signing-key, software KEK, and HSM recovery requirements.
 
 The setup wizard accepts restore uploads up to 8 GiB. The same limit applies to
 the decrypted or decompressed payload. The bundled HTTPS proxy allows an
-additional 1 MiB for multipart form data. If the wizard already restored to the
-configured database, select **Replace the backup previously restored by this
-wizard** to restore another backup to that database.
+additional 1 MiB for multipart form data. Restore requires an empty target
+database. Uploading a raw `.dump` or `.dump.gz` without a manifest requires
+confirming an unverified raw dump; Trustpoint ZIP bundles and manifest-checked
+backups skip that confirmation. If a restore has already populated the target
+database, create or empty a database before restoring again.
 
 ## SFTP backup
 
@@ -107,5 +115,9 @@ not counted. It checks availability and age without verifying payload checksums 
 contacting SFTP storage. A missing backup directory is treated as no available backup.
 Repeated overdue checks update the same warning and preserve its status; a recent
 backup stops further warnings but does not automatically close the historical notification.
+
+Remote SFTP pruning is disabled by default. To enable it for a dedicated
+Trustpoint remote directory, set `TRUSTPOINT_BACKUP_REMOTE_RETENTION_ENABLED=true`;
+old remote backups are then pruned using the local backup age setting.
 
 Backups should be stored outside the Trustpoint host if they are required for disaster recovery. Protect backup files because they may contain sensitive Trustpoint configuration and PKI data.
