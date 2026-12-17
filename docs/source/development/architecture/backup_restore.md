@@ -23,12 +23,14 @@ Verify a supplied manifest sidecar before applying the database payload:
 - the manifest contains a payload SHA-256 digest;
 - the digest matches the payload bytes.
 
-The setup wizard can accept raw PostgreSQL dumps without a sidecar, but
-Trustpoint-created backups should retain it. A SHA-256 digest detects payload
-changes relative to the manifest; it does not authenticate a manifest supplied
-by an untrusted source. Restore only trusted, compatible backups. The reusable
-backup/restore workflow includes a manifest-verification step; inspect its actual
-execution result before treating it as release evidence.
+The setup wizard can accept raw PostgreSQL dumps without a sidecar only after
+the operator confirms an unverified raw dump; raw dumps are not checked for
+Trustpoint release or backend compatibility. Trustpoint-created backups should
+retain the manifest. A SHA-256 digest detects payload changes relative to the
+manifest; it does not authenticate a manifest supplied by an untrusted source.
+Restore only trusted, compatible backups. The reusable backup/restore workflow
+includes a manifest-verification step; inspect its actual execution result
+before treating it as release evidence.
 
 ## Django Signing Key
 

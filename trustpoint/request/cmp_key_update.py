@@ -86,13 +86,22 @@ def _validate_old_cert_id(context: CmpCertificateRequestContext, certificate: x5
             raise ValueError(msg)
 
 
+def get_original_protection_certificate(transaction: CmpTransactionModel) -> x509.Certificate | None:
+    """Return the protection certificate of the stored CMP request, if present."""
+    if not transaction.request_der:
+        return None
+    original, remainder = decoder.decode(bytes(transaction.request_der), asn1Spec=build_pki_message_spec())
+    if remainder or not original['extraCerts'].hasValue():
+        return None
+    return x509.load_der_x509_certificate(encoder.encode(original['extraCerts'][0]))
+
+
 def validate_signature_followup(context: CmpBaseRequestContext, transaction: CmpTransactionModel) -> None:
     """Bind key-update and IDevID initialization follow-ups to the original signer."""
-    original, remainder = decoder.decode(bytes(transaction.request_der), asn1Spec=build_pki_message_spec())
-    if remainder or not original['extraCerts'].hasValue() or context.client_certificate is None:
+    certificate = get_original_protection_certificate(transaction)
+    if certificate is None or context.client_certificate is None:
         msg = 'CMP transaction has no original protection certificate.'
         raise ValueError(msg)
-    certificate = x509.load_der_x509_certificate(encoder.encode(original['extraCerts'][0]))
     if certificate != context.client_certificate:
         msg = 'CMP follow-up must use the original protection certificate.'
         raise ValueError(msg)

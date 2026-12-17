@@ -82,7 +82,7 @@ def test_recent_backup_and_exact_boundary_do_not_warn(tmp_path, age):
     ):
         output = StringIO()
         call_command('check_backup_age', stdout=output)
-    assert 'Latest completed local backup' in output.getvalue()
+    assert 'Completed local backup found' in output.getvalue()
 
 
 def test_newest_completion_time_is_used_instead_of_file_mtime(tmp_path):
@@ -100,7 +100,7 @@ def test_setting_default_and_cli_override(tmp_path):
     ):
         output = StringIO()
         call_command('check_backup_age', max_age_days=3, stdout=output)
-        assert 'Latest completed local backup' in output.getvalue()
+        assert 'Completed local backup found' in output.getvalue()
         assert not NotificationModel.objects.filter(event='BACKUP_OVERDUE').exists()
         call_command('check_backup_age', stdout=StringIO())
         assert NotificationModel.objects.get(event='BACKUP_OVERDUE').message_data['max_age_days'] == 1

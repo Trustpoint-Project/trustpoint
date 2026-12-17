@@ -5,7 +5,7 @@
 
 import os
 from datetime import UTC, datetime, timedelta
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 from cryptography import x509
@@ -17,12 +17,15 @@ from pyasn1.codec.der import decoder, encoder
 from pyasn1.type import univ
 from pyasn1_modules import rfc4210
 from trustpoint_core.oid import AlgorithmIdentifier, SignatureSuite
+from trustpoint_core.serializer import CredentialSerializer
 
+from aoki.views import AokiServiceMixin
 from cmp.models import CmpTransactionModel
 from cmp.views import CmpRequestView
 from devices.models import DeviceModel
 from management.models import SecurityConfig
-from pki.models import CertificateModel, DevIdRegistration, IssuedCredentialModel, TruststoreModel
+from onboarding.enums import OnboardingProtocol
+from pki.models import CertificateModel, CredentialModel, DevIdRegistration, IssuedCredentialModel, TruststoreModel
 from pki.models.truststore import TruststoreOrderModel
 from pki.util.x509 import CertificateGenerator
 from request.authentication.cmp import CmpSignatureBasedInitializationAuthentication
@@ -30,6 +33,8 @@ from request.message_builder.cmp import CmpMessageBuilder, CmpPkiHeaderBuilding
 from request.message_responder.cmp import CmpMessageResponder
 from request.request_context import CmpBaseRequestContext, CmpCertificateRequestContext
 from request.tests.test_cmp_response_security import _exchange, _protect
+from workflows2.models import Workflow2Run
+from workflows2.services.dispatch import DispatchOutcome
 
 pytestmark = pytest.mark.django_db
 
@@ -57,9 +62,9 @@ def _sign(message, certificate, key, algorithm=AlgorithmIdentifier.RSA_SHA256):
     return message
 
 
-def _post(message, domain, operation):
+def _post(message, domain, operation, *, cert_profile=None):
     request = RequestFactory().post('/', encoder.encode(message), content_type='application/pkixcmp')
-    response = CmpRequestView().post(request, domain=domain.unique_name, operation=operation)
+    response = CmpRequestView().post(request, domain=domain.unique_name, operation=operation, cert_profile=cert_profile)
     assert response.status_code == 200, response.content
     reply, remainder = decoder.decode(response.content, asn1Spec=rfc4210.PKIMessage())
     assert not remainder
@@ -227,7 +232,7 @@ def idevid_transaction(cmp_device_with_onboarding):
             'subject': subject,
             'public_key': key.public_key(),
             'private_key': key,
-            'use_ir': True,
+            'use_initialization_request': True,
             'recipient_name': device.domain.issuing_ca.get_credential().get_certificate().subject.rfc4514_string(),
         },
     )
@@ -288,3 +293,87 @@ def test_idevid_polling_keeps_original_signer_and_transaction_scope(idevid_trans
     transaction.refresh_from_db()
     if invalid is None:
         assert bytes(transaction.last_server_nonce) == response['header']['senderNonce'].asOctets()
+
+
+@pytest.mark.parametrize('legacy_confirmation', [False, True])
+def test_aoki_approval_and_confirmation_use_original_owner(idevid_transaction, legacy_confirmation):
+    """Keep the original DevOwnerID through the waiting response, polling, and confirmation."""
+    enrollment, idevid, key, _, _ = idevid_transaction
+    domain = enrollment.domain
+    config = enrollment.device.onboarding_config
+    config.onboarding_protocol = OnboardingProtocol.AOKI
+    config.save(update_fields=['onboarding_protocol'])
+    original, _ = decoder.decode(bytes(enrollment.request_der), asn1Spec=rfc4210.PKIMessage())
+    original['header']['generalInfo'] = univ.noValue
+    _sign(original, idevid, key)
+    enrollment.delete()
+    SecurityConfig.objects.create(allow_imported_private_keys=True)
+    owner_cert, owner_key = CertificateGenerator.create_root_ca('Device owner')
+    owner = CredentialModel.save_credential_serializer(
+        CredentialSerializer(private_key=owner_key, certificate=owner_cert),
+        credential_type=CredentialModel.CredentialTypeChoice.DEV_OWNER_ID,
+    )
+    run = Workflow2Run.objects.create(
+        trigger_on='cmp.initialization', event_json={}, source_json={}, status=Workflow2Run.STATUS_AWAITING
+    )
+    dispatch = DispatchOutcome(status='blocked', run=run, instances=[])
+    with (
+        patch.object(AokiServiceMixin, 'get_owner_credential', return_value=owner),
+        patch('request.workflows2_handler.WorkflowDispatchService') as service,
+    ):
+        service.return_value.emit_event_outcome.return_value = dispatch
+        waiting = _post(original, domain, 'initialization', cert_profile='.aoki')
+
+    assert waiting['body'].getName() == 'ip', waiting.prettyPrint()
+    transaction = CmpTransactionModel.objects.get(transaction_id=enrollment.transaction_id)
+    verify_signature = CmpSignatureBasedInitializationAuthentication()._verify_protection_signature
+    assert transaction.status == CmpTransactionModel.Status.WAITING
+    assert transaction.owner_credential == owner
+    verify_signature(waiting, owner_cert)
+
+    poll, _ = _exchange('pollReq', 'pollRep')
+    poll['header']['transactionID'] = bytes.fromhex(transaction.transaction_id)
+    poll['header']['recipNonce'] = waiting['header']['senderNonce'].asOctets()
+    poll['body']['pollReq'][0]['certReqId'] = 0
+    still_waiting = _post(_sign(poll, idevid, key), domain, 'initialization', cert_profile='.aoki')
+    assert still_waiting['body'].getName() == 'pollRep'
+    verify_signature(still_waiting, owner_cert)
+
+    run.status = Workflow2Run.STATUS_APPROVED
+    run.save(update_fields=['status'])
+    poll['header']['recipNonce'] = still_waiting['header']['senderNonce'].asOctets()
+    issued = _post(_sign(poll, idevid, key), domain, 'initialization', cert_profile='.aoki')
+    transaction.refresh_from_db()
+    assert transaction.status == CmpTransactionModel.Status.ISSUED
+    assert issued['body']['ip']['response'][0]['certifiedKeyPair'].hasValue()
+    verify_signature(issued, owner_cert)
+
+    certificate = transaction.final_certificate.get_certificate_serializer().as_crypto()
+    confirmation, _ = _exchange('certConf', 'pkiconf')
+    confirmation['header']['transactionID'] = bytes.fromhex(transaction.transaction_id)
+    confirmation['header']['recipNonce'] = issued['header']['senderNonce'].asOctets()
+    confirmation['body']['certConf'][0]['certReqId'] = 0
+    confirmation['body']['certConf'][0]['certHash'] = certificate.fingerprint(certificate.signature_hash_algorithm)
+    if legacy_confirmation:
+        transaction.owner_credential = None
+        transaction.domain_name = '.aoki'
+        transaction.save(update_fields=['owner_credential', 'domain_name'])
+        config.onboarding_protocol = OnboardingProtocol.CMP_IDEVID
+        config.save(update_fields=['onboarding_protocol'])
+    with (
+        patch.object(AokiServiceMixin, 'get_owner_credential', return_value=owner) as device_owner,
+        patch.object(
+            AokiServiceMixin, 'get_domain_based_owner_credential', return_value=domain.issuing_ca.get_credential()
+        ) as domain_owner,
+    ):
+        confirmed = _post(_sign(confirmation, certificate, key), domain, 'initialization', cert_profile='.aoki')
+
+    if legacy_confirmation:
+        device_owner.assert_called_once_with(idevid)
+    else:
+        device_owner.assert_not_called()
+    domain_owner.assert_not_called()
+    assert confirmed['body'].getName() == 'pkiconf'
+    verify_signature(confirmed, owner_cert)
+    transaction.refresh_from_db()
+    assert transaction.confirmed_at is not None

@@ -75,7 +75,6 @@ from setup_wizard.backend_configuration import BackendConfigurationMixin
 from setup_wizard.backup_restore import (
     cleanup_staged_restore_archive,
     restore_operational_database_from_backup,
-    restore_target_identity,
     stage_restore_backup_archive,
     staged_restore_archive,
 )
@@ -2868,6 +2867,7 @@ class RestoreBackupImportView(ConnectExistingWizardMixin[RestoreBackupImportForm
             restore_operational_database_from_backup(
                 config_model,
                 backup_password=form.cleaned_data.get('backup_archive_password') or '',
+                confirm_unverified_raw_dump=bool(form.cleaned_data.get('confirm_unverified_raw_dump')),
             )
         except DjangoValidationError as exception:
             logger.warning('Database restore from uploaded setup-wizard backup failed: %s', exception)
@@ -2886,7 +2886,6 @@ class RestoreBackupImportView(ConnectExistingWizardMixin[RestoreBackupImportForm
         config_model.restore_backup_archive_path = ''
         config_model.restore_backup_archive_original_name = ''
         config_model.restore_backup_restored_at = timezone.now()
-        config_model.restore_backup_target = restore_target_identity(config_model)
         config_model.restore_backup_restore_error = ''
         config_model.restore_backup_import_submitted = True
         config_model.save(
@@ -2894,7 +2893,6 @@ class RestoreBackupImportView(ConnectExistingWizardMixin[RestoreBackupImportForm
                 'restore_backup_archive_path',
                 'restore_backup_archive_original_name',
                 'restore_backup_restored_at',
-                'restore_backup_target',
                 'restore_backup_restore_error',
                 'restore_backup_import_submitted',
             ]

@@ -24,7 +24,7 @@ from pki.security_policy import (
     signature_facts,
 )
 from request.profile_validator import ProfileValidator
-from request.request_context import BaseCertificateRequestContext, BaseRequestContext
+from request.request_context import BaseCertificateRequestContext, BaseRequestContext, CmpCertConfRequestContext
 from trustpoint.logger import LoggerMixin
 
 _CertRequest = x509.CertificateSigningRequest | CertificateBuilder
@@ -80,6 +80,10 @@ class CertificateProfileAuthorization(AuthorizationComponent, LoggerMixin):
             return
 
         requested_profile = context.cert_profile_str
+        is_aoki = context.domain_str == '.aoki' or getattr(context, 'is_aoki', False)
+        if is_aoki and requested_profile == '.aoki':
+            requested_profile = None
+            context.cert_profile_str = None
 
         if not context.domain:
             error_message = 'Domain information is missing in the context. Authorization denied.'
@@ -91,7 +95,7 @@ class CertificateProfileAuthorization(AuthorizationComponent, LoggerMixin):
             self.logger.warning('Certificate profile authorization failed: Device information is missing')
             raise ValueError(error_message)
 
-        if not requested_profile and context.domain_str == '.aoki':
+        if not requested_profile and is_aoki:
             # For AOKI requests, if no profile is specified, default to the domain credential profile
             requested_profile = context.domain.get_domain_credential_profile_name()
             context.cert_profile_str = requested_profile
@@ -234,7 +238,9 @@ class DevOwnerIDAuthorization(AuthorizationComponent, LoggerMixin):
         """Authorize the request based on the DevOwnerID corresponding to the client certificate."""
         if context.protocol != 'cmp':
             return
-        if context.domain_str != '.aoki':
+        if isinstance(context, CmpCertConfRequestContext) or context.owner_credential is not None:
+            return
+        if context.domain_str != '.aoki' and not getattr(context, 'is_aoki', False):
             return
 
         client_cert = context.client_certificate

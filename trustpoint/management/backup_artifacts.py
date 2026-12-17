@@ -55,21 +55,13 @@ def _normalized_database_engine() -> str:
 
 def _active_crypto_backend_kind() -> str:
     """Return the active crypto backend kind, or ``unconfigured``."""
-    backend_kind = (
-        CryptoProviderProfileModel.objects.filter(active=True)
-        .values_list('backend_kind', flat=True)
-        .first()
-    )
+    backend_kind = CryptoProviderProfileModel.objects.filter(active=True).values_list('backend_kind', flat=True).first()
     return str(backend_kind or 'unconfigured')
 
 
 def _active_app_secret_backend_kind() -> str:
     """Return the active app-secret backend kind, or ``unconfigured``."""
-    backend_kind = (
-        AppSecretBackendModel.objects.order_by('singleton_id')
-        .values_list('backend_kind', flat=True)
-        .first()
-    )
+    backend_kind = AppSecretBackendModel.objects.order_by('singleton_id').values_list('backend_kind', flat=True).first()
     return str(backend_kind or 'unconfigured')
 
 
@@ -79,6 +71,7 @@ def build_backup_manifest(backup_path: Path) -> TrustpointBackupManifest:
         msg = f'Backup payload does not exist: {backup_path}'
         raise FileNotFoundError(msg)
 
+    created_at = datetime.fromtimestamp(backup_path.stat().st_mtime, UTC)
     return TrustpointBackupManifest(
         manifest_version=SUPPORTED_BACKUP_MANIFEST_VERSION,
         trustpoint_version=str(settings.APP_VERSION),
@@ -89,7 +82,7 @@ def build_backup_manifest(backup_path: Path) -> TrustpointBackupManifest:
         encrypted=False,
         encryption='none',
         payload_sha256=sha256_file(backup_path),
-        created_at=datetime.now(UTC).isoformat().replace('+00:00', 'Z'),
+        created_at=created_at.isoformat().replace('+00:00', 'Z'),
     )
 
 
@@ -98,6 +91,7 @@ def write_backup_manifest(backup_path: Path) -> Path:
     manifest = build_backup_manifest(backup_path)
     manifest_path = backup_manifest_path(backup_path)
     manifest_path.write_bytes(manifest.to_json_bytes() + b'\n')
+    manifest_path.chmod(0o600)
     return manifest_path
 
 

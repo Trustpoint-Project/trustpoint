@@ -4,6 +4,7 @@
 """Django backup view."""
 
 import datetime as dt
+import logging
 import tarfile
 import zipfile
 from contextlib import ExitStack
@@ -18,14 +19,14 @@ from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.core.management import call_command
-from django.db import DatabaseError, transaction
+from django.db import DatabaseError, OperationalError, transaction
 from django.http import FileResponse, Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect
 from django.urls import reverse, reverse_lazy
 from django.utils import timezone
 from django.views.generic import ListView, View
 from django_filters.rest_framework import DjangoFilterBackend
-from django_q.models import Task
+from django_q.models import Schedule, Task
 from django_q.tasks import async_task
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, extend_schema_view
@@ -47,7 +48,10 @@ from management.serializer.backup import BackupFileSerializer, BackupJobSerializ
 from trustpoint.logger import LoggerMixin
 from trustpoint.views.base import SortableTableFromListMixin, UserPermissionRequiredMixin
 from users.permissions import AppPermissions
+from util.scheduling import upsert_schedule
 from util.sftp import SftpClient, SftpError
+
+logger = logging.getLogger(__name__)
 
 
 def _safe_backup_file_path(backup_dir: Path, filename: str) -> Path | None:
@@ -63,9 +67,6 @@ def _safe_backup_file_path(backup_dir: Path, filename: str) -> Path | None:
 
 def get_backup_file_data(filename: str) -> dict[str, Any]:
     """Retrieve metadata for a single backup file.
-
-    Args:
-        filename: Name of the backup file.
 
     Returns:
         A dict with keys:
@@ -85,11 +86,16 @@ def get_backup_file_data(filename: str) -> dict[str, Any]:
     except FileNotFoundError:
         return {}
     modified_dt = dt.datetime.fromtimestamp(stat.st_mtime, dt.UTC)
-    try:
-        created_at = load_backup_manifest(file_path).created_at
-        created_dt = dt.datetime.fromisoformat(created_at).astimezone(dt.UTC) if created_at else modified_dt
-    except (BackupManifestError, OSError, TypeError, ValueError):
-        created_dt = modified_dt
+    created_dt = modified_dt
+    manifest_path = backup_manifest_path(file_path)
+    if manifest_path.is_file():
+        try:
+            manifest_created_at = load_backup_manifest(file_path).created_at
+            if manifest_created_at:
+                parsed = dt.datetime.fromisoformat(manifest_created_at)
+                created_dt = parsed.astimezone(dt.UTC) if parsed.tzinfo is not None else parsed.replace(tzinfo=dt.UTC)
+        except (BackupManifestError, OSError, ValueError):
+            pass
     size_kb = stat.st_size / 1024
     return {
         'filename': filename,
@@ -120,17 +126,70 @@ def create_db_backup() -> str:
 
 BACKUP_JOB_FUNCTION = 'management.views.backup.run_backup'
 BACKUP_JOB_RETENTION = dt.timedelta(days=7)
+BACKUP_TASK_TIMEOUT_SECONDS = 900
+BACKUP_JOB_STALE_AFTER = dt.timedelta(seconds=BACKUP_TASK_TIMEOUT_SECONDS + 60)
+BACKUP_SCHEDULE_NAME = 'scheduled_backup'
+# shortcut: one schedule follows enable_sftp_storage; add per-mode schedules if independent intervals are needed.
+
+
+def sync_backup_schedule(*, enabled: bool, interval_minutes: int | None) -> bool:
+    """Create, update, or remove the periodic backup schedule, preserving its next run when unchanged."""
+    try:
+        with transaction.atomic():
+            if enabled and interval_minutes:
+                minutes = max(1, interval_minutes)
+                existing = Schedule.objects.filter(name=BACKUP_SCHEDULE_NAME).order_by('-pk').first()
+                unchanged = (
+                    existing is not None
+                    and existing.func == 'management.tasks.run_scheduled_backup'
+                    and existing.schedule_type == Schedule.MINUTES
+                    and existing.minutes == minutes
+                    and existing.repeats == -1
+                    and existing.next_run is not None
+                )
+                defaults = {
+                    'schedule_type': Schedule.MINUTES,
+                    'minutes': minutes,
+                    'repeats': -1,
+                    'kwargs': {'q_options': {'ack_failure': True, 'timeout': 900}},
+                }
+                if not unchanged:
+                    defaults['next_run'] = timezone.now() + dt.timedelta(minutes=minutes)
+                upsert_schedule(
+                    name=BACKUP_SCHEDULE_NAME,
+                    func='management.tasks.run_scheduled_backup',
+                    defaults=defaults,
+                )
+            else:
+                Schedule.objects.filter(name=BACKUP_SCHEDULE_NAME).delete()
+    except (OperationalError, RuntimeError, ValueError):
+        logger.warning('Could not synchronize the backup schedule.', exc_info=True)
+        return False
+    else:
+        return True
 
 
 @transaction.atomic
 def queue_backup(*, upload: bool = False) -> str:
     """Record accepted work in the same transaction as the ORM queue message."""
-    BackupJob.objects.filter(created_at__lt=timezone.now() - BACKUP_JOB_RETENTION).delete()
+    now = timezone.now()
+    BackupJob.objects.filter(created_at__lt=now - BACKUP_JOB_RETENTION).delete()
+    existing_job = (
+        BackupJob.objects.filter(
+            succeeded__isnull=True,
+            created_at__gte=now - BACKUP_JOB_STALE_AFTER,
+        )
+        .order_by('-created_at')
+        .values_list('pk', flat=True)
+        .first()
+    )
+    if existing_job is not None:
+        return existing_job
     task_id = str(
         async_task(
             BACKUP_JOB_FUNCTION,
             upload=upload,
-            timeout=900,
+            timeout=BACKUP_TASK_TIMEOUT_SECONDS,
             ack_failure=True,
             hook='management.views.backup.record_backup_result',
         )
@@ -162,7 +221,19 @@ def _backup_job(task_id: str) -> dict[str, Any]:
             return {'job_id': task_id, 'status': 'complete', 'filename': legacy_task.result}
         return {'job_id': task_id, 'status': 'failed'}
     if job.succeeded is None:
-        return {'job_id': task_id, 'status': 'pending'}
+        task = Task.objects.filter(pk=task_id).first()
+        if task is not None and task.stopped is not None:
+            job.succeeded = bool(task.success)
+            job.filename = str(task.result) if job.succeeded else ''
+            BackupJob.objects.update_or_create(
+                pk=task_id,
+                defaults={'succeeded': job.succeeded, 'filename': job.filename},
+            )
+        elif job.created_at < timezone.now() - BACKUP_JOB_STALE_AFTER:
+            job.succeeded = False
+            BackupJob.objects.filter(pk=task_id, succeeded__isnull=True).update(succeeded=False)
+        else:
+            return {'job_id': task_id, 'status': 'pending'}
     if job.succeeded:
         return {'job_id': task_id, 'status': 'complete', 'filename': job.filename}
     return {'job_id': task_id, 'status': 'failed'}
@@ -172,6 +243,8 @@ def run_backup(*, upload: bool) -> str:
     """Create the local artifact and optionally publish it to the configured SFTP server."""
     filename = create_db_backup()
     if not upload:
+        if not BackupOptions.objects.filter(pk=1, enable_sftp_storage=True).exists():
+            resolve_operational_issue('BACKUP_UPLOAD_FAILED')
         return filename
     try:
         options = BackupOptions.objects.get(pk=1, enable_sftp_storage=True)
@@ -195,6 +268,11 @@ def run_backup(*, upload: bool) -> str:
         # A visible payload marks completion. Publish it only after its manifest.
         client.upload_file(manifest, f'{remote_prefix}{manifest.name}')
         client.upload_file(payload, f'{remote_prefix}{filename}')
+        if settings.BACKUP_REMOTE_RETENTION_ENABLED:
+            try:
+                client.prune_backups(keep_days=settings.BACKUP_MAX_AGE_DAYS, keep_filename=filename)
+            except SftpError:
+                logger.warning('Could not prune expired SFTP backups.', exc_info=True)
     except (BackupOptions.DoesNotExist, SftpError):
         notify_operational_issue(
             'BACKUP_UPLOAD_FAILED',
@@ -348,9 +426,19 @@ class BackupManageView(UserPermissionRequiredMixin, SortableTableFromListMixin, 
                     action='saved',
                     details={'changed_fields': sorted(form.changed_data)},
                 )
-            msg = 'Backup settings saved successfully.'
-            self.logger.info(msg)
-            messages.success(request, msg)
+            if sync_backup_schedule(
+                enabled=saved.backup_schedule_enabled,
+                interval_minutes=saved.backup_interval_minutes,
+            ):
+                msg = 'Backup settings saved successfully.'
+                self.logger.info(msg)
+                messages.success(request, msg)
+            else:
+                msg = 'Backup settings saved, but the backup schedule could not be updated.'
+                self.logger.warning(msg)
+                messages.warning(request, msg)
+            if not saved.enable_sftp_storage:
+                resolve_operational_issue('BACKUP_UPLOAD_FAILED')
             return redirect(self.success_url)
 
         error_messages: list[str] = []
@@ -381,9 +469,15 @@ class BackupManageView(UserPermissionRequiredMixin, SortableTableFromListMixin, 
                     actor=request.user if request.user.is_authenticated else None,
                     action='reset',
                 )
-        msg = 'Backup settings have been reset.'
-        self.logger.warning(msg)
-        messages.warning(request, msg)
+        if sync_backup_schedule(enabled=False, interval_minutes=None):
+            msg = 'Backup settings have been reset.'
+            self.logger.warning(msg)
+            messages.warning(request, msg)
+        else:
+            msg = 'Backup settings have been reset, but the backup schedule could not be removed.'
+            self.logger.warning(msg)
+            messages.warning(request, msg)
+        resolve_operational_issue('BACKUP_UPLOAD_FAILED')
         # After reset, redirect to refresh the page with new default instance
         return redirect(self.success_url)
 
@@ -419,7 +513,7 @@ def backup_file_response(filename: str) -> FileResponse:
     manifest_path = backup_manifest_path(file_path)
     if manifest_path.is_file():
         with ExitStack() as stack:
-            output = stack.enter_context(TemporaryFile())
+            output = stack.enter_context(TemporaryFile(dir=backup_dir))
             _build_zip_backup_artifact(filename, file_path, manifest_path, output)
             output.seek(0)
             response = FileResponse(
@@ -468,8 +562,8 @@ def _backup_payload_paths(backup_dir: Path, filename: str) -> tuple[Path, Path |
 
 
 def _build_zip_backup_artifact(filename: str, path: Path, manifest_path: Path | None, output: BinaryIO) -> None:
-    """Write one self-contained ZIP artifact to the supplied file."""
-    with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as zip_archive:
+    """Write one self-contained ZIP artifact without recompressing backup payloads."""
+    with zipfile.ZipFile(output, 'w', zipfile.ZIP_STORED) as zip_archive:
         zip_archive.write(path, arcname=filename)
         if manifest_path is not None:
             zip_archive.write(manifest_path, arcname=manifest_path.name)
@@ -509,15 +603,19 @@ class BackupFilesDownloadMultipleView(UserPermissionRequiredMixin, View):
         backup_dir: Path = settings.BACKUP_FILE_PATH
         ext = archive_format.lower()
         with ExitStack() as stack:
-            output = stack.enter_context(TemporaryFile())
+            output = stack.enter_context(TemporaryFile(dir=backup_dir))
             has_files = False
-            with zipfile.ZipFile(output, 'w') if ext == 'zip' else tarfile.open(fileobj=output, mode='w:gz') as archive:
+            with (
+                zipfile.ZipFile(output, 'w', zipfile.ZIP_STORED)
+                if ext == 'zip'
+                else tarfile.open(fileobj=output, mode='w:gz', compresslevel=1)
+            ) as archive:
                 for filename in filenames:
                     payload_paths = _backup_payload_paths(backup_dir, filename)
                     if payload_paths is None:
                         continue
                     path, manifest_path = payload_paths
-                    with TemporaryFile() as artifact:
+                    with TemporaryFile(dir=backup_dir) as artifact:
                         artifact_name = _backup_artifact_filename(filename, 'zip' if ext == 'zip' else 'tar.gz')
                         if isinstance(archive, zipfile.ZipFile):
                             _build_zip_backup_artifact(filename, path, manifest_path, artifact)

@@ -87,6 +87,17 @@ class TestBackupFileApi:
         assert response.data['detail'] == 'Could not queue the backup.'
         assert 'disk full' not in response.data['detail']
 
+    def test_create_reuses_pending_backup_job(self, backup_client: APIClient) -> None:
+        """A duplicate backup request returns the pending job instead of queueing another."""
+        from management.models.backup import BackupJob
+
+        existing = BackupJob.objects.create(pk='c' * 32)
+        with patch('management.views.backup.async_task') as enqueue:
+            response = backup_client.post(reverse('backup-file-list'))
+        assert response.status_code == status.HTTP_202_ACCEPTED
+        assert response.data['job_id'] == existing.pk
+        enqueue.assert_not_called()
+
     def test_download_streams_the_file(self, backup_client: APIClient, backup_dir: Path) -> None:
         """The download is an attachment; without a manifest the raw dump is streamed."""
         response = backup_client.get(reverse('backup-file-download', args=[BACKUP_NAME]))

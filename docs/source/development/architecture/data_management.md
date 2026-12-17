@@ -34,22 +34,23 @@ The backup artifact includes metadata required to identify and validate the back
 
 **Setup Wizard:** Integrated restore during initial Trustpoint setup
    - Upload backup file during bootstrap phase
-   - Automatic database restoration
-   - Validates backup integrity before restoration
+   - Automatic database restoration into an empty target
+   - Validates manifest integrity and compatibility for Trustpoint ZIP bundles
+   - Raw dumps without a manifest require explicit confirmation and are not compatibility-checked
 
 ### Media Backup
 
 **Backup methods:**
 
 Trustpoint includes a dedicated backup module with the following capabilities:
-- **Local backup:** Manual backup creation and download via the web UI
-- **SFTP upload:** On-demand upload of a backup and its manifest to a remote SFTP server
-- **No scheduler or retention policy:** The operator must create backups on the required schedule and delete old copies
+- **Local backup:** Manual, API, and scheduled backup creation with configurable local retention
+- **SFTP upload:** On-demand and scheduled upload of a backup and its manifest to a remote SFTP server (remote pruning is opt-in)
+- **Retention:** Scheduled backups prune locally expired backups and can prune remote SFTP backups when enabled
 
 **Backup strategy:**
 1. Configure backup storage via the web UI (Management → Backups)
-2. Create and download a backup on the required schedule; use SFTP for offsite copies
-3. Delete old backups according to your own retention policy
+2. Create backups on the required schedule; use SFTP for offsite copies
+3. Keep required retention copies according to your own policy
 4. Monitor backup status and verify the manifest digest
 5. Test restore procedures regularly
 

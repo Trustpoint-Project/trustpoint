@@ -25,6 +25,8 @@ from request.authentication.base import (
     CompositeAuthentication,
     IDevIDAuthentication,
     ReenrollmentAuthentication,
+    resolve_request_ip,
+    update_device_ip_from_request,
 )
 from request.authentication.cmp import (
     CmpCertConfAuthentication,
@@ -169,7 +171,7 @@ def test_idevid_unexpected_error_is_normalized() -> None:
 def test_composite_rejects_invalid_ips_and_sets_http_error() -> None:
     auth = CompositeAuthentication()
     context = HttpBaseRequestContext(raw_message=Mock(META={'HTTP_X_FORWARDED_FOR': 'bad', 'REMOTE_ADDR': 'also-bad'}))
-    assert auth._resolve_request_ip(context) is None
+    assert resolve_request_ip(context) is None
     auth.add(Mock(authenticate=Mock(side_effect=ValueError('no'))))
     with pytest.raises(ValueError, match='All authentication methods'):
         auth.authenticate(context)
@@ -184,7 +186,7 @@ def test_composite_keeps_unchanged_ip_and_removes_component() -> None:
     auth.remove(component)
     device = Mock(ip_address='127.0.0.1', common_name='device')
     context = HttpBaseRequestContext(raw_message=Mock(META={'REMOTE_ADDR': '127.0.0.1'}), device=device)
-    auth._update_device_ip_from_request(context)
+    update_device_ip_from_request(context)
     device.save.assert_not_called()
 
 
@@ -548,6 +550,44 @@ def test_cmp_signature_initialization_passes_aoki_parameters() -> None:
         assert auth._authenticate_device(context, Mock(), []) is device
     assert authenticate.call_args.kwargs['domain'] is None
     assert authenticate.call_args.kwargs['onboarding_protocol'].name == 'AOKI'
+
+
+def test_cmp_signature_initialization_domain_scoped_aoki_uses_explicit_domain() -> None:
+    auth = CmpSignatureBasedInitializationAuthentication()
+    domain = Mock(unique_name='tenant-domain')
+    device = Mock(domain=domain)
+    context = CmpCertificateRequestContext(
+        protocol='cmp',
+        operation='initialization',
+        domain_str='tenant-domain',
+        domain=domain,
+        cert_profile_str='.aoki',
+        is_aoki=True,
+        raw_message=Mock(path='/.well-known/cmp/p/tenant-domain/.aoki/initialization'),
+    )
+    with patch(
+        'request.authentication.cmp.IDevIDAuthenticator.authenticate_idevid_from_x509', return_value=device
+    ) as authenticate:
+        assert auth._authenticate_device(context, Mock(), []) is device
+    assert auth._is_aoki_request(context) is True
+    assert authenticate.call_args.kwargs['domain'] is domain
+    assert authenticate.call_args.kwargs['onboarding_protocol'].name == 'AOKI'
+
+
+def test_domain_scoped_aoki_marker_normalizes_to_domain_credential_profile() -> None:
+    from request.message_parser.base import CertProfileParsing
+
+    context = CmpCertificateRequestContext(
+        protocol='cmp',
+        operation='initialization',
+        domain_str='tenant-domain',
+        domain=Mock(),
+        cert_profile_str='.aoki',
+        is_aoki=True,
+    )
+    context.domain.get_domain_credential_profile_name.return_value = 'domain_credential'
+    CertProfileParsing().parse(context)
+    assert context.cert_profile_str == 'domain_credential'
 
 
 def test_cmp_signature_initialization_rejects_wrong_onboarding_protocol_and_pki() -> None:
