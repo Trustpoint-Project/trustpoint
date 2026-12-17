@@ -195,6 +195,7 @@ def _env_bool(name: str, *, default: bool) -> bool:
 # SECURITY WARNING: don't run with debug turned on in production!
 # Debug output leaks settings and local variables, so it must be an explicit opt-in.
 DEBUG = _env_bool('TRUSTPOINT_DEBUG', default=False)
+BACKUP_REMOTE_RETENTION_ENABLED = _env_bool('TRUSTPOINT_BACKUP_REMOTE_RETENTION_ENABLED', default=False)
 DEVELOPMENT_ENV = not DOCKER_CONTAINER
 _management_command = sys.argv[1] if len(sys.argv) > 1 else None
 TRUSTPOINT_DEVELOPMENT_SERVER = not DOCKER_CONTAINER and (

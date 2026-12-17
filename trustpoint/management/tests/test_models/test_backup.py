@@ -28,9 +28,22 @@ class BackupOptionsModelTest(TestCase):
         self.assertEqual(BackupOptions.objects.count(), 1)
         self.assertEqual(BackupOptions.objects.first().host, 'updated_host')
 
+    def test_enabled_schedule_requires_interval(self) -> None:
+        """Scheduled backups cannot be enabled without an interval."""
+        with self.assertRaises(ValidationError):
+            BackupOptions.objects.create(backup_schedule_enabled=True)
+
 
 class BackupOptionsFormTest(TestCase):
     """Test suite for the BackupOptionsForm, ensuring validation logic."""
+
+    def test_enabled_schedule_without_interval_is_invalid(self) -> None:
+        """Scheduled backups need an interval when enabled."""
+        form = BackupOptionsForm(
+            data={'backup_schedule_enabled': True, 'auth_method': BackupOptions.AuthMethod.PASSWORD}
+        )
+        assert not form.is_valid()
+        assert 'backup_interval_minutes' in form.errors
 
     def test_invalid_sftp_configuration(self) -> None:
         """Test that enabling SFTP storage without providing required fields."""

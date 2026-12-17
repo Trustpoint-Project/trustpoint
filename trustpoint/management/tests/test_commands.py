@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from io import StringIO
 from pathlib import Path
 from threading import Event
@@ -589,6 +590,37 @@ class TrustpointBackupCommandTest(TestCase):
 
         assert 'path separators' in str(ctx.exception)
 
+    @patch('management.management.commands.trustpointbackup.write_backup_manifest')
+    @patch('management.management.commands.trustpointbackup.call_command')
+    def test_trustpointbackup_restricts_permissions_and_cleans_stale_deletes(
+        self, mock_call_command: MagicMock, mock_write_manifest: MagicMock
+    ) -> None:
+        """New backups are private and old interrupted deletes are cleaned up."""
+        backup_path = self.backup_dir / 'backup_current.dump.gz'
+        stale = self.backup_dir / f'.deleting-{"a" * 32}-backup_old.dump.gz'
+        stale.write_bytes(b'old')
+        stale_manifest = backup_manifest_path(self.backup_dir / 'backup_old.dump.gz')
+        stale_manifest.write_bytes(b'old manifest')
+
+        def dump(_name, _flag, name, _compress):
+            (self.backup_dir / name).write_bytes(b'backup')
+
+        def manifest(path):
+            target = backup_manifest_path(path)
+            target.write_bytes(b'manifest')
+            return target
+
+        mock_call_command.side_effect = dump
+        mock_write_manifest.side_effect = manifest
+        with patch('management.management.commands.trustpointbackup.time.time', return_value=time.time() + 7200):
+            call_command('trustpointbackup', '--filename=backup_current.dump.gz', stdout=StringIO())
+
+        assert not stale.exists()
+        assert not stale_manifest.exists()
+        assert (self.backup_dir.stat().st_mode & 0o777) == 0o700
+        assert (backup_path.stat().st_mode & 0o777) == 0o600
+        assert (backup_manifest_path(backup_path).stat().st_mode & 0o777) == 0o600
+
 
 class TrustpointBackupManifestCommandTest(TestCase):
     """Test suite for trustpointbackup_manifest command."""
@@ -633,6 +665,18 @@ class TrustpointBackupManifestCommandTest(TestCase):
             call_command('trustpointbackup_manifest', '--filename=../outside.dump.gz')
 
         assert 'path separators' in str(ctx.exception)
+
+    def test_manifest_created_at_uses_payload_mtime(self) -> None:
+        """Recreating a manifest does not make an old payload look new."""
+        import json
+
+        old = time.time() - 10 * 86400
+        os.utime(self.backup_file, (old, old))
+        with self.settings(BACKUP_FILE_PATH=self.backup_dir):
+            call_command('trustpointbackup_manifest', '--filename=sample.dump.gz', stdout=StringIO())
+
+        manifest = json.loads(backup_manifest_path(self.backup_file).read_text())
+        assert int(datetime.fromisoformat(manifest['created_at']).timestamp()) == int(old)
 
 
 class UpdateTlsCommandTest(TestCase):

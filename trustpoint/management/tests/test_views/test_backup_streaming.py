@@ -26,7 +26,7 @@ def backup_files(settings, tmp_path, monkeypatch):
 
     files = []
 
-    def temporary_file():
+    def temporary_file(*_args, **_kwargs):
         if len(files) > 1:
             assert files[-1].closed, 'Close the previous inner archive before building another'
         stream = TemporaryFile()

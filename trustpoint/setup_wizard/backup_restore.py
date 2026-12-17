@@ -349,7 +349,7 @@ def _extract_restore_bundle_if_needed(archive_path: Path) -> Path | None:
             verify_backup_manifest(payload_path)
             extracted = True
             return payload_path
-    except (BackupManifestError, OSError, zipfile.BadZipFile) as exc:
+    except (BackupManifestError, OSError, RuntimeError, zipfile.BadZipFile) as exc:
         msg = f'Backup bundle is invalid: {exc}'
         raise DjangoValidationError(msg) from exc
     finally:

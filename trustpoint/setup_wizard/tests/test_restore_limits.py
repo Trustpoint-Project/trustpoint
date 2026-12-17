@@ -39,3 +39,19 @@ def test_rejected_zip_cleans_all_extracted_files(tmp_path: Path, monkeypatch: py
         backup_restore._extract_restore_bundle_if_needed(archive)  # noqa: SLF001
 
     assert list(tmp_path.iterdir()) == [archive]
+
+
+def test_encrypted_zip_is_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Password-protected ZIP bundles produce a validation error instead of a crash."""
+    archive = tmp_path / 'backup.zip'
+    with zipfile.ZipFile(archive, 'w') as bundle:
+        bundle.writestr('backup.dump', b'PGDMP')
+        bundle.writestr('backup.dump.manifest.json', b'{}')
+    monkeypatch.setattr(backup_restore, 'restore_backup_staging_root', lambda: tmp_path)
+
+    def fail_open(*_args, **_kwargs):
+        raise RuntimeError('File is encrypted, password required')
+
+    monkeypatch.setattr(zipfile.ZipFile, 'open', fail_open)
+    with pytest.raises(ValidationError, match='invalid'):
+        backup_restore._extract_restore_bundle_if_needed(archive)  # noqa: SLF001

@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from django.core.exceptions import ValidationError
-from django.core.validators import MaxLengthValidator
+from django.core.validators import MaxLengthValidator, MinValueValidator
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 
@@ -42,6 +42,18 @@ class BackupOptions(models.Model):
         SSH_KEY = 'ssh_key', 'SSH Key'
 
     enable_sftp_storage = models.BooleanField(default=False, verbose_name=_('Use SFTP storage'))
+    backup_schedule_enabled = models.BooleanField(
+        default=False,
+        verbose_name=_('Enable scheduled backups'),
+        help_text=_('Enable automatic periodic backups.'),
+    )
+    backup_interval_minutes = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1)],
+        verbose_name=_('Backup interval (minutes)'),
+        help_text=_('Interval between scheduled backups. Leave empty to disable scheduled backups.'),
+    )
 
     host = models.CharField(max_length=255, verbose_name=_('Host'), blank=True)
     host_key = models.TextField(
@@ -102,9 +114,13 @@ class BackupOptions(models.Model):
         super().save(*args, **kwargs)
 
     def clean(self) -> None:
-        """Prevent the creation of more than one instance."""
+        """Prevent the creation of more than one instance and validate the schedule interval."""
         if BackupOptions.objects.exists() and not self.pk:
             msg = 'Only one BackupOptions instance is allowed.'
             raise ValidationError(msg)
+        if self.backup_schedule_enabled and not self.backup_interval_minutes:
+            raise ValidationError(
+                {'backup_interval_minutes': _('An interval is required when scheduled backups are enabled.')}
+            )
 
         return super().clean()

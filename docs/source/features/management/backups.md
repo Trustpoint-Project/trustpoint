@@ -15,6 +15,12 @@ Available actions:
 - **Download (zip)** downloads selected backups as a zip archive.
 - **Delete** removes selected local backups.
 
+## Scheduled backups
+
+Enable **Enable scheduled backups** and set **Backup interval (minutes)** to queue
+a backup repeatedly at that interval. Scheduled backups are stored locally, and
+are also uploaded via SFTP when **Use SFTP storage** is enabled.
+
 ## Before upgrading
 
 Create a new local backup through **Management > Backups > Create Local Backup**
@@ -107,5 +113,9 @@ not counted. It checks availability and age without verifying payload checksums 
 contacting SFTP storage. A missing backup directory is treated as no available backup.
 Repeated overdue checks update the same warning and preserve its status; a recent
 backup stops further warnings but does not automatically close the historical notification.
+
+Remote SFTP pruning is disabled by default. To enable it for a dedicated
+Trustpoint remote directory, set `TRUSTPOINT_BACKUP_REMOTE_RETENTION_ENABLED=true`;
+old remote backups are then pruned using the local backup age setting.
 
 Backups should be stored outside the Trustpoint host if they are required for disaster recovery. Protect backup files because they may contain sensitive Trustpoint configuration and PKI data.

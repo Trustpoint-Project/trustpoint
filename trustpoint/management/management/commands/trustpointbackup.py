@@ -61,6 +61,7 @@ class Command(BaseCommand):
             payload_started = False
             try:
                 backup_path.parent.mkdir(parents=True, exist_ok=True)
+                backup_path.parent.chmod(0o700)
                 # Keep this file in place so every process locks the same inode.
                 backup_lock = resources.enter_context((backup_path.parent / '.backup.lock').open('a'))
                 if not locks.lock(backup_lock, locks.LOCK_EX):
@@ -70,12 +71,13 @@ class Command(BaseCommand):
                     msg = f'Backup file already exists: {filename}'
                     raise CommandError(msg)  # noqa: TRY301
                 payload_started = True
-                for abandoned in backup_path.parent.glob('.pending-*'):
-                    if abandoned.is_file() or abandoned.is_symlink():
-                        abandoned.unlink(missing_ok=True)
+                _cleanup_staging_files(backup_path.parent)
                 call_command('dbbackup', '-o', pending_path.name, '-z')
+                pending_path.chmod(0o600)
                 write_backup_manifest(pending_path).replace(manifest_path)
+                manifest_path.chmod(0o600)
                 if pending_metadata.is_file():
+                    pending_metadata.chmod(0o600)
                     pending_metadata.replace(metadata_path)
                 pending_path.replace(backup_path)
             except Exception:
@@ -104,6 +106,35 @@ class Command(BaseCommand):
         self.stdout.write(f'Backup manifest written: {manifest_path.name}')
         for name in removed:
             self.stdout.write(f'Removed expired backup: {name}')
+
+
+STALE_DELETING_GRACE_SECONDS = 3600
+
+
+def _cleanup_staging_files(backup_dir: Path) -> None:
+    """Remove abandoned pending backups and stale interrupted delete files."""
+    for abandoned in backup_dir.glob('.pending-*'):
+        if abandoned.is_file() or abandoned.is_symlink():
+            abandoned.unlink(missing_ok=True)
+    _cleanup_stale_deleting_files(backup_dir)
+
+
+def _cleanup_stale_deleting_files(backup_dir: Path) -> None:
+    """Remove hidden backups left behind by an interrupted delete request."""
+    cutoff = time.time() - STALE_DELETING_GRACE_SECONDS
+    for staged in backup_dir.glob('.deleting-*'):
+        try:
+            if not (staged.is_file() or staged.is_symlink()) or staged.lstat().st_ctime >= cutoff:
+                continue
+            staged.unlink(missing_ok=True)
+            suffix = staged.name.removeprefix('.deleting-')
+            original_name = suffix.split('-', 1)[1] if '-' in suffix else ''
+            if original_name:
+                original_path = backup_dir / original_name
+                backup_manifest_path(original_path).unlink(missing_ok=True)
+                original_path.with_name(f'{original_name}.metadata').unlink(missing_ok=True)
+        except OSError:
+            continue
 
 
 def _prune_expired_backups(backup_dir: Path, *, keep_days: int, keep_path: Path) -> list[str]:
