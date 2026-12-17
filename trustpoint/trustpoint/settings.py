@@ -25,6 +25,7 @@ import django_stubs_ext
 from django.utils.csp import CSP
 from django.utils.translation import gettext_lazy as _
 
+from trustpoint.margo_config import parse_margo_domains
 from trustpoint.secret_key import development_secret_key, load_secret_key
 
 try:
@@ -99,6 +100,7 @@ BACKUP_MAX_AGE_DAYS = 7
 PUBLIC_PATHS = [
     '/.well-known/cmp',
     '/.well-known/est',
+    '/.well-known/margo',
     '/.well-known/scep',
     '/rest',
     '/api',
@@ -333,6 +335,11 @@ def _require_https_url(name: str, value: str, *, allow_path: bool = False) -> No
 
 
 TRUSTPOINT_PUBLIC_ORIGIN = _public_origin()
+TRUSTPOINT_MARGO_DEFAULT_DOMAIN = os.getenv('TRUSTPOINT_MARGO_DEFAULT_DOMAIN', '').strip()
+TRUSTPOINT_MARGO_DOMAINS = parse_margo_domains(
+    os.getenv('TRUSTPOINT_MARGO_DOMAINS', ''),
+    TRUSTPOINT_MARGO_DEFAULT_DOMAIN,
+)
 TRUSTPOINT_OAUTH_ISSUER = os.getenv('TRUSTPOINT_OAUTH_ISSUER', '').strip().rstrip('/') or TRUSTPOINT_PUBLIC_ORIGIN
 TRUSTPOINT_MCP_RESOURCE_URL = os.getenv('TRUSTPOINT_MCP_RESOURCE_URL', '').strip() or f'{TRUSTPOINT_PUBLIC_ORIGIN}/mcp'
 TRUSTPOINT_MCP_RATE_PER_MINUTE = int(os.getenv('TRUSTPOINT_MCP_RATE_PER_MINUTE', '300'))

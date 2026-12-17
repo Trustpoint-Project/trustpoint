@@ -43,7 +43,7 @@ from rest_framework_simplejwt.views import (
 from pki.views.issuing_cas import CrlDownloadView
 from users.oauth2_views import RestTokenRefreshSerializer, ServiceAccountTokenObtainPairView
 
-from .views import base
+from .views import base, margo
 from .views.prometheus import prometheus_metrics_view
 
 last_modified_date = timezone.now()
@@ -88,6 +88,9 @@ urlpatterns += [
     path('crl/<int:pk>.crl', CrlDownloadView.as_view(), name='crl-download-file'),
     path('.well-known/cmp/', include('cmp.urls')),
     path('.well-known/est/', include('est.urls')),
+    path('.well-known/margo', margo.discovery, name='margo-discovery-default'),
+    path('.well-known/margo/<str:slug>', margo.discovery, name='margo-discovery'),
+    path('.well-known/margo/<str:slug>/bundle.json', margo.bundle, name='margo-bundle'),
     path('.well-known/scep/', include('scep.urls')),
     path('rest/', include('rest_pki.urls')),
     path('aoki/', include('aoki.urls')),

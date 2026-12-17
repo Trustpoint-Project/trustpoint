@@ -86,4 +86,5 @@ scep
 rest_api
 service_accounts
 mcp
+margo
 ```
