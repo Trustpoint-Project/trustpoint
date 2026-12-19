@@ -67,7 +67,7 @@ services:
       - sftpgo_data:/srv/sftpgo
 
   webhook-echo:
-    image: mendhak/http-https-echo:43
+    image: mendhak/http-https-echo:44
     restart: unless-stopped
     ports:
       - "127.0.0.1:${WEBHOOK_ECHO_PORT:-8081}:8080"
