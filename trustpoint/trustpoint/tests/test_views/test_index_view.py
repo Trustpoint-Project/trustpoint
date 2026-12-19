@@ -28,7 +28,7 @@ class TestIndexView(TestCase):
 
         assert response.status_code == 302, 'Response should return status 302 for temporary redirection.'  # noqa: PLR2004
 
-        expected_url = reverse('home:dashboard')
+        expected_url = reverse('home:overview')
         assert response.url == expected_url, f"IndexView should redirect to '{expected_url}'."
 
     def test_index_view_url_resolves_correctly(self) -> None:

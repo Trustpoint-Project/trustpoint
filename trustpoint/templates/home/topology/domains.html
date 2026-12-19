@@ -1,0 +1,10 @@
+{% extends "home/topology/base.html" %}
+{% load i18n %}
+{% block trail %}<span>{% translate 'Domains' %}</span>{% endblock %}
+{% block canvas %}
+<h1>{% translate 'Domains' %}</h1>
+<section class="tp-boundary">
+    <h2>{% translate 'Records managed by this instance' %}</h2>
+    {% include "home/topology/domain_list.html" %}
+</section>
+{% endblock %}

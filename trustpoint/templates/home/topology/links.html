@@ -1,0 +1,3 @@
+{% for route, label in links.items %}
+    <a class="tp-tile" href="{% url route %}">{{ label }} <i class="bi bi-chevron-right" aria-hidden="true"></i></a>
+{% endfor %}

@@ -165,7 +165,7 @@ class CertificateTableView(
 
         if len(sort_params) > 1:
             first_sort_parameter = sort_params[0]
-            safe_base_url = str(reverse_lazy('pki:certificates'))
+            safe_base_url = request.path if 'record' in kwargs else str(reverse_lazy('pki:certificates'))
             new_url = f'{safe_base_url}?{urlencode({"sort": first_sort_parameter})}'
             return HttpResponseRedirect(new_url)
 
@@ -190,6 +190,8 @@ class CertificateTableView(
     def get_queryset(self) -> QuerySet[CertificateModel]:
         """Filter and sort the certificates queryset used by the list page."""
         base_qs = self.get_base_queryset()
+        if 'record' in self.kwargs:
+            base_qs = base_qs.filter(pk=self.kwargs['record'])
         filtered_qs = self.apply_filters(base_qs)
         sort_param = safe_sort_param(
             self.model,

@@ -92,10 +92,10 @@ class IndexViewIntegrationTests(TestCase):
         self.user = User.objects.create_user(username='testuser', password='testpass123')
         self.client.force_login(self.user)
 
-    def test_index_redirects_to_dashboard(self) -> None:
-        """Test that index redirects to dashboard."""
+    def test_index_redirects_to_overview(self) -> None:
+        """Test that index redirects to the overview."""
         url = reverse('home:index')
         response = self.client.get(url)
 
         assert response.status_code == 302  # Redirect
-        assert response.url == reverse('home:dashboard')
+        assert response.url == reverse('home:overview')

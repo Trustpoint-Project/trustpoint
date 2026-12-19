@@ -1,6 +1,8 @@
 {% extends 'shared/partials/filter_dropdown_base.html' %}
 
 {% block filter_fields %}
+{% if request.GET.scope %}<input type="hidden" name="scope" value="{{ request.GET.scope }}">{% endif %}
+{% if request.GET.record %}<input type="hidden" name="record" value="{{ request.GET.record }}">{% endif %}
 <div class="mb-3">
     <label
         for="{{ filter.form.unique_name.id_for_label }}"

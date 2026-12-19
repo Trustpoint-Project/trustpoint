@@ -1,0 +1,21 @@
+{% extends "home/topology/base.html" %}
+{% load i18n %}
+{% block trail %}<span>{% translate 'Workflows' %}</span>{% endblock %}
+{% block canvas %}
+<div class="tp-row">
+    <h1>{% translate 'Workflows' %}</h1>
+    <a class="tp-action" href="{% url 'workflows2:definitions_new' %}">+ {% translate 'Definition' %}</a>
+</div>
+<div class="tp-grid tp-groups">
+    {% for route, label in nav.workflows.items %}
+        <a class="tp-node" href="{% url route %}">
+            <span class="tp-group">{{ label }} ›</span>
+            {% if route == 'workflows2:waiting-list' %}
+                <span class="{% if workflow_waiting_approval_count %}tp-warning{% endif %}">{% translate 'Pending approvals' %} · {{ workflow_waiting_approval_count }}</span>
+                <span>{% translate 'Paused' %} · {{ workflow_waiting_paused_count }}</span>
+                <span class="{% if workflow_waiting_error_count %}tp-critical{% endif %}">{% translate 'Errors' %} · {{ workflow_waiting_error_count }}</span>
+            {% endif %}
+        </a>
+    {% endfor %}
+</div>
+{% endblock %}

@@ -202,6 +202,7 @@ class AbstractDeviceTableView(
         filter_keys = {
             'common_name',
             'domain',
+            'unassigned',
             'serial_number',
             'created_at_from',
             'created_at_to',

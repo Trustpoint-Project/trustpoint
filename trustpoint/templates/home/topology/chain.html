@@ -1,0 +1,13 @@
+{% load i18n %}
+<ol class="tp-chain">
+    {% for member in members %}
+        <li>
+            {% if cert.pk == member.pk %}
+                <strong aria-current="page">{{ member.name }} #{{ member.pk }} · {% translate 'Current' %}</strong>
+            {% else %}
+                <a class="tp-action" href="{% url 'home:path_certificate' credential primary member.pk %}{% querystring issuance=None show=None %}">{{ member.name }} #{{ member.pk }} ›</a>
+            {% endif %}
+            <span class="tp-{{ member.severity }}">{{ member.status }}{% if member.health == 'expiring' %} · {% translate 'Within 30 days' %} · {{ member.expires|date:"c" }}{% endif %}</span>
+        </li>
+    {% endfor %}
+</ol>

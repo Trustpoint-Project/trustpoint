@@ -1,0 +1,29 @@
+{% load i18n %}
+<form class="tp-search" method="get" action="{{ request.path }}" role="search">
+    {% if domain and request.GET.via == 'issuer' %}<input type="hidden" name="via" value="issuer">{% endif %}
+    <input type="search" class="form-control" name="q" value="{{ request.GET.q }}" placeholder="{% translate 'Find by name' %}" aria-label="{% translate 'Find by name' %}">
+    {% if device_types %}
+        <select class="form-select" name="type" aria-label="{% translate 'Device type' %}">
+            <option value="">{% translate 'All types' %}</option>
+            {% for value, label in device_types %}
+                <option value="{{ value }}" {% if value|stringformat:"s" == request.GET.type %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+        <select class="form-select" name="state" aria-label="{% translate 'Device state' %}">
+            <option value="">{% translate 'All states' %}</option>
+            {% for value, label in device_states %}
+                <option value="{{ value }}" {% if value|stringformat:"s" == request.GET.state %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+        <select class="form-select" name="sort" aria-label="{% translate 'Sort devices' %}">
+            <option value="severity">{% translate 'Severity first' %}</option>
+            <option value="name" {% if request.GET.sort == 'name' %}selected{% endif %}>{% translate 'Alphabetical' %}</option>
+        </select>
+        {% if not domain %}
+            <label><input type="checkbox" name="unassigned" value="1" {% if request.GET.unassigned == '1' %}checked{% endif %}> {% translate 'Unassigned' %}</label>
+        {% endif %}
+    {% endif %}
+    <button class="btn btn-outline-secondary" type="submit">{% translate 'Search' %}</button>
+    {% if request.GET %}<a class="tp-action" href="{{ request.path }}{% if domain and request.GET.via == 'issuer' %}?via=issuer{% endif %}">{% translate 'Clear' %}</a>{% endif %}
+    <span role="status">{% translate 'Matches' %} · {{ matches }}</span>
+</form>

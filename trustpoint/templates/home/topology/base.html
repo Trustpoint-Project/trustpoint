@@ -1,0 +1,11 @@
+{% extends "trustpoint/base.html" %}
+{% load i18n %}
+{% block content %}
+<div class="topology">
+    <nav aria-label="{% translate 'Breadcrumb' %}" class="tp-trail">
+        <a href="{% url 'home:overview' %}">{% translate 'Overview' %}</a>
+        {% block trail %}{% endblock %}
+    </nav>
+    {% block canvas %}{% endblock %}
+</div>
+{% endblock %}

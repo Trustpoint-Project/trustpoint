@@ -1,0 +1,8 @@
+{% load i18n %}
+{% if dense %}
+    {% if expanded %}
+        <a class="tp-action" href="{{ request.path }}{% querystring show=None %}">{% translate 'Show fewer' %}</a>
+    {% else %}
+        <a class="tp-action" href="{{ request.path }}{% querystring show='all' %}">{% translate 'Show all' %} ({{ matches }})</a>
+    {% endif %}
+{% endif %}

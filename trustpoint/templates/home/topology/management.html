@@ -1,0 +1,14 @@
+{% extends "home/topology/base.html" %}
+{% load i18n %}
+{% block trail %}<span>{% translate 'Management' %}</span>{% endblock %}
+{% block canvas %}
+<h1>{% translate 'Management' %}</h1>
+<div class="tp-grid tp-groups">
+    {% for title, links in sections.items %}
+        <section class="tp-stack">
+            <h2>{{ title }}</h2>
+            {% include "home/topology/links.html" with links=links %}
+        </section>
+    {% endfor %}
+</div>
+{% endblock %}

@@ -1,0 +1,66 @@
+{% extends "home/topology/base.html" %}
+{% load i18n %}
+{% block trail %}
+    {% if domain %}
+        {% if request.GET.via == 'issuer' and perms.users.manage_cas and domain.issuing_ca_id %}
+            <a href="{% url 'home:authorities' 'issuing' %}">{% translate 'Issuing CAs' %}</a>
+            <a href="{% url 'home:authority' domain.issuing_ca_id %}">{{ domain.issuing_ca.unique_name }}</a>
+        {% else %}
+            <a href="{% url 'home:domains' %}">{% translate 'Domains' %}</a>
+        {% endif %}
+        <span>{{ domain.unique_name }}</span>
+    {% else %}<span>{% translate 'All devices' %}</span>{% endif %}
+{% endblock %}
+{% block canvas %}
+{% if domain and perms.users.manage_cas and domain.issuing_ca_id %}
+    <a class="tp-context" href="{% url 'home:authority' domain.issuing_ca_id %}">{% translate 'Issuer' %} · {{ domain.issuing_ca.unique_name }}</a>
+{% endif %}
+<section class="tp-boundary {% if domain %}tp-domain{% endif %}">
+    <div class="tp-row">
+        {% if domain %}
+            <h1>{{ domain.unique_name }}</h1>
+            <a class="tp-action" href="{% url 'pki:domains-detail' domain.pk %}">{% translate 'Full details' %} ›</a>
+            <a class="tp-action" href="{% url 'pki:domains-config' domain.pk %}"><i class="bi bi-gear"></i> {% translate 'Configuration' %}</a>
+        {% else %}
+            <h1>{% translate 'All devices' %}</h1>
+        {% endif %}
+    </div>
+    {% if perms.users.manage_devices %}
+        <h2>{% translate 'Devices' %} · {{ total }}</h2>
+        <div class="tp-device-list">
+            {% include "home/topology/search.html" %}
+            <div class="tp-grid tp-groups">
+                {% for device, badges in device_rows %}
+                    {% url 'home:device' device.pk as detail %}
+                    <div class="tp-node">
+                        <a class="tp-domain-link" href="{{ detail }}{% if domain %}?via={{ via }}{% endif %}">
+                            <strong>{{ device.common_name }} ›</strong>
+                            <span class="tp-state-{{ device.topology_state }}">
+                                {% for value, label in device_states %}{% if value == device.topology_state %}{{ label }}{% endif %}{% endfor %}
+                            </span>
+                            {% if not domain %}
+                                {% if not device.domain_id %}<span>{% translate 'No domain assigned' %}</span>
+                                {% elif perms.users.manage_domains %}<span>{{ device.domain.unique_name }}</span>{% endif %}
+                            {% endif %}
+                            {% include "home/topology/protocols.html" %}
+                        </a>
+                        {% for card in badges|slice:":2" %}
+                            <a class="tp-tile tp-{{ card.severity }}" href="{{ detail }}?issuance={{ card.pk }}{% if domain %}&amp;via={{ via }}{% endif %}#issuance-{{ card.pk }}">
+                                {{ card.certificate_profile__display_name|default:card.certificate_profile__unique_name|default:card.common_name }} · {{ card.pk }} · {{ card.status }} ›
+                            </a>
+                        {% endfor %}
+                        {% if badges|length > 2 %}
+                            <a class="tp-action tp-{{ badges.2.severity }}" href="{{ detail }}{% if domain %}?via={{ via }}{% endif %}#credentials">
+                                +{{ badges|length|add:"-2" }} · {{ badges.2.status }} ›
+                            </a>
+                        {% endif %}
+                    </div>
+                {% empty %}
+                    <p>{% if total %}{% translate 'No matching devices' %}{% else %}{% translate 'No devices' %}{% endif %}</p>
+                {% endfor %}
+            </div>
+            {% include "home/topology/disclosure.html" %}
+        </div>
+    {% endif %}
+</section>
+{% endblock %}

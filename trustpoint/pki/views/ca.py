@@ -12,7 +12,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import ProtectedError, QuerySet
 from django.forms import Form
-from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
+from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
 from django.urls import reverse_lazy
 from django.utils import timezone
 from django.utils.translation import gettext as _
@@ -97,6 +97,24 @@ class CaTableView(UserPermissionRequiredMixin, ExportMixin, ContextDataMixin, Li
             .select_related('parent_ca', 'credential__certificate', 'certificate')
             .prefetch_related('domains')
         )
+        scope = self.request.GET.get('scope')
+        if scope in {'issuing', 'management'}:
+            role = CaModel.CaRole.ISSUING if scope == 'issuing' else CaModel.CaRole.MANAGEMENT
+            base_qs = base_qs.filter(ca_role=role).exclude(ca_type=CaModel.CaTypeChoice.KEYLESS)
+        elif scope == 'external':
+            base_qs = base_qs.filter(ca_type=CaModel.CaTypeChoice.KEYLESS)
+        elif scope:
+            raise Http404
+        if 'record' in self.request.GET:
+            record = self.request.GET['record']
+            if (
+                not record.isascii()
+                or not record.isdecimal()
+                or len(record) > len(str(2**63 - 1))
+                or int(record) >= 2**63
+            ):
+                raise Http404
+            base_qs = base_qs.filter(pk=int(record))
         return self.apply_filters(base_qs)
 
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
@@ -113,7 +131,10 @@ class CaTableView(UserPermissionRequiredMixin, ExportMixin, ContextDataMixin, Li
             ca_list = list(context.get(self.context_object_name, []))
 
         if ca_list:
-            ca_list = self._hierarchical_sort(ca_list)
+            filtered = context['filters_active'] or bool(
+                self.request.GET.get('scope') or self.request.GET.get('record')
+            )
+            ca_list = self._hierarchical_sort(ca_list, filtered=filtered)
 
             if context.get('page_obj'):
                 context['page_obj'].object_list = ca_list
@@ -122,18 +143,23 @@ class CaTableView(UserPermissionRequiredMixin, ExportMixin, ContextDataMixin, Li
 
         return context
 
-    def _hierarchical_sort(self, cas: list[CaModel]) -> list[CaModel]:
+    def _hierarchical_sort(self, cas: list[CaModel], *, filtered: bool = False) -> list[CaModel]:
         """Sort CAs hierarchically and set indentation while walking the tree.
 
         Args:
             cas: List of CA models to sort.
+            filtered: Include rows whose recorded parent is outside this filtered result.
 
         Returns:
             Hierarchically sorted list of CAs.
         """
         children_map: dict[int | None, list[CaModel]] = {}
+        # A filtered result can contain a child without its parent.
+        visible_ids = {ca.id for ca in cas} if filtered else set()
         for ca in cas:
             parent_id = ca.parent_ca.id if ca.parent_ca else None
+            if filtered and parent_id not in visible_ids:
+                parent_id = None
             if parent_id not in children_map:
                 children_map[parent_id] = []
             children_map[parent_id].append(ca)

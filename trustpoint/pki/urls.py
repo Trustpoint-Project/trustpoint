@@ -105,6 +105,7 @@ urlpatterns = [
         certificates.IssuingCaCertificateDownloadView.as_view(),
         name='certificate-issuing-ca-download',
     ),
+    path('certificates/record/<int:record>/', certificates.CertificateTableView.as_view(), name='certificate-record'),
     path('certificates/details/<int:pk>/', certificates.CertificateDetailView.as_view(), name='certificate-detail'),
     path('cas/', ca.CaTableView.as_view(), name='cas'),
     re_path(

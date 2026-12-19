@@ -2,6 +2,10 @@
 {% load i18n %}
 
 {% block content %}
+{% if view.kwargs.record %}
+    <a class="tp-action" href="{% url 'home:certificate' view.kwargs.record %}">← {% translate 'Certificate' %} · {{ view.kwargs.record }}</a>
+    <a class="tp-action" href="{% url 'pki:certificates' %}">{% translate 'All certificates' %} ›</a>
+{% endif %}
 <div class="card">
     <div class="card-header">
         <h1 class="mb-1">
@@ -34,7 +38,7 @@
         <button
             type="button"
             class="btn btn-outline-secondary tp-table-select-btn"
-            data-tp-url="download"
+            data-tp-url="{% if view.kwargs.record %}{% url 'pki:certificates' %}{% endif %}download"
         >
             {% trans 'Download Selected' %}
         </button>

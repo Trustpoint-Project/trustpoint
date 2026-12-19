@@ -1,0 +1,40 @@
+{% load i18n static %}
+{% if perms.users.manage_devices %}
+    <script defer src="{% static 'js/domain-previews.js' %}"></script>
+    <button hidden class="btn btn-outline-secondary" type="button" data-collapse-domains>{% translate 'Collapse all' %}</button>
+{% endif %}
+{% include "home/topology/search.html" %}
+<div class="tp-grid tp-groups">
+    {% for item in records %}
+        <div class="tp-stack">
+            {% if not ca and perms.users.manage_cas and item.issuing_ca_id %}
+                <a class="tp-context" href="{% url 'home:authority' item.issuing_ca_id %}">{% translate 'Issuer' %} · {{ item.issuing_ca.unique_name }}</a>
+            {% endif %}
+            <div class="tp-node tp-domain">
+                <div class="tp-domain-heading">
+                    <a class="tp-domain-link" href="{% url 'home:domain' item.pk %}{% if ca %}?via=issuer{% endif %}">
+                        <strong>{{ item.unique_name }} ›</strong>
+                        {% if perms.users.manage_devices %}<span>{% translate 'Devices' %} · {{ item.device_count }}</span>{% endif %}
+                        {% if not item.is_active %}<span>{% translate 'Inactive' %}</span>{% endif %}
+                    </a>
+                    {% if perms.users.manage_devices %}
+                        <button hidden class="btn btn-outline-secondary" type="button" aria-expanded="false" aria-controls="devices-{{ item.pk }}" aria-label="{% translate 'Device preview' %} · {{ item.unique_name }}">
+                            <i class="bi bi-chevron-down" aria-hidden="true"></i>
+                        </button>
+                    {% endif %}
+                </div>
+                {% if perms.users.manage_devices %}
+                    <div class="tp-preview" hidden id="devices-{{ item.pk }}">
+                        <p role="status" hidden>{% translate 'Loading devices…' %}</p>
+                        <div role="alert" hidden>
+                            {% translate 'Device preview unavailable.' %}
+                            <button type="button" class="btn btn-outline-secondary">{% translate 'Retry' %}</button>
+                        </div>
+                        <div class="tp-preview-content"></div>
+                    </div>
+                {% endif %}
+            </div>
+        </div>
+    {% empty %}<p>{% translate 'No matching domains' %}</p>{% endfor %}
+</div>
+{% include "home/topology/disclosure.html" %}

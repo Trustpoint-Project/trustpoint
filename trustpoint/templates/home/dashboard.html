@@ -3,7 +3,11 @@
 {% block content %}
 <div class="container-fluid" id="dashboard" data-date-format="{{ dashboard_date_format }}" data-timezone="{{ dashboard_timezone }}" data-overview-url="{% url 'home:dashboard_overview' %}" data-notifications-url="{% url 'home:dashboard_notifications' %}" data-analytics-url="{% url 'home:dashboard_analytics' %}" data-security-url="{% url 'home:dashboard_security' %}" data-device-list-url="{% url 'devices:devices' %}" data-ca-list-url="{% url 'pki:cas' %}" data-certificate-list-url="{% url 'pki:certificates' %}" data-tls-settings-url="{% url 'management:tls' %}" data-security-settings-url="{% url 'management:settings' %}?tab=security" data-crypto-settings-url="{% url 'management:backend_configuration' %}">
   <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
-    <div><h1 class="h3 mb-1">{% trans 'Dashboard' %}</h1></div>
+    <div><h1 class="h3 mb-1">{% trans 'Dashboard' %}</h1>
+      {% if perms.users.manage_domains and perms.users.manage_devices %}
+        <a href="{% url 'home:simplified_overview' %}">{% trans 'Simplified view' %}</a>
+      {% endif %}
+    </div>
     <div class="d-flex align-items-center gap-2"><span id="dashboard-freshness" class="small" role="status">{% trans 'Loading' %}...</span><button type="button" class="btn btn-outline-secondary btn-sm" id="dashboard-refresh">{% trans 'Refresh' %}</button></div>
   </div>
   <nav class="dashboard-tabs mb-3" role="tablist" aria-label="Dashboard areas">

@@ -5,11 +5,27 @@
 
 from django.urls import path
 
-from . import analytics, simplified_view, views
+from . import analytics, simplified_view, topology, topology_certificates, views
 
 app_name = 'home'
 urlpatterns = [
     path('', views.IndexView.as_view(), name='index'),
+    path('topology/', topology.overview, name='overview'),
+    path('topology/management/', topology.management, name='management'),
+    path('topology/workflows/', topology.workflows, name='workflows'),
+    path('topology/authorities/<slug:group>/', topology.authorities, name='authorities'),
+    path('topology/ca/<int:pk>/', topology.authority, name='authority'),
+    path('topology/domains/', topology.domains, name='domains'),
+    path('topology/domains/<int:pk>/', topology.domain, name='domain'),
+    path('topology/devices/', topology.devices, name='devices'),
+    path('topology/devices/<int:pk>/', topology.device, name='device'),
+    path('topology/devices/<int:device_id>/issuances/<int:pk>/', topology_certificates.issuance, name='issuance'),
+    path('topology/certificates/<int:pk>/', topology_certificates.CertificateTopology.as_view(), name='certificate'),
+    path(
+        'topology/credentials/<int:credential>/primary/<int:primary>/certificates/<int:pk>/',
+        topology_certificates.CertificateTopology.as_view(),
+        name='path_certificate',
+    ),
     path('dashboard_data/', views.DashboardChartsAndCountsView.as_view(), name='dashboard_data'),
     path('dashboard/', views.DashboardView.as_view(), name='dashboard'),
     path('dashboard/overview/', views.DashboardOverviewAPIView.as_view(), name='dashboard_overview'),

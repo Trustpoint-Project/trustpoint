@@ -3,6 +3,11 @@
 {% load internationalization_tags %}
 
 {% block content %}
+{% if filter.form.cleaned_data.issuing_ca and perms.users.manage_cas %}
+    <a class="tp-action" href="{% url 'home:authority' filter.form.cleaned_data.issuing_ca.pk %}">← {{ filter.form.cleaned_data.issuing_ca.unique_name }}</a>
+{% else %}
+    <a class="tp-action" href="{% url 'home:domains' %}">← {% translate 'Domains' %}</a>
+{% endif %}
 <div class="card">
     <div class="card-header">
         <h1 class="mb-1">
@@ -85,13 +90,15 @@
                                 </td>
 
                                 <td>
-                                    {{ domain.unique_name }}
+                                    <a href="{% url 'home:domain' domain.pk %}">{{ domain.unique_name }}</a>
                                 </td>
 
                                 <td>
-                                    <a href="{% url 'pki:issuing_cas-detail' domain.issuing_ca.pk %}">
+                                    {% if perms.users.manage_cas and domain.issuing_ca_id %}
+                                        <a href="{% url 'home:authority' domain.issuing_ca_id %}">{{ domain.issuing_ca.unique_name }}</a>
+                                    {% else %}
                                         {{ domain.issuing_ca.unique_name }}
-                                    </a>
+                                    {% endif %}
                                 </td>
 
                                 <td>

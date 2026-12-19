@@ -1,0 +1,276 @@
+# Copyright (c) 2026 The Trustpoint Project Authors
+# SPDX-License-Identifier: MIT
+
+"""Read-only topology scopes for the operational application."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from django.contrib.auth.decorators import login_required, permission_required
+from django.core.exceptions import PermissionDenied
+from django.db.models import Count, Q
+from django.db.models.functions import Lower
+from django.http import Http404
+from django.shortcuts import get_object_or_404, render
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.translation import gettext as _
+
+from devices.models import DeviceModel
+from onboarding.models import OnboardingProtocol
+from pki.models import CaModel, DomainModel, IssuedCredentialModel
+from users.permissions import AppPermissions as Perm
+
+from .templatetags.topology_navigation import topology_navigation
+from .topology_health import DeviceState, attach_paths, credential_cards, with_device_state
+
+if TYPE_CHECKING:
+    from django.db.models import QuerySet
+    from django.http import HttpRequest, HttpResponse
+
+PREVIEW_LIMIT = 25
+PREVIEW_SIZE = 10
+
+
+def _collection(request: HttpRequest, records: QuerySet[Any], **context: Any) -> dict[str, Any]:
+    """Apply disclosure to matching records, leaving the full scope intact."""
+    count = records.count()
+    dense = count > PREVIEW_LIMIT
+    expanded = request.GET.get('show') == 'all'
+    return {
+        **context,
+        'matches': count,
+        'dense': dense,
+        'expanded': expanded,
+        'records': records[:PREVIEW_SIZE] if dense and not expanded else records,
+    }
+
+
+@login_required
+def overview(request: HttpRequest) -> HttpResponse:
+    """Summarize permitted inventories without fetching individual records."""
+    context: dict[str, Any] = {}
+    if request.user.has_perm(Perm.MANAGE_CAS):
+        managed = CaModel.objects.exclude(ca_type=CaModel.CaTypeChoice.KEYLESS)
+        context.update(
+            managed.aggregate(
+                issuing=Count('pk', filter=Q(ca_role=CaModel.CaRole.ISSUING)),
+                management=Count('pk', filter=Q(ca_role=CaModel.CaRole.MANAGEMENT)),
+            )
+        )
+    if request.user.has_perm(Perm.MANAGE_DOMAINS):
+        context['domains'] = DomainModel.objects.count()
+    if request.user.has_perm(Perm.MANAGE_DEVICES):
+        context['devices'] = DeviceModel.objects.count()
+    return render(request, 'home/topology/overview.html', context)
+
+
+@login_required
+def management(request: HttpRequest) -> HttpResponse:
+    """Group management destinations without exposing inaccessible sections."""
+    nav = topology_navigation(request)
+    sections = {
+        title: nav[key]
+        for key, title in (('system', _('System')), ('access', _('Access')), ('monitoring', _('Monitoring')))
+        if key in nav
+    }
+    if not sections:
+        raise PermissionDenied
+    return render(request, 'home/topology/management.html', {'sections': sections})
+
+
+@permission_required(Perm.MANAGE_WORKFLOWS, raise_exception=True)
+def workflows(request: HttpRequest) -> HttpResponse:
+    """Show the workflow manager canvas. Approvers enter Waiting directly."""
+    return render(request, 'home/topology/workflows.html')
+
+
+@permission_required(Perm.MANAGE_CAS, raise_exception=True)
+def authorities(request: HttpRequest, group: str) -> HttpResponse:
+    """Show recorded hierarchy in the selected role or external group."""
+    groups = {
+        'issuing': (_('Issuing CAs'), CaModel.CaRole.ISSUING),
+        'management': (_('Management CAs'), CaModel.CaRole.MANAGEMENT),
+        'external': (_('Keyless CAs'), None),
+    }
+    if group not in groups:
+        raise Http404
+    title, role = groups[group]
+    records = CaModel.objects.select_related('parent_ca').order_by(Lower('unique_name'), 'pk')
+    if role is None:
+        records = records.filter(ca_type=CaModel.CaTypeChoice.KEYLESS)
+    else:
+        records = records.exclude(ca_type=CaModel.CaTypeChoice.KEYLESS).filter(ca_role=role)
+    records = records.filter(unique_name__icontains=request.GET.get('q', '').strip())
+    context = _collection(
+        request,
+        records,
+        title=title,
+        group=group,
+        keyless=CaModel.CaTypeChoice.KEYLESS,
+        topology_table=reverse('pki:cas', query={'scope': group}),
+    )
+    if role is not None:
+        context['external_parents'] = {
+            ca.parent_ca_id: ca.parent_ca.unique_name
+            for ca in context['records']
+            if ca.parent_ca and ca.parent_ca.ca_type == CaModel.CaTypeChoice.KEYLESS
+        }
+    return render(request, 'home/topology/authorities.html', context)
+
+
+def _domains(request: HttpRequest, records: QuerySet[DomainModel]) -> QuerySet[DomainModel]:
+    """Add only the relationships visible to this user."""
+    if request.user.has_perm(Perm.MANAGE_CAS):
+        records = records.select_related('issuing_ca')
+    if request.user.has_perm(Perm.MANAGE_DEVICES):
+        records = records.annotate(device_count=Count('devices'))
+    return records.filter(unique_name__icontains=request.GET.get('q', '').strip()).order_by(Lower('unique_name'), 'pk')
+
+
+@permission_required(Perm.MANAGE_CAS, raise_exception=True)
+def authority(request: HttpRequest, pk: int) -> HttpResponse:
+    """Display the authority's stored neighbors and available related tables."""
+    ca = get_object_or_404(CaModel.objects.select_related('parent_ca'), pk=pk)
+    external = ca.ca_type == CaModel.CaTypeChoice.KEYLESS
+    group = 'external' if external else ('management' if ca.is_management_ca else 'issuing')
+    table = reverse('pki:cas', query={'record': pk})
+    related = {table: ca.unique_name, reverse('pki:crls', query={'ca': pk}): _('CRLs')}
+    context: dict[str, Any] = {
+        'ca': ca,
+        'group': group,
+        'external': external,
+        'can_configure': ca.ca_type != CaModel.CaTypeChoice.AUTOGEN_ROOT,
+        'managed_children': ca.child_cas.exclude(ca_type=CaModel.CaTypeChoice.KEYLESS).order_by('unique_name'),
+        'external_children': ca.child_cas.filter(ca_type=CaModel.CaTypeChoice.KEYLESS).order_by('unique_name'),
+        'external_parent': ca.parent_ca and ca.parent_ca.ca_type == CaModel.CaTypeChoice.KEYLESS,
+        'related_tables': related,
+        'topology_table': table,
+    }
+    if (
+        request.user.has_perm(Perm.MANAGE_DOMAINS)
+        and ca.can_issue_endpoint_certificates
+        and ca.ca_type != CaModel.CaTypeChoice.AUTOGEN_ROOT
+    ):
+        related[reverse('pki:domains', query={'issuing_ca': pk})] = _('Domains')
+        context.update(_collection(request, _domains(request, ca.domains.all())))
+    return render(request, 'home/topology/authority.html', context)
+
+
+@permission_required(Perm.MANAGE_DOMAINS, raise_exception=True)
+def domains(request: HttpRequest) -> HttpResponse:
+    """List domains with their visible issuer and device count."""
+    context = _collection(request, _domains(request, DomainModel.objects.all()), topology_table=reverse('pki:domains'))
+    return render(request, 'home/topology/domains.html', context)
+
+
+def _device_records() -> QuerySet[DeviceModel]:
+    """Read display fields without fetching onboarding secrets."""
+    return DeviceModel.objects.select_related('domain', 'onboarding_config', 'no_onboarding_config').only(
+        'common_name',
+        'serial_number',
+        'device_type',
+        'domain__unique_name',
+        'onboarding_config__onboarding_status',
+        'onboarding_config__onboarding_protocol',
+        'onboarding_config__pki_protocols',
+        'no_onboarding_config__pki_protocols',
+    )
+
+
+def _devices(request: HttpRequest, domain: DomainModel | None = None) -> dict[str, Any]:
+    """Filter before disclosure, preserving actual membership for every visible record."""
+    records = _device_records()
+    table_query: dict[str, str] = {}
+    if domain:
+        records = records.filter(domain=domain)
+        table_query['domain'] = str(domain.pk)
+    elif request.GET.get('unassigned') == '1':
+        records = records.filter(domain__isnull=True)
+        table_query['unassigned'] = 'true'
+    total = records.count()
+    search = request.GET.get('q', '').strip()
+    if search:
+        records = records.filter(Q(common_name__icontains=search) | Q(serial_number__icontains=search))
+    types = DeviceModel.DeviceType.choices
+    selected_type = request.GET.get('type', '')
+    if selected_type in {str(value) for value, label in types}:
+        records = records.filter(device_type=int(selected_type))
+    as_of = timezone.now()
+    records = with_device_state(records, request.GET.get('state', ''), as_of)
+    order = [] if request.GET.get('sort') == 'name' else ['topology_state']
+    records = records.order_by(*order, Lower('common_name'), 'pk')
+    context = _collection(
+        request,
+        records,
+        total=total,
+        device_types=types,
+        device_states=DeviceState.choices,
+        topology_table=reverse('devices:devices', query=table_query),
+    )
+    visible = context['records']
+    cards = credential_cards([item.pk for item in visible], as_of)
+    if domain:
+        context['via'] = (
+            'issuer' if request.GET.get('via') == 'issuer' and request.user.has_perm(Perm.MANAGE_CAS) else 'domain'
+        )
+    context['device_rows'] = [(item, cards.get(item.pk, [])) for item in visible]
+    return context
+
+
+@permission_required(Perm.MANAGE_DEVICES, raise_exception=True)
+def devices(request: HttpRequest) -> HttpResponse:
+    """Open the cross-domain inventory, including devices with no recorded domain."""
+    return render(request, 'home/topology/devices.html', _devices(request))
+
+
+@permission_required(Perm.MANAGE_DOMAINS, raise_exception=True)
+def domain(request: HttpRequest, pk: int) -> HttpResponse:
+    """Display one domain and, when permitted, the devices belonging to it."""
+    record = get_object_or_404(DomainModel, pk=pk)
+    context: dict[str, Any] = {'domain': record}
+    if request.user.has_perm(Perm.MANAGE_DEVICES):
+        context.update(_devices(request, record))
+    else:
+        context['global_tables_only'] = True
+    return render(request, 'home/topology/devices.html', context)
+
+
+@permission_required(Perm.MANAGE_DEVICES, raise_exception=True)
+def device(request: HttpRequest, pk: int) -> HttpResponse:
+    """Inspect one device without exposing onboarding secrets or private keys."""
+    record = get_object_or_404(_device_records(), pk=pk)
+    lifecycle = 'devices:devices_certificate_lifecycle_management'
+    if record.device_type == DeviceModel.DeviceType.OPC_UA_GDS_PUSH:
+        lifecycle = 'devices:opc_ua_gds_push_certificate_lifecycle_management'
+    as_of = timezone.now()
+    cards = credential_cards([pk], as_of).get(pk, [])
+    selected = request.GET.get('issuance')
+    if selected and not any(str(card['pk']) == selected for card in cards):
+        raise Http404
+    dense = len(cards) > PREVIEW_LIMIT
+    expanded = request.GET.get('show') == 'all'
+    limit = PREVIEW_SIZE if dense and not expanded else len(cards)
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for index, card in enumerate(cards):
+        card['selected'] = str(card['pk']) == selected
+        if card['selected'] or index < limit:
+            is_domain = card['issued_credential_type'] == IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL
+            title = _('Domain credentials') if is_domain else _('Application credentials')
+            groups.setdefault(title, []).append(card)
+    attach_paths([card for group in groups.values() for card in group], as_of)
+    context = {
+        'device': record,
+        'zero_touch': record.onboarding_config
+        and record.onboarding_config.onboarding_protocol == OnboardingProtocol.AOKI,
+        'topology_table': reverse(lifecycle, kwargs={'pk': pk}),
+        'groups': groups,
+        'dense': dense,
+        'expanded': expanded,
+        'matches': len(cards),
+        'deployments': record.gds_push_certificate_mappings.filter(enabled=True).only(
+            'certificate_group_name', 'certificate_type_name', 'deployment_status'
+        ),
+    }
+    return render(request, 'home/topology/device.html', context)

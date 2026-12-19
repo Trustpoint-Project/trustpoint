@@ -48,6 +48,8 @@ class DeviceFilter(django_filters.FilterSet):
             'placeholder': _('Search…')
         })
     )
+    unassigned = django_filters.BooleanFilter(field_name='domain', lookup_expr='isnull')
+
     domain = django_filters.ModelChoiceFilter(
         queryset=DomainModel.objects.all(),
         label='Domain',

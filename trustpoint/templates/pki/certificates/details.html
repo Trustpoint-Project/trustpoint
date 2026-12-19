@@ -59,6 +59,9 @@
 
 
 {% block content %}
+{% url 'home:path_certificate' request.GET.credential request.GET.primary cert.pk as origin_url %}
+{% url 'home:certificate' cert.pk as certificate_url %}
+<a class="tp-action" href="{{ origin_url|default:certificate_url }}">← {% translate 'Certificate topology' %}</a>
 <div class="card">
     <div class="card-header">
         <h1 class="mb-1">

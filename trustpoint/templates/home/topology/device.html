@@ -1,0 +1,43 @@
+{% extends "home/topology/base.html" %}
+{% load i18n %}
+{% block trail %}
+    {% include "home/topology/device_trail.html" %}
+    <span>{{ device.common_name }}</span>
+{% endblock %}
+{% block canvas %}
+<div class="tp-row">
+    <h1>{{ device.common_name }}</h1>
+    <a class="tp-action" href="{{ topology_table }}">{% translate 'Lifecycle management' %} ›</a>
+</div>
+<p>{{ device.get_device_type_display }} · {{ device.serial_number|default:"—" }}</p>
+{% if device.domain_id and perms.users.manage_domains %}<a href="{% url 'home:domain' device.domain_id %}">{{ device.domain.unique_name }} ›</a>{% endif %}
+{% include "home/topology/protocols.html" %}
+{% for mapping in deployments %}
+    <p>{% translate 'Deployment' %} · {{ mapping.certificate_group_name }} {{ mapping.certificate_type_name }} · {{ mapping.get_deployment_status_display }}</p>
+{% endfor %}
+{% if zero_touch %}<a class="tp-action" href="{% url 'devices:zero_touch_credentials' %}">{% translate 'Zero-Touch Onboarding' %} ›</a>{% endif %}
+<section id="credentials">
+<h2>{% translate 'Issued credentials' %} · {{ matches }}</h2>
+{% for name, items in groups.items %}
+    <h3>{{ name }}</h3>
+    <div class="tp-grid tp-groups">
+        {% for card in items %}
+            <article id="issuance-{{ card.pk }}" class="tp-node">
+                <a class="tp-domain-link" href="{% url 'home:issuance' device.pk card.pk %}{% querystring issuance=None show=None %}">
+                    <strong>{{ card.common_name }} · {{ card.pk }} ›</strong>
+                    <span class="tp-{{ card.severity }}">{% translate 'Primary' %} · {{ card.status }}</span>
+                    {% if card.exception %}
+                        <span class="tp-{{ card.exception.severity }}">{% translate 'Chain' %} · {{ card.exception.count }} {{ card.exception.status }}</span>
+                    {% endif %}
+                </a>
+                <details {% if card.selected %}open{% endif %}>
+                    <summary>{% translate 'Profile and certificates' %}</summary>
+                    {% include "home/topology/credential_path.html" %}
+                </details>
+            </article>
+        {% endfor %}
+    </div>
+{% empty %}<p>{% translate 'No issued credentials' %}</p>{% endfor %}
+{% include "home/topology/disclosure.html" %}
+</section>
+{% endblock %}

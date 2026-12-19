@@ -3,6 +3,13 @@
 {% load static %}
 
 {% block content %}
+{% if filter.form.cleaned_data.domain and perms.users.manage_domains %}
+    <a class="tp-action" href="{% url 'home:domain' filter.form.cleaned_data.domain.pk %}">← {{ filter.form.cleaned_data.domain.unique_name }}</a>
+{% elif filter.form.cleaned_data.unassigned %}
+    <a class="tp-action" href="{% url 'home:devices' %}?unassigned=1">← {% translate 'Unassigned devices' %}</a>
+{% else %}
+    <a class="tp-action" href="{% url 'home:devices' %}">← {% translate 'All devices' %}</a>
+{% endif %}
 <div class="card">
     <div class="card-header">
         <h1 class="mb-1">

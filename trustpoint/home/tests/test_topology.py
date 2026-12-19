@@ -1,0 +1,219 @@
+# Copyright (c) 2026 The Trustpoint Project Authors
+# SPDX-License-Identifier: MIT
+
+"""Operational navigation and relationship regression tests."""
+
+from datetime import timedelta
+from http import HTTPStatus
+from typing import Any
+
+import pytest
+from bs4 import BeautifulSoup
+from django.contrib.auth.models import Permission
+from django.test import Client
+from django.urls import reverse
+from django.utils import timezone
+
+from devices.models import DeviceModel
+from home.topology_health import DeviceState
+from pki.models import CaModel, CertificateModel
+from pki.tests.credential_helpers import issue_test_credential
+
+pytestmark = pytest.mark.django_db
+
+
+def sign_in(client: Client, django_user_model: Any, *permissions: str) -> None:
+    """Sign in with only the requested permissions."""
+    user = django_user_model.objects.create_user(username='topology')
+    user.user_permissions.set(Permission.objects.filter(content_type__app_label='users', codename__in=permissions))
+    client.force_login(user)
+
+
+def test_overview_and_navigation(admin_client: Client) -> None:
+    """Both the landing redirect and operational destinations render."""
+    response = admin_client.get(reverse('home:index'), follow=True)
+    assert response.status_code == HTTPStatus.OK
+    assert response.redirect_chain[-1][0] == reverse('home:overview')
+    page = BeautifulSoup(response.content, 'html.parser')
+    assert not page.select('.tp-sidenav')
+    assert page.select_one('.tp-utilities a.btn')['href'] == reverse('pki:cas')
+    for route in ['management', 'workflows', 'devices', 'domains']:
+        url = reverse('home:' + route)
+        assert page.select_one(f'main a[href="{url}"]')
+        assert admin_client.get(url).status_code == HTTPStatus.OK
+
+
+def test_approver_only_sees_waiting(client: Client, django_user_model: Any) -> None:
+    """An approver may enter the queue but cannot browse unrelated scopes."""
+    sign_in(client, django_user_model, 'approve_workflows')
+    response = client.get(reverse('home:overview'))
+    assert response.status_code == HTTPStatus.OK
+    assert reverse('workflows2:waiting-list').encode() in response.content
+    assert reverse('workflows2:definitions_list').encode() not in response.content
+    assert reverse('home:devices').encode() not in response.content
+    for route in ['workflows', 'management', 'devices', 'domains']:
+        assert client.get(reverse('home:' + route)).status_code == HTTPStatus.FORBIDDEN
+
+
+def test_drill_down(admin_client: Client, tls_client_credential_instance: dict[str, Any]) -> None:
+    """Follow a stored CA, domain, device and issued credential through the new pages."""
+    data = tls_client_credential_instance
+    ca, domain, device = data['issuing_ca'], data['domain'], data['device']
+    group = admin_client.get(reverse('home:authorities', args=['issuing']))
+    assert ca.unique_name.encode() in group.content
+    authority = admin_client.get(reverse('home:authority', args=[ca.pk]))
+    assert domain.unique_name.encode() in authority.content
+    members = admin_client.get(reverse('home:domain', args=[domain.pk]))
+    assert device.common_name.encode() in members.content
+    assert b'Manual' in members.content
+    badge = BeautifulSoup(members.content, 'html.parser').select_one('a[href*="?issuance="]')
+    selected = admin_client.get(badge['href'])
+    issuance = data['issued_credential'].pk
+    assert BeautifulSoup(selected.content, 'html.parser').select_one(f'#issuance-{issuance} details[open]')
+    missing = admin_client.get(reverse('home:device', args=[device.pk]), {'issuance': 'missing'})
+    assert missing.status_code == HTTPStatus.NOT_FOUND
+    detail = admin_client.get(reverse('home:device', args=[device.pk]))
+    assert b'Fixture TLS Client Credential' in detail.content
+    assert (
+        reverse('pki:certificate-detail', args=[data['issued_credential'].credential.certificate_id]).encode()
+        in detail.content
+    )
+
+
+def test_dense_device_scope(client: Client, django_user_model: Any, device_instance: dict[str, Any]) -> None:
+    """Membership filters run before disclosure and carry through to the table."""
+    full_count, preview_count = 26, 10
+    sign_in(client, django_user_model, 'manage_devices')
+    DeviceModel.objects.bulk_create([DeviceModel(common_name=f'pump-{i:02}') for i in range(full_count)])
+    url = reverse('home:devices')
+    response = client.get(url, {'unassigned': '1'})
+    assert len(response.context['records']) == preview_count
+    assert response.context['matches'] == full_count
+    assert b'Show all (26)' in response.content
+    assert device_instance['domain'].unique_name.encode() not in client.get(url, {'show': 'all'}).content
+    assert len(client.get(url, {'unassigned': '1', 'show': 'all'}).context['records']) == full_count
+    result = client.get(url, {'q': 'pump-25'})
+    assert b'pump-25' in result.content
+    assert b'Show all' not in result.content
+    table = client.get(response.context['topology_table'])
+    assert table.context['paginator'].count == full_count
+
+
+def test_filtered_ca_table_keeps_children(admin_client: Client, issuing_ca_instance: dict[str, Any]) -> None:
+    """A child remains visible even when its external parent is outside the scope."""
+    child = issuing_ca_instance['issuing_ca']
+    parent = CaModel(
+        unique_name='external-parent', ca_type=CaModel.CaTypeChoice.KEYLESS, certificate=child.credential.certificate
+    )
+    CaModel.objects.bulk_create([parent])
+    CaModel.objects.filter(pk=child.pk).update(parent_ca=parent)
+    group = admin_client.get(reverse('home:authorities', args=['issuing']))
+    page = BeautifulSoup(group.content, 'html.parser')
+    parent_link = page.select_one(f'main a[href="{reverse("home:authority", args=[parent.pk])}"]')
+    assert parent_link and not parent_link.find_parent(class_='tp-boundary')
+    assert page.select_one(f'.tp-boundary a[href="{reverse("home:authority", args=[child.pk])}"]')
+    url = reverse('pki:cas')
+    for query in ({'scope': 'issuing'}, {'record': str(child.pk)}):
+        response = admin_client.get(url, query)
+        assert list(response.context['cas']) == [child]
+        assert parent.unique_name.encode() in response.content
+    assert admin_client.get(url, {'record': 'invalid'}).status_code == HTTPStatus.NOT_FOUND
+    assert admin_client.get(url, {'scope': 'unknown'}).status_code == HTTPStatus.NOT_FOUND
+
+
+def test_domain_preview_scope(admin_client: Client, device_instance: dict[str, Any]) -> None:
+    """Preview links keep the selected issuer, full membership and per-domain search."""
+    domain = device_instance['domain']
+    count = 26
+    DeviceModel.objects.bulk_create([DeviceModel(common_name=f'line-{i:02}', domain=domain) for i in range(count)])
+    DeviceModel.objects.create(common_name='line-unassigned')
+    authority = admin_client.get(reverse('home:authority', args=[domain.issuing_ca_id]))
+    page = BeautifulSoup(authority.content, 'html.parser')
+    url = reverse('home:domain', args=[domain.pk])
+    assert page.select_one('.tp-domain-link')['href'] == url + '?via=issuer'
+    assert page.select_one('.tp-preview')['id'] == f'devices-{domain.pk}'
+    response = admin_client.get(url, {'via': 'issuer', 'q': 'line-'})
+    assert response.context['total'] == count + 1
+    assert response.context['matches'] == count
+    preview = BeautifulSoup(response.content, 'html.parser').select_one('.tp-device-list')
+    assert preview.select_one('input[name="via"]')['value'] == 'issuer'
+    destination = preview.select_one('a[href*="show=all"]')['href']
+    assert destination.startswith(url + '?')
+    expanded = admin_client.get(destination)
+    assert len(expanded.context['records']) == count
+    assert b'line-unassigned' not in expanded.content
+    assert b'line-25' in expanded.content
+    detail = admin_client.get(preview.select_one('.tp-node a.tp-domain-link')['href'])
+    trail = BeautifulSoup(detail.content, 'html.parser').select_one('.tp-trail')
+    assert trail.select_one(f'a[href="{url}?via=issuer"]')
+
+
+def test_domain_only_has_no_device_preview(
+    client: Client, django_user_model: Any, device_instance: dict[str, Any]
+) -> None:
+    """Domain access alone cannot reveal devices via a preview or a direct link."""
+    sign_in(client, django_user_model, 'manage_domains')
+    page = client.get(reverse('home:domains'))
+    assert b'tp-preview' not in page.content
+    detail = client.get(reverse('home:domain', args=[device_instance['domain'].pk]))
+    assert b'tp-device-list' not in detail.content
+    assert b'domain-previews.js' not in detail.content
+    header = BeautifulSoup(detail.content, 'html.parser').select_one('.tp-utilities')
+    assert header.select_one('button.dropdown-toggle').get_text(strip=True) == 'Global tables'
+
+
+def test_severity_precedes_preview(admin_client: Client, tls_client_credential_instance: dict[str, Any]) -> None:
+    """An expired primary ranks before neutral devices even outside the alphabetical preview."""
+    data = tls_client_credential_instance
+    device = data['device']
+    DeviceModel.objects.bulk_create([DeviceModel(common_name=f'aaa-{i:02}') for i in range(25)])
+    certificate = data['issued_credential'].credential.certificate
+    now = timezone.now()
+    CertificateModel.objects.filter(pk=certificate.pk).update(
+        not_valid_before=now - timedelta(days=30), not_valid_after=now - timedelta(days=1)
+    )
+    url = reverse('home:devices')
+    assert admin_client.get(url).context['records'][0] == device
+    assert device not in admin_client.get(url, {'sort': 'name'}).context['records']
+    assert list(admin_client.get(url, {'state': DeviceState.CRITICAL.value}).context['records']) == [device]
+    CertificateModel.objects.filter(pk=certificate.pk).update(not_valid_after=now + timedelta(days=3))
+    assert list(admin_client.get(url, {'state': DeviceState.WARNING.value}).context['records']) == [device]
+    CertificateModel.objects.filter(pk=certificate.pk).update(not_valid_after=now + timedelta(days=10))
+    assert list(admin_client.get(url, {'state': DeviceState.ACTIVE.value}).context['records']) == [device]
+
+
+def test_repeated_profiles_have_distinct_badges(
+    admin_client: Client, tls_client_credential_instance: dict[str, Any]
+) -> None:
+    """The two worst issuances keep separate links and the remainder opens the complete group."""
+    data = tls_client_credential_instance
+    device = data['device']
+    second = issue_test_credential(device, 'tls_client', common_name='Second client')
+    third = issue_test_credential(device, 'tls_client', common_name='Third client')
+    now = timezone.now()
+    CertificateModel.objects.filter(pk=third.credential.certificate_id).update(
+        not_valid_before=now - timedelta(days=30), not_valid_after=now - timedelta(days=1)
+    )
+    response = admin_client.get(reverse('home:devices'))
+    page = BeautifulSoup(response.content, 'html.parser')
+    detail = reverse('home:device', args=[device.pk])
+    badges = page.select('.tp-device-list a[href*="?issuance="]')
+    assert [link['href'] for link in badges] == [
+        f'{detail}?issuance={pk}#issuance-{pk}' for pk in [third.pk, data['issued_credential'].pk]
+    ]
+    assert page.select_one(f'a[href="{detail}#credentials"]')
+    group = BeautifulSoup(admin_client.get(detail).content, 'html.parser')
+    assert group.select_one(f'#issuance-{second.pk}')
+    assert not group.select('details[open]')
+
+
+def test_table_row_links(admin_client: Client, device_instance: dict[str, Any]) -> None:
+    """The three inventory tables link back to the corresponding stored objects."""
+    for table, route, key in [
+        ('pki:cas', 'home:authority', 'issuing_ca'),
+        ('pki:domains', 'home:domain', 'domain'),
+        ('devices:devices', 'home:device', 'device'),
+    ]:
+        page = BeautifulSoup(admin_client.get(reverse(table)).content, 'html.parser')
+        target = reverse(route, args=[device_instance[key].pk])
+        assert page.select_one(f'tbody a[href="{target}"]')
