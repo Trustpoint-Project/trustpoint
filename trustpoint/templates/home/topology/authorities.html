@@ -1,5 +1,5 @@
 {% extends "home/topology/base.html" %}
-{% load i18n %}
+{% load i18n topology_navigation %}
 {% block trail %}<span>{{ title }}</span>{% endblock %}
 {% block canvas %}
 <h1>{{ title }}</h1>
@@ -20,8 +20,10 @@
                     <strong>{{ ca.unique_name }} ›</strong>
                     {% if ca.parent_ca_id and ca.parent_ca.ca_type == keyless %}<span>{% translate 'External parent' %} · {{ ca.parent_ca.unique_name }}</span>{% endif %}
                     <span>{{ ca.get_ca_type_display }}</span>
+                    {% include "home/topology/ca_health.html" with health=health|summary_for:ca.pk %}
                     {% if not ca.is_active %}<span>{% translate 'Inactive' %}</span>{% endif %}
                 </a>
+                {% include "home/topology/ca_gear.html" %}
             </div>
         {% empty %}<p>{% translate 'No matching authorities' %}</p>{% endfor %}
     </div>

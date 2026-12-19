@@ -24,8 +24,11 @@ from users.permissions import AppPermissions as Perm
 
 from .templatetags.topology_navigation import topology_navigation
 from .topology_health import DeviceState, attach_paths, credential_cards, with_device_state
+from .topology_summaries import authority_summaries, breakdown, domain_summaries
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from django.db.models import QuerySet
     from django.http import HttpRequest, HttpResponse
 
@@ -49,18 +52,20 @@ def _collection(request: HttpRequest, records: QuerySet[Any], **context: Any) ->
 
 @login_required
 def overview(request: HttpRequest) -> HttpResponse:
-    """Summarize permitted inventories without fetching individual records."""
+    """Summarize the full permitted scope at one evaluation time."""
+    now = timezone.now()
     context: dict[str, Any] = {}
+    issuers = {}
     if request.user.has_perm(Perm.MANAGE_CAS):
-        managed = CaModel.objects.exclude(ca_type=CaModel.CaTypeChoice.KEYLESS)
-        context.update(
-            managed.aggregate(
-                issuing=Count('pk', filter=Q(ca_role=CaModel.CaRole.ISSUING)),
-                management=Count('pk', filter=Q(ca_role=CaModel.CaRole.MANAGEMENT)),
-            )
-        )
+        issuers = authority_summaries(CaModel.objects.exclude(ca_type=CaModel.CaTypeChoice.KEYLESS), now)
+        for key, role in (('issuing', CaModel.CaRole.ISSUING), ('management', CaModel.CaRole.MANAGEMENT)):
+            counts = breakdown(item.state for item in issuers.values() if item.role == role)
+            context[key] = sum(counts.values())
+            context[key + '_states'] = counts
     if request.user.has_perm(Perm.MANAGE_DOMAINS):
-        context['domains'] = DomainModel.objects.count()
+        domains = domain_summaries(request, DomainModel.objects.all(), now, issuers)
+        context['domains'] = len(domains)
+        context['domain_states'] = breakdown(item.state for item in domains.values())
     if request.user.has_perm(Perm.MANAGE_DEVICES):
         context['devices'] = DeviceModel.objects.count()
     return render(request, 'home/topology/overview.html', context)
@@ -111,6 +116,10 @@ def authorities(request: HttpRequest, group: str) -> HttpResponse:
         keyless=CaModel.CaTypeChoice.KEYLESS,
         topology_table=reverse('pki:cas', query={'scope': group}),
     )
+    context['health'] = authority_summaries(
+        CaModel.objects.filter(pk__in=[ca.pk for ca in context['records']]), timezone.now()
+    )
+    context['legacy_root'] = CaModel.CaTypeChoice.AUTOGEN_ROOT
     if role is not None:
         context['external_parents'] = {
             ca.parent_ca_id: ca.parent_ca.unique_name
@@ -132,6 +141,7 @@ def _domains(request: HttpRequest, records: QuerySet[DomainModel]) -> QuerySet[D
 @permission_required(Perm.MANAGE_CAS, raise_exception=True)
 def authority(request: HttpRequest, pk: int) -> HttpResponse:
     """Display the authority's stored neighbors and available related tables."""
+    now = timezone.now()
     ca = get_object_or_404(CaModel.objects.select_related('parent_ca'), pk=pk)
     external = ca.ca_type == CaModel.CaTypeChoice.KEYLESS
     group = 'external' if external else ('management' if ca.is_management_ca else 'issuing')
@@ -139,9 +149,11 @@ def authority(request: HttpRequest, pk: int) -> HttpResponse:
     related = {table: ca.unique_name, reverse('pki:crls', query={'ca': pk}): _('CRLs')}
     context: dict[str, Any] = {
         'ca': ca,
+        'health': authority_summaries(CaModel.objects.filter(pk=pk), now)[pk],
         'group': group,
         'external': external,
-        'can_configure': ca.ca_type != CaModel.CaTypeChoice.AUTOGEN_ROOT,
+        'legacy_root': CaModel.CaTypeChoice.AUTOGEN_ROOT,
+        'keyless': CaModel.CaTypeChoice.KEYLESS,
         'managed_children': ca.child_cas.exclude(ca_type=CaModel.CaTypeChoice.KEYLESS).order_by('unique_name'),
         'external_children': ca.child_cas.filter(ca_type=CaModel.CaTypeChoice.KEYLESS).order_by('unique_name'),
         'external_parent': ca.parent_ca and ca.parent_ca.ca_type == CaModel.CaTypeChoice.KEYLESS,
@@ -154,14 +166,22 @@ def authority(request: HttpRequest, pk: int) -> HttpResponse:
         and ca.ca_type != CaModel.CaTypeChoice.AUTOGEN_ROOT
     ):
         related[reverse('pki:domains', query={'issuing_ca': pk})] = _('Domains')
-        context.update(_collection(request, _domains(request, ca.domains.all())))
+        context.update(_domain_collection(request, ca.domains.all(), now))
     return render(request, 'home/topology/authority.html', context)
+
+
+def _domain_collection(request: HttpRequest, records: QuerySet[DomainModel], now: datetime) -> dict[str, Any]:
+    context = _collection(request, _domains(request, records))
+    shown = DomainModel.objects.filter(pk__in=[item.pk for item in context['records']])
+    context['summaries'] = domain_summaries(request, shown, now)
+    return context
 
 
 @permission_required(Perm.MANAGE_DOMAINS, raise_exception=True)
 def domains(request: HttpRequest) -> HttpResponse:
     """List domains with their visible issuer and device count."""
-    context = _collection(request, _domains(request, DomainModel.objects.all()), topology_table=reverse('pki:domains'))
+    context = _domain_collection(request, DomainModel.objects.all(), timezone.now())
+    context['topology_table'] = reverse('pki:domains')
     return render(request, 'home/topology/domains.html', context)
 
 
@@ -179,7 +199,7 @@ def _device_records() -> QuerySet[DeviceModel]:
     )
 
 
-def _devices(request: HttpRequest, domain: DomainModel | None = None) -> dict[str, Any]:
+def _devices(request: HttpRequest, as_of: datetime, domain: DomainModel | None = None) -> dict[str, Any]:
     """Filter before disclosure, preserving actual membership for every visible record."""
     records = _device_records()
     table_query: dict[str, str] = {}
@@ -197,7 +217,6 @@ def _devices(request: HttpRequest, domain: DomainModel | None = None) -> dict[st
     selected_type = request.GET.get('type', '')
     if selected_type in {str(value) for value, label in types}:
         records = records.filter(device_type=int(selected_type))
-    as_of = timezone.now()
     records = with_device_state(records, request.GET.get('state', ''), as_of)
     order = [] if request.GET.get('sort') == 'name' else ['topology_state']
     records = records.order_by(*order, Lower('common_name'), 'pk')
@@ -222,16 +241,18 @@ def _devices(request: HttpRequest, domain: DomainModel | None = None) -> dict[st
 @permission_required(Perm.MANAGE_DEVICES, raise_exception=True)
 def devices(request: HttpRequest) -> HttpResponse:
     """Open the cross-domain inventory, including devices with no recorded domain."""
-    return render(request, 'home/topology/devices.html', _devices(request))
+    return render(request, 'home/topology/devices.html', _devices(request, timezone.now()))
 
 
 @permission_required(Perm.MANAGE_DOMAINS, raise_exception=True)
 def domain(request: HttpRequest, pk: int) -> HttpResponse:
     """Display one domain and, when permitted, the devices belonging to it."""
     record = get_object_or_404(DomainModel, pk=pk)
-    context: dict[str, Any] = {'domain': record}
+    now = timezone.now()
+    summary = domain_summaries(request, DomainModel.objects.filter(pk=pk), now)[pk]
+    context: dict[str, Any] = {'domain': record, 'summary': summary}
     if request.user.has_perm(Perm.MANAGE_DEVICES):
-        context.update(_devices(request, record))
+        context.update(_devices(request, now, record))
     else:
         context['global_tables_only'] = True
     return render(request, 'home/topology/devices.html', context)

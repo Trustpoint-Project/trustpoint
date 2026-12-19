@@ -1,0 +1,144 @@
+# Copyright (c) 2026 The Trustpoint Project Authors
+# SPDX-License-Identifier: MIT
+
+"""Record summaries and contextual settings."""
+
+from datetime import timedelta
+from http import HTTPStatus
+from typing import Any
+
+import pytest
+from bs4 import BeautifulSoup
+from django.test import Client
+from django.urls import reverse
+from django.utils import timezone
+
+from devices.models import DeviceModel
+from home.tests.test_topology import sign_in
+from home.topology_health import DeviceState
+from home.topology_summaries import authority_summaries
+from management.models import SecurityConfig
+from pki.models import CaModel, CertificateModel
+from pki.models.crl import CrlModel
+
+pytestmark = pytest.mark.django_db
+
+
+def test_crl_state_and_domain_source(admin_client: Client, domain_instance: dict[str, Any]) -> None:
+    """An issuer's CRL can require attention without any member device."""
+    ca = domain_instance['issuing_ca']
+    records = CaModel.objects.filter(pk=ca.pk)
+    records.update(crl_cycle_enabled=True)
+    CrlModel.objects.filter(ca=ca).update(is_active=False)
+    now = timezone.now()
+    assert authority_summaries(records, now)[ca.pk].state == DeviceState.WARNING
+    CrlModel.objects.bulk_create(
+        [CrlModel(ca=ca, this_update=now - timedelta(days=1), next_update=now, crl_pem='test')]
+    )
+    url = reverse('home:domain', args=[domain_instance['domain'].pk])
+    summary = admin_client.get(url).context['summary']
+    assert summary.issuer == DeviceState.CRITICAL
+    assert summary.state == DeviceState.CRITICAL
+    assert not summary.devices
+    CrlModel.objects.filter(ca=ca).update(next_update=None)
+    assert authority_summaries(records, now)[ca.pk].state == DeviceState.NEUTRAL
+    CrlModel.objects.filter(ca=ca).update(is_active=False)
+    records.update(is_active=False)
+    assert authority_summaries(records, now)[ca.pk].state == DeviceState.NEUTRAL
+
+
+def test_filtered_domain_counts(admin_client: Client, tls_client_credential_instance: dict[str, Any]) -> None:
+    """A search cannot remove an expired primary from the domain summary or alter CA status."""
+    data = tls_client_credential_instance
+    domain = data['domain']
+    DeviceModel.objects.bulk_create([DeviceModel(common_name=f'pump-{i}', domain=domain) for i in range(26)])
+    now = timezone.now()
+    CertificateModel.objects.filter(pk=data['issued_credential'].credential.certificate_id).update(
+        not_valid_before=now - timedelta(days=60), not_valid_after=now - timedelta(days=1)
+    )
+    response = admin_client.get(reverse('home:domain', args=[domain.pk]), {'q': 'pump-'})
+    summary = response.context['summary']
+    assert summary.devices == {DeviceState.CRITICAL: 1, DeviceState.NEUTRAL: 26}
+    assert summary.state == DeviceState.CRITICAL
+    assert summary.issuer != DeviceState.CRITICAL
+    assert len(response.context['device_rows']) == 10
+    overview = admin_client.get(reverse('home:overview'))
+    assert overview.context['domain_states'][DeviceState.CRITICAL] == 1
+    assert DeviceState.CRITICAL not in overview.context['issuing_states']
+
+
+def test_restricted_domain_summary(client: Client, django_user_model: Any, device_instance: dict[str, Any]) -> None:
+    """A domain-only operator learns no counts or states from hidden inventories."""
+    sign_in(client, django_user_model, 'manage_domains')
+    summary = client.get(reverse('home:domain', args=[device_instance['domain'].pk])).context['summary']
+    assert summary.issuer is None
+    assert not summary.devices
+    assert summary.state == DeviceState.NEUTRAL
+    panel = reverse('home:configure_ca', args=[device_instance['issuing_ca'].pk])
+    assert client.get(panel).status_code == HTTPStatus.FORBIDDEN
+    assert client.post(panel, {}).status_code == HTTPStatus.FORBIDDEN
+
+
+def test_ca_settings_panel(admin_client: Client, issuing_ca_instance: dict[str, Any]) -> None:
+    """Reject an invalid interval and retain the other values before saving through the PKI handler."""
+    SecurityConfig.objects.create(allow_self_signed_ca=True)
+    ca = issuing_ca_instance['issuing_ca']
+    url = reverse('home:configure_ca', args=[ca.pk])
+    assert b'tp-panel-form' in admin_client.get(url).content
+    data = {'crl_cycle_interval_hours': '0.01', 'crl_validity_hours': '23', 'auto_crl_on_revocation_enabled': 'on'}
+    invalid = admin_client.post(url, data)
+    assert invalid.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    page = BeautifulSoup(invalid.content, 'html.parser')
+    assert page.select_one('[name=crl_cycle_interval_hours][aria-invalid=true]')
+    assert page.select_one('[name=crl_validity_hours]')['value'] == '23'
+    assert '5 minutes' in page.get_text()
+    data['crl_cycle_interval_hours'] = '12'
+    assert admin_client.post(url, data).status_code == HTTPStatus.NO_CONTENT
+    ca.refresh_from_db()
+    assert ca.crl_cycle_interval_hours == 12
+    assert ca.auto_crl_on_revocation_enabled
+    CaModel.objects.filter(pk=ca.pk).update(is_active=False)
+    assert admin_client.post(url, data).status_code == HTTPStatus.NOT_FOUND
+
+
+def test_domain_settings_panel(admin_client: Client, domain_instance: dict[str, Any]) -> None:
+    """Send all profile choices to the existing audited domain handler."""
+    domain = domain_instance['domain']
+    url = reverse('home:configure_domain', args=[domain.pk])
+    page = BeautifulSoup(admin_client.get(url).content, 'html.parser')
+    assert page.select_one('[name=organization]')
+    assert page.select_one('[name=domain_credential_profile]')
+    response = admin_client.post(url, {'organization': 'unknown'})
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.json()['errors']
+    data = {field['name']: 'on' for field in page.select('input[checked]')}
+    assert admin_client.post(url, data).status_code == HTTPStatus.NO_CONTENT
+
+
+@pytest.mark.parametrize(
+    'kind', [CaModel.CaTypeChoice.KEYLESS, CaModel.CaTypeChoice.REMOTE_CMP_RA, CaModel.CaTypeChoice.REMOTE_EST_RA]
+)
+def test_external_and_ra_use_direct_certificate(
+    admin_client: Client, issuing_ca_instance: dict[str, Any], kind: CaModel.CaTypeChoice
+) -> None:
+    """The direct certificate is comparable, but local CRL generation is never offered."""
+    cert = issuing_ca_instance['issuing_ca'].credential.certificate
+    ca = CaModel(unique_name='direct', ca_type=kind, certificate=cert, crl_cycle_enabled=True)
+    CaModel.objects.bulk_create([ca])
+    summary = authority_summaries(CaModel.objects.filter(pk=ca.pk), timezone.now())[ca.pk]
+    assert summary.state == DeviceState.ACTIVE
+    assert not summary.crl
+    detail = admin_client.get(reverse('home:authority', args=[ca.pk]))
+    assert b'data-panel=' not in detail.content
+    url = reverse('home:configure_ca', args=[ca.pk])
+    assert admin_client.get(url).status_code == HTTPStatus.NOT_FOUND
+    assert admin_client.post(url, {}).status_code == HTTPStatus.NOT_FOUND
+
+
+def test_empty_ra_has_unknown_health(admin_client: Client) -> None:
+    """A pending remote CA has no positive evidence before its certificate is recorded."""
+    ca = CaModel(unique_name='Awaiting', ca_type=CaModel.CaTypeChoice.REMOTE_EST_RA)
+    CaModel.objects.bulk_create([ca])
+    assert admin_client.get(reverse('home:overview')).context['issuing_states'] == {DeviceState.NEUTRAL: 1}
+    page = admin_client.get(reverse('home:authorities', args=['issuing']))
+    assert b'Unknown' in page.content

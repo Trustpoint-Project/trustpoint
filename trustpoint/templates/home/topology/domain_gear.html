@@ -1,0 +1,5 @@
+{% load i18n %}
+<a class="tp-action" id="configure-domain-{{ domain.pk }}" data-panel="{% url 'home:configure_domain' domain.pk %}"
+   aria-label="{% translate 'Configure' %} {{ domain.unique_name }}" href="{% url 'pki:domains-config' domain.pk %}">
+    <i class="bi bi-gear" aria-hidden="true"></i>
+</a>

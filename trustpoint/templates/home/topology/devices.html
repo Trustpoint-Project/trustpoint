@@ -20,11 +20,15 @@
         {% if domain %}
             <h1>{{ domain.unique_name }}</h1>
             <a class="tp-action" href="{% url 'pki:domains-detail' domain.pk %}">{% translate 'Full details' %} ›</a>
-            <a class="tp-action" href="{% url 'pki:domains-config' domain.pk %}"><i class="bi bi-gear"></i> {% translate 'Configuration' %}</a>
+            {% include "home/topology/domain_gear.html" %}
         {% else %}
             <h1>{% translate 'All devices' %}</h1>
         {% endif %}
     </div>
+    {% if domain %}
+        {% if not domain.is_active %}<span>{% translate 'Inactive' %}</span>{% endif %}
+        {% include "home/topology/domain_health.html" %}
+    {% endif %}
     {% if perms.users.manage_devices %}
         <h2>{% translate 'Devices' %} · {{ total }}</h2>
         <div class="tp-device-list">

@@ -15,13 +15,10 @@
     <div class="tp-node">
         <div class="tp-row">
             <h1>{{ ca.unique_name }}</h1>
-            {% if external %}
-                <a class="tp-action" href="{% url 'pki:keyless_cas-config' ca.pk %}"><i class="bi bi-gear"></i> {% translate 'Configuration' %}</a>
-            {% elif can_configure %}
-                <a class="tp-action" href="{% url 'pki:issuing_cas-config' ca.pk %}"><i class="bi bi-gear"></i> {% translate 'Configuration' %}</a>
-            {% endif %}
+            {% include "home/topology/ca_gear.html" %}
         </div>
-        <span>{{ ca.get_ca_type_display }} · {% if ca.is_active %}{% translate 'Active' %}{% else %}{% translate 'Inactive' %}{% endif %}</span>
+        <span>{{ ca.get_ca_type_display }}{% if not ca.is_active %} · {% translate 'Inactive' %}{% endif %}</span>
+        {% include "home/topology/ca_health.html" %}
         <a href="{% url 'pki:crls' %}?ca={{ ca.pk }}">{% translate 'CRLs' %} ›</a>
     </div>
     {% if external and managed_children %}<section class="tp-boundary"><h2>{% translate 'Records managed by this instance' %}</h2>{% endif %}

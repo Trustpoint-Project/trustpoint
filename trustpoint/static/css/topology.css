@@ -164,3 +164,40 @@ a.tp-tile:hover, a.tp-node:hover { border-color: var(--bs-body-color); }
 .tp-chain [aria-current] { margin-inline-end: .75rem; }
 .tp-uses { margin-top: 1rem; }
 .tp-uses .tp-row { border-top: 1px solid var(--bs-border-color); }
+
+.topology .tp-state-2 { color: var(--tp-valid); }
+.topology .tp-state-3 { color: var(--bs-secondary-color); }
+.tp-counts { display: inline-flex; gap: .4rem 1rem; flex-wrap: wrap; }
+.tp-panel, .tp-discard {
+    background: var(--bs-body-bg);
+    color: var(--bs-body-color);
+    border: 1px solid var(--bs-border-color);
+    padding: 1.5rem;
+    border-radius: 1rem;
+    overflow-wrap: anywhere;
+}
+.tp-panel::backdrop, .tp-discard::backdrop { background: rgb(0 0 0 / 45%); }
+.tp-panel[open] {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    margin: auto 0 auto auto;
+    height: 100dvh;
+    max-height: 100dvh;
+    width: min(34rem, 100vw);
+    max-width: 100vw;
+    border-radius: 0;
+    padding: 0;
+}
+.tp-panel > * { padding: 1.25rem; }
+.tp-panel header { border-bottom: 1px solid var(--bs-border-color); }
+.tp-panel footer { border-top: 1px solid var(--bs-border-color); }
+.tp-panel-body { overflow: auto; overscroll-behavior: contain; }
+.topology dialog h2 { margin: 0 auto 0 0; font-size: 1.25rem; text-transform: none; letter-spacing: normal; color: inherit; }
+.tp-panel h3 { font-size: 1.1rem; margin-block: 1.5rem 1rem; }
+.tp-panel h3:first-of-type:first-child { margin-top: 0; }
+.tp-panel .errorlist, .tp-panel [role="alert"] { color: var(--tp-critical); }
+.tp-panel :is(button, input:not([type="checkbox"]), select) { min-height: 2.75rem; }
+.tp-panel .btn-close { min-width: 2.75rem; }
+.tp-panel label { cursor: pointer; padding-block: .6rem; }
+.tp-panel input[type="checkbox"] { width: 1.15rem; height: 1.15rem; }
+.tp-discard form { margin-top: 1.5rem; }

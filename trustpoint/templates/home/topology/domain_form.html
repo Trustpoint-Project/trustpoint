@@ -1,0 +1,25 @@
+{% load i18n %}
+<form class="tp-panel-form" method="post" action="{{ request.path }}">
+    {% csrf_token %}
+    <label for="tp-organization">{% translate 'Organization' %}</label>
+    <select class="form-select mb-3" id="tp-organization" name="organization">
+        <option value="">{% translate 'No organization' %}</option>
+        {% for org in organizations %}
+            <option value="{{ org.pk }}" {% if org.pk == domain.organization_id %}selected{% endif %}>{{ org.name|default:org.organization }}</option>
+        {% endfor %}
+    </select>
+    <label for="tp-profile">{% translate 'Domain credential profile' %}</label>
+    <select class="form-select" id="tp-profile" name="domain_credential_profile">
+        <option value="">{% translate 'Default' %}</option>
+        {% for profile in domain_credential_profiles %}
+            <option value="{{ profile.pk }}" {% if profile.pk == current_domain_credential_profile_id %}selected{% endif %}>{{ profile.display_name|default:profile.unique_name }}</option>
+        {% endfor %}
+    </select>
+    <h3>{% translate 'Allowed certificate profiles' %}</h3>
+    {% for id, profile in profile_data.items %}
+        <div class="mb-3">
+            <label><input class="form-check-input" type="checkbox" name="cert_p_allowed_{{ id }}" {% if profile.is_allowed %}checked{% endif %}> {{ profile.unique_name }}</label>
+            <input type="text" maxlength="{{ alias_limit }}" class="form-control" name="cert_p_alias_{{ id }}" value="{{ profile.alias }}" placeholder="{% translate 'Alias' %}" aria-label="{% translate 'Alias' %} · {{ profile.unique_name }}">
+        </div>
+    {% empty %}<p>{% translate 'No certificate profiles are configured.' %}</p>{% endfor %}
+</form>

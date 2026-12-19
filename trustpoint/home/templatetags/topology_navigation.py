@@ -85,3 +85,9 @@ def table_destinations(nav: dict[str, dict[str, str]]) -> dict[str, str]:
 def first_table(tables: dict[str, str]) -> str:
     """Select the first permitted global table in the ordered mapping."""
     return next(iter(tables))
+
+
+@register.filter
+def summary_for[T](summaries: dict[int, T], pk: int) -> T | None:
+    """Look up a visible record's batched health summary."""
+    return summaries.get(pk) if summaries else None

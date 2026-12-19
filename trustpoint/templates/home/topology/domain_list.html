@@ -1,4 +1,4 @@
-{% load i18n static %}
+{% load i18n static topology_navigation %}
 {% if perms.users.manage_devices %}
     <script defer src="{% static 'js/domain-previews.js' %}"></script>
     <button hidden class="btn btn-outline-secondary" type="button" data-collapse-domains>{% translate 'Collapse all' %}</button>
@@ -15,8 +15,10 @@
                     <a class="tp-domain-link" href="{% url 'home:domain' item.pk %}{% if ca %}?via=issuer{% endif %}">
                         <strong>{{ item.unique_name }} ›</strong>
                         {% if perms.users.manage_devices %}<span>{% translate 'Devices' %} · {{ item.device_count }}</span>{% endif %}
+                        {% include "home/topology/domain_health.html" with summary=summaries|summary_for:item.pk %}
                         {% if not item.is_active %}<span>{% translate 'Inactive' %}</span>{% endif %}
                     </a>
+                    {% include "home/topology/domain_gear.html" with domain=item %}
                     {% if perms.users.manage_devices %}
                         <button hidden class="btn btn-outline-secondary" type="button" aria-expanded="false" aria-controls="devices-{{ item.pk }}" aria-label="{% translate 'Device preview' %} · {{ item.unique_name }}">
                             <i class="bi bi-chevron-down" aria-hidden="true"></i>

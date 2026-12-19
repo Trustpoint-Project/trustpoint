@@ -5,7 +5,7 @@
 
 from django.urls import path
 
-from . import analytics, simplified_view, topology, topology_certificates, views
+from . import analytics, simplified_view, topology, topology_certificates, topology_panels, views
 
 app_name = 'home'
 urlpatterns = [
@@ -17,6 +17,8 @@ urlpatterns = [
     path('topology/ca/<int:pk>/', topology.authority, name='authority'),
     path('topology/domains/', topology.domains, name='domains'),
     path('topology/domains/<int:pk>/', topology.domain, name='domain'),
+    path('topology/ca/<int:pk>/configuration/', topology_panels.AuthorityPanel.as_view(), name='configure_ca'),
+    path('topology/domains/<int:pk>/configuration/', topology_panels.DomainPanel.as_view(), name='configure_domain'),
     path('topology/devices/', topology.devices, name='devices'),
     path('topology/devices/<int:pk>/', topology.device, name='device'),
     path('topology/devices/<int:device_id>/issuances/<int:pk>/', topology_certificates.issuance, name='issuance'),

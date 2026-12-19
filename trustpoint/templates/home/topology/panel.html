@@ -1,0 +1,24 @@
+{% load i18n %}
+<dialog class="tp-panel" aria-labelledby="tp-panel-title">
+    <header class="tp-row">
+        <h2 id="tp-panel-title" tabindex="-1"></h2>
+        <button type="button" class="btn-close" aria-label="{% translate 'Close' %}" data-close-panel></button>
+    </header>
+    <div class="tp-panel-body">
+        <p role="status">{% translate 'Loading configuration…' %}</p>
+        <p role="alert" tabindex="-1" hidden data-failure="{% translate 'Configuration unavailable. Check your access and try again.' %}"></p>
+        <div data-panel-fields></div>
+    </div>
+    <footer class="tp-row">
+        <a class="tp-action" data-full-config>{% translate 'Full configuration' %} ›</a>
+        <button type="button" class="btn btn-outline-secondary" data-close-panel>{% translate 'Cancel' %}</button>
+        <button type="submit" class="btn btn-primary" form="tp-panel-form" disabled>{% translate 'Save' %}</button>
+    </footer>
+</dialog>
+<dialog class="tp-discard" aria-labelledby="tp-discard-title">
+    <h2 id="tp-discard-title">{% translate 'Discard unsaved changes?' %}</h2>
+    <form method="dialog" class="tp-row">
+        <button class="btn btn-primary" value="keep" autofocus>{% translate 'Keep editing' %}</button>
+        <button class="btn btn-outline-danger" value="discard">{% translate 'Discard changes' %}</button>
+    </form>
+</dialog>

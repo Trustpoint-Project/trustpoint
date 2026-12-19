@@ -1,0 +1,6 @@
+{% load i18n %}
+{% if health %}
+    <strong class="tp-state-{{ health.state.value }}">{{ health.state.label }}</strong>
+    <span>{% translate 'Certificate' %} · {{ health.certificate }}{% if health.expires %} · {% translate 'Within 30 days' %} · {{ health.expires|date:"c" }}{% endif %}</span>
+    {% if health.crl %}<span>{% translate 'CRL' %} · {{ health.crl }}</span>{% endif %}
+{% endif %}

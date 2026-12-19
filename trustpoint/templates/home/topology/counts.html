@@ -1,0 +1,8 @@
+{% load i18n %}
+{% if counts %}
+    <span class="tp-counts">
+        {% for state, count in counts.items %}
+            <span class="tp-state-{{ state.value }}">{{ count }} {{ state.label }}</span>
+        {% endfor %}
+    </span>
+{% endif %}

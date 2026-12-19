@@ -1,5 +1,5 @@
 {% extends "trustpoint/base.html" %}
-{% load i18n %}
+{% load i18n static %}
 {% block content %}
 <div class="topology">
     <nav aria-label="{% translate 'Breadcrumb' %}" class="tp-trail">
@@ -7,5 +7,9 @@
         {% block trail %}{% endblock %}
     </nav>
     {% block canvas %}{% endblock %}
+    {% if ca or group or summaries or domain %}
+        {% include "home/topology/panel.html" %}
+        <script defer src="{% static 'js/topology-panel.js' %}"></script>
+    {% endif %}
 </div>
 {% endblock %}
