@@ -343,3 +343,27 @@ def test_table_row_links(admin_client: Client, device_instance: dict[str, Any]) 
         page = BeautifulSoup(admin_client.get(reverse(table)).content, 'html.parser')
         target = reverse(route, args=[device_instance[key].pk])
         assert page.select_one(f'tbody a[href="{target}"]')
+
+
+def test_overview_status_counts_filter_scopes(admin_client: Client, domain_instance: dict[str, Any]) -> None:
+    """Overview state counts link to the matching filtered topology scopes."""
+    domain = domain_instance['domain']
+    ca = domain_instance['issuing_ca']
+    config = OnboardingConfigModel.objects.create(
+        onboarding_protocol=OnboardingProtocol.MANUAL, onboarding_status=OnboardingStatus.PENDING
+    )
+    device = DeviceModel.objects.create(common_name='Filtered pump', domain=domain, onboarding_config=config)
+    page = BeautifulSoup(admin_client.get(reverse('home:overview')).content, 'html.parser')
+    warning = DeviceState.WARNING.value
+    assert page.select_one(f'a[href="{reverse("home:domains")}?state={warning}"]')
+    assert page.select_one(f'a[href="{reverse("home:devices")}?state={warning}"]')
+    active = DeviceState.ACTIVE.value
+    assert page.select_one(f'a[href="{reverse("home:authorities", args=["all"])}?state={active}"]')
+    domains = admin_client.get(reverse('home:domains'), {'state': str(warning)})
+    assert list(domains.context['records']) == [domain]
+    devices = admin_client.get(reverse('home:devices'), {'state': str(warning)})
+    assert list(devices.context['records']) == [device]
+    authorities = admin_client.get(reverse('home:authorities', args=['all']), {'state': str(active)})
+    assert list(authorities.context['records']) == [ca]
+    filtered_out = admin_client.get(reverse('home:authorities', args=['all']), {'state': str(warning)})
+    assert not list(filtered_out.context['records'])

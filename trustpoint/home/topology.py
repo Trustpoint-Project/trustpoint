@@ -180,29 +180,39 @@ def authorities(request: HttpRequest, group: str) -> HttpResponse:
         'issuing': (_('Issuing CAs'), CaModel.CaRole.ISSUING),
         'management': (_('Management CAs'), CaModel.CaRole.MANAGEMENT),
         'external': (_('Keyless CAs'), None),
+        'all': (_('Certificate authorities'), 'all'),
     }
     if group not in groups:
         raise Http404
     title, role = groups[group]
+    now = timezone.now()
     records = CaModel.objects.select_related('parent_ca').order_by(Lower('unique_name'), 'pk')
     if role is None:
         records = records.filter(ca_type=CaModel.CaTypeChoice.KEYLESS)
+    elif role == 'all':
+        records = records.exclude(ca_type=CaModel.CaTypeChoice.KEYLESS)
     else:
         records = records.exclude(ca_type=CaModel.CaTypeChoice.KEYLESS).filter(ca_role=role)
     records = records.filter(unique_name__icontains=request.GET.get('q', '').strip())
+    selected_state = request.GET.get('state', '')
+    if selected_state in {str(value) for value in DeviceState.values}:
+        summaries = authority_summaries(CaModel.objects.filter(pk__in=records.values('pk')), now)
+        records = records.filter(
+            pk__in=[pk for pk, item in summaries.items() if str(item.state.value) == selected_state]
+        )
+    table_scope = {'scope': group} if group in {'issuing', 'management', 'external'} else {}
     context = _collection(
         request,
         records,
         title=title,
         group=group,
         keyless=CaModel.CaTypeChoice.KEYLESS,
-        topology_table=reverse('pki:cas', query={'scope': group}),
+        state_choices=DeviceState.choices,
+        topology_table=reverse('pki:cas', query=table_scope),
     )
     external_roots, managed_roots, all_nodes = _authority_forest(list(context['records']))
     context.update(external_roots=external_roots, managed_roots=managed_roots)
-    context['health'] = authority_summaries(
-        CaModel.objects.filter(pk__in=[node.ca.pk for node in all_nodes]), timezone.now()
-    )
+    context['health'] = authority_summaries(CaModel.objects.filter(pk__in=[node.ca.pk for node in all_nodes]), now)
     context['legacy_root'] = CaModel.CaTypeChoice.AUTOGEN_ROOT
     return render(request, 'home/topology/authorities.html', context)
 
@@ -265,7 +275,17 @@ def _focus_result(request: HttpRequest, scope: QuerySet[Any], matches: QuerySet[
 
 def _domain_collection(request: HttpRequest, records: QuerySet[DomainModel], now: datetime) -> dict[str, Any]:
     matches = _domains(request, records)
-    context = _collection(request, matches)
+    selected_state = request.GET.get('state', '')
+    if selected_state in {str(value) for value in DeviceState.values}:
+        summaries = domain_summaries(request, matches, now)
+        matches = matches.filter(
+            pk__in=[pk for pk, summary in summaries.items() if str(summary.state.value) == selected_state]
+        )
+    context = _collection(
+        request,
+        matches,
+        state_choices=DeviceState.choices,
+    )
     _focus_result(request, records, matches, context)
     shown = DomainModel.objects.filter(pk__in=[item.pk for item in context['records']])
     context['summaries'] = domain_summaries(request, shown, now)
@@ -355,6 +375,7 @@ def _devices(request: HttpRequest, as_of: datetime, domain: DomainModel | None =
         total=total,
         device_types=types,
         device_states=DeviceState.choices,
+        state_choices=DeviceState.choices,
         topology_table=reverse('devices:devices', query=table_query),
     )
     visible = context['records']

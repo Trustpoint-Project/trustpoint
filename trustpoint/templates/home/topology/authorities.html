@@ -11,7 +11,7 @@
     {% endif %}
 </div>
 {% include "home/topology/search.html" %}
-{% if group == 'issuing' %}<a class="tp-action" href="{% url 'home:authorities' 'external' %}">{% translate 'All keyless CAs' %} ›</a>{% endif %}
+{% if group == 'issuing' or group == 'all' %}<a class="tp-action" href="{% url 'home:authorities' 'external' %}">{% translate 'All keyless CAs' %} ›</a>{% endif %}
 {% if group == 'external' %}
     <h2>{% translate 'External authorities' %}</h2>
     {% if external_roots %}

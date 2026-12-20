@@ -9,12 +9,16 @@
                 <option value="{{ value }}" {% if value|stringformat:"s" == request.GET.type %}selected{% endif %}>{{ label }}</option>
             {% endfor %}
         </select>
-        <select class="form-select" name="state" aria-label="{% translate 'Device state' %}">
+    {% endif %}
+    {% if state_choices %}
+        <select class="form-select" name="state" aria-label="{% translate 'State' %}">
             <option value="">{% translate 'All states' %}</option>
-            {% for value, label in device_states %}
+            {% for value, label in state_choices %}
                 <option value="{{ value }}" {% if value|stringformat:"s" == request.GET.state %}selected{% endif %}>{{ label }}</option>
             {% endfor %}
         </select>
+    {% endif %}
+    {% if device_types %}
         <select class="form-select" name="sort" aria-label="{% translate 'Sort devices' %}">
             <option value="severity">{% translate 'Severity first' %}</option>
             <option value="name" {% if request.GET.sort == 'name' %}selected{% endif %}>{% translate 'Alphabetical' %}</option>
