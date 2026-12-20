@@ -125,9 +125,15 @@
         return [record.id, [...record.querySelectorAll('details')].indexOf(item)].join('/');
     }
 
+    // A chain may repeat a certificate, and a table can have both a button and a menu entry.
+    function linksTo(href) {
+        return [...document.links].filter(link => link.href === href);
+    }
+
     function remember(link) {
         const open = [...canvas.querySelectorAll('details[open]')].map(disclosureKey);
-        history.replaceState({...history.state, scroll: main.scrollTop, open, returningTo: link?.href}, '');
+        const occurrence = link ? linksTo(link.href).indexOf(link) : 0;
+        history.replaceState({...history.state, scroll: main.scrollTop, open, returningTo: link?.href, occurrence}, '');
     }
 
     function replaceScope(url) {
@@ -175,7 +181,8 @@
         }
         if (state?.scroll != null) main.scrollTop = state.scroll;
         if (state?.returningTo) {
-            const link = [...document.querySelectorAll('.tp-shell a[href]')].find(item => item.href === state.returningTo);
+            const matches = linksTo(state.returningTo);
+            const link = matches[state.occurrence] || matches[0];
             const menu = link?.closest('.dropdown-menu');
             const control = menu?.parentElement.querySelector('[data-bs-toggle]') || link;
             control?.focus({preventScroll: true});

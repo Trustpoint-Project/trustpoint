@@ -21,7 +21,8 @@ from django.utils.translation import gettext as _
 from django.views.decorators.vary import vary_on_headers
 
 from devices.models import DeviceModel
-from onboarding.models import OnboardingPkiProtocol, OnboardingProtocol, OnboardingStatus
+from devices.presentation import application_credential_route
+from onboarding.models import OnboardingProtocol
 from pki.models import CaModel, DomainModel, IssuedCredentialModel
 from users.permissions import AppPermissions as Perm
 
@@ -330,40 +331,12 @@ def _lifecycle(record: DeviceModel) -> str:
     return 'devices:devices_certificate_lifecycle_management'
 
 
-def _application_credential(request: HttpRequest, device: DeviceModel) -> str:
-    """Link only to a supported device-bound issuance method."""
-    if (
-        not request.user.has_perm(Perm.ISSUE_CERTIFICATES)
-        or not device.domain
-        or not device.domain.is_active
-        or device.device_type == DeviceModel.DeviceType.AGENT_ONE_TO_ONE
-    ):
-        return ''
-    config = device.onboarding_config
-    if config:
-        enabled = config.get_pki_protocols() if config.onboarding_status == OnboardingStatus.ONBOARDED else []
-        route = 'devices:devices_onboarding_clm_issue_application_credential'
-        help_allowed = request.user.has_perm(Perm.VIEW_HELP_PAGES)
-        if (
-            help_allowed
-            and device.device_type == DeviceModel.DeviceType.OPC_UA_GDS_PUSH
-            and OnboardingPkiProtocol.OPC_GDS_PUSH in enabled
-        ):
-            return reverse(route + '_opc_ua_gds_push_domain_credential', args=[device.pk])
-        if OnboardingPkiProtocol.CMP in enabled or OnboardingPkiProtocol.EST in enabled:
-            return reverse(route, args=[device.pk])
-        if help_allowed and OnboardingPkiProtocol.REST in enabled:
-            return reverse(route + '_rest_domain_credential', args=[device.pk])
-    elif device.no_onboarding_config and device.no_onboarding_config.get_pki_protocols():
-        return reverse('devices:devices_no_onboarding_clm_issue_application_credential', args=[device.pk])
-    return ''
-
-
 @permission_required(Perm.MANAGE_DEVICES, raise_exception=True)
 def device(request: HttpRequest, pk: int) -> HttpResponse:
     """Inspect one device without exposing onboarding secrets or private keys."""
     record = get_object_or_404(_device_records(), pk=pk)
     lifecycle = _lifecycle(record)
+    issue = application_credential_route(request, record)
     as_of = timezone.now()
     cards = credential_cards([pk], as_of).get(pk, [])
     selected = request.GET.get('issuance')
@@ -382,7 +355,7 @@ def device(request: HttpRequest, pk: int) -> HttpResponse:
     attach_paths([card for group in groups.values() for card in group], as_of)
     context = {
         'device': record,
-        'issue_application': _application_credential(request, record),
+        'issue_application': reverse(issue, args=[pk]) if issue else '',
         'zero_touch': record.onboarding_config
         and record.onboarding_config.onboarding_protocol == OnboardingProtocol.AOKI,
         'topology_table': reverse(lifecycle, kwargs={'pk': pk}),

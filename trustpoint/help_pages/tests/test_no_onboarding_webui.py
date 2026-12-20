@@ -43,12 +43,13 @@ def _domain() -> Mock:
     NoOnboardingPkiProtocol.CMP_SHARED_SECRET,
     NoOnboardingPkiProtocol.MANUAL,
 ])
-def test_webui_cards_follow_existing_protocol_flags(view_class, enabled_protocol) -> None:
+def test_webui_cards_follow_existing_protocol_flags(view_class, enabled_protocol, admin_user) -> None:
     device = _device(_domain(), no_onboarding=True)
     device.no_onboarding_config.has_pki_protocol.side_effect = lambda protocol: protocol == enabled_protocol
     view = view_class()
     view.object = device
     view.request = RequestFactory().get('/')
+    view.request.user = admin_user
     context = view.get_context_data()
     for label, protocol in [('EST', NoOnboardingPkiProtocol.EST_USERNAME_PASSWORD),
                             ('CMP', NoOnboardingPkiProtocol.CMP_SHARED_SECRET)]:

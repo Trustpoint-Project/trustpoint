@@ -32,6 +32,7 @@ from devices.forms import (
 from devices.models import (
     DeviceModel,
 )
+from devices.presentation import can_view_secret_help
 from devices.secrets import retire_onboarding_secrets
 from onboarding.models import (
     NoOnboardingPkiProtocol,
@@ -247,6 +248,8 @@ class AbstractNoOnboardingIssueNewApplicationCredentialView(
                 'url': f'{self.page_category}:{self.page_name}_no_onboarding_est_webui_help',
             },
         )
+        if not can_view_secret_help(self.request):
+            sections = [section for section in sections if section['protocol'] == 'manual']
         context['sections'] = sections
 
         return context
@@ -467,7 +470,7 @@ class AbstractOnboardingIssueNewApplicationCredentialView(
             }
         )
 
-        context['sections'] = sections
+        context['sections'] = sections if self.request.user.has_perm(AppPermissions.VIEW_HELP_PAGES) else []
 
         return context
 

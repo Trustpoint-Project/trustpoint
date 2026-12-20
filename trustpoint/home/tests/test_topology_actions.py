@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from cryptography.hazmat.primitives.serialization import NoEncryption, pkcs12
+from django.contrib.auth.models import Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client
 from django.urls import reverse
@@ -145,19 +146,72 @@ def test_child_access(
     assert admin_client.post(url, {}).status_code == HTTPStatus.NOT_FOUND
 
 
-def test_rest_help_access(
-    client: Client, admin_client: Client, django_user_model: Any, domain_instance: dict[str, Any]
+@pytest.mark.parametrize('gds', [False, True])
+def test_direct_help_access(
+    client: Client, admin_client: Client, django_user_model: Any, domain_instance: dict[str, Any], gds: bool
 ) -> None:
-    """REST-only onboarding links directly to the permitted REST instructions."""
+    """REST and GDS link directly to the permitted device-specific instructions."""
     config = OnboardingConfigModel.objects.create(
-        onboarding_protocol=OnboardingProtocol.MANUAL,
+        onboarding_protocol=OnboardingProtocol.OPC_GDS_PUSH if gds else OnboardingProtocol.MANUAL,
         onboarding_status=OnboardingStatus.ONBOARDED,
-        pki_protocols=OnboardingPkiProtocol.REST,
+        pki_protocols=OnboardingPkiProtocol.OPC_GDS_PUSH if gds else OnboardingPkiProtocol.REST,
     )
-    device = DeviceModel.objects.create(common_name='REST', domain=domain_instance['domain'], onboarding_config=config)
+    device = DeviceModel.objects.create(
+        common_name='Controller',
+        domain=domain_instance['domain'],
+        onboarding_config=config,
+        device_type=DeviceModel.DeviceType.OPC_UA_GDS_PUSH if gds else DeviceModel.DeviceType.GENERIC_DEVICE,
+        ip_address='192.0.2.1',
+    )
     sign_in(client, django_user_model, 'manage_devices', 'issue_certificates')
     url = reverse('home:device', args=[device.pk])
     assert not client.get(url).context['issue_application']
+    method = 'opc_ua_gds_push' if gds else 'rest'
     assert admin_client.get(url).context['issue_application'] == reverse(
-        'devices:devices_onboarding_clm_issue_application_credential_rest_domain_credential', args=[device.pk]
+        f'devices:devices_onboarding_clm_issue_application_credential_{method}_domain_credential', args=[device.pk]
+    )
+
+
+@pytest.mark.parametrize('protocol', [OnboardingPkiProtocol.CMP, OnboardingPkiProtocol.EST])
+def test_onboarded_protocol_access(
+    client: Client, django_user_model: Any, domain_instance: dict[str, Any], protocol: OnboardingPkiProtocol
+) -> None:
+    """Every onboarded method leads to a help page, even when a chooser comes first."""
+    config = OnboardingConfigModel.objects.create(
+        onboarding_protocol=OnboardingProtocol.MANUAL,
+        onboarding_status=OnboardingStatus.ONBOARDED,
+        pki_protocols=protocol,
+    )
+    device = DeviceModel.objects.create(common_name='Motor', domain=domain_instance['domain'], onboarding_config=config)
+    sign_in(client, django_user_model, 'manage_devices', 'issue_certificates')
+    url = reverse('home:device', args=[device.pk])
+    assert not client.get(url).context['issue_application']
+    user = django_user_model.objects.get(username='topology')
+    user.user_permissions.add(Permission.objects.get(codename='view_help_pages'))
+    target = client.get(url).context['issue_application']
+    assert target
+    assert 'opc-ua-gds-push' not in target
+    methods = client.get(target).context['sections']
+    assert [item['protocol'] for item in methods if item['enabled']] == [protocol.name.lower()]
+
+
+def test_secret_help_access(client: Client, django_user_model: Any, domain_instance: dict[str, Any]) -> None:
+    """An issuer without secret access can still choose manual issuance on a mixed device."""
+    config = NoOnboardingConfigModel.objects.create(
+        pki_protocols=NoOnboardingPkiProtocol.CMP_SHARED_SECRET, cmp_shared_secret='test-secret'
+    )
+    device = DeviceModel.objects.create(
+        common_name='Relay', domain=domain_instance['domain'], no_onboarding_config=config
+    )
+    sign_in(client, django_user_model, 'manage_devices', 'issue_certificates', 'view_help_pages')
+    url = reverse('home:device', args=[device.pk])
+    assert not client.get(url).context['issue_application']
+    config.set_pki_protocols([NoOnboardingPkiProtocol.MANUAL, NoOnboardingPkiProtocol.CMP_SHARED_SECRET])
+    config.save()
+    target = client.get(url).context['issue_application']
+    assert [item['protocol'] for item in client.get(target).context['sections']] == ['manual']
+    user = django_user_model.objects.get(username='topology')
+    user.user_permissions.add(Permission.objects.get(codename='download_credentials'))
+    assert any(
+        item['protocol'] == 'cmp-shared-secret' and item['enabled'] for item in client.get(target).context['sections']
     )

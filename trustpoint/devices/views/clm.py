@@ -31,7 +31,7 @@ from devices.forms import (
 from devices.models import (
     DeviceModel,
 )
-from devices.presentation import credential_expiry_display, pki_protocols_display
+from devices.presentation import application_credential_route, credential_expiry_display, pki_protocols_display
 from devices.utils import format_opc_server_url
 from onboarding.models import (
     NoOnboardingPkiProtocol,
@@ -257,30 +257,10 @@ class AbstractCertificateLifecycleManagementSummaryView(
 
         self._add_credential_pages_to_context(context)
 
-        context['issue_app_cred_no_onboarding_url'] = ''
-        if (
-            self.object.domain
-            and self.object.no_onboarding_config
-            and self.object.no_onboarding_config.get_pki_protocols()
-            and self.object.device_type != DeviceModel.DeviceType.AGENT_ONE_TO_ONE
-        ):
-            context['issue_app_cred_no_onboarding_url'] = (
-                f'{self.page_category}:{self.page_name}_no_onboarding_clm_issue_application_credential'
-            )
-        issue_domain_cred_onboarding_url = self._get_issue_domain_cred_onboarding_url()
-
-        context['issue_app_cred_onboarding_url'] = ''
-        if (
-            self.object.domain
-            and self.object.onboarding_config
-            and self.object.onboarding_config.get_pki_protocols()
-            and self.object.device_type != DeviceModel.DeviceType.AGENT_ONE_TO_ONE
-        ):
-            context['issue_app_cred_onboarding_url'] = (
-                f'{self.page_category}:{self.page_name}_onboarding_clm_issue_application_credential'
-            )
-
-        context['issue_domain_cred_onboarding_url'] = issue_domain_cred_onboarding_url
+        issue = application_credential_route(self.request, self.object)
+        context['issue_app_cred_no_onboarding_url'] = issue if self.object.no_onboarding_config else ''
+        context['issue_app_cred_onboarding_url'] = issue if self.object.onboarding_config else ''
+        context['issue_domain_cred_onboarding_url'] = self._get_issue_domain_cred_onboarding_url()
 
         context['download_url'] = f'{self.page_category}:{self.page_name}_download'
 

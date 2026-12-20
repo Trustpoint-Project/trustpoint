@@ -13,13 +13,50 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy
 
 from devices.health import device_credential_health
-from onboarding.enums import OnboardingStatus
+from devices.models import DeviceModel
+from onboarding.enums import NoOnboardingPkiProtocol, OnboardingPkiProtocol, OnboardingStatus
 from pki.models import IssuedCredentialModel
 from pki.models.certificate import CertificateModel
+from users.permissions import AppPermissions
 
 if TYPE_CHECKING:
-    from devices.models import DeviceModel
+    from django.http import HttpRequest
+
     from pki.models import RemoteIssuedCredentialModel
+
+
+def can_view_secret_help(request: HttpRequest) -> bool:
+    """Match the permissions for enrollment instructions that display device secrets."""
+    return request.user.has_perms((AppPermissions.VIEW_HELP_PAGES, AppPermissions.DOWNLOAD_CREDENTIALS))
+
+
+def application_credential_route(request: HttpRequest, device: DeviceModel) -> str:
+    """Offer a device-bound flow only when at least one configured method is accessible."""
+    if (
+        not request.user.has_perm(AppPermissions.ISSUE_CERTIFICATES)
+        or not device.domain
+        or not device.domain.is_active
+        or device.device_type == DeviceModel.DeviceType.AGENT_ONE_TO_ONE
+    ):
+        return ''
+    config = device.onboarding_config
+    if config and request.user.has_perm(AppPermissions.VIEW_HELP_PAGES):
+        enabled = config.get_pki_protocols() if config.onboarding_status == OnboardingStatus.ONBOARDED else []
+        route = 'devices:devices_onboarding_clm_issue_application_credential'
+        if (
+            device.device_type == DeviceModel.DeviceType.OPC_UA_GDS_PUSH
+            and OnboardingPkiProtocol.OPC_GDS_PUSH in enabled
+        ):
+            return route + '_opc_ua_gds_push_domain_credential'
+        if OnboardingPkiProtocol.CMP in enabled or OnboardingPkiProtocol.EST in enabled:
+            return 'devices:devices_generic_onboarding_clm_issue_application_credential'
+        if OnboardingPkiProtocol.REST in enabled:
+            return route + '_rest_domain_credential'
+    elif not config and device.no_onboarding_config:
+        protocols = device.no_onboarding_config.get_pki_protocols()
+        if protocols and (NoOnboardingPkiProtocol.MANUAL in protocols or can_view_secret_help(request)):
+            return 'devices:devices_no_onboarding_clm_issue_application_credential'
+    return ''
 
 
 def credential_health_display(
