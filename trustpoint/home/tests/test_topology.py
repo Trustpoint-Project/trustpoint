@@ -18,6 +18,7 @@ from devices.models import DeviceModel
 from home.topology_health import DeviceState
 from pki.models import CaModel, CertificateModel
 from pki.tests.credential_helpers import issue_test_credential
+from pki.util.x509 import CertificateGenerator
 
 pytestmark = pytest.mark.django_db
 
@@ -125,6 +126,34 @@ def test_filtered_ca_table_keeps_children(admin_client: Client, issuing_ca_insta
         assert parent.unique_name.encode() in response.content
     assert admin_client.get(url, {'record': 'invalid'}).status_code == HTTPStatus.NOT_FOUND
     assert admin_client.get(url, {'scope': 'unknown'}).status_code == HTTPStatus.NOT_FOUND
+
+
+def test_authority_hierarchy_shows_keyless_ancestors(admin_client: Client, issuing_ca_instance: dict[str, Any]) -> None:
+    """Show the shared root, keyless intermediate and managed CA as one connected branch."""
+    child = issuing_ca_instance['issuing_ca']
+    root_cert, root_key = CertificateGenerator.create_root_ca('External Root')
+    intermediate_cert, _ = CertificateGenerator.create_issuing_ca(root_key, 'External Root', 'External Intermediate')
+    root = CaModel.create_keyless_ca('External Root', root_cert)
+    intermediate = CaModel.create_keyless_ca('External Intermediate', intermediate_cert, parent_ca=root)
+    CaModel.objects.filter(pk=child.pk).update(parent_ca=intermediate)
+    response = admin_client.get(reverse('home:authorities', args=['issuing']))
+    page = BeautifulSoup(response.content, 'html.parser')
+    root_link = page.select_one(f'main a[href="{reverse("home:authority", args=[root.pk])}"]')
+    intermediate_link = page.select_one(f'main a[href="{reverse("home:authority", args=[intermediate.pk])}"]')
+    child_link = page.select_one(f'.tp-boundary a[href="{reverse("home:authority", args=[child.pk])}"]')
+    assert root_link
+    assert intermediate_link
+    assert child_link
+    assert root_link.find_parent(class_='tp-boundary') is None
+    assert intermediate_link.find_parent(class_='tp-boundary') is None
+    assert root_link.find_parent('li').select_one(f'a[href="{reverse("home:authority", args=[intermediate.pk])}"]')
+    assert intermediate_link.find_parent('li').select_one(
+        f'.tp-boundary a[href="{reverse("home:authority", args=[child.pk])}"]'
+    )
+    filtered = admin_client.get(reverse('home:authorities', args=['issuing']), {'q': child.unique_name})
+    page = BeautifulSoup(filtered.content, 'html.parser')
+    assert page.select_one(f'main a[href="{reverse("home:authority", args=[root.pk])}"]')
+    assert 'Context' in page.select_one('.tp-tree-list').get_text()
 
 
 def test_domain_preview_scope(admin_client: Client, device_instance: dict[str, Any]) -> None:

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from django.contrib.auth.decorators import login_required, permission_required
@@ -40,6 +41,66 @@ if TYPE_CHECKING:
 PREVIEW_LIMIT = 25
 PREVIEW_SIZE = 10
 VISIBLE_BADGES = 2
+
+
+@dataclass
+class AuthorityNode:
+    """One recorded authority in the visible parent/child forest."""
+
+    ca: CaModel
+    visible: bool
+    external: bool
+    children: list[AuthorityNode] = field(default_factory=list)
+
+    @property
+    def context(self) -> bool:
+        """Return whether this authority is shown only as relationship context."""
+        return not self.visible
+
+    @property
+    def external_children(self) -> list[AuthorityNode]:
+        """Return visible or context keyless children."""
+        return [child for child in self.children if child.external]
+
+    @property
+    def managed_children(self) -> list[AuthorityNode]:
+        """Return managed children crossing the Trustpoint boundary."""
+        return [child for child in self.children if not child.external]
+
+
+def _authority_forest(records: list[CaModel]) -> tuple[list[AuthorityNode], list[AuthorityNode], list[AuthorityNode]]:
+    """Build the visible hierarchy and include outside parents as labeled context."""
+    nodes = {
+        ca.pk: AuthorityNode(ca=ca, visible=True, external=ca.ca_type == CaModel.CaTypeChoice.KEYLESS) for ca in records
+    }
+    pending = {ca.parent_ca_id for ca in records if ca.parent_ca_id and ca.parent_ca_id not in nodes}
+    while pending:
+        parents = list(CaModel.objects.filter(pk__in=pending))
+        pending = set()
+        for parent in parents:
+            if parent.pk in nodes:
+                continue
+            nodes[parent.pk] = AuthorityNode(
+                ca=parent, visible=False, external=parent.ca_type == CaModel.CaTypeChoice.KEYLESS
+            )
+            if parent.parent_ca_id and parent.parent_ca_id not in nodes:
+                pending.add(parent.parent_ca_id)
+    roots: list[AuthorityNode] = []
+    for node in nodes.values():
+        parent_id = node.ca.parent_ca_id
+        if parent_id and parent_id in nodes:
+            nodes[parent_id].children.append(node)
+        else:
+            roots.append(node)
+
+    def order(node: AuthorityNode) -> tuple[str, int]:
+        return node.ca.unique_name.casefold(), node.ca.pk
+
+    for node in nodes.values():
+        node.children.sort(key=order)
+    roots.sort(key=order)
+    all_nodes = list(nodes.values())
+    return [node for node in roots if node.external], [node for node in roots if not node.external], all_nodes
 
 
 def _collection(request: HttpRequest, records: QuerySet[Any], **context: Any) -> dict[str, Any]:
@@ -122,16 +183,12 @@ def authorities(request: HttpRequest, group: str) -> HttpResponse:
         keyless=CaModel.CaTypeChoice.KEYLESS,
         topology_table=reverse('pki:cas', query={'scope': group}),
     )
+    external_roots, managed_roots, all_nodes = _authority_forest(list(context['records']))
+    context.update(external_roots=external_roots, managed_roots=managed_roots)
     context['health'] = authority_summaries(
-        CaModel.objects.filter(pk__in=[ca.pk for ca in context['records']]), timezone.now()
+        CaModel.objects.filter(pk__in=[node.ca.pk for node in all_nodes]), timezone.now()
     )
     context['legacy_root'] = CaModel.CaTypeChoice.AUTOGEN_ROOT
-    if role is not None:
-        context['external_parents'] = {
-            ca.parent_ca_id: ca.parent_ca.unique_name
-            for ca in context['records']
-            if ca.parent_ca and ca.parent_ca.ca_type == CaModel.CaTypeChoice.KEYLESS
-        }
     return render(request, 'home/topology/authorities.html', context)
 
 

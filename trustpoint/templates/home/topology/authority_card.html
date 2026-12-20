@@ -1,0 +1,11 @@
+{% load i18n topology_navigation %}
+<div class="tp-tree-card">
+    <a class="tp-node" href="{% url 'home:authority' ca.pk %}">
+        <strong>{{ ca.unique_name }} ›</strong>
+        {% if node_context %}<span class="tp-context-label">{% translate 'Context' %}</span>{% endif %}
+        <span>{{ ca.get_ca_type_display }}{% if external %} · {% translate 'External' %}{% endif %}</span>
+        {% include "home/topology/ca_health.html" with health=health|summary_for:ca.pk %}
+        {% if not ca.is_active %}<span>{% translate 'Inactive' %}</span>{% endif %}
+    </a>
+    {% include "home/topology/ca_gear.html" %}
+</div>

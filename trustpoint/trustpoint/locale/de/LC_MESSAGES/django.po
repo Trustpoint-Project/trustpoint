@@ -6027,6 +6027,12 @@ msgstr "Sekunden"
 msgid "Required"
 msgstr "Erforderlich"
 
+msgid "Context"
+msgstr "Kontext"
+
+msgid "External"
+msgstr "Extern"
+
 #~ msgid "Must be at least %d characters long."
 #~ msgstr "Muss mindestens %d Zeichen lang sein."
 
