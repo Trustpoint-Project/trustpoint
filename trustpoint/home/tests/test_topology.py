@@ -41,6 +41,12 @@ def test_overview_and_navigation(admin_client: Client) -> None:
         url = reverse('home:' + route)
         assert page.select_one(f'main a[href="{url}"]')
         assert admin_client.get(url).status_code == HTTPStatus.OK
+    footer = page.select_one('.tp-legend')
+    assert footer
+    assert footer.select_one('summary')
+    for label in ['Status legend', 'Critical', 'Warning', 'Valid / Active', 'Unknown / Inactive']:
+        assert label in footer.get_text(' ', strip=True)
+    assert 'Revoked, expired or failed record' in footer.get_text(' ', strip=True)
 
 
 def test_approver_only_sees_waiting(client: Client, django_user_model: Any) -> None:

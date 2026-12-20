@@ -21,7 +21,7 @@ from django.utils.translation import gettext as _
 from django.views.decorators.vary import vary_on_headers
 
 from devices.models import DeviceModel
-from devices.presentation import application_credential_route
+from devices.presentation import application_credential_route, domain_credential_route
 from onboarding.models import OnboardingProtocol
 from pki.models import CaModel, DomainModel, IssuedCredentialModel
 from users.permissions import AppPermissions as Perm
@@ -337,6 +337,9 @@ def device(request: HttpRequest, pk: int) -> HttpResponse:
     record = get_object_or_404(_device_records(), pk=pk)
     lifecycle = _lifecycle(record)
     issue = application_credential_route(request, record)
+    issue_domain = ''
+    if record.domain and record.domain.is_active and record.device_type != DeviceModel.DeviceType.AGENT_ONE_TO_ONE:
+        issue_domain = domain_credential_route(request, record)
     as_of = timezone.now()
     cards = credential_cards([pk], as_of).get(pk, [])
     selected = request.GET.get('issuance')
@@ -356,6 +359,7 @@ def device(request: HttpRequest, pk: int) -> HttpResponse:
     context = {
         'device': record,
         'issue_application': reverse(issue, args=[pk]) if issue else '',
+        'issue_domain': issue_domain,
         'zero_touch': record.onboarding_config
         and record.onboarding_config.onboarding_protocol == OnboardingProtocol.AOKI,
         'topology_table': reverse(lifecycle, kwargs={'pk': pk}),

@@ -224,3 +224,11 @@ a.tp-tile:hover, a.tp-node:hover { border-color: var(--bs-body-color); }
 .tp-panel [aria-invalid=true] { border-color: var(--tp-critical); }
 .topology [data-revealed] { outline: 2px solid currentColor; outline-offset: .3rem; }
 .topology h1[tabindex="-1"]:focus { outline: none; }
+.topology .tp-legend { margin-top: 2rem; padding-top: .75rem; border-top: 1px solid var(--bs-border-color); font-size: .9rem; }
+.topology .tp-legend summary { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1rem; cursor: pointer; }
+.topology .tp-legend dl { margin: .75rem 0 0; }
+.topology .tp-legend dl div { display: grid; grid-template-columns: 11rem 1fr; gap: .5rem 1rem; padding-block: .2rem; }
+.topology .tp-legend dd { margin: 0; }
+@media (max-width: 42rem) {
+    .topology .tp-legend dl div { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}

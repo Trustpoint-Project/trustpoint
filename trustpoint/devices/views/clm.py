@@ -35,6 +35,7 @@ from devices.presentation import (
     application_credential_route,
     can_view_secret_help,
     credential_expiry_display,
+    domain_credential_route,
     pki_protocols_display,
 )
 from devices.utils import format_opc_server_url
@@ -216,44 +217,6 @@ class AbstractCertificateLifecycleManagementSummaryView(
             cred.expiration_date = cast('dt.datetime', cred.credential.certificate_or_error.not_valid_after)
             cred.revoke = self._get_revoke_button_html(cred) if not is_ra else ''
 
-    def _get_issue_domain_cred_onboarding_url(self) -> str:
-        """Resolve the domain credential issuance URL for the device's onboarding protocol."""
-        if not self.object.onboarding_config:
-            return ''
-        protocol = self.object.onboarding_config.onboarding_protocol
-        if protocol in (
-            OnboardingProtocol.CMP_SHARED_SECRET.value,
-            OnboardingProtocol.EST_USERNAME_PASSWORD.value,
-            OnboardingProtocol.REST_USERNAME_PASSWORD.value,
-        ):
-            if not can_view_secret_help(self.request):
-                return ''
-        elif not self.request.user.has_perm(AppPermissions.ISSUE_CERTIFICATES):
-            return ''
-        url_suffix = {
-            OnboardingProtocol.CMP_SHARED_SECRET.value: (
-                '_certificate_lifecycle_management_issue_domain_credential_cmp_shared_secret'
-            ),
-            OnboardingProtocol.EST_USERNAME_PASSWORD.value: (
-                '_certificate_lifecycle_management_issue_domain_credential_est_username_password'
-            ),
-            OnboardingProtocol.REST_USERNAME_PASSWORD.value: (
-                '_certificate_lifecycle_management_issue_domain_credential_rest_username_password'
-            ),
-            OnboardingProtocol.OPC_GDS_PUSH.value: '_onboarding_clm_issue_domain_credential',
-        }.get(protocol)
-        kwargs: dict[str, Any] = {'pk': self.object.pk}
-        if url_suffix is None and protocol == OnboardingProtocol.MANUAL and self.object.domain:
-            try:
-                profile = self.object.domain.get_domain_credential_profile()
-            except ValueError:
-                return ''
-            url_suffix = '_certificate_lifecycle_management_choose_domain_credential_issuance_method'
-            kwargs['profile_id'] = profile.pk
-        if not url_suffix:
-            return ''
-        return reverse(f'{self.page_category}:{self.page_name}{url_suffix}', kwargs=kwargs)
-
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         """Adds the paginator and credential details to the context."""
         self.issued_creds_qs = self.get_issued_creds_qs()
@@ -274,7 +237,7 @@ class AbstractCertificateLifecycleManagementSummaryView(
         issue = application_credential_route(self.request, self.object)
         context['issue_app_cred_no_onboarding_url'] = issue if self.object.no_onboarding_config else ''
         context['issue_app_cred_onboarding_url'] = issue if self.object.onboarding_config else ''
-        context['issue_domain_cred_onboarding_url'] = self._get_issue_domain_cred_onboarding_url()
+        context['issue_domain_cred_onboarding_url'] = domain_credential_route(self.request, self.object)
 
         context['download_url'] = f'{self.page_category}:{self.page_name}_download'
 

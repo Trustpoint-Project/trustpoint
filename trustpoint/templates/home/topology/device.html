@@ -7,7 +7,19 @@
 {% block canvas %}
 <div class="tp-row">
     <h1>{{ device.common_name }}</h1>
-    {% if issue_application %}<a class="tp-action" href="{{ issue_application }}">{% translate '+ Application credential' %}</a>{% endif %}
+    {% if issue_domain and issue_application %}
+        <div class="dropdown">
+            <button class="btn btn-body dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">+ {% translate 'Credential' %}</button>
+            <div class="dropdown-menu dropdown-menu-end">
+                <a class="dropdown-item" href="{{ issue_domain }}">{% translate 'Domain credential' %}</a>
+                <a class="dropdown-item" href="{{ issue_application }}">{% translate 'Application credential' %}</a>
+            </div>
+        </div>
+    {% elif issue_application %}
+        <a class="tp-action" href="{{ issue_application }}">{% translate '+ Application credential' %}</a>
+    {% elif issue_domain %}
+        <a class="tp-action" href="{{ issue_domain }}">{% translate '+ Domain credential' %}</a>
+    {% endif %}
     <a class="tp-action" href="{{ topology_table }}">{% translate 'Lifecycle management' %} ›</a>
 </div>
 <p>{{ device.get_device_type_display }} · {{ device.serial_number|default:"—" }}</p>

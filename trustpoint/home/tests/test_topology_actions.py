@@ -215,3 +215,35 @@ def test_secret_help_access(client: Client, django_user_model: Any, domain_insta
     assert any(
         item['protocol'] == 'cmp-shared-secret' and item['enabled'] for item in client.get(target).context['sections']
     )
+
+
+@pytest.mark.usefixtures('cert_profile_instance')
+def test_domain_credential_action(
+    admin_client: Client, client: Client, django_user_model: Any, domain_instance: dict[str, Any]
+) -> None:
+    """Pending onboarding offers its domain credential without exposing the application flow."""
+    config = OnboardingConfigModel.objects.create(
+        onboarding_protocol=OnboardingProtocol.MANUAL, pki_protocols=OnboardingPkiProtocol.EST
+    )
+    device = DeviceModel.objects.create(common_name='Press', domain=domain_instance['domain'], onboarding_config=config)
+    url = reverse('home:device', args=[device.pk])
+    target = reverse(
+        'devices:devices_certificate_lifecycle_management_choose_domain_credential_issuance_method',
+        kwargs={'pk': device.pk, 'profile_id': device.domain.get_domain_credential_profile().pk},
+    )
+    response = admin_client.get(url)
+    assert response.context['issue_domain'] == target
+    assert not response.context['issue_application']
+    assert b'+ Domain credential' in response.content
+    sign_in(client, django_user_model, 'manage_devices')
+    assert not client.get(url).context['issue_domain']
+    config.onboarding_status = OnboardingStatus.ONBOARDED
+    config.save()
+    response = admin_client.get(url)
+    assert response.context['issue_domain']
+    assert response.context['issue_application']
+    assert b'+ Credential' in response.content
+    type(device.domain).objects.filter(pk=device.domain_id).update(is_active=False)
+    detail = admin_client.get(url)
+    assert not detail.context['issue_domain']
+    assert not detail.context['issue_application']

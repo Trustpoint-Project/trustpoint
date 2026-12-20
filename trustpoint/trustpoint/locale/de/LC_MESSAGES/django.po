@@ -5483,6 +5483,39 @@ msgstr "Die ausgewählte übergeordnete CA hat dieses Zertifikat nicht direkt au
 msgid "Create"
 msgstr "Erstellen"
 
+msgid "Status legend"
+msgstr "Statuslegende"
+
+msgid "Valid / Active"
+msgstr "Gültig / Aktiv"
+
+msgid "Unknown / Inactive"
+msgstr "Unbekannt / Inaktiv"
+
+msgid "Revoked, expired or failed record, or an issuer in that state."
+msgstr "Widerrufener, abgelaufener oder fehlgeschlagener Eintrag oder ein Aussteller in diesem Zustand."
+
+msgid "Expiring, not yet valid or pending record, or an issuer in that state."
+msgstr "Ablaufender, noch nicht gültiger oder ausstehender Eintrag oder ein Aussteller in diesem Zustand."
+
+msgid "Current evidence for the displayed object."
+msgstr "Aktueller Nachweis für das angezeigte Objekt."
+
+msgid "No comparable state is recorded or the object is inactive."
+msgstr "Es ist kein vergleichbarer Zustand erfasst oder das Objekt ist inaktiv."
+
+msgid "Credential"
+msgstr "Anmeldedaten"
+
+msgid "Domain credential"
+msgstr "Domain-Anmeldedaten"
+
+msgid "Application credential"
+msgstr "Anwendungs-Anmeldedaten"
+
+msgid "+ Domain credential"
+msgstr "+ Domain-Anmeldedaten"
+
 #, python-format
 #~ msgid "Must be at least %d characters long."
 #~ msgstr "Muss mindestens %d Zeichen lang sein."
