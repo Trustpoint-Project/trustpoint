@@ -6159,6 +6159,12 @@ msgstr "Datensätze anzeigen"
 msgid "Chain origin"
 msgstr "Kettenursprung"
 
+msgid "Issued credential"
+msgstr "Ausgestelltes Credential"
+
+msgid "Credential record"
+msgstr "Credential-Datensatz"
+
 #~ msgid "Must be at least %d characters long."
 #~ msgstr "Muss mindestens %d Zeichen lang sein."
 

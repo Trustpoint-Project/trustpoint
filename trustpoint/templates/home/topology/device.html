@@ -47,7 +47,8 @@
         {% for card in items %}
             <article id="issuance-{{ card.pk }}" class="tp-node">
                 <a class="tp-domain-link" href="{% url 'home:issuance' device.pk card.pk %}{% querystring issuance=None show=None %}">
-                    <strong>{{ card.common_name }} · {{ card.pk }} ›</strong>
+                    <strong>{{ card.common_name }} · #{{ card.pk }} ›</strong>
+                    <span class="tp-relation">{% translate 'Profile' %} · {{ card.certificate_profile__display_name|default:card.certificate_profile__unique_name|default:"—" }}</span>
                     <span class="tp-{{ card.severity }}">{% translate 'Primary' %} · {{ card.status }}</span>
                     {% if card.exception %}
                         <span class="tp-{{ card.exception.severity }}">{% translate 'Chain' %} · {{ card.exception.count }} {{ card.exception.status }}</span>
@@ -55,10 +56,11 @@
                 </a>
                 <details {% if card.selected %}open{% endif %}>
                     <summary>{% translate 'Profile and certificates' %}</summary>
-                    {% include "home/topology/credential_path.html" %}
+                    {% include "home/topology/credential_path.html" with card_view=True %}
                 </details>
-                {% if not card.remote %}
-                    <div class="tp-card-actions">
+                <div class="tp-card-actions">
+                    <a class="tp-action" href="{% url 'home:issuance' device.pk card.pk %}{% querystring issuance=None show=None %}">{% translate 'Details' %}</a>
+                    {% if not card.remote %}
                         <a class="tp-action" href="{% url 'devices:devices_download' card.pk %}">{% translate 'Download' %}</a>
                         {% if perms.users.revoke_certificates %}
                             {% if card.credential__certificate__revoked_certificate__pk %}
@@ -67,8 +69,8 @@
                                 <a class="tp-action tp-critical" href="{% url 'devices:devices_credential_revoke' card.pk %}">{% translate 'Revoke' %}</a>
                             {% endif %}
                         {% endif %}
-                    </div>
-                {% endif %}
+                    {% endif %}
+                </div>
             </article>
         {% endfor %}
     </div>

@@ -89,6 +89,11 @@ def test_ordered_path_and_other_uses(admin_client: Client, paths: dict[str, Any]
     response = admin_client.get(issuance, {'via': 'issuer'})
     page = BeautifulSoup(response.content, 'html.parser')
     assert page.select_one('details:not([open]) .tp-chain')
+    assert [strong.get_text(' ', strip=True) for strong in page.select('.tp-boundary .tp-node > strong')] == [
+        f'Issued credential · #{paths["issued_credential"].pk}',
+        f'Credential record · #{first.pk}',
+    ]
+    assert 'Issuance ·' not in page.get_text()
     assert [member['pk'] for member in response.context['card']['members']] == [shared.pk, second.certificate_id]
     link = page.select_one('.tp-chain a')['href']
     assert link == reverse('home:path_certificate', args=[first.pk, first.certificate_id, shared.pk]) + '?via=issuer'
@@ -99,6 +104,11 @@ def test_ordered_path_and_other_uses(admin_client: Client, paths: dict[str, Any]
     assert detail.select_one('details.tp-uses:not([open])')
     assert detail.select_one(f'.tp-trail a[href="{issuance}?via=issuer"]')
     assert paths['domain'].unique_name in detail.select_one('.tp-trail').get_text()
+    assert f'Issued credential · #{paths["issued_credential"].pk}' in detail.select_one('.tp-trail').get_text()
+    assert 'Issuance ·' not in detail.get_text()
+    links = [link.get_text(' ', strip=True) for link in detail.select('main a.tp-action')]
+    assert f'Credential record · #{second.pk} ›' in links
+    assert f'Primary certificate · #{second.certificate_id} ›' in links
     table = admin_client.get(certificate.context['topology_table'])
     assert list(table.context['certificates']) == [shared]
     assert reverse('home:certificate', args=[shared.pk]).encode() in table.content

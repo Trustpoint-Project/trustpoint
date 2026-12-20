@@ -3,19 +3,20 @@
 {% block trail %}
     {% include "home/topology/device_trail.html" %}
     <a href="{% url 'home:device' device.pk %}{% querystring issuance=card.pk %}#issuance-{{ card.pk }}">{{ device.common_name }}</a>
-    <span>{{ card.common_name }} · {{ card.pk }}</span>
+    <span>{{ card.common_name }} · #{{ card.pk }}</span>
 {% endblock %}
 {% block canvas %}
-<h1>{{ card.common_name }} · {{ card.pk }}</h1>
+<h1>{{ card.common_name }} · #{{ card.pk }}</h1>
 <section class="tp-boundary">
     <h2>{% translate 'Records managed by this instance' %}</h2>
     <a class="tp-context" href="{% url 'home:device' device.pk %}{% querystring issuance=card.pk %}#issuance-{{ card.pk }}">{{ device.common_name }} ›</a>
     <div class="tp-node">
-        <strong>{% translate 'Issuance' %} · {{ card.pk }}</strong>
+        <strong>{% translate 'Issued credential' %} · #{{ card.pk }}</strong>
         <span>{{ card.common_name }}</span>
+        <span class="tp-relation">{% translate 'Profile' %} · {{ card.certificate_profile__display_name|default:card.certificate_profile__unique_name|default:"—" }}</span>
     </div>
     <div class="tp-path-record tp-node">
-        <strong>{% translate 'Credential' %} · {{ card.credential_id }}</strong>
+        <strong>{% translate 'Credential record' %} · #{{ card.credential_id }}</strong>
         {% include "home/topology/credential_path.html" %}
     </div>
 </section>

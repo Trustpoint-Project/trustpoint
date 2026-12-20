@@ -277,6 +277,28 @@ def test_device_inline_clm_settings_and_actions(
     assert device.common_name == 'Renamed'
 
 
+def test_device_card_profile_actions_and_primary_details(
+    admin_client: Client, tls_client_credential_instance: dict[str, Any]
+) -> None:
+    """A compact card names its profile, puts Details beside actions and links the primary to certificate details."""
+    data = tls_client_credential_instance
+    device, issued = data['device'], data['issued_credential']
+    page = BeautifulSoup(admin_client.get(reverse('home:device', args=[device.pk])).content, 'html.parser')
+    card = page.select_one(f'#issuance-{issued.pk}')
+    assert 'TLS Client' in card.select_one('.tp-domain-link').get_text()
+    actions = card.select_one('.tp-card-actions')
+    assert actions.select_one('a')['href'].startswith(reverse('home:issuance', args=[device.pk, issued.pk]) + '?')
+    assert actions.select_one('a').get_text(strip=True) == 'Details'
+    assert reverse('devices:devices_download', args=[issued.pk]) in [link['href'] for link in actions.select('a')]
+    assert reverse('devices:devices_credential_revoke', args=[issued.pk]) in [
+        link['href'] for link in actions.select('a')
+    ]
+    primary = issued.credential.certificate_id
+    tile = card.select_one('details .tp-tile')
+    assert tile['href'].startswith(reverse('pki:certificate-detail', args=[primary]) + '?')
+    assert 'Certificate chain' in card.select_one('details').get_text()
+
+
 def test_device_inline_actions_require_permission(
     client: Client, django_user_model: Any, tls_client_credential_instance: dict[str, Any]
 ) -> None:
