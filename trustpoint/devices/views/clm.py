@@ -31,7 +31,12 @@ from devices.forms import (
 from devices.models import (
     DeviceModel,
 )
-from devices.presentation import application_credential_route, credential_expiry_display, pki_protocols_display
+from devices.presentation import (
+    application_credential_route,
+    can_view_secret_help,
+    credential_expiry_display,
+    pki_protocols_display,
+)
 from devices.utils import format_opc_server_url
 from onboarding.models import (
     NoOnboardingPkiProtocol,
@@ -216,6 +221,15 @@ class AbstractCertificateLifecycleManagementSummaryView(
         if not self.object.onboarding_config:
             return ''
         protocol = self.object.onboarding_config.onboarding_protocol
+        if protocol in (
+            OnboardingProtocol.CMP_SHARED_SECRET.value,
+            OnboardingProtocol.EST_USERNAME_PASSWORD.value,
+            OnboardingProtocol.REST_USERNAME_PASSWORD.value,
+        ):
+            if not can_view_secret_help(self.request):
+                return ''
+        elif not self.request.user.has_perm(AppPermissions.ISSUE_CERTIFICATES):
+            return ''
         url_suffix = {
             OnboardingProtocol.CMP_SHARED_SECRET.value: (
                 '_certificate_lifecycle_management_issue_domain_credential_cmp_shared_secret'
@@ -280,7 +294,9 @@ class AbstractCertificateLifecycleManagementSummaryView(
         is_agent_device = self.object.device_type in _agent_device_types
         context['is_agent_device'] = is_agent_device
         context['issue_domain_cred_agent_url'] = (
-            f'{self.page_category}:{self.page_name}_agent_setup_profile_help' if is_agent_device else ''
+            f'{self.page_category}:{self.page_name}_agent_setup_profile_help'
+            if is_agent_device and can_view_secret_help(self.request)
+            else ''
         )
 
         # Add agent information if this is an agent device
