@@ -87,7 +87,11 @@ def test_manual_credential(
     assert not client.get(url).context['issue_application']
     target = admin_client.get(url).context['issue_application']
     assert target == reverse('devices:devices_no_onboarding_clm_issue_application_credential', args=[device.pk])
-    assert admin_client.get(target).context['device'] == device
+    chooser = admin_client.get(target)
+    assert chooser.context['device'] == device
+    assert f'<strong>Pump</strong> #{device.pk}'.encode() in chooser.content
+    assert b'Choose an application certificate profile' in chooser.content
+    assert b'issue a new domain credential' not in chooser.content
     config.pki_protocols = 0
     config.save()
     assert not admin_client.get(url).context['issue_application']

@@ -141,7 +141,7 @@ class AbstractNoOnboardingIssueNewApplicationCredentialView(
         """
         context = super().get_context_data(**kwargs)
         context['clm_url'] = f'{self.page_category}:{self.page_name}_certificate_lifecycle_management'
-        context['heading'] = 'Issue New Application Credential'
+        context['heading'] = gettext_lazy('Issue New Application Credential')
         sections = []
 
         if not self.object.no_onboarding_config:
@@ -184,9 +184,8 @@ class AbstractNoOnboardingIssueNewApplicationCredentialView(
                 'heading': gettext_lazy('Manual Issuance'),
                 'group': gettext_lazy('Manual'),
                 'description': gettext_lazy(
-                    'This option will allow you to issue a new domain credential on the Trustpoint. '
-                    'The domain credential can then be downloaded for manual injection into the device, '
-                    'e.g., using a USB-stick.'
+                    'Choose an application certificate profile, then generate a key pair in Trustpoint '
+                    'or submit an existing certificate signing request.'
                 ),
                 'protocol': 'manual',
                 'enabled': self.object.no_onboarding_config.has_pki_protocol(NoOnboardingPkiProtocol.MANUAL),
@@ -415,7 +414,7 @@ class AbstractOnboardingIssueNewApplicationCredentialView(
         """
         context = super().get_context_data(**kwargs)
         context['clm_url'] = f'{self.page_category}:{self.page_name}_certificate_lifecycle_management'
-        context['heading'] = 'Issue New Application Credential'
+        context['heading'] = gettext_lazy('Issue New Application Credential')
         sections = []
 
         if not self.object.onboarding_config:

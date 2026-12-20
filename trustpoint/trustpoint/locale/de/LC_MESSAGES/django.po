@@ -5408,6 +5408,81 @@ msgstr ""
 msgid "You cannot %(a)a a request which is already in state \"%(s)s\"."
 msgstr ""
 
+msgid "+ Application credential"
+msgstr "+ Anwendungs-Credential"
+
+msgid "Manual Issuance"
+msgstr "Manuelle Ausstellung"
+
+msgid "Choose how to issue an application credential for this device."
+msgstr "Wählen Sie, wie das Anwendungs-Credential für dieses Gerät ausgestellt werden soll."
+
+msgid "Choose an application certificate profile, then generate a key pair in Trustpoint or submit an existing certificate signing request."
+msgstr "Wählen Sie ein Profil für das Anwendungszertifikat. Erzeugen Sie anschließend ein Schlüsselpaar in Trustpoint oder reichen Sie einen vorhandenen Zertifikatsantrag ein."
+
+msgid "Issue Credential"
+msgstr "Credential ausstellen"
+
+msgid "Application Credential Selection"
+msgstr "Profil für das Anwendungs-Credential"
+
+msgid "Choose the certificate profile for the new application credential."
+msgstr "Wählen Sie das Zertifikatsprofil für das neue Anwendungs-Credential."
+
+msgid "Choose Issuance Method"
+msgstr "Ausstellungsmethode wählen"
+
+msgid "Choose how Trustpoint should issue the credential."
+msgstr "Wählen Sie, wie Trustpoint das Credential ausstellen soll."
+
+msgid "Credential Issuance"
+msgstr "Credential ausstellen"
+
+msgid "Choose whether Trustpoint should generate the keypair or issue a certificate for an existing Certificate Signing Request."
+msgstr "Wählen Sie, ob Trustpoint das Schlüsselpaar erzeugen oder ein Zertifikat für einen vorhandenen Zertifikatsantrag ausstellen soll."
+
+msgid "Generate Credential in Trustpoint"
+msgstr "Credential in Trustpoint erzeugen"
+
+msgid "Trustpoint generates and securely stores the private key and issues the certificate."
+msgstr "Trustpoint erzeugt den privaten Schlüssel, speichert ihn sicher und stellt das Zertifikat aus."
+
+msgid "Generate Credential"
+msgstr "Credential erzeugen"
+
+msgid "Sign Existing CSR"
+msgstr "Vorhandenen CSR signieren"
+
+msgid "Use an externally generated Certificate Signing Request. The private key remains outside Trustpoint."
+msgstr "Verwenden Sie einen extern erstellten Zertifikatsantrag. Der private Schlüssel verbleibt außerhalb von Trustpoint."
+
+msgid "Certificate Issuance"
+msgstr "Zertifikat ausstellen"
+
+msgid "Issue Certificate"
+msgstr "Zertifikat ausstellen"
+
+msgid "Import child issuing CA"
+msgstr "Untergeordnete ausstellende CA importieren"
+
+msgid "Child issuing CA"
+msgstr "Untergeordnete ausstellende CA"
+
+msgid "Parent"
+msgstr "Übergeordnete CA"
+
+msgid "Upload a PKCS#12 bundle containing the child key, its certificate and the issuer chain starting with this parent."
+msgstr "Laden Sie eine PKCS#12-Datei mit Schlüssel und Zertifikat der untergeordneten CA sowie der Zertifikatskette hoch. Die Kette muss mit dieser übergeordneten CA beginnen."
+
+msgid "Include the selected parent as the first issuer in the certificate chain."
+msgstr "Die ausgewählte übergeordnete CA muss der erste Aussteller in der Zertifikatskette sein."
+
+msgid "The selected parent did not directly issue this certificate."
+msgstr "Die ausgewählte übergeordnete CA hat dieses Zertifikat nicht direkt ausgestellt."
+
+msgid "Create"
+msgstr "Erstellen"
+
 #, python-format
 #~ msgid "Must be at least %d characters long."
 #~ msgstr "Muss mindestens %d Zeichen lang sein."

@@ -286,6 +286,12 @@ def test_manual_profile_issuance_still_issues_application_credential(
         },
     )
     DomainAllowedCertificateProfileModel.objects.create(domain=device.domain, certificate_profile=profile)
+    identity = f'<strong>{device.common_name}</strong> #{device.pk}'.encode()
+    for route in (
+        'devices:devices_certificate_lifecycle_management_choose_issuance_method',
+        'devices:devices_certificate_lifecycle_management_issue_csr_credential',
+    ):
+        assert identity in admin_client.get(reverse(route, args=[device.pk, profile.pk])).content
     url = reverse(
         'devices:devices_certificate_lifecycle_management_issue_profile_credential',
         kwargs={'pk': device.pk, 'profile_id': profile.pk},
@@ -293,6 +299,7 @@ def test_manual_profile_issuance_still_issues_application_credential(
     response = admin_client.get(url)
     assert response.status_code == HTTPStatus.OK
     assert 'pki/cert_profiles/issuance.html' in [t.name for t in response.templates]
+    assert identity in response.content
     response = admin_client.post(url, data={})
     assert response.status_code == HTTPStatus.FOUND
     assert response.url == reverse('devices:devices_certificate_lifecycle_management', kwargs={'pk': device.pk})
