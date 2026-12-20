@@ -2,8 +2,12 @@
 {% load i18n static crispy_forms_tags crispy_forms_filters %}
 {% block content %}
     <h1>{{ heading }}</h1>
-    <form method="post" class="tp-panel-form" action="{{ request.path }}" autocomplete="off">
+    <form method="post" {% if form.is_multipart %}enctype="multipart/form-data"{% endif %} class="tp-panel-form" action="{{ request.path }}" autocomplete="off">
         {% csrf_token %}
+        {% if parent %}
+            <p>{% translate 'Parent' %} · <strong>{{ parent.unique_name }}</strong></p>
+            <p>{% translate 'Upload a PKCS#12 bundle containing the child key, its certificate and the issuer chain starting with this parent.' %}</p>
+        {% endif %}
         {% if device_form %}{% crispy form %}{% else %}{{ form|crispy }}{% endif %}
         {% if not request.headers.X_Topology_Panel %}
             <a class="btn btn-outline-secondary" href="{{ cancel }}">{% translate 'Cancel' %}</a>

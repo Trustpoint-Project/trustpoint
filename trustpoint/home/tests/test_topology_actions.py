@@ -1,0 +1,159 @@
+# Copyright (c) 2026 The Trustpoint Project Authors
+# SPDX-License-Identifier: MIT
+
+"""Regression coverage for child imports and device-bound issuance."""
+
+from http import HTTPStatus
+from typing import Any
+
+import pytest
+from cryptography.hazmat.primitives.serialization import NoEncryption, pkcs12
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import Client
+from django.urls import reverse
+
+from devices.models import DeviceModel, NoOnboardingPkiProtocol
+from home.tests.test_topology import sign_in
+from home.tests.test_topology_creation import PANEL
+from management.models import SecurityConfig
+from onboarding.models import (
+    NoOnboardingConfigModel,
+    OnboardingConfigModel,
+    OnboardingPkiProtocol,
+    OnboardingProtocol,
+    OnboardingStatus,
+)
+from pki.models import CaModel
+from pki.util.x509 import CertificateGenerator
+
+pytestmark = pytest.mark.django_db
+
+
+def test_import_child(admin_client: Client, issuing_ca_instance: dict[str, Any]) -> None:
+    """A verified direct child reuses the recorded parent and ignores posted role and parent IDs."""
+    parent = issuing_ca_instance['issuing_ca']
+    policy = SecurityConfig.objects.create(permitted_no_onboarding_pki_protocols=[NoOnboardingPkiProtocol.MANUAL.value])
+    url = reverse('home:import_child', args=[parent.pk])
+    assert admin_client.get(url).status_code == HTTPStatus.NOT_FOUND
+    policy.allow_imported_private_keys = True
+    policy.save()
+    assert b'multipart/form-data' in admin_client.get(url, headers=PANEL).content
+    cert, key = CertificateGenerator.create_issuing_ca(issuing_ca_instance['priv_key'], 'Root CA', 'Child')
+    bundle = pkcs12.serialize_key_and_certificates(b'Child', key, cert, [issuing_ca_instance['cert']], NoEncryption())
+    result = admin_client.post(
+        url,
+        {
+            'pkcs12_file': SimpleUploadedFile('child.p12', bundle),
+            'unique_name': 'Child',
+            'parent_ca': '99999',
+            'ca_role': CaModel.CaRole.MANAGEMENT,
+        },
+        headers=PANEL,
+    )
+    assert result.status_code == HTTPStatus.CREATED, result.content[:400]
+    child = CaModel.objects.get(pk=result.json()['created'])
+    assert child.parent_ca == parent
+    assert not child.is_management_ca
+    detail = admin_client.get(reverse('home:authority', args=[parent.pk]), {'child': child.pk})
+    assert b'data-revealed' in detail.content
+
+
+def test_wrong_parent(admin_client: Client, issuing_ca_instance: dict[str, Any]) -> None:
+    """Even a valid chain with the same issuer name cannot bind to a different parent key."""
+    SecurityConfig.objects.create(
+        allow_imported_private_keys=True, permitted_no_onboarding_pki_protocols=[NoOnboardingPkiProtocol.MANUAL.value]
+    )
+    parent = issuing_ca_instance['issuing_ca']
+    root, root_key = CertificateGenerator.create_root_ca(cn='Root CA')
+    cert, key = CertificateGenerator.create_issuing_ca(root_key, 'Root CA', 'Child')
+    bundle = pkcs12.serialize_key_and_certificates(b'Child', key, cert, [root], NoEncryption())
+    url = reverse('home:import_child', args=[parent.pk])
+    result = admin_client.post(url, {'pkcs12_file': SimpleUploadedFile('child.p12', bundle)}, headers=PANEL)
+    assert result.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert b'selected parent' in result.content
+    assert not parent.child_cas.exists()
+
+
+def test_manual_credential(
+    admin_client: Client, client: Client, django_user_model: Any, domain_instance: dict[str, Any]
+) -> None:
+    """Device access alone never exposes an issuance action."""
+    config = NoOnboardingConfigModel.objects.create(pki_protocols=NoOnboardingPkiProtocol.MANUAL)
+    device = DeviceModel.objects.create(
+        common_name='Pump', domain=domain_instance['domain'], no_onboarding_config=config
+    )
+    url = reverse('home:device', args=[device.pk])
+    sign_in(client, django_user_model, 'manage_devices')
+    assert not client.get(url).context['issue_application']
+    target = admin_client.get(url).context['issue_application']
+    assert target == reverse('devices:devices_no_onboarding_clm_issue_application_credential', args=[device.pk])
+    assert admin_client.get(target).context['device'] == device
+    config.pki_protocols = 0
+    config.save()
+    assert not admin_client.get(url).context['issue_application']
+
+
+def test_pending_onboarding(admin_client: Client, domain_instance: dict[str, Any]) -> None:
+    """Onboarding must finish before the application credential chooser is usable."""
+    config = OnboardingConfigModel.objects.create(
+        onboarding_protocol=OnboardingProtocol.MANUAL, pki_protocols=OnboardingPkiProtocol.EST
+    )
+    device = DeviceModel.objects.create(common_name='Mill', domain=domain_instance['domain'], onboarding_config=config)
+    url = reverse('home:device', args=[device.pk])
+    assert not admin_client.get(url).context['issue_application']
+    config.onboarding_status = OnboardingStatus.ONBOARDED
+    config.save()
+    target = admin_client.get(url).context['issue_application']
+    assert target
+    assert admin_client.get(target).context['device'] == device
+
+
+def test_expanded_device_poll(admin_client: Client, domain_instance: dict[str, Any]) -> None:
+    """Compare visible values even outside the preview, keeping the expanded payload small."""
+    domain = domain_instance['domain']
+    DeviceModel.objects.bulk_create([DeviceModel(common_name=f'pump-{i:03d}', domain=domain) for i in range(50)])
+    url = reverse('home:domain', args=[domain.pk], query={'show': 'all'})
+    full = admin_client.get(url)
+    headers = {'X-Topology-Read': '1', 'X-Topology-Check': '1'}
+    check = admin_client.get(url, headers=headers)
+    assert b'pump-049' in full.content
+    assert b'pump-049' not in check.content
+    assert check.context['device_revision'] == full.context['device_revision']
+    assert 'X-Topology-Check' in check['Vary']
+    DeviceModel.objects.filter(common_name='pump-049').update(common_name='pump-050')
+    assert admin_client.get(url, headers=headers).context['device_revision'] != full.context['device_revision']
+
+
+def test_child_access(
+    client: Client, admin_client: Client, django_user_model: Any, issuing_ca_instance: dict[str, Any]
+) -> None:
+    """Check parent eligibility and access on submission, even after an allowed GET."""
+    parent = issuing_ca_instance['issuing_ca']
+    policy = SecurityConfig.objects.create(allow_imported_private_keys=True)
+    url = reverse('home:import_child', args=[parent.pk])
+    sign_in(client, django_user_model, 'manage_domains')
+    assert client.post(url, {}).status_code == HTTPStatus.FORBIDDEN
+    assert admin_client.get(url).status_code == HTTPStatus.NOT_FOUND
+    policy.permitted_no_onboarding_pki_protocols = [NoOnboardingPkiProtocol.MANUAL.value]
+    policy.save()
+    assert admin_client.get(url).status_code == HTTPStatus.OK
+    CaModel.objects.filter(pk=parent.pk).update(is_active=False)
+    assert admin_client.post(url, {}).status_code == HTTPStatus.NOT_FOUND
+
+
+def test_rest_help_access(
+    client: Client, admin_client: Client, django_user_model: Any, domain_instance: dict[str, Any]
+) -> None:
+    """REST-only onboarding links directly to the permitted REST instructions."""
+    config = OnboardingConfigModel.objects.create(
+        onboarding_protocol=OnboardingProtocol.MANUAL,
+        onboarding_status=OnboardingStatus.ONBOARDED,
+        pki_protocols=OnboardingPkiProtocol.REST,
+    )
+    device = DeviceModel.objects.create(common_name='REST', domain=domain_instance['domain'], onboarding_config=config)
+    sign_in(client, django_user_model, 'manage_devices', 'issue_certificates')
+    url = reverse('home:device', args=[device.pk])
+    assert not client.get(url).context['issue_application']
+    assert admin_client.get(url).context['issue_application'] == reverse(
+        'devices:devices_onboarding_clm_issue_application_credential_rest_domain_credential', args=[device.pk]
+    )

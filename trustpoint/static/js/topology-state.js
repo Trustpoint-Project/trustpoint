@@ -14,12 +14,14 @@
     function snapshot(source) {
         const copy = source.cloneNode(true);
         copy.querySelectorAll('script, dialog, .tp-refresh, .tp-preview, [data-result], [data-collapse-domains]').forEach(node => node.remove());
+        copy.querySelectorAll('[data-device-revision]').forEach(grid => grid.replaceChildren());
         copy.querySelectorAll('details').forEach(node => node.removeAttribute('open'));
         copy.querySelectorAll('[data-revealed]').forEach(node => node.removeAttribute('data-revealed'));
         copy.querySelectorAll('.tp-domain-heading button').forEach(node => node.remove());
         copy.querySelectorAll('a[href]').forEach(link => {
             const url = new URL(link.getAttribute('href'), location.href);
             url.searchParams.delete('focus');
+            url.searchParams.delete('child');
             link.setAttribute('href', url.pathname + url.search);
         });
         copy.normalize();
@@ -51,7 +53,7 @@
 
     async function readScope(url) {
         const response = await fetch(url, {
-            headers: {'X-Topology-Read': '1'},
+            headers: {'X-Topology-Read': '1', 'X-Topology-Check': '1'},
             cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(20000)
         });
         if (response.type === 'opaqueredirect' || [401, 403, 404].includes(response.status)) {
@@ -157,11 +159,12 @@
         const state = history.state;
         if (panel?.open) return;
         const result = canvas.querySelector('[data-revealed]');
-        if (result && new URL(location.href).searchParams.has('focus')) {
+        if (result && /[?&](focus|child)=/.test(location.search)) {
             result.focus();
             result.scrollIntoView({block:'center'});
             const url = new URL(location.href);
             url.searchParams.delete('focus');
+            url.searchParams.delete('child');
             history.replaceState({...state, returningTo: null}, '', url);
             return;
         }

@@ -5,7 +5,16 @@
 
 from django.urls import path
 
-from . import analytics, simplified_view, topology, topology_certificates, topology_creation, topology_panels, views
+from . import (
+    analytics,
+    simplified_view,
+    topology,
+    topology_certificates,
+    topology_child,
+    topology_creation,
+    topology_panels,
+    views,
+)
 
 app_name = 'home'
 urlpatterns = [
@@ -19,6 +28,7 @@ urlpatterns = [
     path('topology/domains/<int:pk>/', topology.domain, name='domain'),
     path('topology/ca/<int:pk>/configuration/', topology_panels.AuthorityPanel.as_view(), name='configure_ca'),
     path('topology/domains/<int:pk>/configuration/', topology_panels.DomainPanel.as_view(), name='configure_domain'),
+    path('topology/ca/<int:pk>/import-child/', topology_child.ImportChild.as_view(), name='import_child'),
     path('topology/ca/<int:pk>/add-domain/', topology_creation.CreateDomain.as_view(), name='create_domain'),
     path(
         'topology/domains/<int:pk>/add-device/<slug:method>/',

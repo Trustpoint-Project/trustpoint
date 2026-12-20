@@ -20,7 +20,9 @@
 
     function snapshot() {
         const form = fields.querySelector('form');
-        return form && JSON.stringify([...new FormData(form)].filter(([name]) => name !== 'csrfmiddlewaretoken'));
+        return form && JSON.stringify([...new FormData(form)]
+            .filter(([name]) => name !== 'csrfmiddlewaretoken')
+            .map(([name, value]) => [name, value instanceof File ? value.name : value]));
     }
 
     function dirty() {
@@ -45,7 +47,7 @@
         opener(trigger).focus({preventScroll: true});
         if (created) {
             const url = new URL(location.href);
-            url.searchParams.set('focus', created);
+            url.searchParams.set(trigger.hasAttribute('data-child') ? 'child' : 'focus', created);
             history.replaceState({...history.state, gear: null}, '', url);
         }
         if (refresh) location.reload();

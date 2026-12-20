@@ -15,6 +15,10 @@
     <div class="tp-node">
         <div class="tp-row">
             <h1>{{ ca.unique_name }}</h1>
+            {% if accepts_child %}
+                {% url 'home:import_child' ca.pk as import_child %}
+                <a class="tp-action" id="import-child-{{ ca.pk }}" href="{{ import_child }}" data-panel="{{ import_child }}" data-create data-child aria-label="{% translate 'Import child issuing CA' %} · {{ ca.unique_name }}">+ {% translate 'Child issuing CA' %}</a>
+            {% endif %}
             {% if records != None and ca.is_active %}
                 {% url 'home:create_domain' ca.pk as add_domain %}
                 <a class="tp-action" id="add-domain-{{ ca.pk }}" href="{{ add_domain }}" data-panel="{{ add_domain }}" data-create aria-label="{% translate 'Add domain' %} · {{ ca.unique_name }}">+ {% translate 'Domain' %}</a>
@@ -29,7 +33,7 @@
     {% if managed_children %}
         <h2>{% translate 'Child authorities' %}</h2>
         <div class="tp-grid">
-            {% for child in managed_children %}<a class="tp-tile" href="{% url 'home:authority' child.pk %}">{{ child.unique_name }} ›</a>{% endfor %}
+            {% for child in managed_children %}<a class="tp-tile" {% if request.GET.child == child.pk|stringformat:"s" %}data-revealed{% endif %} href="{% url 'home:authority' child.pk %}">{{ child.unique_name }} ›</a>{% endfor %}
         </div>
     {% endif %}
     {% if external and managed_children %}</section>{% endif %}
@@ -41,7 +45,7 @@
 {% if external_children %}
     <h2>{% translate 'External child authorities' %}</h2>
     <div class="tp-grid">
-        {% for child in external_children %}<a class="tp-tile" href="{% url 'home:authority' child.pk %}">{{ child.unique_name }} ›</a>{% endfor %}
+        {% for child in external_children %}<a class="tp-tile" {% if request.GET.child == child.pk|stringformat:"s" %}data-revealed{% endif %} href="{% url 'home:authority' child.pk %}">{{ child.unique_name }} ›</a>{% endfor %}
     </div>
 {% endif %}
 {% endblock %}

@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import TYPE_CHECKING, Any
 
 from django.contrib.auth.decorators import login_required, permission_required
@@ -16,13 +18,15 @@ from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext as _
+from django.views.decorators.vary import vary_on_headers
 
 from devices.models import DeviceModel
-from onboarding.models import OnboardingProtocol
+from onboarding.models import OnboardingPkiProtocol, OnboardingProtocol, OnboardingStatus
 from pki.models import CaModel, DomainModel, IssuedCredentialModel
 from users.permissions import AppPermissions as Perm
 
 from .templatetags.topology_navigation import topology_navigation
+from .topology_child import accepts_child
 from .topology_health import DeviceState, attach_paths, credential_cards, with_device_state
 from .topology_summaries import authority_summaries, breakdown, domain_summaries
 
@@ -34,6 +38,7 @@ if TYPE_CHECKING:
 
 PREVIEW_LIMIT = 25
 PREVIEW_SIZE = 10
+VISIBLE_BADGES = 2
 
 
 def _collection(request: HttpRequest, records: QuerySet[Any], **context: Any) -> dict[str, Any]:
@@ -149,6 +154,7 @@ def authority(request: HttpRequest, pk: int) -> HttpResponse:
     related = {table: ca.unique_name, reverse('pki:crls', query={'ca': pk}): _('CRLs')}
     context: dict[str, Any] = {
         'ca': ca,
+        'accepts_child': accepts_child(ca),
         'health': authority_summaries(CaModel.objects.filter(pk=pk), now)[pk],
         'group': group,
         'external': external,
@@ -208,11 +214,44 @@ def _device_records() -> QuerySet[DeviceModel]:
         'serial_number',
         'device_type',
         'domain__unique_name',
+        'domain__is_active',
         'onboarding_config__onboarding_status',
         'onboarding_config__onboarding_protocol',
         'onboarding_config__pki_protocols',
         'no_onboarding_config__pki_protocols',
     )
+
+
+def _device_revision(request: HttpRequest, rows: list[tuple[Any, list[dict[str, Any]]]]) -> str:
+    """Compare expanded tiles without sending thousands of unchanged cards on every poll."""
+    show_domain = request.user.has_perm(Perm.MANAGE_DOMAINS)
+    digest = hashlib.sha256()
+    for device, badges in rows:
+        config = device.onboarding_config or device.no_onboarding_config
+        tile = (
+            device.pk,
+            device.common_name,
+            device.topology_state,
+            bool(device.domain_id),
+            device.domain.unique_name if show_domain and device.domain_id else None,
+            config.pki_protocols if config else None,
+            device.onboarding_config.onboarding_protocol if device.onboarding_config else None,
+            device.onboarding_config.onboarding_status if device.onboarding_config else None,
+            len(badges),
+            [
+                (
+                    card['pk'],
+                    card['certificate_profile__display_name']
+                    or card['certificate_profile__unique_name']
+                    or card['common_name'],
+                    card['status'],
+                )
+                for card in badges[:VISIBLE_BADGES]
+            ],
+            badges[VISIBLE_BADGES]['status'] if len(badges) > VISIBLE_BADGES else None,
+        )
+        digest.update(json.dumps(tile).encode())
+    return digest.hexdigest()
 
 
 def _devices(request: HttpRequest, as_of: datetime, domain: DomainModel | None = None) -> dict[str, Any]:
@@ -255,17 +294,22 @@ def _devices(request: HttpRequest, as_of: datetime, domain: DomainModel | None =
         context['via'] = (
             'issuer' if request.GET.get('via') == 'issuer' and request.user.has_perm(Perm.MANAGE_CAS) else 'domain'
         )
-    context['device_rows'] = [(item, cards.get(item.pk, [])) for item in visible]
+    rows = [(item, cards.get(item.pk, [])) for item in visible]
+    context['device_rows'] = rows
+    if context['dense'] and context['expanded']:
+        context['device_revision'] = _device_revision(request, rows)
     return context
 
 
 @permission_required(Perm.MANAGE_DEVICES, raise_exception=True)
+@vary_on_headers('X-Topology-Check')
 def devices(request: HttpRequest) -> HttpResponse:
     """Open the cross-domain inventory, including devices with no recorded domain."""
     return render(request, 'home/topology/devices.html', _devices(request, timezone.now()))
 
 
 @permission_required(Perm.MANAGE_DOMAINS, raise_exception=True)
+@vary_on_headers('X-Topology-Check')
 def domain(request: HttpRequest, pk: int) -> HttpResponse:
     """Display one domain and, when permitted, the devices belonging to it."""
     record = get_object_or_404(DomainModel, pk=pk)
@@ -284,6 +328,35 @@ def _lifecycle(record: DeviceModel) -> str:
     if record.device_type == DeviceModel.DeviceType.OPC_UA_GDS_PUSH:
         return 'devices:opc_ua_gds_push_certificate_lifecycle_management'
     return 'devices:devices_certificate_lifecycle_management'
+
+
+def _application_credential(request: HttpRequest, device: DeviceModel) -> str:
+    """Link only to a supported device-bound issuance method."""
+    if (
+        not request.user.has_perm(Perm.ISSUE_CERTIFICATES)
+        or not device.domain
+        or not device.domain.is_active
+        or device.device_type == DeviceModel.DeviceType.AGENT_ONE_TO_ONE
+    ):
+        return ''
+    config = device.onboarding_config
+    if config:
+        enabled = config.get_pki_protocols() if config.onboarding_status == OnboardingStatus.ONBOARDED else []
+        route = 'devices:devices_onboarding_clm_issue_application_credential'
+        help_allowed = request.user.has_perm(Perm.VIEW_HELP_PAGES)
+        if (
+            help_allowed
+            and device.device_type == DeviceModel.DeviceType.OPC_UA_GDS_PUSH
+            and OnboardingPkiProtocol.OPC_GDS_PUSH in enabled
+        ):
+            return reverse(route + '_opc_ua_gds_push_domain_credential', args=[device.pk])
+        if OnboardingPkiProtocol.CMP in enabled or OnboardingPkiProtocol.EST in enabled:
+            return reverse(route, args=[device.pk])
+        if help_allowed and OnboardingPkiProtocol.REST in enabled:
+            return reverse(route + '_rest_domain_credential', args=[device.pk])
+    elif device.no_onboarding_config and device.no_onboarding_config.get_pki_protocols():
+        return reverse('devices:devices_no_onboarding_clm_issue_application_credential', args=[device.pk])
+    return ''
 
 
 @permission_required(Perm.MANAGE_DEVICES, raise_exception=True)
@@ -309,6 +382,7 @@ def device(request: HttpRequest, pk: int) -> HttpResponse:
     attach_paths([card for group in groups.values() for card in group], as_of)
     context = {
         'device': record,
+        'issue_application': _application_credential(request, record),
         'zero_touch': record.onboarding_config
         and record.onboarding_config.onboarding_protocol == OnboardingProtocol.AOKI,
         'topology_table': reverse(lifecycle, kwargs={'pk': pk}),

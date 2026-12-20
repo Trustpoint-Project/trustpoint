@@ -7,6 +7,7 @@
 {% block canvas %}
 <div class="tp-row">
     <h1>{{ device.common_name }}</h1>
+    {% if issue_application %}<a class="tp-action" href="{{ issue_application }}">{% translate '+ Application credential' %}</a>{% endif %}
     <a class="tp-action" href="{{ topology_table }}">{% translate 'Lifecycle management' %} ›</a>
 </div>
 <p>{{ device.get_device_type_display }} · {{ device.serial_number|default:"—" }}</p>
