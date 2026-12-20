@@ -189,7 +189,7 @@ a.tp-tile:hover, a.tp-node:hover { border-color: var(--bs-body-color); }
     padding: 0;
 }
 .tp-panel > * { padding: 1.25rem; }
-.tp-panel header { border-bottom: 1px solid var(--bs-border-color); }
+.tp-panel header { flex-wrap: nowrap; border-bottom: 1px solid var(--bs-border-color); }
 .tp-panel footer { border-top: 1px solid var(--bs-border-color); }
 .tp-panel-body { overflow: auto; overscroll-behavior: contain; }
 .topology dialog h2 { margin: 0 auto 0 0; font-size: 1.25rem; text-transform: none; letter-spacing: normal; color: inherit; }
@@ -201,3 +201,26 @@ a.tp-tile:hover, a.tp-node:hover { border-color: var(--bs-body-color); }
 .tp-panel label { cursor: pointer; padding-block: .6rem; }
 .tp-panel input[type="checkbox"] { width: 1.15rem; height: 1.15rem; }
 .tp-discard form { margin-top: 1.5rem; }
+
+.tp-refresh {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: .5rem 1rem;
+    margin-bottom: 1rem;
+    font-size: .9rem;
+}
+.tp-refresh > span { color: var(--bs-secondary-color); }
+.tp-refresh strong { margin-inline-end: auto; }
+.tp-refresh button, .topology .dropdown-item { min-height: 2.75rem; }
+.topology .dropdown-item { display: flex; align-items: center; }
+.tp-result:not(:empty), [data-panel-notice]:not([hidden]) {
+    padding: .75rem;
+    margin-block: 1rem;
+    border: 1px solid var(--bs-border-color);
+    border-radius: .75rem;
+}
+.tp-panel [aria-invalid=true] { border-color: var(--tp-critical); }
+.topology [data-revealed] { outline: 2px solid currentColor; outline-offset: .3rem; }
+.topology h1[tabindex="-1"]:focus { outline: none; }

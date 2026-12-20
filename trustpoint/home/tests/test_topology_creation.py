@@ -1,0 +1,108 @@
+# Copyright (c) 2026 The Trustpoint Project Authors
+# SPDX-License-Identifier: MIT
+
+"""Scope binding, creation permissions and filtered result disclosure."""
+
+from http import HTTPStatus
+from typing import Any
+
+import pytest
+from bs4 import BeautifulSoup
+from django.test import Client
+from django.urls import reverse
+
+from devices.models import DeviceModel, NoOnboardingPkiProtocol
+from home.tests.test_topology import sign_in
+from management.models import SecurityConfig
+from pki.models import CaModel, DomainModel
+
+pytestmark = pytest.mark.django_db
+
+PANEL = {'X-Topology-Panel': '1'}
+
+
+def test_domain_from_issuer(admin_client: Client, issuing_ca_instance: dict[str, Any]) -> None:
+    """The selected CA remains fixed even if the submitted selector was replaced."""
+    ca = issuing_ca_instance['issuing_ca']
+    url = reverse('home:create_domain', args=[ca.pk])
+    response = admin_client.get(url, headers=PANEL)
+    page = BeautifulSoup(response.content, 'html.parser')
+    assert page.select_one('[name=issuing_ca][disabled] option[selected]')['value'] == str(ca.pk)
+    response = admin_client.post(url, {'unique_name': 'Assembly', 'issuing_ca': '9999999'}, headers=PANEL)
+    assert response.status_code == HTTPStatus.CREATED
+    domain = DomainModel.objects.get(pk=response.json()['created'])
+    assert domain.issuing_ca_id == ca.pk
+    detail = admin_client.get(reverse('home:authority', args=[ca.pk]), {'focus': domain.pk, 'q': 'unrelated'})
+    assert detail.context['excluded']
+    assert detail.context['matches'] == 0
+    assert b'Clear filter and reveal' in detail.content
+    CaModel.objects.filter(pk=ca.pk).update(is_active=False)
+    assert admin_client.post(url, {'unique_name': 'Rejected'}).status_code == HTTPStatus.NOT_FOUND
+
+
+@pytest.mark.parametrize('method', ['manual', 'onboarding', 'gds'])
+def test_device_form_scope(admin_client: Client, domain_instance: dict[str, Any], method: str) -> None:
+    """All setup methods require the active domain on both requests."""
+    domain = domain_instance['domain']
+    url = reverse('home:create_device', args=[domain.pk, method])
+    page = BeautifulSoup(admin_client.get(url, headers=PANEL).content, 'html.parser')
+    assert page.select_one('[name=domain][disabled] option[selected]')['value'] == str(domain.pk)
+    assert not page.select_one('.tp-panel-form [type=submit]')
+    invalid = admin_client.post(url, {}, headers=PANEL)
+    assert invalid.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert 'common_name' in invalid.json()['fields']
+    DomainModel.objects.filter(pk=domain.pk).update(is_active=False)
+    assert admin_client.post(url, {}).status_code == HTTPStatus.NOT_FOUND
+
+
+def test_new_device_reveal(admin_client: Client, domain_instance: dict[str, Any]) -> None:
+    """Reveal a device beyond the preview without widening an unrelated parent's query."""
+    domain = domain_instance['domain']
+    SecurityConfig.objects.create(permitted_no_onboarding_pki_protocols=[NoOnboardingPkiProtocol.MANUAL.value])
+    DeviceModel.objects.bulk_create([DeviceModel(common_name=f'aaa-{i}', domain=domain) for i in range(26)])
+    url = reverse('home:create_device', args=[domain.pk, 'manual'])
+    response = admin_client.post(
+        url,
+        {
+            'domain': '9999999',
+            'common_name': 'zzz-pump',
+            'no_onboarding_pki_protocols': [NoOnboardingPkiProtocol.MANUAL.value],
+        },
+        headers=PANEL,
+    )
+    assert response.status_code == HTTPStatus.CREATED
+    device = DeviceModel.objects.get(pk=response.json()['created'])
+    assert device.domain_id == domain.pk
+    scope = reverse('home:domain', args=[domain.pk])
+    background = admin_client.get(scope, headers={'X-Topology-Read': '1'})
+    assert b'Added device zzz-pump' not in background.content
+    assert b'data-refresh' in background.content
+    filtered = admin_client.get(scope, {'focus': device.pk, 'q': 'aaa', 'via': 'issuer', 'sort': 'name'})
+    assert b'Added device zzz-pump' in filtered.content
+    assert filtered.context['excluded']
+    page = BeautifulSoup(filtered.content, 'html.parser')
+    link = page.select_one('[data-result] a[href*="show=all"]')['href']
+    expanded = admin_client.get(scope + link)
+    assert len(expanded.context['device_rows']) == 27
+    assert not expanded.context.get('outside_preview')
+    assert expanded.context['via'] == 'issuer'
+    assert b'Open lifecycle management' in expanded.content
+    preview = admin_client.get(scope, {'focus': device.pk, 'sort': 'name'})
+    assert not preview.context['excluded']
+    assert b'Reveal in this list' in preview.content
+    detached = DeviceModel.objects.create(common_name='other')
+    assert 'focus_record' not in admin_client.get(scope, {'focus': detached.pk}).context
+
+
+@pytest.mark.parametrize('permission', ['manage_devices', 'manage_domains'])
+def test_parent_and_create_permissions(
+    client: Client, django_user_model: Any, domain_instance: dict[str, Any], permission: str
+) -> None:
+    """Neither parent permission nor creation permission alone is sufficient."""
+    sign_in(client, django_user_model, permission)
+    for url in (
+        reverse('home:create_device', args=[domain_instance['domain'].pk, 'manual']),
+        reverse('home:create_domain', args=[domain_instance['issuing_ca'].pk]),
+    ):
+        assert client.get(url).status_code == HTTPStatus.FORBIDDEN
+        assert client.post(url, {}).status_code == HTTPStatus.FORBIDDEN

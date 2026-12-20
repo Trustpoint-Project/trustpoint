@@ -4,6 +4,7 @@
     <button hidden class="btn btn-outline-secondary" type="button" data-collapse-domains>{% translate 'Collapse all' %}</button>
 {% endif %}
 {% include "home/topology/search.html" %}
+{% include "home/topology/focus_result.html" %}
 <div class="tp-grid tp-groups">
     {% for item in records %}
         <div class="tp-stack">
@@ -12,7 +13,7 @@
             {% endif %}
             <div class="tp-node tp-domain">
                 <div class="tp-domain-heading">
-                    <a class="tp-domain-link" href="{% url 'home:domain' item.pk %}{% if ca %}?via=issuer{% endif %}">
+                    <a class="tp-domain-link" {% if focus_record.pk == item.pk %}data-revealed{% endif %} href="{% url 'home:domain' item.pk %}{% if ca %}?via=issuer{% endif %}">
                         <strong>{{ item.unique_name }} ›</strong>
                         {% if perms.users.manage_devices %}<span>{% translate 'Devices' %} · {{ item.device_count }}</span>{% endif %}
                         {% include "home/topology/domain_health.html" with summary=summaries|summary_for:item.pk %}

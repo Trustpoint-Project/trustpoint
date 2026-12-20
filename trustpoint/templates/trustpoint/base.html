@@ -54,7 +54,7 @@
 
                 {% include 'includes/trustpoint_runtime_banner.html' %}
 
-                {% if messages %}
+                {% if not request.headers.X_Topology_Read and not request.headers.X_Topology_Panel and messages %}
                     <div class="messages tp-messages text-center">
                         {% for message in messages %}
                             <div

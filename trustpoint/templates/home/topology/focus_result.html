@@ -1,0 +1,19 @@
+{% load i18n %}
+{% if outside_preview or follow_up %}
+<div class="tp-row tp-result" data-result>
+    {% if outside_preview %}
+        {% if domain %}
+            <a class="tp-action" data-revealed href="{% url 'home:device' focus_record.pk %}?via={{ via }}">{{ focus_record.common_name }} ›</a>
+        {% else %}
+            <a class="tp-action" data-revealed href="{% url 'home:domain' focus_record.pk %}{% if ca %}?via=issuer{% endif %}">{{ focus_record.unique_name }} ›</a>
+        {% endif %}
+        {% if excluded %}
+            <span>{% translate 'Outside the current filter' %}</span>
+            <a class="tp-action" href="{% querystring q=None type=None state=None show='all' %}">{% translate 'Clear filter and reveal' %} ›</a>
+        {% else %}
+            <a class="tp-action" href="{% querystring show='all' %}">{% translate 'Reveal in this list' %} ›</a>
+        {% endif %}
+    {% endif %}
+    {% if follow_up %}<a class="tp-action" href="{{ follow_up }}">{% translate 'Open lifecycle management' %} ›</a>{% endif %}
+</div>
+{% endif %}

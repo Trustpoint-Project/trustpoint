@@ -3,6 +3,7 @@
 {% block title %}{% translate 'Overview' %} · Trustpoint{% endblock %}
 {% block content %}
 <div class="topology">
+    {% include "home/topology/refresh.html" %}
     <section class="tp-boundary">
         <div class="tp-row">
             <h1>{% translate 'Records managed by this instance' %}</h1>

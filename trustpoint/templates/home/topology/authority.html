@@ -15,6 +15,10 @@
     <div class="tp-node">
         <div class="tp-row">
             <h1>{{ ca.unique_name }}</h1>
+            {% if records != None and ca.is_active %}
+                {% url 'home:create_domain' ca.pk as add_domain %}
+                <a class="tp-action" id="add-domain-{{ ca.pk }}" href="{{ add_domain }}" data-panel="{{ add_domain }}" data-create aria-label="{% translate 'Add domain' %} · {{ ca.unique_name }}">+ {% translate 'Domain' %}</a>
+            {% endif %}
             {% include "home/topology/ca_gear.html" %}
         </div>
         <span>{{ ca.get_ca_type_display }}{% if not ca.is_active %} · {% translate 'Inactive' %}{% endif %}</span>

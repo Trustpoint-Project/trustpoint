@@ -50,9 +50,9 @@
         {% endfor %}
         {% if dense %}
             {% if expanded %}
-                <a class="tp-action" href="{% querystring show='fewer' %}">{% translate 'Show fewer' %}</a>
+                <a data-disclosure class="tp-action" href="{% querystring show='fewer' %}">{% translate 'Show fewer' %}</a>
             {% else %}
-                <a class="tp-action" href="{% querystring show='all' %}">{% translate 'Show all' %} ({{ matches }})</a>
+                <a data-disclosure class="tp-action" href="{% querystring show='all' %}">{% translate 'Show all' %} ({{ matches }})</a>
             {% endif %}
         {% endif %}
     </details>

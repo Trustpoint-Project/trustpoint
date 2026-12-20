@@ -13,6 +13,10 @@
     let trigger, pending, initial;
     let saving = false;
     let refresh = false;
+    let created;
+    function opener(control) {
+        return control.closest('.dropdown')?.querySelector('[data-bs-toggle]') || control;
+    }
 
     function snapshot() {
         const form = fields.querySelector('form');
@@ -38,7 +42,12 @@
         initial = null;
         panel.close();
         fields.replaceChildren();
-        trigger?.focus({preventScroll: true});
+        opener(trigger).focus({preventScroll: true});
+        if (created) {
+            const url = new URL(location.href);
+            url.searchParams.set('focus', created);
+            history.replaceState({...history.state, gear: null}, '', url);
+        }
         if (refresh) location.reload();
     }
 
@@ -68,11 +77,13 @@
         if (saving) fields.inert = true;
         try {
             const response = await fetch(trigger.dataset.panel, {
+                headers: {'X-Topology-Panel': '1'},
                 method: saving ? 'POST' : 'GET',
                 body: form ? new FormData(form) : undefined,
                 redirect: 'error', signal: controller.signal, cache: 'no-store'
             });
-            if (response.status === 204 && saving) {
+            if ([201, 204].includes(response.status) && saving) {
+                if (response.status === 201) created = (await response.json()).created;
                 refresh = true;
                 leave();
                 return;
@@ -85,7 +96,29 @@
                 return;
             }
             if (response.status === 422 && response.headers.get('content-type')?.includes('application/json')) {
-                showError((await response.json()).errors.join(' '));
+                const {fields: issues, errors} = await response.json();
+                if (issues) {
+                    const messages = [];
+                    for (const [name, problems] of Object.entries(issues)) {
+                        const field = [...form.elements].find(item => item.name === name && !item.disabled);
+                        const text = problems.map(problem => problem.message).join(' ');
+                        if (!field) {
+                            messages.push(text);
+                            continue;
+                        }
+                        field.setAttribute('aria-invalid', 'true');
+                        const hint = document.createElement('p');
+                        hint.className = 'tp-critical';
+                        hint.dataset.issue = name;
+                        hint.id = 'issue-' + name;
+                        field.setAttribute('aria-errormessage', hint.id);
+                        hint.textContent = text;
+                        field.after(hint);
+                    }
+                    if (messages.length) showError(messages.join(' '));
+                    fields.inert = false;
+                    form.querySelector('[aria-invalid=true]')?.focus();
+                } else showError(errors.join(' '));
                 return;
             }
             if (!response.ok && response.status !== 422) throw new Error();
@@ -96,6 +129,7 @@
             bound.id = 'tp-panel-form';
             fields.replaceChildren(bound);
             fields.inert = false;
+            if (trigger.hasAttribute('data-create')) bound.dispatchEvent(new Event('change', {bubbles:true}));
             if (!form) initial = snapshot();
             else (bound.querySelector('[aria-invalid=true]') || bound.querySelector('input:not([type=hidden])'))?.focus();
         } catch {
@@ -113,7 +147,9 @@
     function open(control) {
         trigger = control;
         title.textContent = control.getAttribute('aria-label');
+        full.hidden = control.hasAttribute('data-create');
         full.href = control.href;
+        save.textContent = full.hidden ? save.dataset.createLabel : save.dataset.saveLabel;
         panel.showModal();
         title.focus();
         request();
@@ -154,7 +190,22 @@
     });
     panel.addEventListener('submit', event => {
         event.preventDefault();
-        if (!saving) request(event.target);
+        if (saving) return;
+        fields.querySelectorAll('[data-issue]').forEach(item => item.remove());
+        fields.querySelectorAll('[aria-errormessage]').forEach(item => {
+            item.removeAttribute('aria-invalid');
+            item.removeAttribute('aria-errormessage');
+        });
+        request(event.target);
+    });
+    panel.addEventListener('topology-refresh', () => confirmLeave(() => {
+        refresh = true;
+        leave();
+    }));
+    document.addEventListener('topology-denied', () => {
+        initial = null;
+        pending?.abort();
+        fields.replaceChildren();
     });
     window.addEventListener('beforeunload', event => {
         if (dirty()) {
@@ -171,7 +222,8 @@
     });
     if (history.state?.gear) {
         main.scrollTop = history.state.scroll;
-        document.getElementById(history.state.gear)?.focus({preventScroll: true});
+        const previous = document.getElementById(history.state.gear);
+        if (previous) opener(previous).focus({preventScroll: true});
     }
     fromLocation();
 })();

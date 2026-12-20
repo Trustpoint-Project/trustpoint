@@ -43,13 +43,16 @@
             loading.hidden = false;
             error.hidden = true;
             try {
-                const response = await fetch(url, { signal: controller.signal, redirect: 'error' });
+                const response = await fetch(url, {
+                    headers: {'X-Topology-Read': '1'}, signal: controller.signal, redirect: 'error'
+                });
                 if (!response.ok) throw new Error();
                 const page = new DOMParser().parseFromString(await response.text(), 'text/html');
                 const list = page.querySelector('.tp-device-list');
                 if (!list) throw new Error();
                 if (controller.signal.aborted) return;
                 content.replaceChildren(list);
+                panel.dataset.source = url;
                 remember(panel.id, {search: new URL(url).search});
                 if (focusSearch && !panel.hidden) list.querySelector('[name="q"]').focus();
             } catch {
@@ -86,6 +89,6 @@
         });
     }
     if (restoring.length) Promise.all(restoring).then(() => {
-        if (history.state?.scroll != null) document.querySelector('.tp-main').scrollTop = history.state.scroll;
+        document.dispatchEvent(new Event('previews-restored'));
     });
 })();

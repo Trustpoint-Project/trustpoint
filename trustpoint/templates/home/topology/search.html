@@ -24,6 +24,6 @@
         {% endif %}
     {% endif %}
     <button class="btn btn-outline-secondary" type="submit">{% translate 'Search' %}</button>
-    {% if request.GET %}<a class="tp-action" href="{{ request.path }}{% if domain and request.GET.via == 'issuer' %}?via=issuer{% endif %}">{% translate 'Clear' %}</a>{% endif %}
+    {% if request.GET.q or request.GET.type or request.GET.state or request.GET.unassigned or request.GET.sort %}<a class="tp-action" href="{{ request.path }}{% if domain and request.GET.via == 'issuer' %}?via=issuer{% endif %}">{% translate 'Clear' %}</a>{% endif %}
     <span role="status">{% translate 'Matches' %} · {{ matches }}</span>
 </form>

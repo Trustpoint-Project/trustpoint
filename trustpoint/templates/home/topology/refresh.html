@@ -1,0 +1,11 @@
+{% load i18n static %}
+<div class="tp-refresh" data-access="{{ request.user.pk }}{% for links in nav.values %}{% for route in links %}|{{ route }}{% endfor %}{% endfor %}"
+     data-update="{% translate 'Updates available' %}" data-failure="{% translate 'Unable to refresh. Showing the last successful view.' %}"
+     data-retry="{% translate 'Retry' %}" data-label="{% translate 'Refresh' %}">
+    <strong role="status" aria-live="polite"></strong>
+    <span>{% translate 'Last updated' %} <time datetime="{% now 'c' %}">{% now 'Y-m-d H:i:s T' %}</time></span>
+    <button class="btn btn-outline-secondary" type="button" data-refresh>
+        <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> <span>{% translate 'Refresh' %}</span>
+    </button>
+</div>
+<script defer src="{% static 'js/topology-state.js' %}"></script>

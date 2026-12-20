@@ -170,8 +170,24 @@ def authority(request: HttpRequest, pk: int) -> HttpResponse:
     return render(request, 'home/topology/authority.html', context)
 
 
+def _focus_result(request: HttpRequest, scope: QuerySet[Any], matches: QuerySet[Any], context: dict[str, Any]) -> None:
+    """Resolve a creation result only inside its authorized parent, independently of filtering."""
+    key = request.GET.get('focus', '')
+    if not key.isascii() or not key.isdecimal() or len(key) > len(str(2**63 - 1)) or int(key) >= 2**63:
+        return
+    selected = scope.filter(pk=int(key)).first()
+    if selected is None:
+        return
+    context['focus_record'] = selected
+    if not any(item.pk == selected.pk for item in context['records']):
+        context['outside_preview'] = True
+        context['excluded'] = not matches.filter(pk=selected.pk).exists()
+
+
 def _domain_collection(request: HttpRequest, records: QuerySet[DomainModel], now: datetime) -> dict[str, Any]:
-    context = _collection(request, _domains(request, records))
+    matches = _domains(request, records)
+    context = _collection(request, matches)
+    _focus_result(request, records, matches, context)
     shown = DomainModel.objects.filter(pk__in=[item.pk for item in context['records']])
     context['summaries'] = domain_summaries(request, shown, now)
     return context
@@ -209,6 +225,7 @@ def _devices(request: HttpRequest, as_of: datetime, domain: DomainModel | None =
     elif request.GET.get('unassigned') == '1':
         records = records.filter(domain__isnull=True)
         table_query['unassigned'] = 'true'
+    scope = records
     total = records.count()
     search = request.GET.get('q', '').strip()
     if search:
@@ -231,6 +248,10 @@ def _devices(request: HttpRequest, as_of: datetime, domain: DomainModel | None =
     visible = context['records']
     cards = credential_cards([item.pk for item in visible], as_of)
     if domain:
+        _focus_result(request, scope, records, context)
+        if 'focus_record' in context:
+            selected = context['focus_record']
+            context['follow_up'] = reverse(_lifecycle(selected), args=[selected.pk])
         context['via'] = (
             'issuer' if request.GET.get('via') == 'issuer' and request.user.has_perm(Perm.MANAGE_CAS) else 'domain'
         )
@@ -258,13 +279,18 @@ def domain(request: HttpRequest, pk: int) -> HttpResponse:
     return render(request, 'home/topology/devices.html', context)
 
 
+def _lifecycle(record: DeviceModel) -> str:
+    """Keep the original setup destination available after device creation."""
+    if record.device_type == DeviceModel.DeviceType.OPC_UA_GDS_PUSH:
+        return 'devices:opc_ua_gds_push_certificate_lifecycle_management'
+    return 'devices:devices_certificate_lifecycle_management'
+
+
 @permission_required(Perm.MANAGE_DEVICES, raise_exception=True)
 def device(request: HttpRequest, pk: int) -> HttpResponse:
     """Inspect one device without exposing onboarding secrets or private keys."""
     record = get_object_or_404(_device_records(), pk=pk)
-    lifecycle = 'devices:devices_certificate_lifecycle_management'
-    if record.device_type == DeviceModel.DeviceType.OPC_UA_GDS_PUSH:
-        lifecycle = 'devices:opc_ua_gds_push_certificate_lifecycle_management'
+    lifecycle = _lifecycle(record)
     as_of = timezone.now()
     cards = credential_cards([pk], as_of).get(pk, [])
     selected = request.GET.get('issuance')

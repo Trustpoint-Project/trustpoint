@@ -129,8 +129,10 @@ def test_external_and_ra_use_direct_certificate(
     assert summary.state == DeviceState.ACTIVE
     assert not summary.crl
     detail = admin_client.get(reverse('home:authority', args=[ca.pk]))
-    assert b'data-panel=' not in detail.content
     url = reverse('home:configure_ca', args=[ca.pk])
+    assert f'data-panel="{url}"'.encode() not in detail.content
+    create = reverse('home:create_domain', args=[ca.pk])
+    assert (create.encode() in detail.content) == (kind != CaModel.CaTypeChoice.KEYLESS)
     assert admin_client.get(url).status_code == HTTPStatus.NOT_FOUND
     assert admin_client.post(url, {}).status_code == HTTPStatus.NOT_FOUND
 
