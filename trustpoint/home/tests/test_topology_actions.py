@@ -5,6 +5,7 @@
 
 from http import HTTPStatus
 from typing import Any
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
 from bs4 import BeautifulSoup
@@ -25,7 +26,9 @@ from onboarding.models import (
     OnboardingProtocol,
     OnboardingStatus,
 )
-from pki.models import CaModel
+from pki.models import CaModel, IssuedCredentialModel
+from pki.models.cert_profile import CertificateProfileModel
+from pki.models.domain import DomainAllowedCertificateProfileModel
 from pki.util.x509 import CertificateGenerator
 
 pytestmark = pytest.mark.django_db
@@ -291,3 +294,39 @@ def test_unconfigured_device_has_no_settings_form(admin_client: Client) -> None:
     assert response.status_code == HTTPStatus.OK
     assert response.context['device_form'] is None
     assert b'tp-device-settings' not in response.content
+
+
+def test_manual_issuance_returns_to_topology(admin_client: Client, domain_instance: dict[str, Any]) -> None:
+    """The issuance flow keeps the topology device destination and returns there after issue."""
+    SecurityConfig.objects.create(permitted_no_onboarding_pki_protocols=[NoOnboardingPkiProtocol.MANUAL.value])
+    config = NoOnboardingConfigModel.objects.create(pki_protocols=NoOnboardingPkiProtocol.MANUAL)
+    device = DeviceModel.objects.create(
+        common_name='Manual pump', domain=domain_instance['domain'], no_onboarding_config=config
+    )
+    profile = CertificateProfileModel.objects.create(
+        unique_name='manual_return_test',
+        profile_json={
+            'type': 'cert_profile',
+            'subj': {'common_name': {'value': 'Manual Return'}},
+            'ext': {},
+            'validity': {'days': 10},
+        },
+    )
+    DomainAllowedCertificateProfileModel.objects.create(domain=domain_instance['domain'], certificate_profile=profile)
+    device_url = reverse('home:device', args=[device.pk])
+    return_url = device_url + '?via=issuer'
+    page = BeautifulSoup(admin_client.get(device_url, {'via': 'issuer'}).content, 'html.parser')
+    link = page.select_one('a[href*="issue-application-credential"]')
+    assert link
+    query = parse_qs(urlsplit(link['href']).query)
+    assert query['next'] == [return_url]
+    issue_url = reverse(
+        'devices:devices_certificate_lifecycle_management_issue_profile_credential',
+        kwargs={'pk': device.pk, 'profile_id': profile.pk},
+    )
+    response = admin_client.post(issue_url + '?' + urlencode({'next': return_url}), data={})
+    assert response.status_code == HTTPStatus.FOUND
+    assert response.url == return_url
+    assert IssuedCredentialModel.objects.filter(device=device, common_name='Manual Return').exists()
+    fallback = admin_client.post(issue_url, data={}, follow=True)
+    assert fallback.status_code == HTTPStatus.OK

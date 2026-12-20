@@ -11,14 +11,14 @@
         <div class="dropdown">
             <button class="btn btn-body dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">+ {% translate 'Credential' %}</button>
             <div class="dropdown-menu dropdown-menu-end">
-                <a class="dropdown-item" href="{{ issue_domain }}">{% translate 'Domain credential' %}</a>
-                <a class="dropdown-item" href="{{ issue_application }}">{% translate 'Application credential' %}</a>
+                <a class="dropdown-item" href="{{ issue_domain }}?next={{ request.get_full_path|urlencode }}">{% translate 'Domain credential' %}</a>
+                <a class="dropdown-item" href="{{ issue_application }}?next={{ request.get_full_path|urlencode }}">{% translate 'Application credential' %}</a>
             </div>
         </div>
     {% elif issue_application %}
-        <a class="tp-action" href="{{ issue_application }}">{% translate '+ Application credential' %}</a>
+        <a class="tp-action" href="{{ issue_application }}?next={{ request.get_full_path|urlencode }}">{% translate '+ Application credential' %}</a>
     {% elif issue_domain %}
-        <a class="tp-action" href="{{ issue_domain }}">{% translate '+ Domain credential' %}</a>
+        <a class="tp-action" href="{{ issue_domain }}?next={{ request.get_full_path|urlencode }}">{% translate '+ Domain credential' %}</a>
     {% endif %}
     <a class="tp-action" href="{{ topology_table }}">{% translate 'Lifecycle management' %} ›</a>
 </div>
