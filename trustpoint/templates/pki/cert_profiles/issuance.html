@@ -10,7 +10,7 @@
         </h1>
 
         <p class="mb-0 text-muted">
-            {% blocktranslate with profile_name=profile.display_name|default:profile.unique_name %}
+            {% blocktranslate trimmed with profile_name=profile.display_name|default:profile.unique_name %}
                 Define the certificate content for profile "{{ profile_name }}".
             {% endblocktranslate %}
         </p>

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 from django import forms
 from django.core.exceptions import ValidationError
 from django.utils.html import format_html
+from django.utils.translation import gettext as _t
 from django.utils.translation import gettext_lazy as _
 from pydantic import ValidationError as PydanticValidationError
 
@@ -45,8 +46,9 @@ if TYPE_CHECKING:
 
 def _format_field_label(label: str, *, required: bool) -> str:
     """Escape a dynamic profile label and optionally append the required badge."""
+    label = _t(label)
     if required:
-        return format_html('{} <span class="badge bg-danger text-white">Required</span>', label)
+        return format_html('{} <span class="badge bg-danger text-white">{}</span>', label, _t('Required'))
     return label
 
 

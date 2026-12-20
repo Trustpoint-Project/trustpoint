@@ -5508,15 +5508,525 @@ msgid "Credential"
 msgstr "Anmeldedaten"
 
 msgid "Domain credential"
-msgstr "Domain-Anmeldedaten"
+msgstr "Domain-Credential"
 
 msgid "Application credential"
-msgstr "Anwendungs-Anmeldedaten"
+msgstr "Anwendungs-Credential"
 
 msgid "+ Domain credential"
-msgstr "+ Domain-Anmeldedaten"
+msgstr "+ Domain-Credential"
 
 #, python-format
+msgid "Device health"
+msgstr "Gerätezustand"
+
+msgid "All keyless CAs"
+msgstr "Alle Keyless-CAs"
+
+msgid "External parent"
+msgstr "Externe übergeordnete CA"
+
+msgid "External authorities"
+msgstr "Externe CAs"
+
+msgid "Records managed by this instance"
+msgstr "Von dieser Instanz verwaltete Datensätze"
+
+msgid "No matching authorities"
+msgstr "Keine passenden CAs"
+
+msgid "Show fewer"
+msgstr "Weniger anzeigen"
+
+msgid "Show all"
+msgstr "Alle anzeigen"
+
+msgid "Organization"
+msgstr "Organisation"
+
+msgid "No organization"
+msgstr "Keine Organisation"
+
+msgid "Domain credential profile"
+msgstr "Domain-Credential-Profil"
+
+msgid "Default"
+msgstr "Standard"
+
+msgid "Allowed certificate profiles"
+msgstr "Zulässige Zertifikatsprofile"
+
+msgid "No certificate profiles are configured."
+msgstr "Es sind keine Zertifikatsprofile konfiguriert."
+
+msgid "Breadcrumb"
+msgstr "Navigationspfad"
+
+msgid "Overview"
+msgstr "Übersicht"
+
+msgid "CRL generation"
+msgstr "CRL-Erzeugung"
+
+msgid "All devices"
+msgstr "Alle Geräte"
+
+msgid "Full details"
+msgstr "Vollständige Details"
+
+msgid "No domain assigned"
+msgstr "Keine Domain zugewiesen"
+
+msgid "No matching devices"
+msgstr "Keine passenden Geräte"
+
+msgid "No devices"
+msgstr "Keine Geräte"
+
+msgid "Updates available"
+msgstr "Aktualisierungen verfügbar"
+
+msgid "Unable to refresh. Showing the last successful view."
+msgstr "Aktualisierung fehlgeschlagen. Die zuletzt erfolgreiche Ansicht wird angezeigt."
+
+msgid "Retry"
+msgstr "Erneut versuchen"
+
+msgid "Refresh"
+msgstr "Aktualisieren"
+
+msgid "Outside the current filter"
+msgstr "Außerhalb des aktuellen Filters"
+
+msgid "Clear filter and reveal"
+msgstr "Filter löschen und anzeigen"
+
+msgid "Reveal in this list"
+msgstr "In dieser Liste anzeigen"
+
+msgid "Open lifecycle management"
+msgstr "Lebenszyklusverwaltung öffnen"
+
+msgid "Collapse all"
+msgstr "Alle einklappen"
+
+msgid "Device preview"
+msgstr "Gerätevorschau"
+
+msgid "Loading devices…"
+msgstr "Geräte werden geladen…"
+
+msgid "Device preview unavailable."
+msgstr "Gerätevorschau nicht verfügbar."
+
+msgid "No matching domains"
+msgstr "Keine passenden Domains"
+
+msgid "Download certificate"
+msgstr "Zertifikat herunterladen"
+
+msgid "Serial number"
+msgstr "Seriennummer"
+
+msgid "Viewed in"
+msgstr "Angezeigt in"
+
+msgid "Primary certificate"
+msgstr "Primärzertifikat"
+
+msgid "No chain recorded"
+msgstr "Keine Kette erfasst"
+
+msgid "Other recorded chain uses"
+msgstr "Andere erfasste Kettenverwendungen"
+
+msgid "Recorded chain uses"
+msgstr "Erfasste Kettenverwendungen"
+
+msgid "Chain position"
+msgstr "Kettenposition"
+
+msgid "Current"
+msgstr "Aktuell"
+
+msgid "Within 30 days"
+msgstr "Innerhalb von 30 Tagen"
+
+msgid "Add"
+msgstr "Hinzufügen"
+
+msgid "Certificate authority"
+msgstr "Zertifizierungsstelle"
+
+msgid "External keyless CAs"
+msgstr "Externe Keyless-CAs"
+
+msgid "Management CAs"
+msgstr "Verwaltungs-CAs"
+
+msgid "Management certificates"
+msgstr "Verwaltungszertifikate"
+
+msgid "Catalogs"
+msgstr "Kataloge"
+
+msgid "Operations"
+msgstr "Betrieb"
+
+msgid "Waiting"
+msgstr "Wartend"
+
+msgid "Add workflow definition"
+msgstr "Workflow-Definition hinzufügen"
+
+msgid "Simplified view"
+msgstr "Vereinfachte Ansicht"
+
+msgid "Add device with onboarding"
+msgstr "Gerät mit Onboarding hinzufügen"
+
+msgid "With onboarding"
+msgstr "Mit Onboarding"
+
+msgid "Add device without onboarding"
+msgstr "Gerät ohne Onboarding hinzufügen"
+
+msgid "Without onboarding"
+msgstr "Ohne Onboarding"
+
+msgid "Add OPC UA GDS Push device"
+msgstr "OPC-UA-GDS-Push-Gerät hinzufügen"
+
+msgid "Definition"
+msgstr "Definition"
+
+msgid "Pending approvals"
+msgstr "Ausstehende Genehmigungen"
+
+msgid "Paused"
+msgstr "Pausiert"
+
+msgid "Errors"
+msgstr "Fehler"
+
+msgid "Loading form…"
+msgstr "Formular wird geladen…"
+
+msgid "Form unavailable. Check your access and try again."
+msgstr "Formular nicht verfügbar. Prüfen Sie Ihre Berechtigungen und versuchen Sie es erneut."
+
+msgid "Full configuration"
+msgstr "Vollständige Konfiguration"
+
+msgid "Discard unsaved changes?"
+msgstr "Ungespeicherte Änderungen verwerfen?"
+
+msgid "Keep editing"
+msgstr "Weiter bearbeiten"
+
+msgid "Discard changes"
+msgstr "Änderungen verwerfen"
+
+msgid "Keyless CAs"
+msgstr "Keyless-CAs"
+
+msgid "External authority"
+msgstr "Externe CA"
+
+msgid "Managed parent"
+msgstr "Verwaltete übergeordnete CA"
+
+msgid "Add domain"
+msgstr "Domain hinzufügen"
+
+msgid "Child authorities"
+msgstr "Untergeordnete CAs"
+
+msgid "Domains served"
+msgstr "Bediente Domains"
+
+msgid "External child authorities"
+msgstr "Externe untergeordnete CAs"
+
+msgid "Lifecycle management"
+msgstr "Lebenszyklusverwaltung"
+
+msgid "Deployment"
+msgstr "Bereitstellung"
+
+msgid "Zero-Touch Onboarding"
+msgstr "Zero-Touch-Onboarding"
+
+msgid "Issued credentials"
+msgstr "Ausgestellte Credentials"
+
+msgid "Primary"
+msgstr "Primär"
+
+msgid "Chain"
+msgstr "Kette"
+
+msgid "Profile and certificates"
+msgstr "Profil und Zertifikate"
+
+msgid "No issued credentials"
+msgstr "Keine ausgestellten Credentials"
+
+msgid "Find by name"
+msgstr "Nach Name suchen"
+
+msgid "Device type"
+msgstr "Gerätetyp"
+
+msgid "All types"
+msgstr "Alle Typen"
+
+msgid "Device state"
+msgstr "Gerätezustand"
+
+msgid "All states"
+msgstr "Alle Zustände"
+
+msgid "Sort devices"
+msgstr "Geräte sortieren"
+
+msgid "Severity first"
+msgstr "Schweregrad zuerst"
+
+msgid "Alphabetical"
+msgstr "Alphabetisch"
+
+msgid "Unassigned"
+msgstr "Nicht zugewiesen"
+
+msgid "Search"
+msgstr "Suchen"
+
+msgid "Clear"
+msgstr "Zurücksetzen"
+
+msgid "Matches"
+msgstr "Treffer"
+
+msgid "Within 7 days"
+msgstr "Innerhalb von 7 Tagen"
+
+msgid "Certificate chain"
+msgstr "Zertifikatskette"
+
+msgid "No primary certificate recorded"
+msgstr "Kein Primärzertifikat erfasst"
+
+msgid "Trustpoint overview"
+msgstr "Trustpoint-Übersicht"
+
+msgid "The MCP server is enabled and can expose read-only PKI metadata to connected clients."
+msgstr "Der MCP-Server ist aktiviert und kann schreibgeschützte PKI-Metadaten für verbundene Clients bereitstellen."
+
+msgid "MCP enabled"
+msgstr "MCP aktiviert"
+
+msgid "Alerts"
+msgstr "Warnmeldungen"
+
+msgid "Global tables"
+msgstr "Globale Tabellen"
+
+msgid "Tables"
+msgstr "Tabellen"
+
+msgid "Choose table"
+msgstr "Tabelle auswählen"
+
+msgid "Related tables"
+msgstr "Zugehörige Tabellen"
+
+msgid "Help"
+msgstr "Hilfe"
+
+msgid "Account"
+msgstr "Konto"
+
+msgid "Onboarding"
+msgstr "Onboarding"
+
+msgid "No onboarding"
+msgstr "Kein Onboarding"
+
+msgid "Unconfigured"
+msgstr "Nicht konfiguriert"
+
+msgid "Add device"
+msgstr "Gerät hinzufügen"
+
+msgid "Added device %(name)s"
+msgstr "Gerät %(name)s hinzugefügt"
+
+msgid "Missing active CRL"
+msgstr "Aktive CRL fehlt"
+
+msgid "No active CRL"
+msgstr "Keine aktive CRL"
+
+msgid "Future dated"
+msgstr "Zukünftiges Datum"
+
+msgid "Next update unknown"
+msgstr "Nächstes Aktualisierungsdatum unbekannt"
+
+msgid "Access"
+msgstr "Zugriff"
+
+msgid "Monitoring"
+msgstr "Überwachung"
+
+msgid "Domain credentials"
+msgstr "Domain-Credentials"
+
+msgid "Application credentials"
+msgstr "Anwendungs-Credentials"
+
+msgid "Neutral"
+msgstr "Neutral"
+
+msgid "Expiring"
+msgstr "Läuft ab"
+
+msgid "Not yet valid"
+msgstr "Noch nicht gültig"
+
+msgid "Unknown"
+msgstr "Unbekannt"
+
+msgid "Certificate profiles"
+msgstr "Zertifikatsprofile"
+
+msgid "Definitions"
+msgstr "Definitionen"
+
+msgid "Runs"
+msgstr "Läufe"
+
+msgid "Discovery"
+msgstr "Discovery"
+
+msgid "Agents"
+msgstr "Agenten"
+
+msgid "Backend configuration"
+msgstr "Backend-Konfiguration"
+
+msgid "TLS server credential"
+msgstr "TLS-Server-Credential"
+
+msgid "Traceability credentials"
+msgstr "Traceability-Credentials"
+
+msgid "Users"
+msgstr "Benutzer"
+
+msgid "Roles"
+msgstr "Rollen"
+
+msgid "Service accounts"
+msgstr "Dienstkonten"
+
+msgid "User authentication"
+msgstr "Benutzerauthentifizierung"
+
+msgid "Audit log"
+msgstr "Audit-Protokoll"
+
+msgid "No application certificates issued."
+msgstr "Keine Anwendungszertifikate ausgestellt."
+
+msgid "No domain credential issued."
+msgstr "Kein Domain-Credential ausgestellt."
+
+msgid "Next expiry"
+msgstr "Nächster Ablauf"
+
+msgid "Latest expiry"
+msgstr "Letzter Ablauf"
+
+msgid "Enrollment"
+msgstr "Enrollment"
+
+msgid "Define the certificate content for profile \"%(profile_name)s\"."
+msgstr "Legen Sie den Zertifikatsinhalt für das Profil \"%(profile_name)s\" fest."
+
+msgid "Define the distinguished name information included in the certificate subject."
+msgstr "Legen Sie die Distinguished-Name-Angaben für das Zertifikatssubjekt fest."
+
+msgid "Subject Alternative Name (SAN)"
+msgstr "Subject Alternative Name (SAN)"
+
+msgid "Define additional identities such as DNS names, IP addresses, email addresses or URIs."
+msgstr "Legen Sie zusätzliche Identitäten wie DNS-Namen, IP-Adressen, E-Mail-Adressen oder URIs fest."
+
+msgid "CRL Distribution Points"
+msgstr "CRL-Verteilungspunkte"
+
+msgid "Define the URLs clients use to retrieve the certificate revocation list."
+msgstr "Legen Sie die URLs fest, über die Clients die Zertifikatsperrliste abrufen."
+
+msgid "Define the validity period for the certificate."
+msgstr "Legen Sie die Gültigkeitsdauer des Zertifikats fest."
+
+msgid "No fields are available for this certificate profile."
+msgstr "Für dieses Zertifikatsprofil sind keine Felder verfügbar."
+
+msgid "Organization (O)"
+msgstr "Organisation (O)"
+
+msgid "Organizational Unit (OU)"
+msgstr "Organisationseinheit (OU)"
+
+msgid "Country (C)"
+msgstr "Land (C)"
+
+msgid "State or Province (ST)"
+msgstr "Bundesland oder Provinz (ST)"
+
+msgid "Locality (L)"
+msgstr "Ort (L)"
+
+msgid "Email Address"
+msgstr "E-Mail-Adresse"
+
+msgid "Email Addresses (comma separated)"
+msgstr "E-Mail-Adressen (durch Komma getrennt)"
+
+msgid "DNS Names (comma separated)"
+msgstr "DNS-Namen (durch Komma getrennt)"
+
+msgid "IP Addresses (comma separated)"
+msgstr "IP-Adressen (durch Komma getrennt)"
+
+msgid "URIs (comma separated)"
+msgstr "URIs (durch Komma getrennt)"
+
+msgid "Not Before"
+msgstr "Gültig ab"
+
+msgid "Not After"
+msgstr "Gültig bis"
+
+msgid "Days"
+msgstr "Tage"
+
+msgid "Hours"
+msgstr "Stunden"
+
+msgid "Minutes"
+msgstr "Minuten"
+
+msgid "Seconds"
+msgstr "Sekunden"
+
+msgid "Required"
+msgstr "Erforderlich"
+
 #~ msgid "Must be at least %d characters long."
 #~ msgstr "Muss mindestens %d Zeichen lang sein."
 
@@ -6065,9 +6575,6 @@ msgstr "+ Domain-Anmeldedaten"
 
 #~ msgid "TLS-Server Certificate Request"
 #~ msgstr "TLS-Server-Zertifikatsanfrage"
-
-#~ msgid "Subject Alternative Name (SAN)"
-#~ msgstr "Subject Alternative Name (SAN)"
 
 #~ msgid ""
 #~ "Add as many SAN entries as desired, separated by whitespace. At least one "
