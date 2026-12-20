@@ -131,24 +131,40 @@ def test_filtered_ca_table_keeps_children(admin_client: Client, issuing_ca_insta
     assert admin_client.get(url, {'scope': 'unknown'}).status_code == HTTPStatus.NOT_FOUND
 
 
-def test_warning_explanation_and_domain_filter(admin_client: Client, domain_instance: dict[str, Any]) -> None:
-    """Domain counts open the matching warnings and the device page explains the warning."""
+def test_pending_onboarding_is_neutral(admin_client: Client, domain_instance: dict[str, Any]) -> None:
+    """Pending onboarding is informational and does not make the device a warning."""
     domain = domain_instance['domain']
     config = OnboardingConfigModel.objects.create(
-        onboarding_protocol=OnboardingProtocol.MANUAL, onboarding_status=OnboardingStatus.PENDING
+        onboarding_protocol=OnboardingProtocol.EST_USERNAME_PASSWORD, onboarding_status=OnboardingStatus.PENDING
     )
     device = DeviceModel.objects.create(common_name='Pending pump', domain=domain, onboarding_config=config)
+    detail = admin_client.get(reverse('home:device', args=[device.pk]), {'via': 'domain'})
+    assert detail.context['device_state'] == DeviceState.NEUTRAL
+    assert not detail.context['state_reasons']
+    assert b'Pending' in detail.content
+
+
+def test_warning_explanation_and_domain_filter(
+    admin_client: Client, tls_client_credential_instance: dict[str, Any]
+) -> None:
+    """Domain counts open the matching warnings and the device page explains the warning."""
+    data = tls_client_credential_instance
+    domain, device = data['domain'], data['device']
+    now = timezone.now()
+    CertificateModel.objects.filter(pk=data['issued_credential'].credential.certificate_id).update(
+        not_valid_before=now - timedelta(days=30), not_valid_after=now + timedelta(days=3)
+    )
     page = BeautifulSoup(admin_client.get(reverse('home:domain', args=[domain.pk])).content, 'html.parser')
     link = page.select_one(f'a[href="{reverse("home:domain", args=[domain.pk])}?state={DeviceState.WARNING.value}"]')
     assert link
     filtered = admin_client.get(reverse('home:domain', args=[domain.pk]), {'state': str(DeviceState.WARNING.value)})
-    assert list(filtered.context['records']) == [device]
+    assert device in list(filtered.context['records'])
     detail = admin_client.get(reverse('home:device', args=[device.pk]), {'via': 'domain'})
     assert detail.context['device_state'] == DeviceState.WARNING
     assert any(
-        'Onboarding' in reason['text'] and 'Pending' in reason['text'] for reason in detail.context['state_reasons']
+        'Primary certificate' in reason['text'] and 'Expiring' in reason['text']
+        for reason in detail.context['state_reasons']
     )
-    assert b'Onboarding' in detail.content
     overview = admin_client.get(reverse('home:overview'))
     assert overview.context['device_states'][DeviceState.WARNING] >= 1
     assert overview.context['devices'] >= 1
@@ -345,14 +361,16 @@ def test_table_row_links(admin_client: Client, device_instance: dict[str, Any]) 
         assert page.select_one(f'tbody a[href="{target}"]')
 
 
-def test_overview_status_counts_filter_scopes(admin_client: Client, domain_instance: dict[str, Any]) -> None:
+def test_overview_status_counts_filter_scopes(
+    admin_client: Client, tls_client_credential_instance: dict[str, Any]
+) -> None:
     """Overview state counts link to the matching filtered topology scopes."""
-    domain = domain_instance['domain']
-    ca = domain_instance['issuing_ca']
-    config = OnboardingConfigModel.objects.create(
-        onboarding_protocol=OnboardingProtocol.MANUAL, onboarding_status=OnboardingStatus.PENDING
+    data = tls_client_credential_instance
+    domain, device, ca = data['domain'], data['device'], data['issuing_ca']
+    now = timezone.now()
+    CertificateModel.objects.filter(pk=data['issued_credential'].credential.certificate_id).update(
+        not_valid_before=now - timedelta(days=30), not_valid_after=now + timedelta(days=3)
     )
-    device = DeviceModel.objects.create(common_name='Filtered pump', domain=domain, onboarding_config=config)
     page = BeautifulSoup(admin_client.get(reverse('home:overview')).content, 'html.parser')
     warning = DeviceState.WARNING.value
     assert page.select_one(f'a[href="{reverse("home:domains")}?state={warning}"]')
@@ -360,11 +378,11 @@ def test_overview_status_counts_filter_scopes(admin_client: Client, domain_insta
     active = DeviceState.ACTIVE.value
     assert page.select_one(f'a[href="{reverse("home:authorities", args=["all"])}?state={active}"]')
     domains = admin_client.get(reverse('home:domains'), {'state': str(warning)})
-    assert list(domains.context['records']) == [domain]
+    assert domain in list(domains.context['records'])
     devices = admin_client.get(reverse('home:devices'), {'state': str(warning)})
     assert list(devices.context['records']) == [device]
     authorities = admin_client.get(reverse('home:authorities', args=['all']), {'state': str(active)})
-    assert list(authorities.context['records']) == [ca]
+    assert ca in list(authorities.context['records'])
     filtered_out = admin_client.get(reverse('home:authorities', args=['all']), {'state': str(warning)})
     assert not list(filtered_out.context['records'])
 

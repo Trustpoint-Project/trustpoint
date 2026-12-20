@@ -144,6 +144,8 @@ a.tp-tile:hover, a.tp-node:hover { border-color: var(--bs-body-color); }
 .tp-context-label { color: var(--bs-secondary-color); font-size: .85rem; text-transform: uppercase; letter-spacing: .04em; }
 .tp-counts a { text-decoration: underline; text-underline-offset: .2em; }
 .tp-device-state { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+.tp-device-grid { grid-auto-rows: 1fr; }
+.tp-device-grid > .tp-node { height: 100%; }
 .tp-device-state strong { font-size: 1.05rem; }
 .tp-relation { color: var(--bs-secondary-color); font-size: .9rem; }
 .tp-domain { border: 2px dashed var(--tp-line); }

@@ -16,15 +16,9 @@
     <a class="tp-action" href="{% url 'pki:certificate-detail' cert.pk %}{% if credential %}?credential={{ credential }}&amp;primary={{ primary }}{% endif %}">{% translate 'Full details' %} ›</a>
     <a class="tp-action" href="{% url 'pki:certificate-download' cert.pk %}">{% translate 'Download certificate' %} ›</a>
 </div>
-<dl class="tp-node">
-    <dt>{% translate 'Subject' %}</dt><dd>{{ cert.subject.all|join:", "|default:"—" }}</dd>
-    <dt>{% translate 'Issuer' %}</dt><dd>{{ cert.issuer.all|join:", "|default:"—" }}</dd>
-    <dt>{% translate 'Serial number' %}</dt><dd>{{ cert.serial_number }}</dd>
-    <dt>{% translate 'Validity' %}</dt><dd>{{ cert.not_valid_before|date:"c" }} – {{ cert.not_valid_after|date:"c" }}</dd>
-</dl>
 {% if credential %}
 <section class="tp-boundary">
-    <h2>{% translate 'Viewed in' %}</h2>
+    <h2>{% translate 'Chain origin' %}</h2>
     {% if device_id %}
         <a class="tp-action" href="{% url 'home:issuance' device_id issuance_id %}{% querystring show=None %}">{% translate 'Credential' %} · {{ credential }} ›</a>
     {% else %}

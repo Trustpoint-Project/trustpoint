@@ -40,7 +40,7 @@
         <div class="tp-device-list">
             {% include "home/topology/search.html" %}
             {% include "home/topology/focus_result.html" %}
-            <div class="tp-grid tp-groups" {% if device_revision %}data-device-revision="{{ device_revision }}"{% endif %}>
+            <div class="tp-grid tp-groups tp-device-grid" {% if device_revision %}data-device-revision="{{ device_revision }}"{% endif %}>
                 {% if not device_revision or not request.headers.X_Topology_Check %}
                 {% for device, badges in device_rows %}
                     {% url 'home:device' device.pk as detail %}

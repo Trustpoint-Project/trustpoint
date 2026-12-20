@@ -77,7 +77,6 @@ def with_device_state(records: QuerySet[DeviceModel], selected_state: str, as_of
         ),
     )
     onboarding = Case(
-        When(onboarding_config__onboarding_status=OnboardingStatus.PENDING, then=Value(DeviceState.WARNING)),
         When(onboarding_config__onboarding_status=OnboardingStatus.ONBOARDED, then=Value(DeviceState.ACTIVE)),
         default=Value(DeviceState.NEUTRAL),
     )
@@ -239,23 +238,8 @@ def device_state_conditions(
                 (state, _('Primary certificate · %(name)s · %(status)s') % {'name': name, 'status': card['status']})
             )
     config = record.onboarding_config
-    if config:
-        if config.onboarding_status == OnboardingStatus.PENDING:
-            states.append(DeviceState.WARNING)
-            reasons.append(
-                (
-                    DeviceState.WARNING,
-                    _('Onboarding · %(protocol)s · %(status)s')
-                    % {
-                        'protocol': config.get_onboarding_protocol_display(),
-                        'status': config.get_onboarding_status_display(),
-                    },
-                )
-            )
-        elif config.onboarding_status == OnboardingStatus.ONBOARDED:
-            states.append(DeviceState.ACTIVE)
-        else:
-            states.append(DeviceState.NEUTRAL)
+    if config and config.onboarding_status == OnboardingStatus.ONBOARDED:
+        states.append(DeviceState.ACTIVE)
     else:
         states.append(DeviceState.NEUTRAL)
     status = GdsPushCertificateMapping.DeploymentStatus

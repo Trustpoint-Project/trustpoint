@@ -6156,6 +6156,9 @@ msgstr "Gerätegeheimnis ändern"
 msgid "Show records"
 msgstr "Datensätze anzeigen"
 
+msgid "Chain origin"
+msgstr "Kettenursprung"
+
 #~ msgid "Must be at least %d characters long."
 #~ msgstr "Muss mindestens %d Zeichen lang sein."
 
