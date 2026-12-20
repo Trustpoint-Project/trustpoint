@@ -23,6 +23,7 @@ from crypto.application.private_keys import ManagedECPrivateKey, ManagedRSAPriva
 from crypto.application.service import TrustpointCryptoBackend
 from crypto.models import CryptoManagedKeyModel
 from pki.models import CertificateModel
+from pki.util.certificate_path import order_issuer_chain
 from trustpoint.logger import LoggerMixin
 from util.db import CustomDeleteActionModel
 from util.encrypted_fields import EncryptedCharField
@@ -357,7 +358,8 @@ class CredentialModel(LoggerMixin, CustomDeleteActionModel):
         if credential_model.certificate is None:
             return
         primary_cert = credential_model.certificate_or_error
-        for order, certificate in enumerate(additional_certificates):
+        leaf = primary_cert.get_certificate_serializer().as_crypto()
+        for order, certificate in enumerate(order_issuer_chain(leaf, additional_certificates)):
             certificate_model = CertificateModel.save_certificate(certificate)
             CertificateChainOrderModel.objects.create(
                 certificate=certificate_model,
@@ -387,7 +389,7 @@ class CredentialModel(LoggerMixin, CustomDeleteActionModel):
 
         primary_cert = credential_model.certificate_or_error
 
-        for order, certificate_in_chain in enumerate(certificate_chain):
+        for order, certificate_in_chain in enumerate(order_issuer_chain(certificate, certificate_chain)):
             certificate_model = CertificateModel.save_certificate(certificate_in_chain)
             CertificateChainOrderModel.objects.create(
                 certificate=certificate_model,
@@ -415,7 +417,7 @@ class CredentialModel(LoggerMixin, CustomDeleteActionModel):
             certificate=certificate_model, credential=self, is_primary=True
         )
 
-        for order, certificate_in_chain in enumerate(certificate_chain):
+        for order, certificate_in_chain in enumerate(order_issuer_chain(certificate, certificate_chain)):
             certificate_model = CertificateModel.save_certificate(certificate_in_chain)
             _, _ = CertificateChainOrderModel.objects.get_or_create(
                 certificate=certificate_model, credential=self, order=order, primary_certificate=self.certificate

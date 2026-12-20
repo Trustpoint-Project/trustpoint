@@ -9,15 +9,18 @@ from typing import Any
 
 import pytest
 from bs4 import BeautifulSoup
+from cryptography import x509
 from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 
 from devices.models import DeviceModel
 from home.tests.test_topology import sign_in
-from pki.models import CertificateModel
+from pki.models import CaModel, CertificateModel
 from pki.models.credential import CertificateChainOrderModel
 from pki.tests.credential_helpers import issue_test_credential
+from pki.tests.managed_ca_helpers import create_managed_issuing_ca, create_managed_root_ca
+from pki.util.x509 import CertificateGenerator
 from trustpoint.settings import UIConfig
 
 pytestmark = pytest.mark.django_db
@@ -39,6 +42,44 @@ def paths(tls_client_credential_instance: dict[str, Any]) -> dict[str, Any]:
             )
     data.update(first=first, second=second, shared=shared)
     return data
+
+
+def test_three_level_chain_is_stored_and_shown_issuer_first(
+    admin_client: Client, device_instance: dict[str, Any]
+) -> None:
+    """A root-first imported chain reaches issued credentials and topology in issuer order."""
+    device = device_instance['device']
+    root_cert, root_key = create_managed_root_ca('Chain Root')
+    intermediate_cert, intermediate_key = create_managed_issuing_ca(
+        issuer_private_key=root_key, issuer_cn='Chain Root', subject_cn='Chain Intermediate'
+    )
+    issuing_cert, issuing_key = create_managed_issuing_ca(
+        issuer_private_key=intermediate_key, issuer_cn='Chain Intermediate', subject_cn='Chain Issuing'
+    )
+    root_ca = CaModel.create_keyless_ca('chain-root', root_cert)
+    intermediate_ca = CaModel.create_keyless_ca('chain-intermediate', intermediate_cert, root_ca)
+    issuing_ca = CertificateGenerator.save_issuing_ca(
+        issuing_ca_cert=issuing_cert,
+        chain=[root_cert, intermediate_cert],
+        private_key=issuing_key,
+        unique_name='chain-issuing',
+        ca_type=CaModel.CaTypeChoice.LOCAL_PKCS11,
+        parent_ca=intermediate_ca,
+    )
+    domain = device.domain
+    assert domain is not None
+    domain.issuing_ca = issuing_ca
+    domain.save(update_fields=['issuing_ca'])
+    issued = issue_test_credential(device, 'tls_client', common_name='Chain Leaf')
+    names = [
+        cert.subject.get_attributes_for_oid(x509.NameOID.COMMON_NAME)[0].value
+        for cert in issued.credential.get_certificate_chain()
+    ]
+    assert names == ['Chain Issuing', 'Chain Intermediate', 'Chain Root']
+    detail = admin_client.get(reverse('home:device', args=[device.pk]))
+    assert [member['name'] for member in detail.context['groups']['Application credentials'][0]['members']] == names
+    selected = admin_client.get(reverse('home:issuance', args=[device.pk, issued.pk]))
+    assert [member['name'] for member in selected.context['card']['members']] == names
 
 
 def test_ordered_path_and_other_uses(admin_client: Client, paths: dict[str, Any]) -> None:
