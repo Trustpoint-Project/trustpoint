@@ -2,5 +2,17 @@
 {% if summary %}
     <strong class="tp-state-{{ summary.state.value }}">{% translate 'Domain' %} · {{ summary.state.label }}</strong>
     {% if summary.issuer != None %}<span class="tp-state-{{ summary.issuer.value }}">{% translate 'Issuer' %} · {{ summary.issuer.label }}</span>{% endif %}
-    {% if summary.devices %}<span>{% translate 'Device health' %} {% include "home/topology/counts.html" with counts=summary.devices %}</span>{% endif %}
+    {% if summary.devices %}
+        <span>{% translate 'Device health' %}
+            <span class="tp-counts">
+                {% for state, count in summary.devices.items %}
+                    {% if domain %}
+                        <a class="tp-state-{{ state.value }}" href="{% url 'home:domain' domain.pk %}?state={{ state.value }}{% if via == 'issuer' %}&amp;via=issuer{% endif %}" aria-label="{% translate 'Show devices' %} · {{ state.label }}">{{ count }} {{ state.label }}</a>
+                    {% else %}
+                        <span class="tp-state-{{ state.value }}">{{ count }} {{ state.label }}</span>
+                    {% endif %}
+                {% endfor %}
+            </span>
+        </span>
+    {% endif %}
 {% endif %}

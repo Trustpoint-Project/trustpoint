@@ -132,6 +132,9 @@ a.tp-tile:hover, a.tp-node:hover { border-color: var(--bs-body-color); }
 .tp-tree-managed-boundary > h2 { margin-top: 0; }
 .tp-tree-managed-boundary .tp-tree-list { margin-top: 1rem; }
 .tp-context-label { color: var(--bs-secondary-color); font-size: .85rem; text-transform: uppercase; letter-spacing: .04em; }
+.tp-counts a { text-decoration: underline; text-underline-offset: .2em; }
+.tp-device-state { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+.tp-device-state strong { font-size: 1.05rem; }
 .tp-domain { border: 2px dashed var(--tp-line); }
 .tp-search { margin-block: 1.25rem; }
 .tp-search .form-control { flex: 1 1 14rem; max-width: 28rem; }

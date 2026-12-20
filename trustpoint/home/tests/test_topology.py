@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from devices.models import DeviceModel
 from home.topology_health import DeviceState
+from onboarding.models import OnboardingConfigModel, OnboardingProtocol, OnboardingStatus
 from pki.models import CaModel, CertificateModel
 from pki.tests.credential_helpers import issue_test_credential
 from pki.util.x509 import CertificateGenerator
@@ -128,6 +129,26 @@ def test_filtered_ca_table_keeps_children(admin_client: Client, issuing_ca_insta
     assert admin_client.get(url, {'scope': 'unknown'}).status_code == HTTPStatus.NOT_FOUND
 
 
+def test_warning_explanation_and_domain_filter(admin_client: Client, domain_instance: dict[str, Any]) -> None:
+    """Domain counts open the matching warnings and the device page explains the warning."""
+    domain = domain_instance['domain']
+    config = OnboardingConfigModel.objects.create(
+        onboarding_protocol=OnboardingProtocol.MANUAL, onboarding_status=OnboardingStatus.PENDING
+    )
+    device = DeviceModel.objects.create(common_name='Pending pump', domain=domain, onboarding_config=config)
+    page = BeautifulSoup(admin_client.get(reverse('home:domain', args=[domain.pk])).content, 'html.parser')
+    link = page.select_one(f'a[href="{reverse("home:domain", args=[domain.pk])}?state={DeviceState.WARNING.value}"]')
+    assert link
+    filtered = admin_client.get(reverse('home:domain', args=[domain.pk]), {'state': str(DeviceState.WARNING.value)})
+    assert list(filtered.context['records']) == [device]
+    detail = admin_client.get(reverse('home:device', args=[device.pk]), {'via': 'domain'})
+    assert detail.context['device_state'] == DeviceState.WARNING
+    assert any(
+        'Onboarding' in reason['text'] and 'Pending' in reason['text'] for reason in detail.context['state_reasons']
+    )
+    assert b'Onboarding' in detail.content
+
+
 def test_authority_hierarchy_shows_keyless_ancestors(admin_client: Client, issuing_ca_instance: dict[str, Any]) -> None:
     """Show the shared root, keyless intermediate and managed CA as one connected branch."""
     child = issuing_ca_instance['issuing_ca']
@@ -213,6 +234,13 @@ def test_severity_precedes_preview(admin_client: Client, tls_client_credential_i
     assert list(admin_client.get(url, {'state': DeviceState.CRITICAL.value}).context['records']) == [device]
     CertificateModel.objects.filter(pk=certificate.pk).update(not_valid_after=now + timedelta(days=3))
     assert list(admin_client.get(url, {'state': DeviceState.WARNING.value}).context['records']) == [device]
+    detail = admin_client.get(reverse('home:device', args=[device.pk]))
+    assert detail.context['device_state'] == DeviceState.WARNING
+    assert any(
+        'Primary certificate' in reason['text'] and 'Expiring' in reason['text']
+        for reason in detail.context['state_reasons']
+    )
+    assert b'Primary certificate' in detail.content
     CertificateModel.objects.filter(pk=certificate.pk).update(not_valid_after=now + timedelta(days=10))
     assert list(admin_client.get(url, {'state': DeviceState.ACTIVE.value}).context['records']) == [device]
 

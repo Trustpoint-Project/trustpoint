@@ -203,3 +203,81 @@ def attach_paths(cards: list[dict[str, Any]], as_of: datetime) -> None:
                 _, severity, label = presentation(condition)
                 card['exception'] = {'count': count, 'severity': severity, 'status': label}
                 break
+
+
+def device_state_conditions(
+    record: DeviceModel,
+    cards: list[dict[str, Any]],
+    deployments: list[GdsPushCertificateMapping],
+) -> tuple[DeviceState, list[dict[str, str]]]:
+    """Explain the device state using the same primary, onboarding and deployment rules."""
+    states: list[DeviceState] = []
+    reasons: list[tuple[DeviceState, str]] = []
+    card_states = {
+        'critical': DeviceState.CRITICAL,
+        'warning': DeviceState.WARNING,
+        'valid': DeviceState.ACTIVE,
+    }
+    for card in cards:
+        state = card_states.get(card['severity'], DeviceState.NEUTRAL)
+        states.append(state)
+        if state in (DeviceState.CRITICAL, DeviceState.WARNING):
+            name = (
+                card.get('certificate_profile__display_name')
+                or card.get('certificate_profile__unique_name')
+                or card.get('common_name')
+                or ''
+            )
+            reasons.append(
+                (state, _('Primary certificate · %(name)s · %(status)s') % {'name': name, 'status': card['status']})
+            )
+    config = record.onboarding_config
+    if config:
+        if config.onboarding_status == OnboardingStatus.PENDING:
+            states.append(DeviceState.WARNING)
+            reasons.append(
+                (
+                    DeviceState.WARNING,
+                    _('Onboarding · %(protocol)s · %(status)s')
+                    % {
+                        'protocol': config.get_onboarding_protocol_display(),
+                        'status': config.get_onboarding_status_display(),
+                    },
+                )
+            )
+        elif config.onboarding_status == OnboardingStatus.ONBOARDED:
+            states.append(DeviceState.ACTIVE)
+        else:
+            states.append(DeviceState.NEUTRAL)
+    else:
+        states.append(DeviceState.NEUTRAL)
+    status = GdsPushCertificateMapping.DeploymentStatus
+    deployment_states: dict[str, DeviceState] = {
+        status.FAILED.value: DeviceState.CRITICAL,
+        status.PENDING.value: DeviceState.WARNING,
+        status.UNVERIFIED.value: DeviceState.WARNING,
+        status.DEPLOYED.value: DeviceState.ACTIVE,
+    }
+    for mapping in deployments:
+        state = deployment_states.get(mapping.deployment_status, DeviceState.NEUTRAL)
+        states.append(state)
+        if state in (DeviceState.CRITICAL, DeviceState.WARNING):
+            reasons.append(
+                (
+                    state,
+                    _('Deployment · %(group)s %(type)s · %(status)s')
+                    % {
+                        'group': mapping.certificate_group_name,
+                        'type': mapping.certificate_type_name,
+                        'status': mapping.get_deployment_status_display(),
+                    },
+                )
+            )
+    ordered = sorted(reasons, key=lambda item: item[0])
+    return min(states, default=DeviceState.NEUTRAL), [
+        {
+            'severity': 'critical' if state == DeviceState.CRITICAL else 'warning',
+            'text': text,
+        }
+        for state, text in ordered
+    ]

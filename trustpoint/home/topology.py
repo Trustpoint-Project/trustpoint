@@ -29,7 +29,7 @@ from users.permissions import AppPermissions as Perm
 
 from .templatetags.topology_navigation import topology_navigation
 from .topology_child import accepts_child
-from .topology_health import DeviceState, attach_paths, credential_cards, with_device_state
+from .topology_health import DeviceState, attach_paths, credential_cards, device_state_conditions, with_device_state
 from .topology_summaries import authority_summaries, breakdown, domain_summaries
 
 if TYPE_CHECKING:
@@ -399,6 +399,12 @@ def device(request: HttpRequest, pk: int) -> HttpResponse:
         issue_domain = domain_credential_route(request, record)
     as_of = timezone.now()
     cards = credential_cards([pk], as_of).get(pk, [])
+    deployments = list(
+        record.gds_push_certificate_mappings.filter(enabled=True).only(
+            'certificate_group_name', 'certificate_type_name', 'deployment_status'
+        )
+    )
+    device_state, state_reasons = device_state_conditions(record, cards, deployments)
     selected = request.GET.get('issuance')
     if selected and not any(str(card['pk']) == selected for card in cards):
         raise Http404
@@ -417,6 +423,8 @@ def device(request: HttpRequest, pk: int) -> HttpResponse:
         'device': record,
         'issue_application': reverse(issue, args=[pk]) if issue else '',
         'issue_domain': issue_domain,
+        'device_state': device_state,
+        'state_reasons': state_reasons,
         'zero_touch': record.onboarding_config
         and record.onboarding_config.onboarding_protocol == OnboardingProtocol.AOKI,
         'topology_table': reverse(lifecycle, kwargs={'pk': pk}),
@@ -424,8 +432,6 @@ def device(request: HttpRequest, pk: int) -> HttpResponse:
         'dense': dense,
         'expanded': expanded,
         'matches': len(cards),
-        'deployments': record.gds_push_certificate_mappings.filter(enabled=True).only(
-            'certificate_group_name', 'certificate_type_name', 'deployment_status'
-        ),
+        'deployments': deployments,
     }
     return render(request, 'home/topology/device.html', context)

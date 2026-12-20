@@ -6033,6 +6033,18 @@ msgstr "Kontext"
 msgid "External"
 msgstr "Extern"
 
+msgid "Primary certificate · %(name)s · %(status)s"
+msgstr "Primärzertifikat · %(name)s · %(status)s"
+
+msgid "Onboarding · %(protocol)s · %(status)s"
+msgstr "Onboarding · %(protocol)s · %(status)s"
+
+msgid "Deployment · %(group)s %(type)s · %(status)s"
+msgstr "Bereitstellung · %(group)s %(type)s · %(status)s"
+
+msgid "Show devices"
+msgstr "Geräte anzeigen"
+
 #~ msgid "Must be at least %d characters long."
 #~ msgstr "Muss mindestens %d Zeichen lang sein."
 

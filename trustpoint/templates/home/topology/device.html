@@ -23,6 +23,12 @@
     <a class="tp-action" href="{{ topology_table }}">{% translate 'Lifecycle management' %} ›</a>
 </div>
 <p>{{ device.get_device_type_display }} · {{ device.serial_number|default:"—" }}</p>
+<p class="tp-device-state">
+    <strong class="tp-state-{{ device_state.value }}">{{ device_state.label }}</strong>
+    {% for reason in state_reasons %}
+        <span class="tp-{{ reason.severity }}">{{ reason.text }}</span>
+    {% endfor %}
+</p>
 {% if device.domain_id and perms.users.manage_domains %}<a href="{% url 'home:domain' device.domain_id %}">{{ device.domain.unique_name }} ›</a>{% endif %}
 {% include "home/topology/protocols.html" %}
 {% for mapping in deployments %}
