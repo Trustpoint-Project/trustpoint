@@ -6045,6 +6045,93 @@ msgstr "Bereitstellung · %(group)s %(type)s · %(status)s"
 msgid "Show devices"
 msgstr "Geräte anzeigen"
 
+msgid "Management CA"
+msgstr "Verwaltungs-CA"
+
+msgid "Issued by"
+msgstr "Ausgestellt von"
+
+msgid "Associate an Issuing CA Chain trust store to establish the RA certificate."
+msgstr "Verknüpfen Sie einen Issuing-CA-Chain-Truststore, um das RA-Zertifikat zu begründen."
+
+msgid "Cannot generate CRL for Issuing CA %s: CA is deactivated."
+msgstr "CRL für Issuing CA %s kann nicht erzeugt werden: Die CA ist deaktiviert."
+
+msgid "Cannot update settings for Issuing CA %s: CA is deactivated."
+msgstr "Einstellungen für Issuing CA %s können nicht aktualisiert werden: Die CA ist deaktiviert."
+
+msgid "Certificate content defined. Please download the CSR and upload the issued certificate."
+msgstr "Zertifikatsinhalt festgelegt. Bitte laden Sie die CSR herunter und laden Sie das ausgestellte Zertifikat hoch."
+
+msgid "For this CA configuration, only these truststore usages are allowed: {usages}."
+msgstr "Für diese CA-Konfiguration sind nur folgende Truststore-Verwendungen zulässig: {usages}."
+
+msgid "No certificate profiles found. Please create one first."
+msgstr "Keine Zertifikatsprofile gefunden. Bitte erst ein Profil erstellen."
+
+msgid "Successfully associated the CA chain. You can now optionally associate a TLS trust store."
+msgstr "Die CA-Kette wurde erfolgreich verknüpft. Sie können nun optional einen TLS-Truststore verknüpfen."
+
+msgid "Successfully associated the TLS trust store."
+msgstr "Der TLS-Truststore wurde erfolgreich verknüpft."
+
+msgid "Successfully created self-signed CA {name}."
+msgstr "Selbstsignierte CA {name} erfolgreich erstellt."
+
+msgid "Successfully uploaded the externally issued Issuing CA certificate."
+msgstr "Das extern ausgestellte Issuing-CA-Zertifikat wurde erfolgreich hochgeladen."
+
+msgid "The Issuing CA already has a certificate. Use a CA rollover to replace it."
+msgstr "Die Issuing CA besitzt bereits ein Zertifikat. Verwenden Sie einen CA-Rollover, um es zu ersetzen."
+
+msgid "The Issuing CA credential is missing."
+msgstr "Die Issuing-CA-Credential fehlt."
+
+msgid "The self-signed CA could not be created."
+msgstr "Die selbstsignierte CA konnte nicht erstellt werden."
+
+msgid "Unable to generate CSR: {error}"
+msgstr "CSR konnte nicht erzeugt werden: {error}"
+
+msgid "CRL cycle settings updated successfully."
+msgstr "CRL-Zykluseinstellungen erfolgreich aktualisiert."
+
+msgid "CRL for Issuing CA %s has been generated."
+msgstr "CRL für Issuing CA %s wurde erzeugt."
+
+msgid "Failed to convert CRL to DER for CA %s: %s"
+msgstr "CRL für CA %s konnte nicht nach DER konvertiert werden: %s"
+
+msgid "Failed to generate CRL for Issuing CA %s."
+msgstr "CRL für Issuing CA %s konnte nicht erzeugt werden."
+
+msgid "No CRL available for CA %s."
+msgstr "Keine CRL für CA %s verfügbar."
+
+msgid "No Issuing CAs selected for deletion."
+msgstr "Keine Issuing CAs zum Löschen ausgewählt."
+
+msgid "Revoked"
+msgstr "Widerrufen"
+
+msgid "Successfully added Issuing CA {name}."
+msgstr "Issuing CA {name} erfolgreich hinzugefügt."
+
+msgid "Successfully associated truststore with Issuing CA {name}."
+msgstr "Truststore erfolgreich mit Issuing CA {name} verknüpft."
+
+msgid "Successfully configured CMP RA {name}. Please associate a trust store."
+msgstr "CMP-RA {name} erfolgreich konfiguriert. Bitte verknüpfen Sie einen Truststore."
+
+msgid "Successfully created Issuing CA {name}. Please associate a trust store."
+msgstr "Issuing CA {name} erfolgreich erstellt. Bitte verknüpfen Sie einen Truststore."
+
+msgid "Successfully deleted {count} Issuing CA(s)."
+msgstr "{count} Issuing CA(s) erfolgreich gelöscht."
+
+msgid "Successfully imported truststore {name}."
+msgstr "Truststore {name} erfolgreich importiert."
+
 #~ msgid "Must be at least %d characters long."
 #~ msgstr "Muss mindestens %d Zeichen lang sein."
 
@@ -6157,8 +6244,6 @@ msgstr "Geräte anzeigen"
 #~ msgid "Manage"
 #~ msgstr "Verwalten"
 
-#~ msgid "Revoked"
-#~ msgstr "Widerrufen"
 
 #~ msgid "Unknown file format."
 #~ msgstr "Unbekanntes Dateiformat."
@@ -6432,17 +6517,8 @@ msgstr "Geräte anzeigen"
 #~ "Die ausgewählten Issuing CA(s) konnten nicht entfernt werden, da sie noch "
 #~ "von anderen Objekten referenziert werden."
 
-#, python-brace-format
-#~ msgid "Successfully deleted {count} Issuing CA(s)."
-#~ msgstr "{count} Issuing CA(s) wurden erfolgreich entfernt."
 
-#, python-format
-#~ msgid "CRL for Issuing CA %s has been generated."
-#~ msgstr "Eine Sperrliste für die Issuing CA %s wurde erzeugt."
 
-#, python-format
-#~ msgid "Failed to generate CRL for Issuing CA %s."
-#~ msgstr "Die Sperrliste für Issuing CA %s konnte nicht erzeugt werden."
 
 #~ msgid ""
 #~ "Cannot delete the selected Truststore(s) because they are referenced by "

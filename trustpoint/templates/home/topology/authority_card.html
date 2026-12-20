@@ -4,6 +4,7 @@
         <strong>{{ ca.unique_name }} ›</strong>
         {% if node_context %}<span class="tp-context-label">{% translate 'Context' %}</span>{% endif %}
         <span>{{ ca.get_ca_type_display }}{% if external %} · {% translate 'External' %}{% endif %}</span>
+        {% if ca.parent_ca_id and ca.parent_ca %}<span class="tp-relation">{% translate 'Issued by' %} · {{ ca.parent_ca.unique_name }}</span>{% endif %}
         {% include "home/topology/ca_health.html" with health=health|summary_for:ca.pk %}
         {% if not ca.is_active %}<span>{% translate 'Inactive' %}</span>{% endif %}
     </a>

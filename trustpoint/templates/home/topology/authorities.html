@@ -2,7 +2,14 @@
 {% load i18n topology_navigation %}
 {% block trail %}<span>{{ title }}</span>{% endblock %}
 {% block canvas %}
-<h1>{{ title }}</h1>
+<div class="tp-row">
+    <h1>{{ title }}</h1>
+    {% if group == 'management' and perms.users.manage_cas %}
+        <a class="tp-action" href="{% url 'pki:issuing_cas-add-role_select' %}?role=management">+ {% translate 'Management CA' %}</a>
+    {% elif group == 'issuing' and perms.users.manage_cas %}
+        <a class="tp-action" href="{% url 'pki:issuing_cas-add-role_select' %}?role=issuing">+ {% translate 'Issuing CA' %}</a>
+    {% endif %}
+</div>
 {% include "home/topology/search.html" %}
 {% if group == 'issuing' %}<a class="tp-action" href="{% url 'home:authorities' 'external' %}">{% translate 'All keyless CAs' %} ›</a>{% endif %}
 {% if group == 'external' %}

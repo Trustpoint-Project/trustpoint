@@ -7,12 +7,13 @@
     <section class="tp-boundary">
         <div class="tp-row">
             <h1>{% translate 'Records managed by this instance' %}</h1>
-            {% if perms.users.manage_cas or perms.users.manage_domains %}
+            {% if perms.users.manage_cas or perms.users.manage_domains or perms.users.manage_devices %}
                 <div class="dropdown">
                     <button class="btn btn-body dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
                         <i class="bi bi-plus-lg" aria-hidden="true"></i> {% translate 'Add' %}
                     </button>
                     <div class="dropdown-menu dropdown-menu-end">
+                        {% if perms.users.manage_devices %}<a class="dropdown-item" href="{% url 'devices:devices_create' %}">{% translate 'Device' %}</a>{% endif %}
                         {% if perms.users.manage_cas %}<a class="dropdown-item" href="{% url 'pki:issuing_cas-add-role_select' %}">{% translate 'Certificate authority' %}</a>{% endif %}
                         {% if perms.users.manage_domains %}<a class="dropdown-item" href="{% url 'pki:domains-add' %}">{% translate 'Domain' %}</a>{% endif %}
                     </div>

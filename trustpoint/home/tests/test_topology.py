@@ -43,6 +43,8 @@ def test_overview_and_navigation(admin_client: Client) -> None:
         url = reverse('home:' + route)
         assert page.select_one(f'main a[href="{url}"]')
         assert admin_client.get(url).status_code == HTTPStatus.OK
+    assert page.select_one(f'main a[href="{reverse("devices:devices_create")}"]')
+    assert page.select_one(f'main a[href="{reverse("pki:issuing_cas-add-role_select")}"]')
     footer = page.select_one('.tp-legend')
     assert footer
     assert footer.select_one('summary')
@@ -149,6 +151,54 @@ def test_warning_explanation_and_domain_filter(admin_client: Client, domain_inst
     assert b'Onboarding' in detail.content
 
 
+def test_device_only_add_menu(client: Client, django_user_model: Any) -> None:
+    """A device manager can add a device from Overview without seeing CA or domain actions."""
+    sign_in(client, django_user_model, 'manage_devices')
+    page = BeautifulSoup(client.get(reverse('home:overview')).content, 'html.parser')
+    assert page.select_one(f'main a[href="{reverse("devices:devices_create")}"]')
+    assert not page.select_one(f'main a[href="{reverse("pki:issuing_cas-add-role_select")}"]')
+    assert not page.select_one(f'main a[href="{reverse("pki:domains-add")}"]')
+
+
+def test_management_ca_add_preset(admin_client: Client) -> None:
+    """The management group starts the existing CA flow with the management role selected."""
+    page = BeautifulSoup(admin_client.get(reverse('home:authorities', args=['management'])).content, 'html.parser')
+    expected = reverse('pki:issuing_cas-add-role_select') + '?role=management'
+    link = page.select_one(f'main a[href="{expected}"]')
+    assert link
+    assert link['href'] == expected
+    response = admin_client.get(link['href'], follow=True)
+    assert response.status_code == HTTPStatus.OK
+    assert response.context['management_ca']
+    assert response.request['PATH_INFO'] == reverse('pki:issuing_cas-add-method_select')
+    issuing = BeautifulSoup(admin_client.get(reverse('home:authorities', args=['issuing'])).content, 'html.parser')
+    assert issuing.select_one(f'main a[href="{reverse("pki:issuing_cas-add-role_select")}?role=issuing"]')
+    domains = BeautifulSoup(admin_client.get(reverse('home:domains')).content, 'html.parser')
+    assert domains.select_one(f'main a[href="{reverse("pki:domains-add")}"]')
+    devices = BeautifulSoup(admin_client.get(reverse('home:devices')).content, 'html.parser')
+    assert devices.select_one(f'main a[href="{reverse("devices:devices_create")}"]')
+
+
+def test_keyless_config_returns_to_topology(admin_client: Client) -> None:
+    """A topology gear link keeps its origin when leaving the keyless CA configuration page."""
+    cert, _ = CertificateGenerator.create_root_ca('Keyless Return Root')
+    ca = CaModel.create_keyless_ca('Keyless Return Root', cert)
+    external = reverse('home:authorities', args=['external'])
+    group = BeautifulSoup(admin_client.get(external).content, 'html.parser')
+    gear = group.select_one(f'a[href*="{reverse("pki:keyless_cas-config", args=[ca.pk])}"]')
+    assert gear
+    assert 'back=' in gear['href']
+    assert 'Issued by' not in group.get_text(' ', strip=True)
+    detail = BeautifulSoup(admin_client.get(reverse('home:authority', args=[ca.pk])).content, 'html.parser')
+    assert detail.select_one(f'a[href*="{reverse("pki:keyless_cas-config", args=[ca.pk])}"][href*="back="]')
+    config = admin_client.get(reverse('pki:keyless_cas-config', args=[ca.pk]), {'back': external})
+    assert config.context['back_url'] == external
+    page = BeautifulSoup(config.content, 'html.parser')
+    assert page.select_one(f'a[href="{external}"]')
+    fallback = admin_client.get(reverse('pki:keyless_cas-config', args=[ca.pk]), {'back': 'https://evil.example/'})
+    assert fallback.context['back_url'] == reverse('pki:cas')
+
+
 def test_authority_hierarchy_shows_keyless_ancestors(admin_client: Client, issuing_ca_instance: dict[str, Any]) -> None:
     """Show the shared root, keyless intermediate and managed CA as one connected branch."""
     child = issuing_ca_instance['issuing_ca']
@@ -171,6 +221,15 @@ def test_authority_hierarchy_shows_keyless_ancestors(admin_client: Client, issui
     assert intermediate_link.find_parent('li').select_one(
         f'.tp-boundary a[href="{reverse("home:authority", args=[child.pk])}"]'
     )
+    external_page = BeautifulSoup(
+        admin_client.get(reverse('home:authorities', args=['external'])).content, 'html.parser'
+    )
+    assert (
+        external_page.select_one(f'a[href="{reverse("home:authority", args=[root.pk])}"]')
+        .find_parent('li')
+        .select_one(f'a[href="{reverse("home:authority", args=[intermediate.pk])}"]')
+    )
+    assert 'Issued by · External Root' in external_page.get_text()
     filtered = admin_client.get(reverse('home:authorities', args=['issuing']), {'q': child.unique_name})
     page = BeautifulSoup(filtered.content, 'html.parser')
     assert page.select_one(f'main a[href="{reverse("home:authority", args=[root.pk])}"]')

@@ -26,6 +26,9 @@
             {% include "home/topology/domain_gear.html" %}
         {% else %}
             <h1>{% translate 'All devices' %}</h1>
+            {% if perms.users.manage_devices %}
+                <a class="tp-action" href="{% url 'devices:devices_create' %}">+ {% translate 'Device' %}</a>
+            {% endif %}
         {% endif %}
     </div>
     {% if domain %}

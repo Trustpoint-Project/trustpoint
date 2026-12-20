@@ -133,6 +133,11 @@ class CaAddRoleSelectView(IssuingCaContextMixin, FormView[CaAddRoleSelectForm]):
         """Only CA managers may start the add wizard."""
         if not request.user.has_perm(AppPermissions.MANAGE_CAS):
             raise PermissionDenied
+        if request.method == 'GET' and request.GET.get('role') in {'issuing', 'management'}:
+            request.session[CA_ROLE_SESSION_KEY] = (
+                CaModel.CaRole.MANAGEMENT if request.GET['role'] == 'management' else CaModel.CaRole.ISSUING
+            )
+            return redirect('pki:issuing_cas-add-method_select')
         return cast('HttpResponse', super().dispatch(request, *args, **kwargs))
 
     def form_valid(self, form: CaAddRoleSelectForm) -> HttpResponse:
@@ -1145,10 +1150,19 @@ class KeylessCaConfigView(UserPermissionRequiredMixin, LoggerMixin, KeylessCaCon
         return super().get_queryset().filter(ca_type=CaModel.CaTypeChoice.KEYLESS)
 
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
-        """Add active CRL information to the context."""
+        """Add active CRL information and a safe return destination."""
         context = super().get_context_data(**kwargs)
         ca = context['keyless_ca']
         context['active_crl'] = ca.get_active_crl()
+        back = self.request.GET.get('back', '')
+        valid_back = (
+            back.startswith('/')
+            and not back.startswith('//')
+            and url_has_allowed_host_and_scheme(
+                back, allowed_hosts={self.request.get_host()}, require_https=self.request.is_secure()
+            )
+        )
+        context['back_url'] = back if valid_back else reverse('pki:cas')
         return context
 
 

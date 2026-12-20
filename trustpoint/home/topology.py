@@ -75,7 +75,7 @@ def _authority_forest(records: list[CaModel]) -> tuple[list[AuthorityNode], list
     }
     pending = {ca.parent_ca_id for ca in records if ca.parent_ca_id and ca.parent_ca_id not in nodes}
     while pending:
-        parents = list(CaModel.objects.filter(pk__in=pending))
+        parents = list(CaModel.objects.filter(pk__in=pending).select_related('parent_ca'))
         pending = set()
         for parent in parents:
             if parent.pk in nodes:

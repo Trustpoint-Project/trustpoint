@@ -1,22 +1,26 @@
 {% load i18n %}
 {% include "home/topology/authority_card.html" with ca=node.ca node_context=node.context external=node.external %}
-{% if node.external and node.external_children %}
-    <ul class="tp-tree-children">
-        {% for child in node.external_children %}
-            <li class="tp-tree-branch">{% include "home/topology/authority_branch.html" with node=child %}</li>
-        {% endfor %}
-    </ul>
-{% endif %}
-{% if node.external and node.managed_children %}
-    <section class="tp-boundary tp-tree-managed-boundary">
-        <h2>{% translate 'Records managed by this instance' %}</h2>
-        <ul class="tp-tree-list">
-            {% for child in node.managed_children %}
+{% if node.external %}
+    {% if node.external_children or node.managed_children %}
+        <ul class="tp-tree-children">
+            {% for child in node.external_children %}
                 <li class="tp-tree-branch">{% include "home/topology/authority_branch.html" with node=child %}</li>
             {% endfor %}
+            {% if node.managed_children %}
+                <li class="tp-tree-branch">
+                    <section class="tp-boundary tp-tree-managed-boundary">
+                        <h2>{% translate 'Records managed by this instance' %}</h2>
+                        <ul class="tp-tree-list">
+                            {% for child in node.managed_children %}
+                                <li class="tp-tree-branch">{% include "home/topology/authority_branch.html" with node=child %}</li>
+                            {% endfor %}
+                        </ul>
+                    </section>
+                </li>
+            {% endif %}
         </ul>
-    </section>
-{% elif not node.external and node.children %}
+    {% endif %}
+{% elif node.children %}
     <ul class="tp-tree-children">
         {% for child in node.children %}
             <li class="tp-tree-branch">{% include "home/topology/authority_branch.html" with node=child %}</li>

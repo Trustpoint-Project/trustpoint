@@ -1,7 +1,7 @@
 {% load i18n %}
 {% if ca.ca_type != legacy_root %}
     <a class="tp-action" aria-label="{% translate 'Configure' %} {{ ca.unique_name }}"
-       href="{% if ca.ca_type == keyless %}{% url 'pki:keyless_cas-config' ca.pk %}{% else %}{% url 'pki:issuing_cas-config' ca.pk %}{% endif %}"
+       href="{% if ca.ca_type == keyless %}{% url 'pki:keyless_cas-config' ca.pk %}?back={{ request.get_full_path|urlencode }}{% else %}{% url 'pki:issuing_cas-config' ca.pk %}{% endif %}"
        {% if ca.is_issuing_ca and ca.is_active %}id="configure-ca-{{ ca.pk }}" data-panel="{% url 'home:configure_ca' ca.pk %}"{% endif %}>
         <i class="bi bi-gear" aria-hidden="true"></i> {% translate 'Configuration' %}
     </a>
