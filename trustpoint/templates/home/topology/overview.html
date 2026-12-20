@@ -26,22 +26,24 @@
         {% url 'home:devices' as devices_url %}
         <div class="tp-grid tp-groups">
             {% if perms.users.manage_cas %}
-            <div class="tp-node">
+            <div class="tp-node tp-summary">
                 <a class="tp-group" href="{% url 'home:authorities' 'issuing' %}">{% translate 'Certificate authorities' %} ›<strong>{{ authorities }}</strong></a>
                 {% include "home/topology/counts.html" with counts=authority_states counts_url=authorities_url %}
-                <a class="tp-action" href="{% url 'home:authorities' 'issuing' %}">{% translate 'Issuing CAs' %} · {{ issuing }} ›</a>
-                <a class="tp-action" href="{% url 'home:authorities' 'management' %}">{% translate 'Management CAs' %} · {{ management }} ›</a>
-                <a class="tp-action" href="{% url 'home:authorities' 'external' %}">{% translate 'External keyless CAs' %} ›</a>
+                <div class="tp-summary-links">
+                    <a class="tp-action" href="{% url 'home:authorities' 'issuing' %}">{% translate 'Issuing CAs' %} · {{ issuing }} ›</a>
+                    <a class="tp-action" href="{% url 'home:authorities' 'management' %}">{% translate 'Management CAs' %} · {{ management }} ›</a>
+                    <a class="tp-action" href="{% url 'home:authorities' 'external' %}">{% translate 'External keyless CAs' %} ›</a>
+                </div>
             </div>
             {% endif %}
             {% if perms.users.manage_domains %}
-            <div class="tp-node">
+            <div class="tp-node tp-summary">
                 <a class="tp-group" href="{% url 'home:domains' %}">{% translate 'Domains' %} ›<strong>{{ domains }}</strong></a>
                 {% include "home/topology/counts.html" with counts=domain_states counts_url=domains_url %}
             </div>
             {% endif %}
             {% if perms.users.manage_devices %}
-            <div class="tp-node">
+            <div class="tp-node tp-summary">
                 <a class="tp-group" href="{% url 'home:devices' %}">{% translate 'Devices' %} ›<strong>{{ devices }}</strong></a>
                 {% include "home/topology/counts.html" with counts=device_states counts_url=devices_url %}
             </div>

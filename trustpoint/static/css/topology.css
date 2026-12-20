@@ -114,6 +114,10 @@ a.tp-tile { flex-wrap: nowrap; }
 .tp-node .tp-tile { min-height: 2.75rem; padding-block: .55rem; }
 .tp-group { display: block; flex: 1; font-size: 1.3rem; font-weight: 700; }
 .tp-group strong { display: block; margin-block: .5rem; font-size: 2.5rem; }
+.tp-summary { align-self: start; }
+.tp-summary > .tp-group { flex: 0; }
+.tp-summary-links { display: flex; flex-wrap: wrap; gap: .25rem .9rem; }
+.tp-summary-links .tp-action { justify-content: flex-start; min-height: 2.25rem; padding-inline: 0; }
 .tp-node > strong { font-size: 1.15rem; }
 a.tp-tile:hover, a.tp-node:hover { border-color: var(--bs-body-color); }
 .tp-context { display: block; width: fit-content; margin-inline: auto; position: relative; padding-bottom: 1.4rem; }
