@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-from itertools import chain
 from typing import TYPE_CHECKING
 
 from django.db.models import Case, IntegerChoices, IntegerField, OuterRef, Subquery, Value, When
@@ -118,20 +117,28 @@ def credential_cards(device_ids: list[int], as_of: datetime) -> dict[int, list[d
         'credential__certificate__revoked_certificate__pk',
     )
     cards: dict[int, list[dict[str, Any]]] = {}
-    for row in chain(local.values(*fields), remote.values(*fields)):
-        health = 'unknown'
-        if row['credential__certificate_id']:
-            health = classify_certificate(
-                not_valid_before=row['credential__certificate__not_valid_before'],
-                not_valid_after=row['credential__certificate__not_valid_after'],
-                revoked=row['credential__certificate__revoked_certificate__pk'] is not None,
-                as_of=as_of,
-                expiry_days=DEVICE_EXPIRY_DAYS,
+    for remote_flag, rows in ((False, local.values(*fields)), (True, remote.values(*fields))):
+        for row in rows:
+            health = 'unknown'
+            if row['credential__certificate_id']:
+                health = classify_certificate(
+                    not_valid_before=row['credential__certificate__not_valid_before'],
+                    not_valid_after=row['credential__certificate__not_valid_after'],
+                    revoked=row['credential__certificate__revoked_certificate__pk'] is not None,
+                    as_of=as_of,
+                    expiry_days=DEVICE_EXPIRY_DAYS,
+                )
+            rank, severity, label = presentation(health)
+            cards.setdefault(row['device_id'], []).append(
+                {
+                    **row,
+                    'rank': rank,
+                    'severity': severity,
+                    'status': label,
+                    'health': health,
+                    'remote': remote_flag,
+                }
             )
-        rank, severity, label = presentation(health)
-        cards.setdefault(row['device_id'], []).append(
-            {**row, 'rank': rank, 'severity': severity, 'status': label, 'health': health}
-        )
     for items in cards.values():
         items.sort(key=lambda card: (card['rank'], card['pk']))
     return cards

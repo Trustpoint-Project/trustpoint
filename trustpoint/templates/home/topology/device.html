@@ -31,6 +31,7 @@
 </p>
 {% if device.domain_id and perms.users.manage_domains %}<a href="{% url 'home:domain' device.domain_id %}">{{ device.domain.unique_name }} ›</a>{% endif %}
 {% include "home/topology/protocols.html" %}
+{% include "home/topology/device_settings.html" %}
 {% for mapping in deployments %}
     <p>{% translate 'Deployment' %} · {{ mapping.certificate_group_name }} {{ mapping.certificate_type_name }} · {{ mapping.get_deployment_status_display }}</p>
 {% endfor %}
@@ -53,6 +54,18 @@
                     <summary>{% translate 'Profile and certificates' %}</summary>
                     {% include "home/topology/credential_path.html" %}
                 </details>
+                {% if not card.remote %}
+                    <div class="tp-card-actions">
+                        <a class="tp-action" href="{% url 'devices:devices_download' card.pk %}">{% translate 'Download' %}</a>
+                        {% if perms.users.revoke_certificates %}
+                            {% if card.credential__certificate__revoked_certificate__pk %}
+                                <span class="tp-action" aria-disabled="true">{% translate 'Revoked' %}</span>
+                            {% else %}
+                                <a class="tp-action tp-critical" href="{% url 'devices:devices_credential_revoke' card.pk %}">{% translate 'Revoke' %}</a>
+                            {% endif %}
+                        {% endif %}
+                    </div>
+                {% endif %}
             </article>
         {% endfor %}
     </div>

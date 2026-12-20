@@ -6132,6 +6132,27 @@ msgstr "{count} Issuing CA(s) erfolgreich gelöscht."
 msgid "Successfully imported truststore {name}."
 msgstr "Truststore {name} erfolgreich importiert."
 
+msgid "Certificate authorities"
+msgstr "Zertifizierungsstellen"
+
+msgid "Device settings and details"
+msgstr "Geräteeinstellungen und Details"
+
+msgid "Device settings updated."
+msgstr "Geräteeinstellungen aktualisiert."
+
+msgid "Last Seen"
+msgstr "Zuletzt gesehen"
+
+msgid "Never"
+msgstr "Nie"
+
+msgid "Device UUID"
+msgstr "Geräte-UUID"
+
+msgid "Change device secret"
+msgstr "Gerätegeheimnis ändern"
+
 #~ msgid "Must be at least %d characters long."
 #~ msgstr "Muss mindestens %d Zeichen lang sein."
 

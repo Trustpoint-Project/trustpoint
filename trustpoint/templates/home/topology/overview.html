@@ -24,21 +24,23 @@
         <div class="tp-grid tp-groups">
             {% if perms.users.manage_cas %}
             <div class="tp-node">
-                <a class="tp-group" href="{% url 'home:authorities' 'issuing' %}">{% translate 'Issuing CAs' %} ›<strong>{{ issuing }}</strong></a>
-                {% include "home/topology/counts.html" with counts=issuing_states %}
+                <a class="tp-group" href="{% url 'home:authorities' 'issuing' %}">{% translate 'Certificate authorities' %} ›<strong>{{ authorities }}</strong></a>
+                {% include "home/topology/counts.html" with counts=authority_states %}
+                <a class="tp-action" href="{% url 'home:authorities' 'issuing' %}">{% translate 'Issuing CAs' %} · {{ issuing }} ›</a>
+                <a class="tp-action" href="{% url 'home:authorities' 'management' %}">{% translate 'Management CAs' %} · {{ management }} ›</a>
                 <a class="tp-action" href="{% url 'home:authorities' 'external' %}">{% translate 'External keyless CAs' %} ›</a>
             </div>
+            {% endif %}
+            {% if perms.users.manage_domains %}
             <div class="tp-node">
-                <a class="tp-group" href="{% url 'home:authorities' 'management' %}">{% translate 'Management CAs' %} ›<strong>{{ management }}</strong></a>
-                {% include "home/topology/counts.html" with counts=management_states %}
-                <span class="text-body-secondary">{% translate 'Management certificates' %}</span>
+                <a class="tp-group" href="{% url 'home:domains' %}">{% translate 'Domains' %} ›<strong>{{ domains }}</strong></a>
+                {% include "home/topology/counts.html" with counts=domain_states %}
             </div>
             {% endif %}
-            {% if perms.users.manage_domains or perms.users.manage_devices %}
+            {% if perms.users.manage_devices %}
             <div class="tp-node">
-                {% if perms.users.manage_domains %}<a class="tp-group" href="{% url 'home:domains' %}">{% translate 'Domains' %} ›<strong>{{ domains }}</strong></a>
-                {% include "home/topology/counts.html" with counts=domain_states %}{% endif %}
-                {% if perms.users.manage_devices %}<a class="tp-tile" href="{% url 'home:devices' %}">{% translate 'All devices' %} · {{ devices }} <i class="bi bi-chevron-right" aria-hidden="true"></i></a>{% endif %}
+                <a class="tp-group" href="{% url 'home:devices' %}">{% translate 'Devices' %} ›<strong>{{ devices }}</strong></a>
+                {% include "home/topology/counts.html" with counts=device_states %}
             </div>
             {% endif %}
         </div>

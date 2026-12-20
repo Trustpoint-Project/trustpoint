@@ -149,6 +149,10 @@ def test_warning_explanation_and_domain_filter(admin_client: Client, domain_inst
         'Onboarding' in reason['text'] and 'Pending' in reason['text'] for reason in detail.context['state_reasons']
     )
     assert b'Onboarding' in detail.content
+    overview = admin_client.get(reverse('home:overview'))
+    assert overview.context['device_states'][DeviceState.WARNING] >= 1
+    assert overview.context['devices'] >= 1
+    assert b'Devices' in overview.content
 
 
 def test_device_only_add_menu(client: Client, django_user_model: Any) -> None:

@@ -10,11 +10,12 @@ import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.exceptions import PermissionDenied
-from django.db.models import Count, Q
+from django.db.models import Count, F, Q
 from django.db.models.functions import Lower
-from django.http import Http404
+from django.http import Http404, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.utils import timezone
@@ -23,6 +24,7 @@ from django.views.decorators.vary import vary_on_headers
 
 from devices.models import DeviceModel
 from devices.presentation import application_credential_route, domain_credential_route
+from devices.views.clm import clm_device_context, save_clm_device_form
 from onboarding.models import OnboardingProtocol
 from pki.models import CaModel, DomainModel, IssuedCredentialModel
 from users.permissions import AppPermissions as Perm
@@ -129,12 +131,25 @@ def overview(request: HttpRequest) -> HttpResponse:
             counts = breakdown(item.state for item in issuers.values() if item.role == role)
             context[key] = sum(counts.values())
             context[key + '_states'] = counts
+        combined: dict[DeviceState, int] = {}
+        for counts in (context['issuing_states'], context['management_states']):
+            for state, count in counts.items():
+                combined[state] = combined.get(state, 0) + count
+        context['authorities'] = context['issuing'] + context['management']
+        context['authority_states'] = dict(sorted(combined.items()))
     if request.user.has_perm(Perm.MANAGE_DOMAINS):
         domains = domain_summaries(request, DomainModel.objects.all(), now, issuers)
         context['domains'] = len(domains)
         context['domain_states'] = breakdown(item.state for item in domains.values())
     if request.user.has_perm(Perm.MANAGE_DEVICES):
-        context['devices'] = DeviceModel.objects.count()
+        grouped = (
+            with_device_state(DeviceModel.objects.all(), '', now)
+            .order_by()
+            .values(state=F('topology_state'))
+            .annotate(total=Count('pk'))
+        )
+        context['device_states'] = dict(sorted({DeviceState(row['state']): row['total'] for row in grouped}.items()))
+        context['devices'] = sum(context['device_states'].values())
     return render(request, 'home/topology/overview.html', context)
 
 
@@ -390,8 +405,15 @@ def _lifecycle(record: DeviceModel) -> str:
 
 @permission_required(Perm.MANAGE_DEVICES, raise_exception=True)
 def device(request: HttpRequest, pk: int) -> HttpResponse:
-    """Inspect one device without exposing onboarding secrets or private keys."""
+    """Inspect and manage one device without exposing onboarding secrets or private keys."""
     record = get_object_or_404(_device_records(), pk=pk)
+    has_settings = bool(record.onboarding_config or record.no_onboarding_config)
+    bound_form = None
+    if request.method == 'POST' and has_settings:
+        bound_form = save_clm_device_form(request, record)
+        if not bound_form.errors:
+            messages.success(request, _('Device settings updated.'))
+            return HttpResponseRedirect(request.get_full_path())
     lifecycle = _lifecycle(record)
     issue = application_credential_route(request, record)
     issue_domain = ''
@@ -419,6 +441,12 @@ def device(request: HttpRequest, pk: int) -> HttpResponse:
             title = _('Domain credentials') if is_domain else _('Application credentials')
             groups.setdefault(title, []).append(card)
     attach_paths([card for group in groups.values() for card in group], as_of)
+    if has_settings:
+        clm = clm_device_context(request, record)
+        if bound_form is not None:
+            clm['device_form'] = bound_form
+    else:
+        clm = {'device_form': None, 'can_change_secret': False, 'is_agent_device': False}
     context = {
         'device': record,
         'issue_application': reverse(issue, args=[pk]) if issue else '',
@@ -433,5 +461,9 @@ def device(request: HttpRequest, pk: int) -> HttpResponse:
         'expanded': expanded,
         'matches': len(cards),
         'deployments': deployments,
+        'device_form': clm['device_form'],
+        'can_change_secret': clm['can_change_secret'],
+        'is_agent_device': clm['is_agent_device'],
+        'agent': clm.get('agent'),
     }
     return render(request, 'home/topology/device.html', context)

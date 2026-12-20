@@ -7,6 +7,7 @@ from http import HTTPStatus
 from typing import Any
 
 import pytest
+from bs4 import BeautifulSoup
 from cryptography.hazmat.primitives.serialization import NoEncryption, pkcs12
 from django.contrib.auth.models import Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -247,3 +248,46 @@ def test_domain_credential_action(
     detail = admin_client.get(url)
     assert not detail.context['issue_domain']
     assert not detail.context['issue_application']
+
+
+def test_device_inline_clm_settings_and_actions(
+    admin_client: Client, tls_client_credential_instance: dict[str, Any]
+) -> None:
+    """The device topology includes CLM settings and credential actions in place."""
+    data = tls_client_credential_instance
+    device, issued = data['device'], data['issued_credential']
+    url = reverse('home:device', args=[device.pk])
+    page = BeautifulSoup(admin_client.get(url, {'via': 'issuer'}).content, 'html.parser')
+    assert page.select_one('.tp-device-settings form')
+    assert page.select_one(f'a[href="{reverse("devices:devices_download", args=[issued.pk])}"]')
+    assert page.select_one(f'a[href="{reverse("devices:devices_credential_revoke", args=[issued.pk])}"]')
+    SecurityConfig.objects.create(permitted_no_onboarding_pki_protocols=[NoOnboardingPkiProtocol.MANUAL.value])
+    response = admin_client.post(
+        url + '?via=issuer', {'common_name': 'Renamed', 'domain': device.domain_id, 'pki_protocol_manual': 'on'}
+    )
+    assert response.status_code == HTTPStatus.FOUND
+    assert response.url == url + '?via=issuer'
+    device.refresh_from_db()
+    assert device.common_name == 'Renamed'
+
+
+def test_device_inline_actions_require_permission(
+    client: Client, django_user_model: Any, tls_client_credential_instance: dict[str, Any]
+) -> None:
+    """Device management alone does not expose the revoke action."""
+    sign_in(client, django_user_model, 'manage_devices')
+    issued = tls_client_credential_instance['issued_credential']
+    page = BeautifulSoup(
+        client.get(reverse('home:device', args=[tls_client_credential_instance['device'].pk])).content, 'html.parser'
+    )
+    assert page.select_one(f'a[href="{reverse("devices:devices_download", args=[issued.pk])}"]')
+    assert not page.select_one(f'a[href="{reverse("devices:devices_credential_revoke", args=[issued.pk])}"]')
+
+
+def test_unconfigured_device_has_no_settings_form(admin_client: Client) -> None:
+    """A device without enrollment configuration still renders without a settings form."""
+    device = DeviceModel.objects.create(common_name='Unconfigured')
+    response = admin_client.get(reverse('home:device', args=[device.pk]))
+    assert response.status_code == HTTPStatus.OK
+    assert response.context['device_form'] is None
+    assert b'tp-device-settings' not in response.content

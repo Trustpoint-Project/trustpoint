@@ -417,21 +417,8 @@ class AbstractCertificateLifecycleManagementSummaryView(
         """Return the device's enabled PKI protocol labels."""
         return pki_protocols_display(record)
 
-    def post(self, request: HttpRequest, *_args: Any, **kwargs: Any) -> HttpResponse:
-        """Handles the POST request used for device form submission.
-
-        Args:
-            request: The django request object.
-            _args: Positional arguments are discarded.
-            kwargs: Keyword arguments are passed to get_context_data.
-
-        Returns:
-            The HttpResponse.
-        """
-        if not request.user.has_perm(AppPermissions.MANAGE_DEVICES):
-            raise PermissionDenied
-        self.object = self.get_object()
-
+    def _save_device_form(self, request: HttpRequest) -> forms.Form:
+        """Validate and save the submitted device settings form."""
         _agent_device_types = (DeviceModel.DeviceType.AGENT_ONE_TO_ONE,)
 
         form: ClmDeviceModelOnboardingForm | ClmDeviceModelNoOnboardingForm | ClmAgentDeviceForm
@@ -466,7 +453,39 @@ class AbstractCertificateLifecycleManagementSummaryView(
                     form.save()
                 except ValidationError as exc:
                     form.add_error(None, exc)
+        return form
 
+    @classmethod
+    def context_for(cls, request: HttpRequest, device: DeviceModel) -> dict[str, Any]:
+        """Build this view's context for an embedded device page."""
+        view = cls()
+        view.setup(request)
+        view.object = device
+        return view.get_context_data(object=device)
+
+    @classmethod
+    def save_form_for(cls, request: HttpRequest, device: DeviceModel) -> forms.Form:
+        """Submit device settings through the existing CLM form rules."""
+        view = cls()
+        view.setup(request)
+        view.object = device
+        return view._save_device_form(request)
+
+    def post(self, request: HttpRequest, *_args: Any, **kwargs: Any) -> HttpResponse:
+        """Handles the POST request used for device form submission.
+
+        Args:
+            request: The django request object.
+            _args: Positional arguments are discarded.
+            kwargs: Keyword arguments are passed to get_context_data.
+
+        Returns:
+            The HttpResponse.
+        """
+        if not request.user.has_perm(AppPermissions.MANAGE_DEVICES):
+            raise PermissionDenied
+        self.object = self.get_object()
+        form = self._save_device_form(request)
         context = self.get_context_data(object=self.object, **kwargs)
         context['device_form'] = form
         return self.render_to_response(context)
@@ -511,17 +530,6 @@ class OpcUaGdsPushCertificateLifecycleManagementSummaryView(AbstractCertificateL
     permission_required = AppPermissions.MANAGE_DEVICES
     page_name = DEVICES_PAGE_DEVICES_SUBCATEGORY
 
-    def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
-        """Add OPC UA GDS Push specific context.
-
-        Args:
-            **kwargs: Keyword arguments passed to super().get_context_data(**kwargs).
-
-        Returns:
-            The context data for the view.
-        """
-        return super().get_context_data(**kwargs)
-
     def get_onboarding_initial(self) -> dict[str, Any]:
         """Gets the initial values for onboarding for GDS Push.
 
@@ -555,28 +563,28 @@ class OpcUaGdsPushCertificateLifecycleManagementSummaryView(AbstractCertificateL
         """
         return ClmDeviceModelOpcUaGdsPushOnboardingForm(initial=self.get_onboarding_initial(), instance=self.object)
 
-    def post(self, request: HttpRequest, *_args: Any, **kwargs: Any) -> HttpResponse:
-        """Handles the POST request used for device form submission.
-
-        Args:
-            request: The django request object.
-            _args: Positional arguments are discarded.
-            kwargs: Keyword arguments are passed to get_context_data.
-
-        Returns:
-            The HttpResponse.
-        """
-        if not request.user.has_perm(AppPermissions.MANAGE_DEVICES):
-            raise PermissionDenied
-        self.object = self.get_object()
-
+    def _save_device_form(self, request: HttpRequest) -> forms.Form:
+        """Validate and save the GDS Push device settings form."""
         if self.object.onboarding_config:
             form = ClmDeviceModelOpcUaGdsPushOnboardingForm(request.POST, instance=self.object)
             if form.is_valid():
                 form.save()
-        else:
-            # This shouldn't happen for GDS Push
-            pass
+            return form
+        return self.get_device_form()
 
-        context = self.get_context_data(object=self.object, **kwargs)
-        return self.render_to_response(context)
+
+def _clm_view_class(device: DeviceModel) -> type[AbstractCertificateLifecycleManagementSummaryView]:
+    """Choose the CLM summary view matching the device type."""
+    if device.device_type == DeviceModel.DeviceType.OPC_UA_GDS_PUSH:
+        return OpcUaGdsPushCertificateLifecycleManagementSummaryView
+    return DeviceCertificateLifecycleManagementSummaryView
+
+
+def clm_device_context(request: HttpRequest, device: DeviceModel) -> dict[str, Any]:
+    """Build the existing CLM context for an embedded topology device page."""
+    return _clm_view_class(device).context_for(request, device)
+
+
+def save_clm_device_form(request: HttpRequest, device: DeviceModel) -> forms.Form:
+    """Save submitted CLM device settings through the existing form rules."""
+    return _clm_view_class(device).save_form_for(request, device)

@@ -264,3 +264,6 @@ a.tp-tile:hover, a.tp-node:hover { border-color: var(--bs-body-color); }
     .tp-tree-children > .tp-tree-branch::after { display: none; }
     .tp-tree-managed-boundary { padding: 1rem; }
 }
+.tp-card-actions { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: .25rem; }
+.tp-device-settings > summary { font-weight: 650; }
+.tp-device-settings-body { margin-top: 1rem; }
