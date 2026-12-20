@@ -120,17 +120,23 @@ a.tp-tile:hover, a.tp-node:hover { border-color: var(--bs-body-color); }
 .tp-context::after { content: ""; height: 1rem; border-inline-start: 2px solid var(--tp-line); position: absolute; bottom: 0; left: 50%; }
 .tp-stack:has(.tp-context) { gap: 0; }
 .tp-tree-list, .tp-tree-children { list-style: none; margin: 0; padding: 0; }
-.tp-tree-list { display: flex; flex-direction: column; gap: 1.5rem; margin-block: 1rem; }
-.tp-tree-branch { position: relative; min-width: 0; }
-.tp-tree-card { display: grid; grid-template-columns: minmax(0, 30rem) auto; align-items: start; gap: .5rem; max-width: 100%; }
-.tp-tree-card > .tp-node { width: 100%; }
-.tp-tree-card > .tp-action { align-self: flex-start; white-space: nowrap; }
+.tp-tree-list { display: flex; flex-direction: column; gap: 1.25rem; margin-block: 1rem; }
+.tp-tree-branch { position: relative; display: flex; flex-direction: row; align-items: center; min-width: 0; }
+.tp-tree-card { position: relative; flex: 0 0 auto; width: 19rem; max-width: 100%; }
+.tp-tree-card > .tp-node { width: 100%; padding: 1rem 3.25rem 1rem 1rem; }
+.tp-tree-card > .tp-action { position: absolute; top: .35rem; right: .35rem; width: 2.75rem; height: 2.75rem; padding: 0; gap: 0; overflow: hidden; font-size: 0; }
+.tp-tree-card > .tp-action i { font-size: 1.05rem; }
 .topology a.tp-node, .topology a.tp-node:hover { text-decoration: none !important; }
-.tp-tree-children { position: relative; display: flex; flex-direction: column; gap: 1.25rem; margin: 0 0 0 1rem; padding: 1.25rem 0 0 1.75rem; border-inline-start: 2px solid var(--tp-line); }
-.tp-tree-children > .tp-tree-branch::before { content: ""; position: absolute; inset-inline-start: -1.75rem; top: 1.5rem; width: 1.75rem; border-top: 2px solid var(--tp-line); }
-.tp-tree-managed-boundary { width: fit-content; max-width: 100%; box-sizing: border-box; margin: 0; padding: 1.25rem; }
-.tp-tree-managed-boundary > h2 { margin: 0 0 1rem; }
-.tp-tree-managed-boundary .tp-tree-list { margin: 0; }
+.tp-tree-children { position: relative; display: flex; flex-direction: column; gap: 1rem; margin: 0 0 0 1.5rem; padding: 0 0 0 1.5rem; }
+.tp-tree-children::before { content: ""; position: absolute; inset-inline-start: -1.5rem; top: 50%; width: 1.5rem; border-top: 2px solid var(--tp-line); }
+.tp-tree-children > .tp-tree-branch::before { content: ""; position: absolute; inset-inline-start: -1.5rem; top: 50%; width: 1.5rem; border-top: 2px solid var(--tp-line); }
+.tp-tree-children > .tp-tree-branch::after { content: ""; position: absolute; inset-inline-start: -1.5rem; top: 0; bottom: -1rem; border-inline-start: 2px solid var(--tp-line); }
+.tp-tree-children > .tp-tree-branch:first-child::after { top: 50%; }
+.tp-tree-children > .tp-tree-branch:last-child::after { bottom: 50%; }
+.tp-tree-children > .tp-tree-branch:only-child::after { display: none; }
+.tp-tree-managed-boundary { width: fit-content; max-width: 100%; box-sizing: border-box; margin: 0; padding: 1rem 1.25rem; }
+.tp-tree-managed-boundary > h2 { margin: 0 0 .75rem; }
+.tp-tree-managed-boundary .tp-tree-list { margin: 0; gap: 1rem; }
 .tp-context-label { color: var(--bs-secondary-color); font-size: .85rem; text-transform: uppercase; letter-spacing: .04em; }
 .tp-counts a { text-decoration: underline; text-underline-offset: .2em; }
 .tp-device-state { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
@@ -250,6 +256,11 @@ a.tp-tile:hover, a.tp-node:hover { border-color: var(--bs-body-color); }
     .topology .tp-legend dl div { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
 @media (max-width: 42rem) {
-    .tp-tree-card { grid-template-columns: minmax(0, 1fr); }
+    .tp-tree-branch { flex-direction: column; align-items: stretch; }
+    .tp-tree-card { width: 100%; }
+    .tp-tree-children { margin: 0 0 0 1rem; padding: 0 0 0 1rem; border-inline-start: 2px solid var(--tp-line); }
+    .tp-tree-children::before { display: none; }
+    .tp-tree-children > .tp-tree-branch::before { inset-inline-start: -1rem; top: 1.5rem; width: 1rem; }
+    .tp-tree-children > .tp-tree-branch::after { display: none; }
     .tp-tree-managed-boundary { padding: 1rem; }
 }
