@@ -29,7 +29,10 @@
         <span class="tp-{{ reason.severity }}">{{ reason.text }}</span>
     {% endfor %}
 </p>
-{% if device.domain_id and perms.users.manage_domains %}<a href="{% url 'home:domain' device.domain_id %}">{{ device.domain.unique_name }} ›</a>{% endif %}
+<p class="tp-device-links">
+    {% if device.domain_id and perms.users.manage_domains %}<a href="{% url 'home:domain' device.domain_id %}">{% translate 'Domain' %} · {{ device.domain.unique_name }} ›</a>{% endif %}
+    {% if device.domain_id and device.domain.issuing_ca_id and perms.users.manage_cas %}<a href="{% url 'home:authority' device.domain.issuing_ca_id %}">{% translate 'Issuing CA' %} · {{ device.domain.issuing_ca.unique_name }} ›</a>{% endif %}
+</p>
 {% include "home/topology/protocols.html" %}
 {% include "home/topology/device_settings.html" %}
 {% for mapping in deployments %}

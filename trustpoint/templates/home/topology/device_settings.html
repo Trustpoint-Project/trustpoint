@@ -4,6 +4,14 @@
     <summary>{% translate 'Device settings and details' %}</summary>
     <div class="tp-device-settings-body">
         <dl class="tp-protocols">
+            {% if device.domain_id and perms.users.manage_domains %}
+                <dt>{% translate 'Domain' %}</dt>
+                <dd><a href="{% url 'home:domain' device.domain_id %}">{{ device.domain.unique_name }} ›</a></dd>
+            {% endif %}
+            {% if device.domain_id and device.domain.issuing_ca_id and perms.users.manage_cas %}
+                <dt>{% translate 'Issuing CA' %}</dt>
+                <dd><a href="{% url 'home:authority' device.domain.issuing_ca_id %}">{{ device.domain.issuing_ca.unique_name }} ›</a></dd>
+            {% endif %}
             <dt>{% translate 'Device UUID' %}</dt>
             <dd class="font-monospace">{{ device.rfc_4122_uuid }}</dd>
             <dt>{% translate 'Created' %}</dt>

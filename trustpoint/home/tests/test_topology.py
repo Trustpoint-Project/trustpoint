@@ -367,3 +367,10 @@ def test_overview_status_counts_filter_scopes(admin_client: Client, domain_insta
     assert list(authorities.context['records']) == [ca]
     filtered_out = admin_client.get(reverse('home:authorities', args=['all']), {'state': str(warning)})
     assert not list(filtered_out.context['records'])
+
+
+def test_devices_table_manage_links_to_topology(admin_client: Client, device_instance: dict[str, Any]) -> None:
+    """The devices table Manage button opens the new device topology."""
+    device = device_instance['device']
+    page = BeautifulSoup(admin_client.get(reverse('devices:devices')).content, 'html.parser')
+    assert page.select_one(f'a.tp-table-btn[href="{reverse("home:device", args=[device.pk])}"]')

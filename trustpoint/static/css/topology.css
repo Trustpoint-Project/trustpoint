@@ -271,3 +271,4 @@ a.tp-tile:hover, a.tp-node:hover { border-color: var(--bs-body-color); }
 .tp-card-actions { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: .25rem; }
 .tp-device-settings > summary { font-weight: 650; }
 .tp-device-settings-body { margin-top: 1rem; }
+.tp-device-links { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }

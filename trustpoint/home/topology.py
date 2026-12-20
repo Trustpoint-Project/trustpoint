@@ -302,12 +302,15 @@ def domains(request: HttpRequest) -> HttpResponse:
 
 def _device_records() -> QuerySet[DeviceModel]:
     """Read display fields without fetching onboarding secrets."""
-    return DeviceModel.objects.select_related('domain', 'onboarding_config', 'no_onboarding_config').only(
+    return DeviceModel.objects.select_related(
+        'domain__issuing_ca', 'domain', 'onboarding_config', 'no_onboarding_config'
+    ).only(
         'common_name',
         'serial_number',
         'device_type',
         'domain__unique_name',
         'domain__is_active',
+        'domain__issuing_ca__unique_name',
         'onboarding_config__onboarding_status',
         'onboarding_config__onboarding_protocol',
         'onboarding_config__pki_protocols',

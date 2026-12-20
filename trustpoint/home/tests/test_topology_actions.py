@@ -262,6 +262,9 @@ def test_device_inline_clm_settings_and_actions(
     url = reverse('home:device', args=[device.pk])
     page = BeautifulSoup(admin_client.get(url, {'via': 'issuer'}).content, 'html.parser')
     assert page.select_one('.tp-device-settings form')
+    assert page.select_one(
+        f'.tp-device-links a[href="{reverse("home:authority", args=[device.domain.issuing_ca_id])}"]'
+    )
     assert page.select_one(f'a[href="{reverse("devices:devices_download", args=[issued.pk])}"]')
     assert page.select_one(f'a[href="{reverse("devices:devices_credential_revoke", args=[issued.pk])}"]')
     SecurityConfig.objects.create(permitted_no_onboarding_pki_protocols=[NoOnboardingPkiProtocol.MANUAL.value])
