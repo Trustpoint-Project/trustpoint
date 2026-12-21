@@ -71,6 +71,8 @@
     text-transform: uppercase;
     color: var(--bs-secondary-color);
 }
+.topology .tp-row > h2 { margin: 0; }
+.tp-node .tp-kvp-list { margin: .75rem 0 0; }
 .topology a { color: var(--bs-body-color); }
 .topology a:hover { text-decoration: underline !important; text-underline-offset: .25em; }
 .tp-row > :first-child { margin-inline-end: auto; }

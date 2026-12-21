@@ -246,6 +246,13 @@ def test_keyless_config_returns_to_topology(admin_client: Client) -> None:
     assert config.context['back_url'] == external
     page = BeautifulSoup(config.content, 'html.parser')
     assert page.select_one(f'a[href="{external}"]')
+    assert page.select_one('.topology')
+    assert page.select_one('main .tp-boundary')
+
+    table_back = external + '?view=table'
+    table_config = admin_client.get(reverse('pki:keyless_cas-config', args=[ca.pk]), {'back': table_back})
+    assert table_config.context['back_url'] == table_back
+    assert BeautifulSoup(table_config.content, 'html.parser').select_one(f'a[href="{table_back}"]')
     fallback = admin_client.get(reverse('pki:keyless_cas-config', args=[ca.pk]), {'back': 'https://evil.example/'})
     assert fallback.context['back_url'] == reverse('pki:cas')
 

@@ -1,218 +1,94 @@
-{% extends 'trustpoint/base.html' %}
+{% extends "home/topology/base.html" %}
 {% load i18n %}
-{% load crispy_forms_filters %}
 {% load internationalization_tags %}
 
-{% block content %}
-<div class="card">
-    <div class="card-header">
-        <h1 class="mb-1">
-            {{ keyless_ca.unique_name }}
-        </h1>
+{% block title %}{{ keyless_ca.unique_name }} · Trustpoint{% endblock %}
 
-        <p class="mb-0 text-muted">
-            {% trans 'Review the Keyless CA configuration, certificate information and CRL status.' %}
-        </p>
-    </div>
+{% block trail %}
+    <a href="{% url 'home:overview' %}">{% translate 'Overview' %}</a>
+    <a href="{% url 'home:authorities' 'external' %}">{% translate 'Keyless CAs' %}</a>
+    <span>{{ keyless_ca.unique_name }}</span>
+{% endblock %}
 
-    <div class="card-body text-start">
-
-        {# ======================================================== #}
-        {# General                                                  #}
-        {# ======================================================== #}
-        <section class="mb-5">
-            <div class="mb-3">
-                <h2 class="h4 mb-1">
-                    {% trans 'General' %}
-                </h2>
-
-                <p class="mb-0 text-muted">
-                    {% trans 'General information about this Certificate Authority.' %}
-                </p>
-            </div>
-
-            <hr class="mb-4">
-
-            <div class="tp-kvp-list">
-                <div>
-                    <div>
-                        {% trans 'Type' %}
-                    </div>
-                    <div>
-                        {% trans 'Keyless CA' %}
-                    </div>
-                </div>
-
-                <div>
-                    <div>
-                        {% trans 'Unique Name' %}
-                    </div>
-                    <div>
-                        {{ keyless_ca.unique_name }}
-                    </div>
-                </div>
-
-                <div>
-                    <div>
-                        {% trans 'Created' %}
-                    </div>
-                    <div>
-                        {{ keyless_ca.created_at|local_datetime }}
-                    </div>
-                </div>
-
-                <div>
-                    <div>
-                        {% trans 'Updated' %}
-                    </div>
-                    <div>
-                        {{ keyless_ca.updated_at|local_datetime }}
-                    </div>
-                </div>
-            </div>
-        </section>
-
-
-        {# ======================================================== #}
-        {# CA Certificate                                           #}
-        {# ======================================================== #}
-        <section class="mb-5">
-            <div class="mb-3">
-                <h2 class="h4 mb-1">
-                    {% trans 'CA Certificate' %}
-                </h2>
-
-                <p class="mb-0 text-muted">
-                    {% if keyless_ca.certificate.subject_public_bytes == keyless_ca.certificate.issuer_public_bytes %}
-                        {% trans 'This Keyless CA uses a self-signed Root CA certificate.' %}
-                    {% else %}
-                        {% trans 'Review the certificate associated with this Keyless CA.' %}
-                    {% endif %}
-                </p>
-            </div>
-
-            <hr class="mb-4">
-
-            {% with keyless_ca_certificate=keyless_ca.certificate %}
-                <div class="tp-kvp-list">
-                    <div>
-                        <div>
-                            {% trans 'Certificate' %}
-                        </div>
-
-                        <div>
-                            <a href="{% url 'pki:certificate-detail' pk=keyless_ca_certificate.id %}">
-                                {% if keyless_ca_certificate.common_name %}
-                                    CN: {{ keyless_ca_certificate.common_name }}
-                                {% else %}
-                                    {% trans 'Keyless CA Certificate' %}
-                                {% endif %}
-                            </a>
-                        </div>
-                    </div>
-
-                    {% include 'pki/certificates/components/metadata_rows.html' with certificate=keyless_ca_certificate curve_source=keyless_ca_certificate empty_curve_oid='None' only %}
-                </div>
-            {% endwith %}
-        </section>
-
-
-        {# ======================================================== #}
-        {# CRL Management                                           #}
-        {# ======================================================== #}
-        <section>
-            <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-start gap-3 mb-3">
-                <div>
-                    <h2 class="h4 mb-1">
-                        {% trans 'Certificate Revocation List' %}
-                    </h2>
-
-                    <p class="mb-0 text-muted">
-                        {% trans 'Review the latest imported CRL or import a new Certificate Revocation List.' %}
-                    </p>
-                </div>
-
-                <a
-                    href="{% url 'pki:crl-import' %}"
-                    class="btn btn-primary flex-shrink-0"
-                >
-                    {% trans 'Import CRL' %}
-                </a>
-            </div>
-
-            <hr class="mb-4">
-
-            <div class="tp-kvp-list">
-                <div>
-                    <div>
-                        {% trans 'Last CRL issued' %}
-                    </div>
-
-                    <div>
-                        {% if keyless_ca.last_crl_issued_at %}
-                            {{ keyless_ca.last_crl_issued_at|local_datetime }}
-                            (#{{ keyless_ca.crl_number }})
-                        {% else %}
-                            <span class="text-muted">
-                                {% trans 'No CRL has been imported yet.' %}
-                            </span>
-                        {% endif %}
-                    </div>
-                </div>
-
-                <div>
-                    <div>
-                        {% trans 'CRL Actions' %}
-                    </div>
-
-                    <div class="d-flex flex-wrap gap-2">
-                        {% if keyless_ca.last_crl_issued_at %}
-                            <a
-                                href="{% url 'pki:crl-detail' pk=active_crl.pk %}"
-                                class="btn btn-sm btn-outline-secondary"
-                            >
-                                {% trans 'CRL Details' %}
-                            </a>
-
-                            <a
-                                href="{% url 'pki:crl-download' pk=active_crl.pk %}"
-                                class="btn btn-sm btn-outline-secondary"
-                            >
-                                {% trans 'Download CRL' %}
-                            </a>
-                        {% else %}
-                            <button
-                                type="button"
-                                class="btn btn-sm btn-outline-secondary"
-                                disabled
-                                title="{% trans 'No CRL available' %}"
-                            >
-                                {% trans 'CRL Details' %}
-                            </button>
-
-                            <button
-                                type="button"
-                                class="btn btn-sm btn-outline-secondary"
-                                disabled
-                                title="{% trans 'No CRL available' %}"
-                            >
-                                {% trans 'Download CRL' %}
-                            </button>
-                        {% endif %}
-                    </div>
-                </div>
-            </div>
-        </section>
-
-    </div>
-
-    <div class="card-footer">
-        <a
-            href="{{ back_url }}"
-            class="btn btn-secondary"
-        >
-            {% trans 'Back to Certificate Authorities' %}
-        </a>
-    </div>
+{% block canvas %}
+<div class="tp-row">
+    <h1>{{ keyless_ca.unique_name }}</h1>
+    <a class="tp-action" href="{{ back_url }}">← {% translate 'Back' %}</a>
 </div>
-{% endblock content %}
+<p class="tp-relation">{% translate 'Review the Keyless CA configuration, certificate information and CRL status.' %}</p>
+
+<section class="tp-boundary">
+    <h2>{% translate 'General' %}</h2>
+    <p class="tp-relation">{% translate 'General information about this Certificate Authority.' %}</p>
+    <dl class="tp-protocols">
+        <dt>{% translate 'Type' %}</dt>
+        <dd>{% translate 'Keyless CA' %}</dd>
+        <dt>{% translate 'Unique Name' %}</dt>
+        <dd>{{ keyless_ca.unique_name }}</dd>
+        <dt>{% translate 'Created' %}</dt>
+        <dd>{{ keyless_ca.created_at|local_datetime }}</dd>
+        <dt>{% translate 'Updated' %}</dt>
+        <dd>{{ keyless_ca.updated_at|local_datetime }}</dd>
+    </dl>
+</section>
+
+<section class="tp-boundary">
+    <h2>{% translate 'CA Certificate' %}</h2>
+    <p class="tp-relation">
+        {% if keyless_ca.certificate.subject_public_bytes == keyless_ca.certificate.issuer_public_bytes %}
+            {% translate 'This Keyless CA uses a self-signed Root CA certificate.' %}
+        {% else %}
+            {% translate 'Review the certificate associated with this Keyless CA.' %}
+        {% endif %}
+    </p>
+    {% with keyless_ca_certificate=keyless_ca.certificate %}
+        <div class="tp-node">
+            <a class="tp-action" href="{% url 'pki:certificate-detail' pk=keyless_ca_certificate.id %}">
+                {% if keyless_ca_certificate.common_name %}
+                    CN: {{ keyless_ca_certificate.common_name }}
+                {% else %}
+                    {% translate 'Keyless CA Certificate' %}
+                {% endif %} ›
+            </a>
+            <div class="tp-kvp-list">
+                {% include 'pki/certificates/components/metadata_rows.html' with certificate=keyless_ca_certificate curve_source=keyless_ca_certificate empty_curve_oid='None' only %}
+            </div>
+        </div>
+    {% endwith %}
+</section>
+
+<section class="tp-boundary">
+    <div class="tp-row">
+        <h2>{% translate 'Certificate Revocation List' %}</h2>
+        <a class="tp-action" href="{% url 'pki:crl-import' %}">{% translate 'Import CRL' %} ›</a>
+    </div>
+    <p class="tp-relation">{% translate 'Review the latest imported CRL or import a new Certificate Revocation List.' %}</p>
+    <dl class="tp-protocols">
+        <dt>{% translate 'Last CRL issued' %}</dt>
+        <dd>
+            {% if keyless_ca.last_crl_issued_at %}
+                {{ keyless_ca.last_crl_issued_at|local_datetime }}
+                (#{{ keyless_ca.crl_number }})
+            {% else %}
+                <span class="tp-relation">{% translate 'No CRL has been imported yet.' %}</span>
+            {% endif %}
+        </dd>
+        <dt>{% translate 'CRL Actions' %}</dt>
+        <dd>
+            <div class="tp-card-actions">
+                {% if keyless_ca.last_crl_issued_at %}
+                    <a class="tp-action" href="{% url 'pki:crl-detail' pk=active_crl.pk %}">{% translate 'CRL Details' %}</a>
+                    <a class="tp-action" href="{% url 'pki:crl-download' pk=active_crl.pk %}">{% translate 'Download CRL' %}</a>
+                {% else %}
+                    <span class="tp-action" aria-disabled="true" title="{% translate 'No CRL available' %}">{% translate 'CRL Details' %}</span>
+                    <span class="tp-action" aria-disabled="true" title="{% translate 'No CRL available' %}">{% translate 'Download CRL' %}</span>
+                {% endif %}
+            </div>
+        </dd>
+    </dl>
+</section>
+
+<div class="tp-row">
+    <a class="tp-action" href="{{ back_url }}">← {% translate 'Back' %}</a>
+</div>
+{% endblock canvas %}

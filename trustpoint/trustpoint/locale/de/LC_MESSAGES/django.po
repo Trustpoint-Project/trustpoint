@@ -6199,6 +6199,30 @@ msgstr "Listenansicht"
 msgid "Credentials"
 msgstr "Credentials"
 
+msgid "CA Certificate"
+msgstr "CA-Zertifikat"
+
+msgid "CRL Actions"
+msgstr "CRL-Aktionen"
+
+msgid "Certificate Revocation List"
+msgstr "Zertifikatswiderrufsliste"
+
+msgid "General information about this Certificate Authority."
+msgstr "Allgemeine Informationen zu dieser Zertifizierungsstelle."
+
+msgid "Review the Keyless CA configuration, certificate information and CRL status."
+msgstr "Prüfen Sie die Konfiguration der schlüssellosen CA, die Zertifikatsinformationen und den CRL-Status."
+
+msgid "Review the certificate associated with this Keyless CA."
+msgstr "Prüfen Sie das dieser schlüssellosen CA zugeordnete Zertifikat."
+
+msgid "Review the latest imported CRL or import a new Certificate Revocation List."
+msgstr "Prüfen Sie die zuletzt importierte CRL oder importieren Sie eine neue Zertifikatswiderrufsliste."
+
+msgid "This Keyless CA uses a self-signed Root CA certificate."
+msgstr "Diese schlüssellose CA verwendet ein selbstsigniertes Root-CA-Zertifikat."
+
 msgid "Tiles"
 msgstr "Kacheln"
 
