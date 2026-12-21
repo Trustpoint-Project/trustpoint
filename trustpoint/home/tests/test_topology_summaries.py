@@ -18,7 +18,7 @@ from home.tests.test_topology import sign_in
 from home.topology_health import DeviceState
 from home.topology_summaries import authority_summaries
 from management.models import NotificationModel, SecurityConfig
-from pki.models import CaModel, CertificateModel
+from pki.models import CaModel, CertificateModel, DomainModel
 from pki.models.crl import CrlModel
 from pki.util.x509 import CertificateGenerator
 
@@ -173,6 +173,9 @@ def test_authority_warning_links_to_notifications(admin_client: Client, issuing_
         message_data={'ca_name': ca.unique_name, 'next_update': '2026-12-20 00:00:00'},
         issuing_ca=ca,
     )
+    domain = DomainModel.objects.create(unique_name='CA domain', issuing_ca=ca)
+    second.domain = domain
+    second.save(update_fields=['domain'])
     other_cert, _ = CertificateGenerator.create_root_ca('Other CA')
     other_ca = CaModel.create_keyless_ca('Other CA', other_cert)
     NotificationModel.objects.create(
@@ -189,6 +192,20 @@ def test_authority_warning_links_to_notifications(admin_client: Client, issuing_
     assert b'Notifications (2)' in response.content
     notifications = admin_client.get(filtered)
     assert {item.pk for item in notifications.context['notifications']} == {first.pk, second.pk}
+    filtered_page = BeautifulSoup(notifications.content, 'html.parser')
+    assert 'Filtered by issuing CA' in filtered_page.get_text(' ', strip=True)
+    assert ca.unique_name in filtered_page.get_text(' ', strip=True)
+    assert 'CA domain' in filtered_page.get_text(' ', strip=True)
+    clear = filtered_page.find('a', string=lambda text: text and 'Clear filter' in text)
+    assert clear and 'issuing_ca' not in clear['href']
+    detail_link = filtered_page.select_one(f'a[href^="{reverse("management:notification_details", args=[first.pk])}?"]')
+    assert detail_link
+    details = admin_client.get(detail_link['href'])
+    details_page = BeautifulSoup(details.content, 'html.parser')
+    assert details_page.select_one('.card-footer a.btn-secondary')['href'] == filtered
+    assert details_page.select_one(f'a[href="{reverse("home:authority", args=[ca.pk])}"]')
+    authority_page = BeautifulSoup(admin_client.get(url).content, 'html.parser')
+    assert [tag.name for tag in authority_page.select('h1, h2')][0] == 'h1'
 
 
 def test_authority_notification_link_requires_permission(

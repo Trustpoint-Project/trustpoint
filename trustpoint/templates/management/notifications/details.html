@@ -16,7 +16,7 @@
 
         <div class="card-footer">
             <div class="tp-card-btn-footer">
-                <a href="{% url 'management:notifications' %}" class="btn btn-secondary">{% trans "Back" %}</a>
+                <a href="{{ back_url }}" class="btn btn-secondary">{% trans "Back" %}</a>
                 {% if not is_solved %}
                 {% if is_read %}
                     <form method="post" action="{% url 'management:notification_toggle_read' notification.pk %}" class="d-inline">

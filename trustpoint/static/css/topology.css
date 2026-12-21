@@ -59,6 +59,8 @@
 }
 
 .tp-action:hover { background-color: var(--bs-secondary-bg); color: var(--bs-body-color); }
+.tp-action[aria-disabled="true"] { color: var(--bs-secondary-color); opacity: .65; cursor: default; }
+.tp-action[aria-disabled="true"]:hover { background-color: transparent; color: var(--bs-secondary-color); }
 .topology { max-width: 90rem; margin-inline: auto; overflow-wrap: anywhere; }
 .topology > h1 { margin-bottom: 1.25rem; }
 .topology h1 { font-size: clamp(1.35rem, 2vw, 1.8rem); font-weight: 700; }
@@ -117,7 +119,7 @@ a.tp-tile { flex-wrap: nowrap; }
 .tp-summary { align-self: start; }
 .tp-summary > .tp-group { flex: 0; }
 .tp-summary-links { display: flex; flex-wrap: wrap; gap: .25rem .9rem; }
-.tp-summary-links .tp-action { justify-content: flex-start; min-height: 2.25rem; padding-inline: 0; }
+.tp-summary-links .tp-action { justify-content: flex-start; min-height: 2.75rem; padding-inline: .5rem; }
 .tp-node > strong { font-size: 1.15rem; }
 a.tp-tile:hover, a.tp-node:hover { border-color: var(--bs-body-color); }
 .tp-context { display: block; width: fit-content; margin-inline: auto; position: relative; padding-bottom: 1.4rem; }

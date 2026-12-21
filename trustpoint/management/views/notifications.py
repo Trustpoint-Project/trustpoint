@@ -27,11 +27,11 @@ from management.i18n import format_datetime
 from management.i18n_context import get_current_user
 from management.models import NotificationModel, NotificationStatus
 from management.notifications import resolve_notification
-from pki.models import IssuedCredentialModel
+from pki.models import CaModel, IssuedCredentialModel
 from trustpoint.logger import LoggerMixin
 from trustpoint.page_context import PageContextMixin
 from trustpoint.settings import UIConfig
-from trustpoint.views.base import SortableTableMixin, UserPermissionRequiredMixin
+from trustpoint.views.base import SortableTableMixin, UserPermissionRequiredMixin, safe_next_url
 from users.permissions import AppPermissions
 
 if TYPE_CHECKING:
@@ -61,7 +61,7 @@ class NotificationsListView(
 
     def get_queryset(self) -> Any:
         """Returns a queryset of NotificationModel instances."""
-        all_notifications = NotificationModel.objects.all()
+        all_notifications = NotificationModel.objects.select_related('domain', 'issuing_ca')
         notification_filter = NotificationFilter(self.request.GET, queryset=all_notifications)
         qs = notification_filter.qs
 
@@ -114,6 +114,12 @@ class NotificationsListView(
             notification.created = self._render_created_at(notification)
 
         context['unread_only'] = self.request.GET.get('unread_only', '') == '1'
+        issuing_ca = self.request.GET.get('issuing_ca', '')
+        context['issuing_ca_filter'] = (
+            CaModel.objects.filter(pk=int(issuing_ca)).first()
+            if issuing_ca.isascii() and issuing_ca.isdecimal()
+            else None
+        )
 
         return context
 
@@ -178,6 +184,8 @@ class NotificationDetailsView(
         context['is_read'] = new_status not in self.object.statuses.all()
         context['is_solved'] = solved_status in self.object.statuses.all()
         context['notification_statuses'] = self.object.statuses.values_list('status', flat=True)
+        fallback = str(reverse_lazy('management:notifications'))
+        context['back_url'] = safe_next_url(self.request, fallback) if getattr(self, 'request', None) else fallback
 
         if self.object.device is None and self.object.certificate is not None:
             issued_credential = (

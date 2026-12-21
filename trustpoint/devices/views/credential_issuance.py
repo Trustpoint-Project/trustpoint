@@ -22,7 +22,6 @@ from django.http.request import HttpRequest
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse, reverse_lazy
 from django.utils.html import format_html
-from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext_lazy, ngettext
 from django.views.generic.detail import DetailView
 from django.views.generic.edit import FormMixin, FormView
@@ -59,7 +58,7 @@ from trustpoint.page_context import (
     DEVICES_PAGE_DEVICES_SUBCATEGORY,
     PageContextMixin,
 )
-from trustpoint.views.base import UserPermissionRequiredMixin
+from trustpoint.views.base import UserPermissionRequiredMixin, safe_next_url
 from users.permissions import AppPermissions
 
 DeviceWithoutDomainErrorMsg = gettext_lazy('Device does not have an associated domain.')
@@ -72,18 +71,6 @@ ActiveTrustpointTlsServerCredentialModelMissingErrorMsg = gettext_lazy(
 PublicKeyInfoMissingErrorMsg = DeviceWithoutDomainErrorMsg
 
 DISCOVERY_TIMEOUT_SECONDS = 20
-
-
-def _safe_next(request: HttpRequest) -> str:
-    """Return a same-origin return URL supplied by the topology device page."""
-    target = request.POST.get('next') or request.GET.get('next') or ''
-    if not target.startswith('/') or target.startswith('//') or '\\' in target:
-        return ''
-    if not url_has_allowed_host_and_scheme(
-        target, allowed_hosts={request.get_host()}, require_https=request.is_secure()
-    ):
-        return ''
-    return target
 
 
 def _get_domain_credential_profile(device: DeviceModel) -> CertificateProfileModel:
@@ -155,7 +142,7 @@ class AbstractNoOnboardingIssueNewApplicationCredentialView(
         """
         context = super().get_context_data(**kwargs)
         context['clm_url'] = 'home:device'
-        context['next_url'] = _safe_next(self.request)
+        context['next_url'] = safe_next_url(self.request)
         context['heading'] = gettext_lazy('Issue New Application Credential')
         sections = []
 
@@ -269,7 +256,7 @@ class AbstractNoOnboardingIssueNewApplicationCredentialView(
         return context
 
     def _get_redirect_url(self) -> HttpResponseRedirect:
-        if next_url := _safe_next(self.request):
+        if next_url := safe_next_url(self.request):
             return HttpResponseRedirect(next_url)
         return redirect('home:device', pk=self.object.pk)
 
@@ -338,7 +325,7 @@ class AbstractSelectCertificateProfileNewApplicationCredentialView(
             The context data for the view.
         """
         context = super().get_context_data(**kwargs)
-        context['next_url'] = _safe_next(self.request)
+        context['next_url'] = safe_next_url(self.request)
 
         domain = self.object.domain
         if not domain:
@@ -384,7 +371,7 @@ class AbstractChooseIssuanceMethodView(UserPermissionRequiredMixin, PageContextM
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         """Add the selected profile and issuance-method URLs to the context."""
         context = super().get_context_data(**kwargs)
-        context['next_url'] = _safe_next(self.request)
+        context['next_url'] = safe_next_url(self.request)
         context['profile'] = self.profile
         context['generated_url'] = (
             f'{self.page_category}:{self.page_name}_certificate_lifecycle_management_issue_profile_credential'
@@ -435,7 +422,7 @@ class AbstractOnboardingIssueNewApplicationCredentialView(
         """
         context = super().get_context_data(**kwargs)
         context['clm_url'] = 'home:device'
-        context['next_url'] = _safe_next(self.request)
+        context['next_url'] = safe_next_url(self.request)
         context['heading'] = gettext_lazy('Issue New Application Credential')
         sections = []
 
@@ -571,13 +558,13 @@ class AbstractIssueCredentialView[FormClass: forms.Form](
             context['form'] = self.form_class(**self.get_form_kwargs())
 
         context['clm_url'] = 'home:device'
-        context['next_url'] = _safe_next(self.request)
+        context['next_url'] = safe_next_url(self.request)
         context['back_url'] = context['next_url'] or reverse(context['clm_url'], kwargs={'pk': self.object.pk})
         return context
 
     def get_success_url(self) -> str:
         """Return to the device after successful issuance."""
-        return _safe_next(self.request) or reverse('home:device', kwargs={'pk': self.object.pk})
+        return safe_next_url(self.request) or reverse('home:device', kwargs={'pk': self.object.pk})
 
     def get_form_kwargs(self) -> dict[str, Any]:
         """This method adds the concerning device model to the form kwargs and returns them.
@@ -631,7 +618,7 @@ class AbstractIssueCredentialView[FormClass: forms.Form](
             except Exception as e:  # noqa: BLE001
                 messages.error(request, f'Failed to issue {self.friendly_name}: {e}')
                 return HttpResponseRedirect(
-                    _safe_next(request) or reverse('home:device', kwargs={'pk': self.object.pk})
+                    safe_next_url(request) or reverse('home:device', kwargs={'pk': self.object.pk})
                 )
             return HttpResponseRedirect(self.get_success_url())
 

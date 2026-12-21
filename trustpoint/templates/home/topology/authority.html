@@ -8,23 +8,23 @@
     <a class="tp-context" href="{% url 'home:authority' ca.parent_ca_id %}">{% translate 'Parent' %} · {{ ca.parent_ca.unique_name }}</a>
 {% endif %}
 <section class="{% if not external %}tp-boundary{% endif %}">
+    <div class="tp-row">
+        <h1>{{ ca.unique_name }}</h1>
+        {% if accepts_child %}
+            {% url 'home:import_child' ca.pk as import_child %}
+            <a class="tp-action" id="import-child-{{ ca.pk }}" href="{{ import_child }}" data-panel="{{ import_child }}" data-create data-child aria-label="{% translate 'Import child issuing CA' %} · {{ ca.unique_name }}">+ {% translate 'Child issuing CA' %}</a>
+        {% endif %}
+        {% if records != None and ca.is_active %}
+            {% url 'home:create_domain' ca.pk as add_domain %}
+            <a class="tp-action" id="add-domain-{{ ca.pk }}" href="{{ add_domain }}" data-panel="{{ add_domain }}" data-create aria-label="{% translate 'Add domain' %} · {{ ca.unique_name }}">+ {% translate 'Domain' %}</a>
+        {% endif %}
+        {% include "home/topology/ca_gear.html" %}
+    </div>
     <h2>{% if external %}{% translate 'External authority' %}{% else %}{% translate 'Records managed by this instance' %}{% endif %}</h2>
     {% if ca.parent_ca_id and not external_parent %}
         <a class="tp-context" href="{% url 'home:authority' ca.parent_ca_id %}">{% translate 'Managed parent' %} · {{ ca.parent_ca.unique_name }}</a>
     {% endif %}
     <div class="tp-node">
-        <div class="tp-row">
-            <h1>{{ ca.unique_name }}</h1>
-            {% if accepts_child %}
-                {% url 'home:import_child' ca.pk as import_child %}
-                <a class="tp-action" id="import-child-{{ ca.pk }}" href="{{ import_child }}" data-panel="{{ import_child }}" data-create data-child aria-label="{% translate 'Import child issuing CA' %} · {{ ca.unique_name }}">+ {% translate 'Child issuing CA' %}</a>
-            {% endif %}
-            {% if records != None and ca.is_active %}
-                {% url 'home:create_domain' ca.pk as add_domain %}
-                <a class="tp-action" id="add-domain-{{ ca.pk }}" href="{{ add_domain }}" data-panel="{{ add_domain }}" data-create aria-label="{% translate 'Add domain' %} · {{ ca.unique_name }}">+ {% translate 'Domain' %}</a>
-            {% endif %}
-            {% include "home/topology/ca_gear.html" %}
-        </div>
         <span>{{ ca.get_ca_type_display }}{% if not ca.is_active %} · {% translate 'Inactive' %}{% endif %}</span>
         {% include "home/topology/ca_health.html" %}
         <a href="{% url 'pki:crls' %}?ca={{ ca.pk }}">{% translate 'CRLs' %} ›</a>

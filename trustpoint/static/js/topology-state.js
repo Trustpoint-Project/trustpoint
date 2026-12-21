@@ -13,7 +13,8 @@
 
     function snapshot(source) {
         const copy = source.cloneNode(true);
-        copy.querySelectorAll('script, dialog, .tp-refresh, .tp-preview, [data-result], [data-collapse-domains]').forEach(node => node.remove());
+        // CSRF tokens are re-masked on every response, so they are never content changes.
+        copy.querySelectorAll('script, dialog, .tp-refresh, .tp-preview, [data-result], [data-collapse-domains], input[name="csrfmiddlewaretoken"]').forEach(node => node.remove());
         copy.querySelectorAll('[data-device-revision]').forEach(grid => grid.replaceChildren());
         copy.querySelectorAll('details').forEach(node => node.removeAttribute('open'));
         copy.querySelectorAll('[data-revealed]').forEach(node => node.removeAttribute('data-revealed'));
@@ -34,12 +35,13 @@
 
     function announce(failed) {
         const text = failed ? bar.dataset.failure : changed ? bar.dataset.update : '';
-        bar.querySelector('strong').textContent = text;
+        const showInPanel = Boolean(notice && panel?.open);
+        bar.querySelector('strong').textContent = showInPanel ? '' : text;
         bar.classList.toggle('tp-warning', failed);
         bar.querySelector('button span').textContent = failed ? bar.dataset.retry : bar.dataset.label;
         if (notice) {
-            notice.hidden = !text;
-            notice.querySelector('span').textContent = text;
+            notice.hidden = !text || !showInPanel;
+            notice.querySelector('span').textContent = showInPanel ? text : '';
             notice.querySelector('button').textContent = failed ? bar.dataset.retry : bar.dataset.label;
         }
     }

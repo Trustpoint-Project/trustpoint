@@ -22,6 +22,7 @@
             method="post"
         >
             {% csrf_token %}
+            {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
 
             <div class="tp-card-centered-content">
 
@@ -130,7 +131,7 @@
 
     <div class="card-footer d-flex justify-content-between align-items-center">
         <a
-            href="{% url 'devices:devices' %}"
+            href="{{ back_url }}"
             class="btn btn-secondary"
         >
             {% trans 'Cancel' %}

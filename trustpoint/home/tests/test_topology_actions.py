@@ -265,8 +265,8 @@ def test_device_inline_clm_settings_and_actions(
     assert page.select_one(
         f'.tp-device-links a[href="{reverse("home:authority", args=[device.domain.issuing_ca_id])}"]'
     )
-    assert page.select_one(f'a[href="{reverse("devices:devices_download", args=[issued.pk])}"]')
-    assert page.select_one(f'a[href="{reverse("devices:devices_credential_revoke", args=[issued.pk])}"]')
+    assert page.select_one(f'a[href^="{reverse("devices:devices_download", args=[issued.pk])}?"]')
+    assert page.select_one(f'a[href^="{reverse("devices:devices_credential_revoke", args=[issued.pk])}?"]')
     SecurityConfig.objects.create(permitted_no_onboarding_pki_protocols=[NoOnboardingPkiProtocol.MANUAL.value])
     response = admin_client.post(
         url + '?via=issuer', {'common_name': 'Renamed', 'domain': device.domain_id, 'pki_protocol_manual': 'on'}
@@ -275,6 +275,60 @@ def test_device_inline_clm_settings_and_actions(
     assert response.url == url + '?via=issuer'
     device.refresh_from_db()
     assert device.common_name == 'Renamed'
+    invalid = admin_client.post(
+        url + '?via=issuer', {'common_name': '', 'domain': device.domain_id, 'pki_protocol_manual': 'on'}
+    )
+    assert invalid.status_code == HTTPStatus.OK
+    invalid_page = BeautifulSoup(invalid.content, 'html.parser')
+    assert invalid_page.select_one('.tp-device-settings[open]')
+    assert invalid_page.select_one('.tp-device-settings .errorlist, .tp-device-settings .invalid-feedback')
+
+
+def test_credential_actions_preserve_device_context(
+    admin_client: Client, tls_client_credential_instance: dict[str, Any]
+) -> None:
+    """Download, revoke and secret pages return to the exact device topology URL."""
+    data = tls_client_credential_instance
+    device, issued = data['device'], data['issued_credential']
+    device_url = reverse('home:device', args=[device.pk])
+    query = {'issuance': issued.pk, 'via': 'issuer'}
+    page_url = f'{device_url}?issuance={issued.pk}&via=issuer'
+    return_url = f'{page_url}#issuance-{issued.pk}'
+    page = BeautifulSoup(admin_client.get(device_url, query).content, 'html.parser')
+    card = page.select_one(f'#issuance-{issued.pk}')
+
+    download_url = reverse('devices:devices_download', args=[issued.pk])
+    download = card.select_one(f'a[href^="{download_url}"]')['href']
+    downloaded = admin_client.get(download, follow=True)
+    assert downloaded.status_code == HTTPStatus.OK
+    assert (
+        BeautifulSoup(downloaded.content, 'html.parser').select_one('.card-footer a.btn-secondary')['href']
+        == return_url
+    )
+
+    revoke_url = reverse('devices:devices_credential_revoke', args=[issued.pk])
+    revoke = admin_client.get(card.select_one(f'a[href^="{revoke_url}"]')['href'])
+    revoke_page = BeautifulSoup(revoke.content, 'html.parser')
+    assert revoke_page.select_one('input[name="next"]')['value'] == return_url
+    assert revoke_page.select_one('.card-footer a.btn-secondary')['href'] == return_url
+    revoked = admin_client.post(revoke_url, {'revocation_reason': 'unspecified', 'next': return_url})
+    assert revoked.status_code == HTTPStatus.FOUND
+    assert revoked.url == return_url
+
+
+def test_change_secret_preserves_device_context(
+    admin_client: Client, est_device_with_onboarding: dict[str, Any]
+) -> None:
+    """The secret replacement page returns to the originating device topology URL."""
+    device = est_device_with_onboarding['device']
+    device_url = reverse('home:device', args=[device.pk])
+    page_url = f'{device_url}?via=issuer'
+    page = BeautifulSoup(admin_client.get(device_url, {'via': 'issuer'}).content, 'html.parser')
+    secret_url = reverse('devices:devices_change_secret', args=[device.pk])
+    link = page.select_one(f'a[href^="{secret_url}?"]')
+    assert link
+    secret = admin_client.get(link['href'])
+    assert BeautifulSoup(secret.content, 'html.parser').select_one('.card-footer a.btn-secondary')['href'] == page_url
 
 
 def test_device_card_profile_actions_and_primary_details(
@@ -289,10 +343,14 @@ def test_device_card_profile_actions_and_primary_details(
     actions = card.select_one('.tp-card-actions')
     assert actions.select_one('a')['href'].startswith(reverse('home:issuance', args=[device.pk, issued.pk]) + '?')
     assert actions.select_one('a').get_text(strip=True) == 'Details'
-    assert reverse('devices:devices_download', args=[issued.pk]) in [link['href'] for link in actions.select('a')]
-    assert reverse('devices:devices_credential_revoke', args=[issued.pk]) in [
-        link['href'] for link in actions.select('a')
-    ]
+    assert any(
+        link['href'].startswith(reverse('devices:devices_download', args=[issued.pk]) + '?')
+        for link in actions.select('a')
+    )
+    assert any(
+        link['href'].startswith(reverse('devices:devices_credential_revoke', args=[issued.pk]) + '?')
+        for link in actions.select('a')
+    )
     primary = issued.credential.certificate_id
     tile = card.select_one('details .tp-tile')
     assert tile['href'].startswith(reverse('pki:certificate-detail', args=[primary]) + '?')
@@ -308,8 +366,8 @@ def test_device_inline_actions_require_permission(
     page = BeautifulSoup(
         client.get(reverse('home:device', args=[tls_client_credential_instance['device'].pk])).content, 'html.parser'
     )
-    assert page.select_one(f'a[href="{reverse("devices:devices_download", args=[issued.pk])}"]')
-    assert not page.select_one(f'a[href="{reverse("devices:devices_credential_revoke", args=[issued.pk])}"]')
+    assert page.select_one(f'a[href^="{reverse("devices:devices_download", args=[issued.pk])}?"]')
+    assert not page.select_one(f'a[href^="{reverse("devices:devices_credential_revoke", args=[issued.pk])}?"]')
 
 
 def test_unconfigured_device_has_no_settings_form(admin_client: Client) -> None:

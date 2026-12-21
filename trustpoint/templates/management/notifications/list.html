@@ -16,6 +16,13 @@
 
     <div class="card-body text-start">
 
+        {% if issuing_ca_filter %}
+            <div class="alert alert-secondary d-flex flex-wrap align-items-center justify-content-between gap-2" role="status">
+                <span>{% trans 'Filtered by issuing CA' %}: <strong>{{ issuing_ca_filter.unique_name }}</strong></span>
+                <a href="{% querystring issuing_ca=None %}" class="btn btn-sm btn-outline-secondary">{% trans 'Clear filter' %}</a>
+            </div>
+        {% endif %}
+
         {# --- Notification controls and filters --- #}
         <section class="mb-5">
             <div class="mb-3">
@@ -341,6 +348,10 @@
                             </th>
 
                             <th scope="col">
+                                {% trans 'Domain' %}
+                            </th>
+
+                            <th scope="col">
                                 {% trans 'Description' %}
                             </th>
 
@@ -372,6 +383,10 @@
                                 </td>
 
                                 <td>
+                                    {{ notification.domain.unique_name|default:"—" }}
+                                </td>
+
+                                <td>
                                     {{ notification.short_translated }}
                                 </td>
 
@@ -382,7 +397,7 @@
                                 <td class="text-end">
                                     <div class="d-flex justify-content-end gap-2">
                                         <a
-                                            href="{% url 'management:notification_details' notification.id %}"
+                                            href="{% url 'management:notification_details' notification.id %}?next={{ request.get_full_path|urlencode }}"
                                             class="btn btn-sm btn-outline-secondary"
                                         >
                                             {% trans 'Details' %}
@@ -403,7 +418,7 @@
                         {% empty %}
                             <tr>
                                 <td
-                                    colspan="5"
+                                    colspan="6"
                                     class="text-center text-muted py-5"
                                 >
                                     {% trans 'No notifications available.' %}

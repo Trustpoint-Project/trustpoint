@@ -60,7 +60,7 @@
     {% if notification.device %}
         <div class="mb-3">
             <strong>{% trans "Device:" %}</strong>
-            <a href="{% if management_details %}{% url 'devices:devices_certificate_lifecycle_management' notification.device.id %}{% else %}/devices/details/{{ notification.device.id }}/{% endif %}" class="btn-link">
+            <a href="{% if management_details %}{% url 'home:device' notification.device.id %}{% else %}/devices/details/{{ notification.device.id }}/{% endif %}" class="btn-link">
                 {{ notification.device }}
                 <svg class="bi" width="16" height="16" fill="currentColor">
                     <use xlink:href="{% static 'img/icons.svg' %}#icon-arrow-up-right-square"/>
@@ -70,7 +70,7 @@
     {% elif management_details and associated_device %}
         <div class="mb-3">
             <strong>{% trans "Device:" %}</strong>
-            <a href="{% url 'devices:devices_certificate_lifecycle_management' associated_device.id %}" class="btn-link">
+            <a href="{% url 'home:device' associated_device.id %}" class="btn-link">
                 {{ associated_device }}
                 <svg class="bi" width="16" height="16" fill="currentColor">
                     <use xlink:href="{% static 'img/icons.svg' %}#icon-arrow-up-right-square"/>
@@ -82,7 +82,7 @@
     {% if notification.issuing_ca %}
         <div class="mb-3">
             <strong>{% trans "Issuing CA:" %}</strong>
-            <a href="{% if management_details %}{% url 'pki:issuing_cas-detail' notification.issuing_ca.id %}{% else %}/pki/issuing-cas/detail/{{ notification.issuing_ca.id }}/{% endif %}" class="btn-link">
+            <a href="{% if management_details %}{% url 'home:authority' notification.issuing_ca.id %}{% else %}/pki/issuing-cas/detail/{{ notification.issuing_ca.id }}/{% endif %}" class="btn-link">
                 {{ notification.issuing_ca }}
                 <svg class="bi" width="16" height="16" fill="currentColor">
                     <use xlink:href="{% static 'img/icons.svg' %}#icon-arrow-up-right-square"/>

@@ -1,6 +1,6 @@
 {% load i18n crispy_forms_tags internationalization_tags %}
 {% if device_form %}
-<details class="tp-node tp-device-settings">
+<details class="tp-node tp-device-settings"{% if device_form.errors %} open{% endif %}>
     <summary>{% translate 'Device settings and details' %}</summary>
     <div class="tp-device-settings-body">
         <dl class="tp-protocols">
@@ -27,7 +27,7 @@
             <div class="tp-row">
                 <button type="submit" class="btn btn-primary">{% translate 'Apply Changes' %}</button>
                 {% if can_change_secret %}
-                    <a class="btn btn-outline-secondary" href="{% url 'devices:devices_change_secret' pk=device.pk %}">{% translate 'Change device secret' %}</a>
+                    <a class="btn btn-outline-secondary" href="{% url 'devices:devices_change_secret' pk=device.pk %}?next={{ request.get_full_path|urlencode }}">{% translate 'Change device secret' %}</a>
                 {% endif %}
             </div>
         </form>

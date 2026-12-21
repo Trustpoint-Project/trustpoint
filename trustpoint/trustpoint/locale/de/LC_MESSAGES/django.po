@@ -6180,6 +6180,12 @@ msgstr "Der Pfad, unter dem der Agent Zertifikate und Schlüssel speichert (z. B
 msgid "Onboarding protocol: REST - Username & Password (fixed). PKI protocol: REST (fixed)."
 msgstr "Onboarding-Protokoll: REST – Benutzername & Passwort (fest). PKI-Protokoll: REST (fest)."
 
+msgid "Filtered by issuing CA"
+msgstr "Gefiltert nach ausstellender CA"
+
+msgid "Clear filter"
+msgstr "Filter löschen"
+
 msgid "Key and certificate record"
 msgstr "Schlüssel- und Zertifikatsdatensatz"
 

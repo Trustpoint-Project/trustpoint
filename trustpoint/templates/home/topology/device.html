@@ -60,12 +60,12 @@
                 <div class="tp-card-actions">
                     <a class="tp-action" href="{% url 'home:issuance' device.pk card.pk %}{% querystring issuance=None show=None %}">{% translate 'Details' %}</a>
                     {% if not card.remote %}
-                        <a class="tp-action" href="{% url 'devices:devices_download' card.pk %}">{% translate 'Download' %}</a>
+                        <a class="tp-action" href="{% url 'devices:devices_download' card.pk %}?next={{ request.get_full_path|urlencode }}%23issuance-{{ card.pk }}">{% translate 'Download' %}</a>
                         {% if perms.users.revoke_certificates %}
                             {% if card.credential__certificate__revoked_certificate__pk %}
                                 <span class="tp-action" aria-disabled="true">{% translate 'Revoked' %}</span>
                             {% else %}
-                                <a class="tp-action tp-critical" href="{% url 'devices:devices_credential_revoke' card.pk %}">{% translate 'Revoke' %}</a>
+                                <a class="tp-action tp-critical" href="{% url 'devices:devices_credential_revoke' card.pk %}?next={{ request.get_full_path|urlencode }}%23issuance-{{ card.pk }}">{% translate 'Revoke' %}</a>
                             {% endif %}
                         {% endif %}
                     {% endif %}
