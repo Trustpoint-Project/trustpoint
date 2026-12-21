@@ -1,7 +1,7 @@
 {% load i18n %}
 {% if health %}
     {% if health_notification_url %}
-        <a class="tp-state-{{ health.state.value }} tp-action" href="{{ health_notification_url }}">{{ health.state.label }} · {% translate 'Notifications' %} ({{ health_notification_count }}) ›</a>
+        <a class="tp-state-{{ health.state.value }} tp-action" href="{{ health_notification_url }}">{{ health.state.label }} · {% translate 'Notifications' %}{% if health_notification_count %} ({{ health_notification_count }}){% endif %} ›</a>
     {% else %}
         <strong class="tp-state-{{ health.state.value }}">{{ health.state.label }}</strong>
     {% endif %}

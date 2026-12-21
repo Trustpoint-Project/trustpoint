@@ -222,6 +222,25 @@ def test_authority_warning_links_to_notifications(admin_client: Client, issuing_
     assert [tag.name for tag in authority_page.select('h1, h2')][0] == 'h1'
 
 
+def test_authority_warning_without_notification_links_to_filtered_list(
+    admin_client: Client, issuing_ca_instance: dict[str, Any]
+) -> None:
+    """A CA warning stays clickable when its notification check has not created a row yet."""
+    ca = issuing_ca_instance['issuing_ca']
+    CaModel.objects.filter(pk=ca.pk).update(crl_cycle_enabled=True)
+    CrlModel.objects.filter(ca=ca).delete()
+    response = admin_client.get(reverse('home:authority', args=[ca.pk]))
+    filtered = reverse('management:notifications', query={'issuing_ca': ca.pk})
+    assert response.context['health'].state == DeviceState.WARNING
+    assert response.context['health_notification_url'] == filtered
+    assert response.context['health_notification_count'] == 0
+    page = BeautifulSoup(response.content, 'html.parser')
+    link = page.select_one(f'main a.tp-action[href="{filtered}"]')
+    assert link
+    assert 'Notifications' in link.get_text()
+    assert 'Notifications (0)' not in link.get_text()
+
+
 def test_notification_filter_rejects_huge_ca_key(admin_client: Client) -> None:
     """An oversized issuing CA query value is ignored instead of raising a 500."""
     response = admin_client.get(reverse('management:notifications'), {'issuing_ca': '9' * 5000})

@@ -683,6 +683,16 @@ msgstr "Domain {unique_name} ist keiner Issuing CA zugewiesen"
 msgid "The domain {unique_name} currently has no Issuing CA assigned."
 msgstr "Die Domain {unique_name} ist momentan keiner Issuing CA zugewiesen."
 
+#: trustpoint/management/models/notifications.py:416
+#, python-brace-format
+msgid "CRL for CA {ca_name} is missing"
+msgstr "CRL für CA {ca_name} fehlt"
+
+#: trustpoint/management/models/notifications.py:418
+#, python-brace-format
+msgid "No active CRL exists for CA {ca_name} while periodic CRL generation is enabled. Generate a CRL or check the CRL cycle."
+msgstr "Für CA {ca_name} existiert keine aktive CRL, obwohl die periodische CRL-Erzeugung aktiviert ist. Erzeugen Sie eine CRL oder prüfen Sie den CRL-Zyklus."
+
 #: trustpoint/management/models/notifications.py:261
 #, python-brace-format
 msgid "Device {device} is not onboarded in {domain}"

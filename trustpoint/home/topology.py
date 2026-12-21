@@ -303,8 +303,6 @@ def _health_notification_links(request: HttpRequest, ca: CaModel, state: DeviceS
         statuses__status=NotificationStatus.StatusChoices.SOLVED
     )
     count = notifications.count()
-    if count == 0:
-        return {}
     if count == 1:
         notification_pk = notifications.values_list('pk', flat=True).first()
         url = reverse(
