@@ -40,47 +40,81 @@
 {% if zero_touch %}<a class="tp-action" href="{% url 'devices:zero_touch_credentials' %}">{% translate 'Zero-Touch Onboarding' %} ›</a>{% endif %}
 <section id="credentials">
 <h2>{% translate 'Issued credentials' %} · {{ matches }}</h2>
+{% include "home/topology/view_switch.html" %}
 {% for name, items in groups.items %}
     <h3>{{ name }}</h3>
-    <div class="tp-grid tp-groups">
-        {% for card in items %}
-            <article id="issuance-{{ card.pk }}" class="tp-node">
-                <a class="tp-domain-link" href="{% url 'home:issuance' device.pk card.pk %}{% querystring issuance=None show=None %}">
-                    <strong>{{ card.common_name }} · #{{ card.pk }} ›</strong>
-                    <span class="tp-relation">{% translate 'Profile' %} · {{ card.certificate_profile__display_name|default:card.certificate_profile__unique_name|default:"—" }}</span>
-                    <span class="tp-{{ card.severity }}">{% translate 'Primary' %} · {{ card.status }}</span>
-                    {% if card.renewed_from_id %}
-                        <span class="tp-relation">{% translate 'Renewed from' %} · #{{ card.renewed_from_id }}</span>
-                    {% endif %}
-                    {% if card.exception %}
-                        <span class="tp-{{ card.exception.severity }}">{% translate 'Chain' %} · {{ card.exception.count }} {{ card.exception.status }}</span>
-                    {% endif %}
-                </a>
-                <details {% if card.selected %}open{% endif %}>
-                    <summary>{% translate 'Profile and certificates' %}</summary>
-                    {% include "home/topology/credential_path.html" with card_view=True %}
-                </details>
-                <div class="tp-card-actions">
-                    <a class="tp-action" href="{% url 'home:issuance' device.pk card.pk %}{% querystring issuance=None show=None %}">{% translate 'Details' %}</a>
-                    {% if not card.remote %}
-                        {% if card.renewal_mode and perms.users.issue_certificates and not card.credential__certificate__revoked_certificate__pk %}
-                            <a class="tp-action" href="{% url 'home:renew_credential' device.pk card.pk %}">{% translate 'Renew' %}</a>
+    {% if list_view == 'table' %}
+        <div class="tp-list-table tp-credential-table">
+            <div class="table-responsive">
+                <table class="table table-hover align-middle">
+                    <thead>
+                        <tr>
+                            <th scope="col">{% translate 'Credential' %}</th>
+                            <th scope="col">{% translate 'Profile' %}</th>
+                            <th scope="col">{% translate 'Status' %}</th>
+                            <th scope="col">{% translate 'Certificates' %}</th>
+                            <th scope="col" class="text-end">{% translate 'Actions' %}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for card in items %}
+                            <tr id="issuance-{{ card.pk }}"{% if card.selected %} class="table-active"{% endif %}>
+                                <td>
+                                    <a href="{% url 'home:issuance' device.pk card.pk %}{% querystring issuance=None show=None %}"><strong>{{ card.common_name }} · #{{ card.pk }} ›</strong></a>
+                                    {% if card.renewed_from_id %}
+                                        <span class="tp-relation">{% translate 'Renewed from' %} · #{{ card.renewed_from_id }}</span>
+                                    {% endif %}
+                                </td>
+                                <td>{{ card.certificate_profile__display_name|default:card.certificate_profile__unique_name|default:"—" }}</td>
+                                <td>
+                                    <span class="tp-{{ card.severity }}">{% translate 'Primary' %} · {{ card.status }}</span>
+                                    {% if card.exception %}
+                                        <span class="tp-{{ card.exception.severity }}">{% translate 'Chain' %} · {{ card.exception.count }} {{ card.exception.status }}</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    <details {% if card.selected %}open{% endif %}>
+                                        <summary>{% translate 'Profile and certificates' %}</summary>
+                                        {% include "home/topology/credential_path.html" with card_view=True %}
+                                    </details>
+                                </td>
+                                <td class="text-end">
+                                    <div class="tp-card-actions justify-content-end">
+                                        {% include "home/topology/credential_actions.html" %}
+                                    </div>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    {% else %}
+        <div class="tp-grid tp-groups">
+            {% for card in items %}
+                <article id="issuance-{{ card.pk }}" class="tp-node">
+                    <a class="tp-domain-link" href="{% url 'home:issuance' device.pk card.pk %}{% querystring issuance=None show=None %}">
+                        <strong>{{ card.common_name }} · #{{ card.pk }} ›</strong>
+                        <span class="tp-relation">{% translate 'Profile' %} · {{ card.certificate_profile__display_name|default:card.certificate_profile__unique_name|default:"—" }}</span>
+                        <span class="tp-{{ card.severity }}">{% translate 'Primary' %} · {{ card.status }}</span>
+                        {% if card.renewed_from_id %}
+                            <span class="tp-relation">{% translate 'Renewed from' %} · #{{ card.renewed_from_id }}</span>
                         {% endif %}
-                        {% if perms.users.download_credentials %}
-                            <a class="tp-action" href="{% url 'devices:devices_download' card.pk %}?next={{ request.get_full_path|urlencode }}%23issuance-{{ card.pk }}">{% translate 'Download' %}</a>
+                        {% if card.exception %}
+                            <span class="tp-{{ card.exception.severity }}">{% translate 'Chain' %} · {{ card.exception.count }} {{ card.exception.status }}</span>
                         {% endif %}
-                        {% if perms.users.revoke_certificates %}
-                            {% if card.credential__certificate__revoked_certificate__pk %}
-                                <span class="tp-action" aria-disabled="true">{% translate 'Revoked' %}</span>
-                            {% else %}
-                                <a class="tp-action tp-critical" href="{% url 'devices:devices_credential_revoke' card.pk %}?next={{ request.get_full_path|urlencode }}%23issuance-{{ card.pk }}">{% translate 'Revoke' %}</a>
-                            {% endif %}
-                        {% endif %}
-                    {% endif %}
-                </div>
-            </article>
-        {% endfor %}
-    </div>
+                    </a>
+                    <details {% if card.selected %}open{% endif %}>
+                        <summary>{% translate 'Profile and certificates' %}</summary>
+                        {% include "home/topology/credential_path.html" with card_view=True %}
+                    </details>
+                    <div class="tp-card-actions">
+                        {% include "home/topology/credential_actions.html" %}
+                    </div>
+                </article>
+            {% endfor %}
+        </div>
+    {% endif %}
 {% empty %}<p>{% translate 'No issued credentials' %}</p>{% endfor %}
 {% include "home/topology/disclosure.html" %}
 </section>

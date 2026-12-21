@@ -508,6 +508,7 @@ def device(request: HttpRequest, pk: int) -> HttpResponse:
         and record.onboarding_config.onboarding_protocol == OnboardingProtocol.AOKI,
         'topology_table': reverse('devices:devices', query={'common_name': record.common_name}),
         'groups': groups,
+        'list_view': 'table' if request.GET.get('view') == 'table' else 'tiles',
         'dense': dense,
         'expanded': expanded,
         'matches': len(cards),

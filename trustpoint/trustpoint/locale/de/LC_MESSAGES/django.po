@@ -6196,6 +6196,9 @@ msgstr "Gefiltert nach ausstellender CA"
 msgid "List view"
 msgstr "Listenansicht"
 
+msgid "Credentials"
+msgstr "Credentials"
+
 msgid "Tiles"
 msgstr "Kacheln"
 

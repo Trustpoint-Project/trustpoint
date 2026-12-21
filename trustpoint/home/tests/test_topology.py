@@ -451,6 +451,45 @@ def test_device_list_table_view(admin_client: Client, tls_client_credential_inst
     assert table_link and 'view=table' in table_link['href'] and 'via=issuer' in table_link['href']
 
 
+def test_device_credentials_table_view(admin_client: Client, tls_client_credential_instance: dict[str, Any]) -> None:
+    """Device credential groups switch from cards to tables and keep the selected issuance."""
+    data = tls_client_credential_instance
+    device, issued = data['device'], data['issued_credential']
+    domain_credential = issue_test_credential(device, 'domain_credential', common_name='Domain Credential')
+    url = reverse('home:device', args=[device.pk])
+    default = admin_client.get(url)
+    assert default.context['list_view'] == 'tiles'
+    assert BeautifulSoup(default.content, 'html.parser').select_one(f'#issuance-{issued.pk}.tp-node')
+
+    response = admin_client.get(url, {'view': 'table', 'issuance': str(issued.pk)})
+    assert response.context['list_view'] == 'table'
+    page = BeautifulSoup(response.content, 'html.parser')
+    tables = page.select('#credentials .tp-credential-table table')
+    assert len(tables) == 2
+    assert [header.get_text(' ', strip=True) for header in tables[0].select('thead th')] == [
+        'Credential',
+        'Profile',
+        'Status',
+        'Certificates',
+        'Actions',
+    ]
+    row = page.select_one(f'#issuance-{issued.pk}')
+    assert row and row.name == 'tr'
+    assert 'table-active' in row.get('class', [])
+    assert row.select_one('details[open]')
+    assert issued.common_name in row.get_text(' ', strip=True)
+    assert page.select_one(f'#issuance-{domain_credential.pk}').name == 'tr'
+    details = reverse('home:issuance', args=[device.pk, issued.pk])
+    assert row.select_one(f'a[href^="{details}"]')
+    active = page.select_one('#credentials .tp-view-switch a[aria-current="true"]')
+    assert active and 'view=table' in active['href'] and f'issuance={issued.pk}' in active['href']
+    tiles = next(
+        link for link in page.select('#credentials .tp-view-switch a[data-device-view]') if 'Tiles' in link.get_text()
+    )
+    assert f'issuance={issued.pk}' in tiles['href']
+    assert 'view=table' not in tiles['href']
+
+
 def test_domain_and_authority_table_views(admin_client: Client, tls_client_credential_instance: dict[str, Any]) -> None:
     """Domain and CA topology scopes also switch from cards to tables."""
     data = tls_client_credential_instance

@@ -150,9 +150,10 @@ a.tp-tile:hover, a.tp-node:hover { border-color: var(--bs-body-color); }
 .tp-device-grid > .tp-node { height: 100%; }
 .tp-device-state strong { font-size: 1.05rem; }
 .tp-view-switch { margin-bottom: 1rem; }
-.tp-view-switch .btn { min-height: 2.75rem; }
+.tp-view-switch .btn { min-height: 2.75rem; min-width: 5.25rem; padding-inline: 1rem; }
 .tp-list-table .tp-stack { gap: .35rem; }
 .tp-list-table .tp-protocols { margin: 0; }
+.tp-credential-table .tp-card-actions { margin-top: 0; }
 .tp-relation { color: var(--bs-secondary-color); font-size: .9rem; }
 .tp-domain { border: 2px dashed var(--tp-line); }
 .tp-search { margin-block: 1.25rem; }
