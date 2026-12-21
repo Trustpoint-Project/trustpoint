@@ -1,0 +1,42 @@
+{% extends "home/topology/base.html" %}
+{% load i18n crispy_forms_tags %}
+{% block trail %}
+    {% include "home/topology/device_trail.html" %}
+    <a href="{% url 'home:device' device.pk %}?issuance={{ credential.pk }}#issuance-{{ credential.pk }}">{{ device.common_name }}</a>
+    <a href="{% url 'home:issuance' device.pk credential.pk %}">{% translate 'Issued credential' %} · #{{ credential.pk }}</a>
+    <span>{% translate 'Renew' %}</span>
+{% endblock %}
+{% block canvas %}
+<div class="tp-row">
+    <h1>{% translate 'Renew credential' %} · #{{ credential.pk }}</h1>
+</div>
+<section class="tp-boundary">
+    <p>
+        {% blocktranslate with name=credential.common_name id=credential.pk %}Renews {{ name }} · #{{ id }}. The previous credential stays active until you revoke it.{% endblocktranslate %}
+    </p>
+    <dl class="tp-protocols">
+        <dt>{% translate 'Profile' %}</dt>
+        <dd>{{ profile.display_name|default:profile.unique_name }}</dd>
+        <dt>{% translate 'Common name' %}</dt>
+        <dd>{{ credential.common_name }}</dd>
+        <dt>{% translate 'Credential type' %}</dt>
+        <dd>{{ credential.get_issued_credential_type_display }}</dd>
+        <dt>{% translate 'Private key' %}</dt>
+        <dd>
+            {% if renewal_mode == 'private_key' %}
+                {% translate 'Stored by Trustpoint' %}
+            {% else %}
+                {% translate 'Not stored by Trustpoint (CSR renewal)' %}
+            {% endif %}
+        </dd>
+    </dl>
+    <form method="post" enctype="multipart/form-data" autocomplete="off">
+        {% csrf_token %}
+        {{ form|crispy }}
+        <div class="tp-row mt-3">
+            <a class="btn btn-secondary" href="{% url 'home:device' device.pk %}?issuance={{ credential.pk }}#issuance-{{ credential.pk }}">{% translate 'Cancel' %}</a>
+            <button type="submit" class="btn btn-primary">{% translate 'Renew credential' %}</button>
+        </div>
+    </form>
+</section>
+{% endblock %}

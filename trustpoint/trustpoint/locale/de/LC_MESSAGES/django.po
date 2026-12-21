@@ -6205,6 +6205,82 @@ msgstr "Gerätezuordnung und Zertifikatsprofil"
 msgid "Stored certificate, chain and key reference"
 msgstr "Gespeichertes Zertifikat, Kette und Schlüsselreferenz"
 
+msgid "Renewed from"
+msgstr "Erneuert aus"
+
+msgid "Previous credential explicitly replaced by this renewal."
+msgstr "Vorherige Berechtigung, die durch diese Erneuerung ausdrücklich ersetzt wird."
+
+msgid "Private key"
+msgstr "Privater Schlüssel"
+
+msgid "Generate a new private key"
+msgstr "Neuen privaten Schlüssel erzeugen"
+
+msgid "Reuse the existing private key"
+msgstr "Vorhandenen privaten Schlüssel wiederverwenden"
+
+msgid "Reusing the key keeps the existing device key; generating a new key requires installing the replacement key and certificate."
+msgstr "Die Wiederverwendung behält den vorhandenen Geräteschlüssel; ein neuer Schlüssel erfordert die Installation des Ersatzschlüssels und -zertifikats."
+
+msgid "Credential renewed as issuance #%(id)s. The previous credential remains active until revoked."
+msgstr "Berechtigung wurde als Ausstellung #%(id)s erneuert. Die vorherige Berechtigung bleibt bis zum Widerruf aktiv."
+
+msgid "The renewal CSR subject must match the existing certificate."
+msgstr "Der Betreff der Erneuerungs-CSR muss mit dem vorhandenen Zertifikat übereinstimmen."
+
+msgid "The renewal CSR subject alternative name must match the existing certificate."
+msgstr "Der Subject Alternative Name der Erneuerungs-CSR muss mit dem vorhandenen Zertifikat übereinstimmen."
+
+msgid "The credential has no device or domain."
+msgstr "Die Berechtigung hat kein Gerät und keine Domain."
+
+msgid "The domain is inactive."
+msgstr "Die Domain ist inaktiv."
+
+msgid "The existing credential has no primary certificate."
+msgstr "Die vorhandene Berechtigung hat kein Primärzertifikat."
+
+msgid "Manual renewal is not available for this credential."
+msgstr "Die manuelle Erneuerung ist für diese Berechtigung nicht verfügbar."
+
+msgid "The existing certificate profile is no longer allowed for this domain."
+msgstr "Das vorhandene Zertifikatsprofil ist für diese Domain nicht mehr zulässig."
+
+msgid "Upload a CSR to renew this keyless credential."
+msgstr "Laden Sie eine CSR hoch, um diese schlüssellose Berechtigung zu erneuern."
+
+msgid "Choose whether to reuse or regenerate the private key."
+msgstr "Wählen Sie, ob der private Schlüssel wiederverwendet oder neu erzeugt werden soll."
+
+msgid "The existing private key cannot be reused."
+msgstr "Der vorhandene private Schlüssel kann nicht wiederverwendet werden."
+
+msgid "Credential renewal did not produce a replacement."
+msgstr "Die Erneuerung der Berechtigung hat keinen Ersatz erzeugt."
+
+msgid "Renew"
+msgstr "Erneuern"
+
+msgid "Renew credential"
+msgstr "Berechtigung erneuern"
+
+#, python-format
+msgid "Renews %(name)s · #%(id)s. The previous credential stays active until you revoke it."
+msgstr "Erneuert %(name)s · #%(id)s. Die vorherige Berechtigung bleibt aktiv, bis Sie sie widerrufen."
+
+msgid "Common name"
+msgstr "Common Name"
+
+msgid "Stored by Trustpoint"
+msgstr "Von Trustpoint gespeichert"
+
+msgid "Not stored by Trustpoint (CSR renewal)"
+msgstr "Nicht von Trustpoint gespeichert (CSR-Erneuerung)"
+
+msgid "Renews credential"
+msgstr "Erneuert Berechtigung"
+
 #~ msgid "Must be at least %d characters long."
 #~ msgstr "Muss mindestens %d Zeichen lang sein."
 
@@ -6867,9 +6943,6 @@ msgstr "Gespeichertes Zertifikat, Kette und Schlüsselreferenz"
 #~ msgstr[1] ""
 #~ "\n"
 #~ "Widerruf von %(counter)s Credentials"
-
-#~ msgid "Common name"
-#~ msgstr "Common Name"
 
 #~ msgid "Credential purpose"
 #~ msgstr "Zweck des Credentials"

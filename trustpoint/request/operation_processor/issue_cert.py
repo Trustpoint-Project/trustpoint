@@ -242,6 +242,7 @@ class LocalCaCertificateIssueProcessor(CertificateIssueProcessor, LoggerMixin):
                 common_name,
                 credential_type,
                 profile,
+                replace_existing=context.client_certificate is not None,
             )
 
         if isinstance(context, BaseCredentialRequestContext):

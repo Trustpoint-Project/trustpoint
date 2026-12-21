@@ -37,6 +37,7 @@ class KeylessCredentialSaveConfig(Generic[TKeylessSavedRecord]):  # noqa: UP046
     create_record: Callable[[], TKeylessSavedRecord]
     certificate_profile: CertificateProfileModel
     success_log: str
+    replace_existing: bool
 
 
 class SaveCredentialToDbMixin(LoggerMixin):
@@ -116,7 +117,7 @@ class SaveCredentialToDbMixin(LoggerMixin):
     ) -> TKeylessSavedRecord:
         """Save or update a keyless credential record while preserving the existing record semantics."""
         try:
-            existing_record = save_config.existing_records.first()
+            existing_record = save_config.existing_records.first() if save_config.replace_existing else None
             if existing_record is not None:
                 cred_model = existing_record.credential
                 cred_model.update_keyless_credential(save_config.certificate, save_config.certificate_chain)
@@ -154,6 +155,7 @@ class SaveCredentialToDbMixin(LoggerMixin):
         certificate_profile: CertificateProfileModel,
         *,
         remote: bool = False,
+        replace_existing: bool = False,
     ) -> IssuedCredentialModel | RemoteIssuedCredentialModel:
         record_model = RemoteIssuedCredentialModel if remote else IssuedCredentialModel
 
@@ -202,6 +204,7 @@ class SaveCredentialToDbMixin(LoggerMixin):
                     if remote
                     else "Successfully saved keyless IssuedCredentialModel (ID: %s) for device '%s'"
                 ),
+                replace_existing=replace_existing,
             )
         )
 
@@ -252,23 +255,30 @@ class CredentialSaver(SaveCredentialToDbMixin):
             certificate_profile,
         )
 
-    def save_keyless_credential(
+    def save_keyless_credential(  # noqa: PLR0913 - explicit persistence options
         self,
         certificate: x509.Certificate,
         certificate_chain: list[x509.Certificate],
         common_name: str,
         issued_credential_type: IssuedCredentialModel.IssuedCredentialType,
         certificate_profile: CertificateProfileModel,
+        *,
+        replace_existing: bool = False,
     ) -> IssuedCredentialModel:
         """Saves a keyless (i.e. private key stays on requesting device) credential to the database."""
         return cast(
             'IssuedCredentialModel',
             self._save_keyless_credential(
-                certificate, certificate_chain, common_name, issued_credential_type, certificate_profile
+                certificate,
+                certificate_chain,
+                common_name,
+                issued_credential_type,
+                certificate_profile,
+                replace_existing=replace_existing,
             ),
         )
 
-    def save_remote_keyless_credential(
+    def save_remote_keyless_credential(  # noqa: PLR0913 - explicit persistence options
         self,
         certificate: x509.Certificate,
         certificate_chain: list[x509.Certificate],
@@ -278,6 +288,7 @@ class CredentialSaver(SaveCredentialToDbMixin):
         issued_credential_type: RemoteIssuedCredentialModel.RemoteIssuedCredentialType = (
             RemoteIssuedCredentialModel.RemoteIssuedCredentialType.RA_DEVICE
         ),
+        replace_existing: bool = True,
     ) -> RemoteIssuedCredentialModel:
         """Saves a keyless credential issued via a remote/RA CA as a RemoteIssuedCredentialModel."""
         return cast(
@@ -289,5 +300,6 @@ class CredentialSaver(SaveCredentialToDbMixin):
                 issued_credential_type,
                 certificate_profile,
                 remote=True,
+                replace_existing=replace_existing,
             ),
         )

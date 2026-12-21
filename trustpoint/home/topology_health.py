@@ -116,8 +116,10 @@ def credential_cards(device_ids: list[int], as_of: datetime) -> dict[int, list[d
         'credential__certificate__revoked_certificate__pk',
     )
     cards: dict[int, list[dict[str, Any]]] = {}
-    for remote_flag, rows in ((False, local.values(*fields)), (True, remote.values(*fields))):
+    local_fields = (*fields, 'renewed_from_id')
+    for remote_flag, rows in ((False, local.values(*local_fields)), (True, remote.values(*fields))):
         for row in rows:
+            row.setdefault('renewed_from_id', None)
             health = 'unknown'
             if row['credential__certificate_id']:
                 health = classify_certificate(

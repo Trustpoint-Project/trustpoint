@@ -10,6 +10,9 @@
 <section class="tp-boundary">
     <h2>{% translate 'Records managed by this instance' %}</h2>
     <a class="tp-context" href="{% url 'home:device' device.pk %}{% querystring issuance=card.pk %}#issuance-{{ card.pk }}">{{ device.common_name }} ›</a>
+    {% if card.renewed_from_id %}
+        <a class="tp-context" href="{% url 'home:issuance' device.pk card.renewed_from_id %}">{% translate 'Renews credential' %} · #{{ card.renewed_from_id }} ›</a>
+    {% endif %}
     <div class="tp-node">
         <strong>{% translate 'Issued credential' %} · #{{ card.pk }}</strong>
         <span class="tp-relation">{% translate 'Device assignment and certificate profile' %}</span>

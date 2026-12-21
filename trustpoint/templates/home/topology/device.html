@@ -49,6 +49,9 @@
                     <strong>{{ card.common_name }} · #{{ card.pk }} ›</strong>
                     <span class="tp-relation">{% translate 'Profile' %} · {{ card.certificate_profile__display_name|default:card.certificate_profile__unique_name|default:"—" }}</span>
                     <span class="tp-{{ card.severity }}">{% translate 'Primary' %} · {{ card.status }}</span>
+                    {% if card.renewed_from_id %}
+                        <span class="tp-relation">{% translate 'Renewed from' %} · #{{ card.renewed_from_id }}</span>
+                    {% endif %}
                     {% if card.exception %}
                         <span class="tp-{{ card.exception.severity }}">{% translate 'Chain' %} · {{ card.exception.count }} {{ card.exception.status }}</span>
                     {% endif %}
@@ -60,6 +63,9 @@
                 <div class="tp-card-actions">
                     <a class="tp-action" href="{% url 'home:issuance' device.pk card.pk %}{% querystring issuance=None show=None %}">{% translate 'Details' %}</a>
                     {% if not card.remote %}
+                        {% if card.renewal_mode and perms.users.issue_certificates and not card.credential__certificate__revoked_certificate__pk %}
+                            <a class="tp-action" href="{% url 'home:renew_credential' device.pk card.pk %}">{% translate 'Renew' %}</a>
+                        {% endif %}
                         {% if perms.users.download_credentials %}
                             <a class="tp-action" href="{% url 'devices:devices_download' card.pk %}?next={{ request.get_full_path|urlencode }}%23issuance-{{ card.pk }}">{% translate 'Download' %}</a>
                         {% endif %}

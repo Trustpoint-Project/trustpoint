@@ -70,6 +70,16 @@ class IssuedCredentialModel(CustomDeleteActionModel):
         blank=True,
     )
 
+    renewed_from = models.ForeignKey(
+        'self',
+        verbose_name=_('Renewed from'),
+        help_text=_('Previous credential explicitly replaced by this renewal.'),
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='renewals',
+    )
+
     created_at = models.DateTimeField(verbose_name=_('Created'), auto_now_add=True)
 
     class Meta(TypedModelMeta):

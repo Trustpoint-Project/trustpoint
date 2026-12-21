@@ -34,20 +34,22 @@ def test_credential_save_errors_propagate(
         issue_test_credential(device, 'tls_client', public_key=key.public_key_serializer.as_crypto() if key else None)
 
 
-def test_keyless_renewal_reuses_existing_credential(device_instance: dict[str, Any]) -> None:
-    """Keyless renewal updates the matching device record rather than creating another one."""
+def test_keyless_issuance_without_presented_certificate_creates_distinct_record(
+    device_instance: dict[str, Any],
+) -> None:
+    """A keyless request without an authenticated old certificate must not overwrite by CN."""
     device = device_instance['device']
     first = issue_test_credential(device, 'domain_credential')
     first_chain = [certificate.fingerprint(hashes.SHA256()) for certificate in first.credential.get_certificate_chain()]
     key = KeyGenerator.generate_private_key(domain=device.domain)
     second = issue_test_credential(device, 'domain_credential', public_key=key.public_key_serializer.as_crypto())
-    assert first.pk == second.pk
+    assert first.pk != second.pk
     assert (
         IssuedCredentialModel.objects.filter(
             device=device,
             issued_credential_type=IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL,
         ).count()
-        == 1
+        == 2
     )
     assert [
         certificate.fingerprint(hashes.SHA256()) for certificate in second.credential.get_certificate_chain()
@@ -55,7 +57,7 @@ def test_keyless_renewal_reuses_existing_credential(device_instance: dict[str, A
 
 
 def test_credential_saver_preserves_associations_and_updates_profile(device_instance: dict[str, Any]) -> None:
-    """Saving a certificate preserves device/domain links and records the selected profile reference."""
+    """Explicit replacement preserves device/domain links and records the selected profile reference."""
     device = device_instance['device']
     issued = issue_test_credential(device, 'tls_client', common_name='saver-test')
     saver = CredentialSaver(device, device.domain)
@@ -68,6 +70,7 @@ def test_credential_saver_preserves_associations_and_updates_profile(device_inst
         'saver-test',
         IssuedCredentialModel.IssuedCredentialType.APPLICATION_CREDENTIAL,
         profile,
+        replace_existing=True,
     )
     assert updated.pk == issued.pk
     assert updated.certificate_profile == profile

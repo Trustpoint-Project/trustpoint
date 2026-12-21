@@ -13,6 +13,7 @@ from . import (
     topology_child,
     topology_creation,
     topology_panels,
+    topology_renewal,
     views,
 )
 
@@ -37,6 +38,11 @@ urlpatterns = [
     ),
     path('topology/devices/', topology.devices, name='devices'),
     path('topology/devices/<int:pk>/', topology.device, name='device'),
+    path(
+        'topology/devices/<int:device_id>/credentials/<int:pk>/renew/',
+        topology_renewal.renew_credential,
+        name='renew_credential',
+    ),
     path('topology/devices/<int:device_id>/issuances/<int:pk>/', topology_certificates.issuance, name='issuance'),
     path('topology/certificates/<int:pk>/', topology_certificates.CertificateTopology.as_view(), name='certificate'),
     path(

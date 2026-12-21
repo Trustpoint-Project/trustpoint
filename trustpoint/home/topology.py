@@ -28,6 +28,7 @@ from devices.views.clm import clm_device_context, save_clm_device_form
 from management.models import NotificationModel, NotificationStatus
 from onboarding.models import OnboardingProtocol
 from pki.models import CaModel, DomainModel, IssuedCredentialModel
+from pki.services.credential_renewal import credential_renewal_modes
 from users.permissions import AppPermissions as Perm
 
 from .templatetags.topology_navigation import topology_navigation
@@ -479,7 +480,15 @@ def device(request: HttpRequest, pk: int) -> HttpResponse:
             is_domain = card['issued_credential_type'] == IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL
             title = _('Domain credentials') if is_domain else _('Application credentials')
             groups.setdefault(title, []).append(card)
-    attach_paths([card for group in groups.values() for card in group], as_of)
+    visible_cards = [card for group in groups.values() for card in group]
+    attach_paths(visible_cards, as_of)
+    modes = (
+        credential_renewal_modes([card['credential_id'] for card in visible_cards if not card['remote']])
+        if record.domain and record.domain.is_active
+        else {}
+    )
+    for card in visible_cards:
+        card['renewal_mode'] = modes.get(card['credential_id'], '')
     if has_settings:
         clm = clm_device_context(request, record)
         if bound_form is not None:
