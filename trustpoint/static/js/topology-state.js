@@ -157,7 +157,7 @@
         const link = event.target.closest('a[href]');
         if (!link || link.closest('dialog') || link.dataset.panel || event.defaultPrevented ||
             event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;
-        if (link.matches('[data-disclosure], .tp-search a, [data-result] a[href*="show=all"]') && !link.closest('.tp-preview')) {
+        if (link.matches('[data-disclosure], [data-device-view], .tp-search a, [data-result] a[href*="show=all"]') && !link.closest('.tp-preview')) {
             event.preventDefault();
             replaceScope(link.href);
         } else remember(link);

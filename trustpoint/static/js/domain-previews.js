@@ -82,10 +82,18 @@
             load(url.href, true);
         });
         content.addEventListener('click', event => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
             const clear = event.target.closest('.tp-search a');
-            if (!clear || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-            event.preventDefault();
-            load(domain.href, true);
+            if (clear) {
+                event.preventDefault();
+                load(clear.href, true);
+                return;
+            }
+            const view = event.target.closest('[data-device-view]');
+            if (view) {
+                event.preventDefault();
+                load(view.href);
+            }
         });
     }
     if (restoring.length) Promise.all(restoring).then(() => {

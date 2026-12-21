@@ -1,6 +1,7 @@
 {% load i18n %}
 <form class="tp-search" method="get" action="{{ request.path }}" role="search">
     {% if domain and request.GET.via == 'issuer' %}<input type="hidden" name="via" value="issuer">{% endif %}
+    {% if list_view == 'table' %}<input type="hidden" name="view" value="table">{% endif %}
     <input type="search" class="form-control" name="q" value="{{ request.GET.q }}" placeholder="{% translate 'Find by name' %}" aria-label="{% translate 'Find by name' %}">
     {% if device_types %}
         <select class="form-select" name="type" aria-label="{% translate 'Device type' %}">
@@ -28,6 +29,6 @@
         {% endif %}
     {% endif %}
     <button class="btn btn-outline-secondary" type="submit">{% translate 'Search' %}</button>
-    {% if request.GET.q or request.GET.type or request.GET.state or request.GET.unassigned or request.GET.sort %}<a class="tp-action" href="{{ request.path }}{% if domain and request.GET.via == 'issuer' %}?via=issuer{% endif %}">{% translate 'Clear' %}</a>{% endif %}
+    {% if request.GET.q or request.GET.type or request.GET.state or request.GET.unassigned or request.GET.sort %}<a class="tp-action" href="{{ request.path }}{% querystring q=None type=None state=None unassigned=None sort=None show=None %}">{% translate 'Clear' %}</a>{% endif %}
     <span role="status">{% translate 'Matches' %} · {{ matches }}</span>
 </form>

@@ -6193,6 +6193,15 @@ msgstr "Onboarding-Protokoll: REST – Benutzername & Passwort (fest). PKI-Proto
 msgid "Filtered by issuing CA"
 msgstr "Gefiltert nach ausstellender CA"
 
+msgid "List view"
+msgstr "Listenansicht"
+
+msgid "Tiles"
+msgstr "Kacheln"
+
+msgid "Table"
+msgstr "Tabelle"
+
 msgid "Current CA warning"
 msgstr "Aktuelle CA-Warnung"
 

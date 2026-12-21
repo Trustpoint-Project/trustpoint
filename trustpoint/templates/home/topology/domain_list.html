@@ -5,39 +5,86 @@
 {% endif %}
 {% include "home/topology/search.html" %}
 {% include "home/topology/focus_result.html" %}
-<div class="tp-grid tp-groups">
-    {% for item in records %}
-        <div class="tp-stack">
-            {% if not ca and perms.users.manage_cas and item.issuing_ca_id %}
-                <a class="tp-context" href="{% url 'home:authority' item.issuing_ca_id %}">{% translate 'Issuer' %} · {{ item.issuing_ca.unique_name }}</a>
-            {% endif %}
-            <div class="tp-node tp-domain">
-                <div class="tp-domain-heading">
-                    <a class="tp-domain-link" {% if focus_record.pk == item.pk %}data-revealed{% endif %} href="{% url 'home:domain' item.pk %}{% if ca %}?via=issuer{% endif %}">
-                        <strong>{{ item.unique_name }} ›</strong>
-                        {% if perms.users.manage_devices %}<span>{% translate 'Devices' %} · {{ item.device_count }}</span>{% endif %}
-                        {% include "home/topology/domain_health.html" with summary=summaries|summary_for:item.pk %}
-                        {% if not item.is_active %}<span>{% translate 'Inactive' %}</span>{% endif %}
-                    </a>
-                    {% include "home/topology/domain_gear.html" with domain=item %}
+{% include "home/topology/view_switch.html" %}
+{% if list_view == 'table' %}
+    <div class="tp-list-table tp-domain-table">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead>
+                    <tr>
+                        <th scope="col">{% translate 'Domain' %}</th>
+                        {% if not ca and perms.users.manage_cas %}<th scope="col">{% translate 'Issuer' %}</th>{% endif %}
+                        {% if perms.users.manage_devices %}<th scope="col">{% translate 'Devices' %}</th>{% endif %}
+                        <th scope="col">{% translate 'State' %}</th>
+                        <th scope="col" class="text-end">{% translate 'Actions' %}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in records %}
+                        <tr>
+                            <td>
+                                <a {% if focus_record.pk == item.pk %}data-revealed{% endif %} href="{% url 'home:domain' item.pk %}{% if ca %}?via=issuer{% endif %}">
+                                    <strong>{{ item.unique_name }}</strong>
+                                </a>
+                                {% if not item.is_active %}<span class="tp-relation">{% translate 'Inactive' %}</span>{% endif %}
+                            </td>
+                            {% if not ca and perms.users.manage_cas %}
+                                <td>
+                                    {% if item.issuing_ca_id %}
+                                        <a href="{% url 'home:authority' item.issuing_ca_id %}">{{ item.issuing_ca.unique_name }}</a>
+                                    {% else %}—{% endif %}
+                                </td>
+                            {% endif %}
+                            {% if perms.users.manage_devices %}<td>{{ item.device_count }}</td>{% endif %}
+                            <td>{% include "home/topology/domain_health.html" with summary=summaries|summary_for:item.pk %}</td>
+                            <td class="text-end">
+                                {% if perms.users.manage_domains %}{% include "home/topology/domain_gear.html" with domain=item %}{% endif %}
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr>
+                            <td colspan="5" class="text-muted">{% translate 'No matching domains' %}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+{% else %}
+    <div class="tp-grid tp-groups">
+        {% for item in records %}
+            <div class="tp-stack">
+                {% if not ca and perms.users.manage_cas and item.issuing_ca_id %}
+                    <a class="tp-context" href="{% url 'home:authority' item.issuing_ca_id %}">{% translate 'Issuer' %} · {{ item.issuing_ca.unique_name }}</a>
+                {% endif %}
+                <div class="tp-node tp-domain">
+                    <div class="tp-domain-heading">
+                        <a class="tp-domain-link" {% if focus_record.pk == item.pk %}data-revealed{% endif %} href="{% url 'home:domain' item.pk %}{% if ca %}?via=issuer{% endif %}">
+                            <strong>{{ item.unique_name }} ›</strong>
+                            {% if perms.users.manage_devices %}<span>{% translate 'Devices' %} · {{ item.device_count }}</span>{% endif %}
+                            {% include "home/topology/domain_health.html" with summary=summaries|summary_for:item.pk %}
+                            {% if not item.is_active %}<span>{% translate 'Inactive' %}</span>{% endif %}
+                        </a>
+                        {% include "home/topology/domain_gear.html" with domain=item %}
+                        {% if perms.users.manage_devices %}
+                            <button hidden class="btn btn-outline-secondary" type="button" aria-expanded="false" aria-controls="devices-{{ item.pk }}" aria-label="{% translate 'Device preview' %} · {{ item.unique_name }}">
+                                <i class="bi bi-chevron-down" aria-hidden="true"></i>
+                            </button>
+                        {% endif %}
+                    </div>
                     {% if perms.users.manage_devices %}
-                        <button hidden class="btn btn-outline-secondary" type="button" aria-expanded="false" aria-controls="devices-{{ item.pk }}" aria-label="{% translate 'Device preview' %} · {{ item.unique_name }}">
-                            <i class="bi bi-chevron-down" aria-hidden="true"></i>
-                        </button>
+                        <div class="tp-preview" hidden id="devices-{{ item.pk }}">
+                            <p role="status" hidden>{% translate 'Loading devices…' %}</p>
+                            <div role="alert" hidden>
+                                {% translate 'Device preview unavailable.' %}
+                                <button type="button" class="btn btn-outline-secondary">{% translate 'Retry' %}</button>
+                            </div>
+                            <div class="tp-preview-content"></div>
+                        </div>
                     {% endif %}
                 </div>
-                {% if perms.users.manage_devices %}
-                    <div class="tp-preview" hidden id="devices-{{ item.pk }}">
-                        <p role="status" hidden>{% translate 'Loading devices…' %}</p>
-                        <div role="alert" hidden>
-                            {% translate 'Device preview unavailable.' %}
-                            <button type="button" class="btn btn-outline-secondary">{% translate 'Retry' %}</button>
-                        </div>
-                        <div class="tp-preview-content"></div>
-                    </div>
-                {% endif %}
             </div>
-        </div>
-    {% empty %}<p>{% translate 'No matching domains' %}</p>{% endfor %}
-</div>
+        {% empty %}<p>{% translate 'No matching domains' %}</p>{% endfor %}
+    </div>
+{% endif %}
 {% include "home/topology/disclosure.html" %}

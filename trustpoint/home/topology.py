@@ -211,6 +211,7 @@ def authorities(request: HttpRequest, group: str) -> HttpResponse:
         keyless=CaModel.CaTypeChoice.KEYLESS,
         state_choices=DeviceState.choices,
         topology_table=reverse('pki:cas', query=table_scope),
+        list_view='table' if request.GET.get('view') == 'table' else 'tiles',
     )
     external_roots, managed_roots, all_nodes = _authority_forest(list(context['records']))
     context.update(external_roots=external_roots, managed_roots=managed_roots)
@@ -289,6 +290,7 @@ def _domain_collection(request: HttpRequest, records: QuerySet[DomainModel], now
         request,
         matches,
         state_choices=DeviceState.choices,
+        list_view='table' if request.GET.get('view') == 'table' else 'tiles',
     )
     _focus_result(request, records, matches, context)
     shown = DomainModel.objects.filter(pk__in=[item.pk for item in context['records']])
@@ -417,6 +419,7 @@ def _devices(request: HttpRequest, as_of: datetime, domain: DomainModel | None =
         )
     rows = [(item, cards.get(item.pk, [])) for item in visible]
     context['device_rows'] = rows
+    context['list_view'] = 'table' if request.GET.get('view') == 'table' else 'tiles'
     if context['dense'] and context['expanded']:
         context['device_revision'] = _device_revision(request, rows)
     return context

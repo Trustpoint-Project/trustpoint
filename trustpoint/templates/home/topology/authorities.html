@@ -11,8 +11,49 @@
     {% endif %}
 </div>
 {% include "home/topology/search.html" %}
+{% include "home/topology/view_switch.html" %}
 {% if group == 'issuing' or group == 'all' %}<a class="tp-action" href="{% url 'home:authorities' 'external' %}">{% translate 'All keyless CAs' %} ›</a>{% endif %}
-{% if group == 'external' %}
+{% if list_view == 'table' %}
+    <div class="tp-list-table tp-authority-table">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead>
+                    <tr>
+                        <th scope="col">{% translate 'Name' %}</th>
+                        <th scope="col">{% translate 'Type' %}</th>
+                        <th scope="col">{% translate 'Parent' %}</th>
+                        <th scope="col">{% translate 'State' %}</th>
+                        <th scope="col" class="text-end">{% translate 'Actions' %}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in records %}
+                        <tr>
+                            <td>
+                                <a {% if focus_record.pk == item.pk %}data-revealed{% endif %} href="{% url 'home:authority' item.pk %}"><strong>{{ item.unique_name }}</strong></a>
+                                {% if not item.is_active %}<span class="tp-relation">{% translate 'Inactive' %}</span>{% endif %}
+                            </td>
+                            <td>{{ item.get_ca_type_display }}</td>
+                            <td>
+                                {% if item.parent_ca_id and item.parent_ca %}
+                                    <a href="{% url 'home:authority' item.parent_ca_id %}">{{ item.parent_ca.unique_name }}</a>
+                                {% else %}—{% endif %}
+                            </td>
+                            <td>{% include "home/topology/ca_health.html" with health=health|summary_for:item.pk %}</td>
+                            <td class="text-end">
+                                {% if perms.users.manage_cas %}{% include "home/topology/ca_gear.html" with ca=item %}{% endif %}
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr>
+                            <td colspan="5" class="text-muted">{% translate 'No matching authorities' %}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+{% elif group == 'external' %}
     <h2>{% translate 'External authorities' %}</h2>
     {% if external_roots %}
         <ul class="tp-tree-list">

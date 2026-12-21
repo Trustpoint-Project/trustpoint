@@ -398,6 +398,100 @@ def test_overview_status_counts_filter_scopes(
     assert not list(filtered_out.context['records'])
 
 
+def test_device_list_table_view(admin_client: Client, tls_client_credential_instance: dict[str, Any]) -> None:
+    """The device list stays tiles by default and offers a filtered table view."""
+    data = tls_client_credential_instance
+    device, domain = data['device'], data['domain']
+    url = reverse('home:devices')
+    default = admin_client.get(url)
+    assert default.context['list_view'] == 'tiles'
+    default_page = BeautifulSoup(default.content, 'html.parser')
+    assert default_page.select_one('.tp-device-grid')
+    assert not default_page.select_one('.tp-device-table')
+
+    table_response = admin_client.get(url, {'view': 'table'})
+    assert table_response.context['list_view'] == 'table'
+    page = BeautifulSoup(table_response.content, 'html.parser')
+    assert not page.select_one('.tp-device-grid')
+    table = page.select_one('.tp-device-table table')
+    assert table
+    assert [header.get_text(' ', strip=True) for header in table.select('thead th')] == [
+        'Device',
+        'Domain',
+        'State',
+        'Onboarding',
+        'PKI',
+        'Credentials',
+    ]
+    assert device.common_name in table.get_text(' ', strip=True)
+    assert domain.unique_name in table.get_text(' ', strip=True)
+    assert page.select_one('.tp-search input[name="view"][value="table"]')
+    table_link = page.select_one('.tp-view-switch a[aria-current="true"]')
+    assert table_link and 'view=table' in table_link['href']
+    tiles_link = next(link for link in page.select('.tp-view-switch a[data-device-view]') if 'Tiles' in link.get_text())
+    assert 'via=issuer' not in tiles_link['href']
+    assert 'view=table' not in tiles_link['href']
+
+    domain_response = admin_client.get(reverse('home:domain', args=[domain.pk]), {'view': 'table', 'via': 'issuer'})
+    page = BeautifulSoup(domain_response.content, 'html.parser')
+    table = page.select_one('.tp-device-table table')
+    assert table
+    assert [header.get_text(' ', strip=True) for header in table.select('thead th')] == [
+        'Device',
+        'State',
+        'Onboarding',
+        'PKI',
+        'Credentials',
+    ]
+    assert page.select_one('.tp-search input[name="via"][value="issuer"]')
+    assert page.select_one('.tp-search input[name="view"][value="table"]')
+    for link in page.select('.tp-view-switch a[data-device-view]'):
+        assert 'via=issuer' in link['href']
+    table_link = page.select_one('.tp-view-switch a[aria-current="true"]')
+    assert table_link and 'view=table' in table_link['href'] and 'via=issuer' in table_link['href']
+
+
+def test_domain_and_authority_table_views(admin_client: Client, tls_client_credential_instance: dict[str, Any]) -> None:
+    """Domain and CA topology scopes also switch from cards to tables."""
+    data = tls_client_credential_instance
+    domain, ca = data['domain'], data['issuing_ca']
+    domains_url = reverse('home:domains')
+    domains_table = admin_client.get(domains_url, {'view': 'table'})
+    assert domains_table.context['list_view'] == 'table'
+    page = BeautifulSoup(domains_table.content, 'html.parser')
+    assert not page.select_one('.tp-domain')
+    table = page.select_one('.tp-domain-table table')
+    assert table
+    assert [header.get_text(' ', strip=True) for header in table.select('thead th')] == [
+        'Domain',
+        'Issuer',
+        'Devices',
+        'State',
+        'Actions',
+    ]
+    text = table.get_text(' ', strip=True)
+    assert domain.unique_name in text and ca.unique_name in text
+    assert page.select_one(f'.tp-domain-table a[href="{reverse("home:domain", args=[domain.pk])}"]')
+    assert page.select_one(f'.tp-domain-table a[href="{reverse("home:authority", args=[ca.pk])}"]')
+
+    authority_url = reverse('home:authorities', args=['issuing'])
+    authority_table = admin_client.get(authority_url, {'view': 'table'})
+    assert authority_table.context['list_view'] == 'table'
+    page = BeautifulSoup(authority_table.content, 'html.parser')
+    assert not page.select_one('.tp-tree-list')
+    table = page.select_one('.tp-authority-table table')
+    assert table
+    assert [header.get_text(' ', strip=True) for header in table.select('thead th')] == [
+        'Name',
+        'Type',
+        'Parent',
+        'State',
+        'Actions',
+    ]
+    assert ca.unique_name in table.get_text(' ', strip=True)
+    assert page.select_one(f'.tp-authority-table a[href="{reverse("home:authority", args=[ca.pk])}"]')
+
+
 def test_devices_table_manage_links_to_topology(admin_client: Client, device_instance: dict[str, Any]) -> None:
     """The devices table Manage button opens the new device topology."""
     device = device_instance['device']
