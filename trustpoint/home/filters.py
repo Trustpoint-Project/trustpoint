@@ -13,6 +13,14 @@ from django.utils import timezone
 from management.models import NotificationModel, NotificationStatus
 
 
+def parse_pk(value: str) -> int | None:
+    """Parse a bounded positive database primary key from a query value."""
+    if not value.isascii() or not value.isdecimal() or len(value) > len(str(2**63 - 1)):
+        return None
+    number = int(value)
+    return number if number < 2**63 else None
+
+
 class NotificationFilter(django_filters.FilterSet):
     """Filters notifications based on various criteria such as date range and status."""
 
@@ -70,8 +78,9 @@ class NotificationFilter(django_filters.FilterSet):
     @staticmethod
     def filter_by_issuing_ca(queryset: QuerySet[NotificationModel], _: str, value: str) -> QuerySet[NotificationModel]:
         """Filter notifications by the numeric primary key of their issuing CA."""
-        if value.isascii() and value.isdecimal():
-            return queryset.filter(issuing_ca_id=int(value))
+        pk = parse_pk(value)
+        if pk is not None:
+            return queryset.filter(issuing_ca_id=pk)
         return queryset
 
     @staticmethod

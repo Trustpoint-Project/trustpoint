@@ -11,7 +11,7 @@ from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect
-from django.urls import reverse_lazy
+from django.urls import reverse, reverse_lazy
 from django.utils.decorators import method_decorator
 from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
@@ -21,7 +21,7 @@ from django.views.generic.list import ListView
 from django_q.tasks import async_task
 
 from crypto.models import CryptoProviderProfileModel
-from home.filters import NotificationFilter
+from home.filters import NotificationFilter, parse_pk
 from management.context_processors import reset_notification_badge_cache
 from management.i18n import format_datetime
 from management.i18n_context import get_current_user
@@ -103,7 +103,7 @@ class NotificationsListView(
             else:
                 messages.info(request, _('No unread notifications.'))
 
-        return redirect('management:notifications')
+        return redirect(safe_next_url(request) or reverse('management:notifications'))
 
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         """Fetch context data including rendered badges for each notification."""
@@ -114,12 +114,8 @@ class NotificationsListView(
             notification.created = self._render_created_at(notification)
 
         context['unread_only'] = self.request.GET.get('unread_only', '') == '1'
-        issuing_ca = self.request.GET.get('issuing_ca', '')
-        context['issuing_ca_filter'] = (
-            CaModel.objects.filter(pk=int(issuing_ca)).first()
-            if issuing_ca.isascii() and issuing_ca.isdecimal()
-            else None
-        )
+        issuing_ca = parse_pk(self.request.GET.get('issuing_ca', ''))
+        context['issuing_ca_filter'] = CaModel.objects.filter(pk=issuing_ca).first() if issuing_ca is not None else None
 
         return context
 
@@ -185,7 +181,9 @@ class NotificationDetailsView(
         context['is_solved'] = solved_status in self.object.statuses.all()
         context['notification_statuses'] = self.object.statuses.values_list('status', flat=True)
         fallback = str(reverse_lazy('management:notifications'))
-        context['back_url'] = safe_next_url(self.request, fallback) if getattr(self, 'request', None) else fallback
+        next_url = safe_next_url(self.request) if getattr(self, 'request', None) else ''
+        context['next_url'] = next_url
+        context['back_url'] = next_url or fallback
 
         if self.object.device is None and self.object.certificate is not None:
             issued_credential = (
@@ -207,12 +205,14 @@ class NotificationMarkSolvedView(UserPermissionRequiredMixin, LoggerMixin, Templ
     http_method_names = ('post',)
     permission_required = AppPermissions.MANAGE_NOTIFICATIONS
 
-    def post(self, _request: HttpRequest, *_args: Any, **kwargs: Any) -> HttpResponseRedirect:
+    def post(self, request: HttpRequest, *_args: Any, **kwargs: Any) -> HttpResponseRedirect:
         """Save the solved status and return to notification details."""
         notification = get_object_or_404(NotificationModel, pk=kwargs['pk'])
         resolve_notification(notification)
         reset_notification_badge_cache()
-        return redirect('management:notification_details', pk=notification.pk)
+        return redirect(
+            safe_next_url(request) or reverse('management:notification_details', kwargs={'pk': notification.pk})
+        )
 
 
 class NotificationToggleReadView(UserPermissionRequiredMixin, LoggerMixin, TemplateView):
@@ -227,9 +227,10 @@ class NotificationToggleReadView(UserPermissionRequiredMixin, LoggerMixin, Templ
 
         pk = kwargs['pk']
         notification = get_object_or_404(NotificationModel, pk=pk)
+        next_url = safe_next_url(request) or reverse('management:notification_details', kwargs={'pk': notification.pk})
         if notification.statuses.filter(status=NotificationStatus.StatusChoices.SOLVED).exists():
             resolve_notification(notification)
-            return redirect('management:notification_details', pk=pk)
+            return redirect(next_url)
         new_status, _created = NotificationStatus.objects.get_or_create(status='NEW')
 
         if new_status in notification.statuses.all():
@@ -240,7 +241,7 @@ class NotificationToggleReadView(UserPermissionRequiredMixin, LoggerMixin, Templ
             messages.success(request, _('Notification marked as unread.'))
         reset_notification_badge_cache()
 
-        return redirect('management:notification_details', pk=pk)
+        return redirect(next_url)
 
 
 class RefreshNotificationsView(UserPermissionRequiredMixin, LoggerMixin, TemplateView):
@@ -262,7 +263,7 @@ class RefreshNotificationsView(UserPermissionRequiredMixin, LoggerMixin, Templat
         else:
             messages.success(request, _('Notification checks queued.'))
 
-        return redirect('management:notifications')
+        return redirect(safe_next_url(request) or reverse('management:notifications'))
 
 
 @method_decorator(transaction.atomic, name='dispatch')

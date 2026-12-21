@@ -163,7 +163,9 @@ def test_authority_warning_links_to_notifications(admin_client: Client, issuing_
     url = reverse('home:authority', args=[ca.pk])
     response = admin_client.get(url)
     assert response.context['health'].state == DeviceState.WARNING
-    assert response.context['health_notification_url'] == reverse('management:notification_details', args=[first.pk])
+    assert response.context['health_notification_url'] == reverse(
+        'management:notification_details', args=[first.pk], query={'next': url}
+    )
     assert b'Notifications (1)' in response.content
 
     second = NotificationModel.objects.create(
@@ -203,9 +205,49 @@ def test_authority_warning_links_to_notifications(admin_client: Client, issuing_
     details = admin_client.get(detail_link['href'])
     details_page = BeautifulSoup(details.content, 'html.parser')
     assert details_page.select_one('.card-footer a.btn-secondary')['href'] == filtered
+    toggle_form = details_page.select_one(
+        f'form[action="{reverse("management:notification_toggle_read", args=[first.pk])}"]'
+    )
+    assert toggle_form
+    assert toggle_form.select_one('input[name="next"]')['value'] == filtered
+    toggle = admin_client.post(reverse('management:notification_toggle_read', args=[first.pk]), {'next': filtered})
+    assert toggle.status_code == HTTPStatus.FOUND
+    assert toggle.url == filtered
+    assert filtered_page.select_one('form[action*="refresh"] input[name="next"]')['value'] == filtered
+    mark_all = admin_client.post(filtered, {'mark_all_read': '1', 'next': filtered})
+    assert mark_all.status_code == HTTPStatus.FOUND
+    assert mark_all.url == filtered
     assert details_page.select_one(f'a[href="{reverse("home:authority", args=[ca.pk])}"]')
     authority_page = BeautifulSoup(admin_client.get(url).content, 'html.parser')
     assert [tag.name for tag in authority_page.select('h1, h2')][0] == 'h1'
+
+
+def test_notification_filter_rejects_huge_ca_key(admin_client: Client) -> None:
+    """An oversized issuing CA query value is ignored instead of raising a 500."""
+    response = admin_client.get(reverse('management:notifications'), {'issuing_ca': '9' * 5000})
+    assert response.status_code == HTTPStatus.OK
+    assert response.context['issuing_ca_filter'] is None
+
+
+def test_scoped_table_resets_and_crl_return_link(admin_client: Client, domain_instance: dict[str, Any]) -> None:
+    """Scoped table Reset keeps the object scope, and CRLs link back to their CA topology."""
+    ca = domain_instance['issuing_ca']
+    domain = domain_instance['domain']
+
+    def reset_href(url: str, query: dict[str, str]) -> str:
+        page = BeautifulSoup(admin_client.get(url, query).content, 'html.parser')
+        link = page.find('a', string=lambda text: text and 'Reset' in text)
+        assert link
+        return str(link['href'])
+
+    assert 'scope=issuing' in reset_href(reverse('pki:cas'), {'scope': 'issuing'})
+    assert f'record={ca.pk}' in reset_href(reverse('pki:cas'), {'record': str(ca.pk)})
+    assert f'issuing_ca={ca.pk}' in reset_href(reverse('pki:domains'), {'issuing_ca': str(ca.pk)})
+    assert f'domain={domain.pk}' in reset_href(reverse('devices:devices'), {'domain': str(domain.pk)})
+    assert 'unassigned=true' in reset_href(reverse('devices:devices'), {'unassigned': 'true'})
+    assert f'ca={ca.pk}' in reset_href(reverse('pki:crls'), {'ca': str(ca.pk)})
+    crls = BeautifulSoup(admin_client.get(reverse('pki:crls'), {'ca': str(ca.pk)}).content, 'html.parser')
+    assert crls.select_one(f'main a.tp-action[href="{reverse("home:authority", args=[ca.pk])}"]')
 
 
 def test_authority_notification_link_requires_permission(

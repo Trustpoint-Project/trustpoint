@@ -307,7 +307,11 @@ def _health_notification_links(request: HttpRequest, ca: CaModel, state: DeviceS
         return {}
     if count == 1:
         notification_pk = notifications.values_list('pk', flat=True).first()
-        url = reverse('management:notification_details', args=[notification_pk])
+        url = reverse(
+            'management:notification_details',
+            args=[notification_pk],
+            query={'next': request.get_full_path()},
+        )
     else:
         url = reverse('management:notifications', query={'issuing_ca': ca.pk})
     return {'health_notification_url': url, 'health_notification_count': count}

@@ -1,5 +1,7 @@
 {% extends 'shared/partials/filter_dropdown_base.html' %}
 
+{% block reset_url %}{% url 'pki:domains' %}{% if request.GET.issuing_ca %}?issuing_ca={{ request.GET.issuing_ca|urlencode }}{% endif %}{% endblock %}
+
 {% block filter_fields %}
 <div class="mb-3">
     <label

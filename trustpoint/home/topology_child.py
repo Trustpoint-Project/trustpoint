@@ -8,6 +8,7 @@ from __future__ import annotations
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from django.db import transaction
 from django.http import Http404, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404
@@ -67,7 +68,7 @@ class ChildImportForm(IssuingCaAddFileImportPkcs12Form):
             self._raise_validation_error(_('Include the selected parent as the first issuer in the certificate chain.'))
         try:
             cert.verify_directly_issued_by(issuer)
-        except (ValueError, TypeError):
+        except (InvalidSignature, UnsupportedAlgorithm, ValueError, TypeError):
             self._raise_validation_error(_('The selected parent did not directly issue this certificate.'))
 
     def _create_keyless_parent_hierarchy(self, _cert: x509.Certificate, _chain: list[x509.Certificate]) -> CaModel:

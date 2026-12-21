@@ -1,5 +1,7 @@
 {% extends 'shared/partials/filter_dropdown_base.html' %}
 
+{% block reset_url %}{% url 'pki:crls' %}{% if request.GET.ca %}?ca={{ request.GET.ca|urlencode }}{% endif %}{% endblock %}
+
 {% block table_filter %}
     {% with filter_dropdown_suffix='-crls' %}
         {{ block.super }}

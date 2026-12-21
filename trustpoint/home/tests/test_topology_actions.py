@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
 from bs4 import BeautifulSoup
+from cryptography import x509
 from cryptography.hazmat.primitives.serialization import NoEncryption, pkcs12
 from django.contrib.auth.models import Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -76,6 +77,25 @@ def test_wrong_parent(admin_client: Client, issuing_ca_instance: dict[str, Any])
     result = admin_client.post(url, {'pkcs12_file': SimpleUploadedFile('child.p12', bundle)}, headers=PANEL)
     assert result.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert b'selected parent' in result.content
+    assert not parent.child_cas.exists()
+
+
+def test_same_name_parent_signature_is_rejected(admin_client: Client, issuing_ca_instance: dict[str, Any]) -> None:
+    """A chain starting with the parent name fails validation instead of raising InvalidSignature."""
+    SecurityConfig.objects.create(
+        allow_imported_private_keys=True, permitted_no_onboarding_pki_protocols=[NoOnboardingPkiProtocol.MANUAL.value]
+    )
+    parent = issuing_ca_instance['issuing_ca']
+    parent_cert = parent.get_certificate()
+    assert parent_cert is not None
+    parent_cn = parent_cert.subject.get_attributes_for_oid(x509.NameOID.COMMON_NAME)[0].value
+    root, root_key = CertificateGenerator.create_root_ca(cn=parent_cn)
+    cert, key = CertificateGenerator.create_issuing_ca(root_key, parent_cn, 'Same Name Child')
+    bundle = pkcs12.serialize_key_and_certificates(b'Child', key, cert, [parent_cert, root], NoEncryption())
+    url = reverse('home:import_child', args=[parent.pk])
+    result = admin_client.post(url, {'pkcs12_file': SimpleUploadedFile('child.p12', bundle)}, headers=PANEL)
+    assert result.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert b'selected parent did not directly issue' in result.content
     assert not parent.child_cas.exists()
 
 
@@ -360,14 +380,17 @@ def test_device_card_profile_actions_and_primary_details(
 def test_device_inline_actions_require_permission(
     client: Client, django_user_model: Any, tls_client_credential_instance: dict[str, Any]
 ) -> None:
-    """Device management alone does not expose the revoke action."""
+    """Device management alone does not expose download or revoke actions."""
     sign_in(client, django_user_model, 'manage_devices')
     issued = tls_client_credential_instance['issued_credential']
-    page = BeautifulSoup(
-        client.get(reverse('home:device', args=[tls_client_credential_instance['device'].pk])).content, 'html.parser'
-    )
-    assert page.select_one(f'a[href^="{reverse("devices:devices_download", args=[issued.pk])}?"]')
+    url = reverse('home:device', args=[tls_client_credential_instance['device'].pk])
+    page = BeautifulSoup(client.get(url).content, 'html.parser')
+    assert not page.select_one(f'a[href^="{reverse("devices:devices_download", args=[issued.pk])}?"]')
     assert not page.select_one(f'a[href^="{reverse("devices:devices_credential_revoke", args=[issued.pk])}?"]')
+    user = django_user_model.objects.get(username='topology')
+    user.user_permissions.add(Permission.objects.get(codename='download_credentials'))
+    page = BeautifulSoup(client.get(url).content, 'html.parser')
+    assert page.select_one(f'a[href^="{reverse("devices:devices_download", args=[issued.pk])}?"]')
 
 
 def test_unconfigured_device_has_no_settings_form(admin_client: Client) -> None:

@@ -5495,8 +5495,8 @@ msgstr "Unbekannt / Inaktiv"
 msgid "Revoked, expired or failed record, or an issuer in that state."
 msgstr "Widerrufener, abgelaufener oder fehlgeschlagener Eintrag oder ein Aussteller in diesem Zustand."
 
-msgid "Expiring, not yet valid or pending record, or an issuer in that state."
-msgstr "Ablaufender, noch nicht gültiger oder ausstehender Eintrag oder ein Aussteller in diesem Zustand."
+msgid "Expiring, not yet valid or pending or unverified deployment, or an issuer in that state."
+msgstr "Ablaufender, noch nicht gültiger oder ausstehender bzw. ungeprüfter Bereitstellung oder ein Aussteller in diesem Zustand."
 
 msgid "Current evidence for the displayed object."
 msgstr "Aktueller Nachweis für das angezeigte Objekt."

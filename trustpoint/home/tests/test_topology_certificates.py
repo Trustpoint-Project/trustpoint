@@ -89,6 +89,9 @@ def test_ordered_path_and_other_uses(admin_client: Client, paths: dict[str, Any]
     response = admin_client.get(issuance, {'via': 'issuer'})
     page = BeautifulSoup(response.content, 'html.parser')
     assert page.select_one('details:not([open]) .tp-chain')
+    full_details = page.select_one('a.tp-action[href*="/pki/certificates/details/"]')
+    assert full_details
+    assert full_details['href'].endswith(f'?credential={first.pk}&primary={first.certificate_id}')
     assert [strong.get_text(' ', strip=True) for strong in page.select('.tp-boundary .tp-node > strong')] == [
         f'Issued credential · #{paths["issued_credential"].pk}',
         f'Key and certificate record · #{first.pk}',

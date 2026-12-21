@@ -64,6 +64,8 @@ class NotificationFilterTests(TestCase):
 
         mock_queryset.filter.assert_called_once_with(issuing_ca_id=18)
         assert NotificationFilter.filter_by_issuing_ca(self.queryset, 'field', 'invalid') is self.queryset
+        assert NotificationFilter.filter_by_issuing_ca(self.queryset, 'field', '9' * 5000) is self.queryset
+        assert NotificationFilter.filter_by_issuing_ca(self.queryset, 'field', str(2**63)) is self.queryset
 
     def test_filter_by_date_range_today(self) -> None:
         """Test filter_by_date_range with 'today' value."""

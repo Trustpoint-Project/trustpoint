@@ -3,7 +3,7 @@
     <span class="tp-counts">
         {% for state, count in counts.items %}
             {% if counts_url %}
-                <a class="tp-state-{{ state.value }}" href="{{ counts_url }}?state={{ state.value }}" aria-label="{% translate 'Show records' %} · {{ state.label }}">{{ count }} {{ state.label }}</a>
+                <a class="tp-state-{{ state.value }}" href="{{ counts_url }}?state={{ state.value }}" aria-label="{% translate 'Show records' %} · {{ count }} {{ state.label }}">{{ count }} {{ state.label }}</a>
             {% else %}
                 <span class="tp-state-{{ state.value }}">{{ count }} {{ state.label }}</span>
             {% endif %}

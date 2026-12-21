@@ -51,6 +51,8 @@ def test_overview_and_navigation(admin_client: Client) -> None:
     for label in ['Status legend', 'Critical', 'Warning', 'Valid / Active', 'Unknown / Inactive']:
         assert label in footer.get_text(' ', strip=True)
     assert 'Revoked, expired or failed record' in footer.get_text(' ', strip=True)
+    assert 'pending or unverified deployment' in footer.get_text(' ', strip=True)
+    assert 'pending record' not in footer.get_text(' ', strip=True)
 
 
 def test_approver_only_sees_waiting(client: Client, django_user_model: Any) -> None:
@@ -91,9 +93,7 @@ def test_drill_down(admin_client: Client, tls_client_credential_instance: dict[s
     assert b'Lifecycle management' not in detail.content
     legacy = reverse('devices:devices_certificate_lifecycle_management', kwargs={'pk': device.pk})
     assert f'href="{legacy}"'.encode() not in detail.content
-    assert detail.context['topology_table'] == reverse(
-        'devices:devices', query={'common_name': device.common_name}
-    )
+    assert detail.context['topology_table'] == reverse('devices:devices', query={'common_name': device.common_name})
 
 
 def test_dense_device_scope(client: Client, django_user_model: Any, device_instance: dict[str, Any]) -> None:
@@ -177,6 +177,9 @@ def test_warning_explanation_and_domain_filter(
     assert overview.context['device_states'][DeviceState.WARNING] >= 1
     assert overview.context['devices'] >= 1
     assert b'Devices' in overview.content
+    for page in (BeautifulSoup(overview.content, 'html.parser'), page):
+        for link in page.select('.tp-counts a'):
+            assert link.get_text(' ', strip=True) in link['aria-label']
 
 
 def test_device_only_add_menu(client: Client, django_user_model: Any) -> None:

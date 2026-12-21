@@ -7,7 +7,7 @@
             <span class="tp-counts">
                 {% for state, count in summary.devices.items %}
                     {% if domain %}
-                        <a class="tp-state-{{ state.value }}" href="{% url 'home:domain' domain.pk %}?state={{ state.value }}{% if via == 'issuer' %}&amp;via=issuer{% endif %}" aria-label="{% translate 'Show devices' %} · {{ state.label }}">{{ count }} {{ state.label }}</a>
+                        <a class="tp-state-{{ state.value }}" href="{% url 'home:domain' domain.pk %}?state={{ state.value }}{% if via == 'issuer' %}&amp;via=issuer{% endif %}" aria-label="{% translate 'Show devices' %} · {{ count }} {{ state.label }}">{{ count }} {{ state.label }}</a>
                     {% else %}
                         <span class="tp-state-{{ state.value }}">{{ count }} {{ state.label }}</span>
                     {% endif %}
