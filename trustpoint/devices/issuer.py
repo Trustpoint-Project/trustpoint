@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Generic, TypeVar, cast
 
+from cryptography.hazmat.primitives import hashes
+
 from pki.models.credential import CredentialModel
 from pki.models.issued_credential import IssuedCredentialModel, RemoteIssuedCredentialModel
 from trustpoint.logger import LoggerMixin
@@ -156,6 +158,7 @@ class SaveCredentialToDbMixin(LoggerMixin):
         *,
         remote: bool = False,
         replace_existing: bool = False,
+        replace_certificate: x509.Certificate | None = None,
     ) -> IssuedCredentialModel | RemoteIssuedCredentialModel:
         record_model = RemoteIssuedCredentialModel if remote else IssuedCredentialModel
 
@@ -187,16 +190,23 @@ class SaveCredentialToDbMixin(LoggerMixin):
             record.save()
             return record
 
+        existing_records = record_model.objects.filter(
+            device=self.device,
+            domain=self.domain,
+            issued_credential_type=issued_credential_type,
+            common_name=common_name,
+        )
+        if replace_certificate is not None:
+            existing_records = existing_records.filter(
+                credential__certificates__sha256_fingerprint=replace_certificate.fingerprint(hashes.SHA256())
+                .hex()
+                .upper()
+            )
         return self._save_or_update_keyless_credential_record(
             KeylessCredentialSaveConfig(
                 certificate=certificate,
                 certificate_chain=certificate_chain,
-                existing_records=record_model.objects.filter(
-                    device=self.device,
-                    domain=self.domain,
-                    issued_credential_type=issued_credential_type,
-                    common_name=common_name,
-                ),
+                existing_records=existing_records,
                 create_record=create_record,
                 certificate_profile=certificate_profile,
                 success_log=(
@@ -264,6 +274,7 @@ class CredentialSaver(SaveCredentialToDbMixin):
         certificate_profile: CertificateProfileModel,
         *,
         replace_existing: bool = False,
+        replace_certificate: x509.Certificate | None = None,
     ) -> IssuedCredentialModel:
         """Saves a keyless (i.e. private key stays on requesting device) credential to the database."""
         return cast(
@@ -275,6 +286,7 @@ class CredentialSaver(SaveCredentialToDbMixin):
                 issued_credential_type,
                 certificate_profile,
                 replace_existing=replace_existing,
+                replace_certificate=replace_certificate,
             ),
         )
 
@@ -288,7 +300,8 @@ class CredentialSaver(SaveCredentialToDbMixin):
         issued_credential_type: RemoteIssuedCredentialModel.RemoteIssuedCredentialType = (
             RemoteIssuedCredentialModel.RemoteIssuedCredentialType.RA_DEVICE
         ),
-        replace_existing: bool = True,
+        replace_existing: bool = False,
+        replace_certificate: x509.Certificate | None = None,
     ) -> RemoteIssuedCredentialModel:
         """Saves a keyless credential issued via a remote/RA CA as a RemoteIssuedCredentialModel."""
         return cast(
@@ -301,5 +314,6 @@ class CredentialSaver(SaveCredentialToDbMixin):
                 certificate_profile,
                 remote=True,
                 replace_existing=replace_existing,
+                replace_certificate=replace_certificate,
             ),
         )

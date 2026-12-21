@@ -29,19 +29,24 @@ def renewal_mode(credential: CredentialModel) -> RenewalMode | None:
     """Return how a local credential can be manually renewed, if supported."""
     if credential.certificate_id is None or credential.managed_private_key_id is not None:
         return None
+    if credential.certificate is None or hasattr(credential.certificate, 'revoked_certificate'):
+        return None
     return 'private_key' if credential.private_key else 'keyless'
 
 
 def credential_renewal_modes(credential_ids: list[int]) -> dict[int, RenewalMode]:
-    """Batch the supported renewal mode for visible credential records."""
-    modes: dict[int, RenewalMode] = {}
-    credentials = CredentialModel.objects.filter(pk__in=credential_ids).only(
-        'pk', 'private_key', 'managed_private_key_id', 'certificate_id'
+    """Batch the supported renewal mode for visible credential records without decrypting keys."""
+    eligible = CredentialModel.objects.filter(
+        pk__in=credential_ids,
+        certificate_id__isnull=False,
+        managed_private_key_id__isnull=True,
+        certificate__revoked_certificate__isnull=True,
     )
-    for credential in credentials:
-        mode = renewal_mode(credential)
-        if mode is not None:
-            modes[credential.pk] = mode
+    modes: dict[int, RenewalMode] = {}
+    for pk in eligible.filter(private_key='').values_list('pk', flat=True):
+        modes[pk] = 'keyless'
+    for pk in eligible.exclude(private_key='').values_list('pk', flat=True):
+        modes[pk] = 'private_key'
     return modes
 
 
@@ -129,6 +134,8 @@ def renew_issued_credential(
     old_certificate = previous.credential.certificate
     if old_certificate is None:
         raise ValidationError(_('The existing credential has no primary certificate.'))
+    if hasattr(old_certificate, 'revoked_certificate'):
+        raise ValidationError(_('Revoked credentials cannot be renewed.'))
     mode = renewal_mode(previous.credential)
     if mode is None:
         raise ValidationError(_('Manual renewal is not available for this credential.'))

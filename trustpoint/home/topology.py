@@ -484,7 +484,7 @@ def device(request: HttpRequest, pk: int) -> HttpResponse:
     attach_paths(visible_cards, as_of)
     modes = (
         credential_renewal_modes([card['credential_id'] for card in visible_cards if not card['remote']])
-        if record.domain and record.domain.is_active
+        if request.user.has_perm(Perm.ISSUE_CERTIFICATES) and record.domain and record.domain.is_active
         else {}
     )
     for card in visible_cards:

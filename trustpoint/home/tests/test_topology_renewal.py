@@ -18,8 +18,9 @@ from django.test import Client
 from devices.models import DeviceModel
 from home.tests.test_topology import sign_in
 from management.models import AuditLog, SecurityConfig
-from pki.models import IssuedCredentialModel
+from pki.models import IssuedCredentialModel, RevokedCertificateModel
 from pki.models.domain import DomainAllowedCertificateProfileModel
+from pki.services.credential_renewal import credential_renewal_modes
 from pki.tests.credential_helpers import issue_test_credential
 from pki.util.keys import KeyGenerator
 
@@ -171,6 +172,53 @@ def test_renew_keyless_credential_rejects_changed_subject(
     assert response.status_code == HTTPStatus.OK
     assert b'must match the existing certificate' in response.content
     assert not IssuedCredentialModel.objects.exclude(pk=old.pk).exists()
+
+
+def test_renew_revoked_credential_is_rejected(
+    admin_client: Client, tls_client_credential_instance: dict[str, Any]
+) -> None:
+    """A revoked credential cannot be renewed by posting the renewal URL directly."""
+    device = tls_client_credential_instance['device']
+    old = tls_client_credential_instance['issued_credential']
+    RevokedCertificateModel.objects.create(certificate=old.credential.certificate)
+    url = f'/home/topology/devices/{device.pk}/credentials/{old.pk}/renew/'
+    assert admin_client.get(url).status_code == HTTPStatus.NOT_FOUND
+    response = admin_client.post(url, {'key_mode': 'new'})
+    assert response.status_code == HTTPStatus.NOT_FOUND
+    assert not IssuedCredentialModel.objects.exclude(pk=old.pk).exists()
+
+
+def test_renewal_modes_do_not_decrypt_private_keys(
+    tls_client_credential_instance: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Batch renewal mode lookup does not select or decrypt stored private keys."""
+    credential = tls_client_credential_instance['issued_credential'].credential
+
+    def fail_decryption(*_args: Any, **_kwargs: Any) -> str:
+        msg = 'private keys must not be decrypted to determine renewal mode'
+        raise AssertionError(msg)
+
+    monkeypatch.setattr('util.encrypted_fields.decrypt_app_secret', fail_decryption)
+    assert credential_renewal_modes([credential.pk]) == {credential.pk: 'private_key'}
+
+
+def test_device_page_skips_renewal_modes_without_issue_permission(
+    client: Client,
+    django_user_model: Any,
+    tls_client_credential_instance: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A viewer who cannot renew does not trigger renewal mode lookup."""
+    device = tls_client_credential_instance['device']
+    sign_in(client, django_user_model, 'manage_devices')
+
+    def fail_lookup(*_args: Any, **_kwargs: Any) -> dict[int, str]:
+        msg = 'renewal modes must not be loaded without issue permission'
+        raise AssertionError(msg)
+
+    monkeypatch.setattr('home.topology.credential_renewal_modes', fail_lookup)
+    response = client.get(f'/home/topology/devices/{device.pk}/')
+    assert response.status_code == HTTPStatus.OK
 
 
 def test_renew_action_requires_issue_permission(

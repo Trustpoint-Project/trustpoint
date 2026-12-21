@@ -6244,6 +6244,9 @@ msgstr "Die vorhandene Berechtigung hat kein Primärzertifikat."
 msgid "Manual renewal is not available for this credential."
 msgstr "Die manuelle Erneuerung ist für diese Berechtigung nicht verfügbar."
 
+msgid "Revoked credentials cannot be renewed."
+msgstr "Widerrufene Berechtigungen können nicht erneuert werden."
+
 msgid "The existing certificate profile is no longer allowed for this domain."
 msgstr "Das vorhandene Zertifikatsprofil ist für diese Domain nicht mehr zulässig."
 
