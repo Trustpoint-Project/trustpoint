@@ -240,6 +240,18 @@ def test_authority_warning_without_notification_links_to_filtered_list(
     assert 'Notifications' in link.get_text()
     assert 'Notifications (0)' not in link.get_text()
 
+    filtered_response = admin_client.get(filtered)
+    assert filtered_response.context['issuing_ca_health'].state == DeviceState.WARNING
+    filtered_page = BeautifulSoup(filtered_response.content, 'html.parser')
+    alert = filtered_page.select_one('.alert-warning')
+    assert alert
+    text = alert.get_text(' ', strip=True)
+    assert 'Current CA warning' in text
+    assert ca.unique_name in text
+    assert 'Missing active CRL' in text
+    assert 'No notifications available.' in filtered_page.get_text(' ', strip=True)
+    assert admin_client.get(reverse('management:notifications')).context['issuing_ca_health'] is None
+
 
 def test_notification_filter_rejects_huge_ca_key(admin_client: Client) -> None:
     """An oversized issuing CA query value is ignored instead of raising a 500."""

@@ -21,6 +21,22 @@
                 <span>{% trans 'Filtered by issuing CA' %}: <strong>{{ issuing_ca_filter.unique_name }}</strong></span>
                 <a href="{% querystring issuing_ca=None %}" class="btn btn-sm btn-outline-secondary">{% trans 'Clear filter' %}</a>
             </div>
+            {% if issuing_ca_health %}
+                <div class="alert {% if issuing_ca_health.state.value == 0 %}alert-danger{% else %}alert-warning{% endif %}" role="alert">
+                    <strong>{% trans 'Current CA warning' %}: {{ issuing_ca_filter.unique_name }}</strong>
+                    <div>
+                        {% trans 'Certificate' %} · {{ issuing_ca_health.certificate }}
+                        {% if issuing_ca_health.crl %} · {% trans 'CRL' %} · {{ issuing_ca_health.crl }}{% endif %}
+                    </div>
+                    <div class="small text-muted">
+                        {% trans 'This warning is derived from current CA health and may not have a stored notification yet.' %}
+                    </div>
+                    <a href="{% url 'home:authority' issuing_ca_filter.pk %}">{{ issuing_ca_filter.unique_name }} ›</a>
+                    {% if issuing_ca_health.crl %}
+                        <a href="{% url 'pki:crls' %}?ca={{ issuing_ca_filter.pk }}">{% trans 'CRLs' %} ›</a>
+                    {% endif %}
+                </div>
+            {% endif %}
         {% endif %}
 
         {# --- Notification controls and filters --- #}

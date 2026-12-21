@@ -12,6 +12,7 @@ from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse, reverse_lazy
+from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
@@ -22,6 +23,8 @@ from django_q.tasks import async_task
 
 from crypto.models import CryptoProviderProfileModel
 from home.filters import NotificationFilter, parse_pk
+from home.topology_health import DeviceState
+from home.topology_summaries import authority_summaries
 from management.context_processors import reset_notification_badge_cache
 from management.i18n import format_datetime
 from management.i18n_context import get_current_user
@@ -115,7 +118,15 @@ class NotificationsListView(
 
         context['unread_only'] = self.request.GET.get('unread_only', '') == '1'
         issuing_ca = parse_pk(self.request.GET.get('issuing_ca', ''))
-        context['issuing_ca_filter'] = CaModel.objects.filter(pk=issuing_ca).first() if issuing_ca is not None else None
+        issuing_ca_filter = CaModel.objects.filter(pk=issuing_ca).first() if issuing_ca is not None else None
+        context['issuing_ca_filter'] = issuing_ca_filter
+        context['issuing_ca_health'] = None
+        if issuing_ca_filter is not None:
+            summary = authority_summaries(CaModel.objects.filter(pk=issuing_ca_filter.pk), timezone.now()).get(
+                issuing_ca_filter.pk
+            )
+            if summary is not None and summary.state in (DeviceState.WARNING, DeviceState.CRITICAL):
+                context['issuing_ca_health'] = summary
 
         return context
 

@@ -6193,6 +6193,12 @@ msgstr "Onboarding-Protokoll: REST – Benutzername & Passwort (fest). PKI-Proto
 msgid "Filtered by issuing CA"
 msgstr "Gefiltert nach ausstellender CA"
 
+msgid "Current CA warning"
+msgstr "Aktuelle CA-Warnung"
+
+msgid "This warning is derived from current CA health and may not have a stored notification yet."
+msgstr "Diese Warnung basiert auf dem aktuellen CA-Zustand und hat möglicherweise noch keine gespeicherte Benachrichtigung."
+
 msgid "Clear filter"
 msgstr "Filter löschen"
 
