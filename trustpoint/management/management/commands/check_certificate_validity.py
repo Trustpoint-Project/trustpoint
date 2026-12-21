@@ -22,6 +22,9 @@ from django.utils import timezone
 from management.models import NotificationConfig, NotificationModel, NotificationStatus
 from management.notifications import create_open_notification
 from pki.models import CertificateModel, IssuedCredentialModel
+from workflows2.events.triggers import Triggers
+from workflows2.integrations.certificates import emit_certificate_expiring_for_certificate
+from workflows2.models import Workflow2Definition
 
 
 class Command(BaseCommand):
@@ -91,6 +94,10 @@ class Command(BaseCommand):
             ).values_list('credential__certificate_id', 'domain_id')
         )
 
+        emit_expiring_workflows = Workflow2Definition.objects.filter(
+            enabled=True, trigger_on=Triggers.CERTIFICATE_EXPIRING
+        ).exists()
+
         # Handle expiring certificates
         for cert in expiring_certificates:
             self._create_notification(
@@ -100,6 +107,8 @@ class Command(BaseCommand):
                 message_type=NotificationModel.NotificationMessageType.CERT_EXPIRING,
                 new_status=new_status,
             )
+            if emit_expiring_workflows:
+                emit_certificate_expiring_for_certificate(cert)
 
         # Handle expired certificates
         for cert in expired_certificates:

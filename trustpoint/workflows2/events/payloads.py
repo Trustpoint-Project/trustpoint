@@ -17,7 +17,6 @@ if TYPE_CHECKING:
 DEVICE_TRACKED_FIELDS: tuple[str, ...] = (
     'common_name',
     'serial_number',
-
     'domain_id',
     'opc_server_port',
     'device_type',
@@ -52,7 +51,10 @@ def build_enrollment_request_snapshot(certificate: x509.Certificate) -> dict[str
         subject[field] = value if isinstance(value, str) else None
 
     sans: dict[str, list[str]] = {
-        'dns_names': [], 'ip_addresses': [], 'uris': [], 'email_addresses': [],
+        'dns_names': [],
+        'ip_addresses': [],
+        'uris': [],
+        'email_addresses': [],
     }
     try:
         extension = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
@@ -134,6 +136,7 @@ def build_certificate_snapshot(
     cert_profile: str | None = None,
     issued_credential_type: str | None = None,
     revocation_reason: str | None = None,
+    first_domain_credential: bool | None = None,
 ) -> dict[str, Any]:
     """Return a JSON-safe snapshot for certificate lifecycle triggers."""
     payload = {
@@ -151,4 +154,6 @@ def build_certificate_snapshot(
         payload['issued_credential_type'] = issued_credential_type
     if revocation_reason:
         payload['revocation_reason'] = revocation_reason
+    if first_domain_credential is not None:
+        payload['first_domain_credential'] = first_domain_credential
     return payload

@@ -21,6 +21,7 @@ class Triggers:
     DEVICE_DELETED: ClassVar[str] = 'device.deleted'
     CERTIFICATE_ISSUED: ClassVar[str] = 'certificate.issued'
     CERTIFICATE_REVOKED: ClassVar[str] = 'certificate.revoked'
+    CERTIFICATE_EXPIRING: ClassVar[str] = 'certificate.expiring'
     CMP_INITIALIZATION: ClassVar[str] = 'cmp.initialization'
     CMP_CERTIFICATION: ClassVar[str] = 'cmp.certification'
     CMP_KEYUPDATE: ClassVar[str] = 'cmp.keyupdate'

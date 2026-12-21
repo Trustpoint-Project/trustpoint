@@ -227,6 +227,14 @@ CERTIFICATE_CONTEXT = ctx(
         example='application_credential',
     ),
     ContextVar(
+        'event.certificate.first_domain_credential',
+        'bool',
+        _('Whether this issuance is the device first domain credential.'),
+        title=_('First domain credential'),
+        group='event.certificate',
+        example=True,
+    ),
+    ContextVar(
         'event.certificate.revocation_reason',
         'string',
         _('Revocation reason when the certificate was revoked.'),
@@ -324,7 +332,7 @@ CMP_CONTEXT = ctx(
 )
 
 CMP_CERTREQ_CONTEXT = ctx(
-        ContextVar(
+    ContextVar(
         'event.cmp.cert_profile',
         'string',
         _('Requested certificate profile.'),
@@ -335,7 +343,7 @@ CMP_CERTREQ_CONTEXT = ctx(
 )
 
 CMP_CERTCONF_CONTEXT = ctx(
-        ContextVar(
+    ContextVar(
         'event.cmp.certconf_status',
         'string',
         _('CMP certConf status.'),

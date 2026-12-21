@@ -6223,6 +6223,89 @@ msgstr "Prüfen Sie die zuletzt importierte CRL oder importieren Sie eine neue Z
 msgid "This Keyless CA uses a self-signed Root CA certificate."
 msgstr "Diese schlüssellose CA verwendet ein selbstsigniertes Root-CA-Zertifikat."
 
+msgid "Certificate expiring"
+msgstr "Zertifikat läuft bald ab"
+
+msgid "A managed certificate enters the configured expiry warning window."
+msgstr "Ein verwaltetes Zertifikat erreicht das konfigurierte Ablauf-Warnfenster."
+
+msgid "First domain credential"
+msgstr "Erste Domain-Berechtigung"
+
+msgid "Whether this issuance is the device first domain credential."
+msgstr "Gibt an, ob diese Ausstellung die erste Domain-Berechtigung des Geräts ist."
+
+msgid "Approval before enrollment"
+msgstr "Genehmigung vor der Registrierung"
+
+msgid "Require approval before CMP, EST, or REST enrollment in this scope."
+msgstr "Genehmigung vor der CMP-, EST- oder REST-Registrierung in diesem Bereich erforderlich."
+
+msgid "Email on credential issued"
+msgstr "E-Mail bei ausgestellter Berechtigung"
+
+msgid "Email certificate details whenever a credential is issued in this scope."
+msgstr "Zertifikatsdetails per E-Mail senden, wenn in diesem Bereich eine Berechtigung ausgestellt wird."
+
+msgid "Email on credential revoked"
+msgstr "E-Mail bei widerrufener Berechtigung"
+
+msgid "Email certificate details whenever a credential is revoked in this scope."
+msgstr "Zertifikatsdetails per E-Mail senden, wenn in diesem Bereich eine Berechtigung widerrufen wird."
+
+msgid "Credential expiry reminder"
+msgstr "Erinnerung an ablaufende Berechtigung"
+
+msgid "Email a reminder and create a warning notification when a credential is expiring."
+msgstr "Erinnerung per E-Mail senden und eine Warnbenachrichtigung erstellen, wenn eine Berechtigung bald abläuft."
+
+msgid "Onboarding handover email"
+msgstr "Onboarding-Übergabe-E-Mail"
+
+msgid "Email onboarding handover details after the first domain credential is issued in this scope."
+msgstr "Details zur Onboarding-Übergabe per E-Mail nach Ausstellung der ersten Domain-Berechtigung in diesem Bereich senden."
+
+msgid "All workflows"
+msgstr "Alle Workflows"
+
+msgid "Create a workflow scoped to this device from a template."
+msgstr "Einen auf dieses Gerät beschränkten Workflow aus einer Vorlage erstellen."
+
+msgid "Workflow template"
+msgstr "Workflow-Vorlage"
+
+msgid "Recipient email for mail workflows"
+msgstr "Empfänger-E-Mail für E-Mail-Workflows"
+
+msgid "Recipient email"
+msgstr "Empfänger-E-Mail"
+
+msgid "Create workflow"
+msgstr "Workflow erstellen"
+
+msgid "Create a scoped workflow from a template."
+msgstr "Einen bereichsbezogenen Workflow aus einer Vorlage erstellen."
+
+msgid "Choose a workflow template."
+msgstr "Wählen Sie eine Workflow-Vorlage."
+
+msgid "Enter a recipient email address for this workflow template."
+msgstr "Geben Sie eine Empfänger-E-Mail-Adresse für diese Workflow-Vorlage ein."
+
+msgid "Enter a valid recipient email address."
+msgstr "Geben Sie eine gültige Empfänger-E-Mail-Adresse ein."
+
+msgid "The workflow could not be compiled."
+msgstr "Der Workflow konnte nicht kompiliert werden."
+
+#, python-format
+msgid "A workflow with this template already exists for this scope: %(names)s."
+msgstr "Ein Workflow mit dieser Vorlage existiert bereits für diesen Bereich: %(names)s."
+
+#, python-format
+msgid "Created %(count)d workflow(s) from %(template)s for %(scope)s."
+msgstr "%(count)d Workflow(s) aus %(template)s für %(scope)s erstellt."
+
 msgid "Tiles"
 msgstr "Kacheln"
 

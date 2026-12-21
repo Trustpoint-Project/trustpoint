@@ -80,6 +80,16 @@ def register_builtin_events() -> None:
                 context_vars=merge(DEVICE_CONTEXT, CERTIFICATE_CONTEXT, SOURCE_CONTEXT),
             ),
             EventSpec(
+                key=Triggers.CERTIFICATE_EXPIRING,
+                title=_('Certificate expiring'),
+                description=_('A managed certificate enters the configured expiry warning window.'),
+                group='certificate_lifecycle',
+                group_title=_('Certificate lifecycle'),
+                keywords=('certificate', 'credential', 'expire', 'expiring', 'reminder'),
+                allowed_step_types=STEPSET_AUTOMATION,
+                context_vars=merge(DEVICE_CONTEXT, CERTIFICATE_CONTEXT, SOURCE_CONTEXT),
+            ),
+            EventSpec(
                 key=Triggers.CMP_INITIALIZATION,
                 title=_('CMP initialization'),
                 description=_('CMP initialization request received.'),

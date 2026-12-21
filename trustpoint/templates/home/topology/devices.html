@@ -23,6 +23,9 @@
             {% if perms.users.manage_devices and domain.is_active %}
                 {% include "home/topology/add_device.html" %}
             {% endif %}
+            {% if perms.users.manage_workflows %}
+                <a class="tp-action tp-subtle" href="{% url 'home:new_workflow' %}?scope=domain&amp;pk={{ domain.pk }}">{% translate 'Workflows' %}</a>
+            {% endif %}
             {% include "home/topology/domain_gear.html" %}
         {% else %}
             <h1>{% translate 'All devices' %}</h1>

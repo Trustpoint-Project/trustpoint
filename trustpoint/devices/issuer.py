@@ -127,7 +127,7 @@ class SaveCredentialToDbMixin(LoggerMixin):
 
                 existing_record.certificate_profile = save_config.certificate_profile
                 existing_record.save(update_fields=['certificate_profile'])
-                emit_certificate_issued_for_record(existing_record)
+                emit_certificate_issued_for_record(existing_record, first_domain_credential=False)
                 return existing_record  # type: ignore[no-any-return]
 
             saved_record = save_config.create_record()

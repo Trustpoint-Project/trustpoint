@@ -20,6 +20,9 @@
     {% elif issue_domain %}
         <a class="tp-action" href="{{ issue_domain }}?next={{ request.get_full_path|urlencode }}">{% translate '+ Domain credential' %}</a>
     {% endif %}
+    {% if perms.users.manage_workflows %}
+        <a class="tp-action tp-subtle" href="{% url 'home:new_workflow' %}?scope=device&amp;pk={{ device.pk }}">{% translate 'Workflows' %}</a>
+    {% endif %}
 </div>
 <p>{{ device.get_device_type_display }} · {{ device.serial_number|default:"—" }}</p>
 <p class="tp-device-state">

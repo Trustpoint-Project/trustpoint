@@ -1,0 +1,34 @@
+{% extends "home/topology/base.html" %}
+{% load i18n %}
+{% block trail %}
+    <a href="{% url 'home:overview' %}">{% translate 'Overview' %}</a>
+    <span>{% translate 'Workflows' %}</span>
+{% endblock %}
+{% block canvas %}
+<div class="tp-row">
+    <h1>{% translate 'Workflows' %} · {{ scope.name }}</h1>
+    <a class="tp-action" href="{% if scope.kind == 'device' %}{% url 'home:device' scope.pk %}{% elif scope.kind == 'domain' %}{% url 'home:domain' scope.pk %}{% else %}{% url 'home:authority' scope.pk %}{% endif %}">← {% translate 'Back' %}</a>
+</div>
+<p class="tp-relation">{% translate 'Create a scoped workflow from a template.' %}</p>
+<section class="tp-boundary">
+    <form class="tp-workflow-form" method="post">
+        {% csrf_token %}
+        <input type="hidden" name="scope" value="{{ scope.kind }}">
+        <input type="hidden" name="pk" value="{{ scope.pk }}">
+        <select class="form-select" name="template" required aria-label="{% translate 'Workflow template' %}">
+            {% for template in workflow_templates %}
+                <option value="{{ template.key }}" title="{{ template.description }}">{{ template.title }}</option>
+            {% endfor %}
+        </select>
+        <input
+            type="email"
+            class="form-control"
+            name="recipient"
+            value="{{ workflow_recipient_default }}"
+            placeholder="{% translate 'Recipient email for mail workflows' %}"
+            aria-label="{% translate 'Recipient email' %}"
+        >
+        <button class="btn btn-primary" type="submit">{% translate 'Create workflow' %}</button>
+    </form>
+</section>
+{% endblock %}

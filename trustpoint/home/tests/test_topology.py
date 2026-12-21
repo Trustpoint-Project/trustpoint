@@ -20,6 +20,7 @@ from onboarding.models import OnboardingConfigModel, OnboardingProtocol, Onboard
 from pki.models import CaModel, CertificateModel, RevokedCertificateModel
 from pki.tests.credential_helpers import issue_test_credential
 from pki.util.x509 import CertificateGenerator
+from workflows2.models import Workflow2Definition
 
 pytestmark = pytest.mark.django_db
 
@@ -556,6 +557,98 @@ def test_domain_and_authority_table_views(admin_client: Client, tls_client_crede
     ]
     assert ca.unique_name in table.get_text(' ', strip=True)
     assert page.select_one(f'.tp-authority-table a[href="{reverse("home:authority", args=[ca.pk])}"]')
+
+
+def test_workflow_shortcut_create_scoped_definitions(admin_client: Client, device_instance: dict[str, Any]) -> None:
+    """Device, domain, and CA pages offer the same secondary workflow shortcut."""
+    data = device_instance
+    device, domain, ca = data['device'], data['domain'], data['issuing_ca']
+    shortcut_url = reverse('home:new_workflow')
+    for route, pk, scope in (
+        ('home:device', device.pk, 'device'),
+        ('home:domain', domain.pk, 'domain'),
+        ('home:authority', ca.pk, 'ca'),
+    ):
+        page = BeautifulSoup(admin_client.get(reverse(route, args=[pk])).content, 'html.parser')
+        link = page.select_one(f'main a.tp-subtle[href="{shortcut_url}?scope={scope}&pk={pk}"]')
+        assert link
+
+    form_url = f'{shortcut_url}?scope=device&pk={device.pk}'
+    page = BeautifulSoup(admin_client.get(form_url).content, 'html.parser')
+    form = page.select_one('form.tp-workflow-form')
+    assert form
+    assert {option['value'] for option in form.select('select[name="template"] option')} == {
+        'approval_enrollment',
+        'email_issued',
+        'email_revoked',
+        'email_expiring',
+        'onboarding_handover',
+    }
+
+    approval = admin_client.post(
+        form_url,
+        {'scope': 'device', 'pk': str(device.pk), 'template': 'approval_enrollment'},
+    )
+    assert approval.status_code == HTTPStatus.FOUND
+    assert approval.url == reverse('home:device', args=[device.pk])
+    approval_defs = Workflow2Definition.objects.filter(name__contains=device.common_name)
+    assert {definition.trigger_on for definition in approval_defs} == {
+        'cmp.initialization',
+        'est.simpleenroll',
+        'rest.enroll',
+    }
+    for definition in approval_defs:
+        assert definition.enabled
+        assert definition.ir_json['trigger']['sources']['device_ids'] == [str(device.pk)]
+
+    invalid = admin_client.post(
+        form_url,
+        {'scope': 'device', 'pk': str(device.pk), 'template': 'email_issued', 'recipient': 'not-an-email'},
+    )
+    assert invalid.status_code == HTTPStatus.FOUND
+    assert Workflow2Definition.objects.filter(trigger_on='certificate.issued').count() == 0
+
+    created = admin_client.post(
+        form_url,
+        {'scope': 'device', 'pk': str(device.pk), 'template': 'email_issued', 'recipient': 'ops@example.com'},
+    )
+    assert created.status_code == HTTPStatus.FOUND
+    email_definition = Workflow2Definition.objects.get(trigger_on='certificate.issued')
+    assert email_definition.enabled
+    assert email_definition.ir_json['trigger']['sources']['device_ids'] == [str(device.pk)]
+    assert 'ops@example.com' in email_definition.yaml_text
+
+    domain_form_url = f'{shortcut_url}?scope=domain&pk={domain.pk}'
+    admin_client.post(
+        domain_form_url,
+        {'scope': 'domain', 'pk': str(domain.pk), 'template': 'email_issued', 'recipient': 'ops@example.com'},
+    )
+    domain_definition = Workflow2Definition.objects.get(name__contains=f'[Domain] {domain.unique_name}:')
+    assert domain_definition.ir_json['trigger']['sources']['domain_ids'] == [domain.pk]
+
+    ca_form_url = f'{shortcut_url}?scope=ca&pk={ca.pk}'
+    admin_client.post(
+        ca_form_url,
+        {'scope': 'ca', 'pk': str(ca.pk), 'template': 'email_issued', 'recipient': 'ops@example.com'},
+    )
+    ca_definition = Workflow2Definition.objects.get(name__contains=f'[CA] {ca.unique_name}:')
+    assert ca_definition.ir_json['trigger']['sources']['ca_ids'] == [ca.pk]
+
+
+def test_workflows_require_manage_workflows(
+    client: Client, django_user_model: Any, device_instance: dict[str, Any]
+) -> None:
+    """Inventory access alone does not expose or create workflow definitions."""
+    device = device_instance['device']
+    sign_in(client, django_user_model, 'manage_devices')
+    page = BeautifulSoup(client.get(reverse('home:device', args=[device.pk])).content, 'html.parser')
+    assert not page.select_one('main a.tp-subtle')
+    response = client.post(
+        f'{reverse("home:new_workflow")}?scope=device&pk={device.pk}',
+        {'template': 'approval_enrollment'},
+    )
+    assert response.status_code == HTTPStatus.FORBIDDEN
+    assert not Workflow2Definition.objects.exists()
 
 
 def test_devices_table_manage_links_to_topology(admin_client: Client, device_instance: dict[str, Any]) -> None:
