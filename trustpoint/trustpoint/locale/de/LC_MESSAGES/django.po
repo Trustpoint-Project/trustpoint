@@ -6162,8 +6162,17 @@ msgstr "Kettenursprung"
 msgid "Issued credential"
 msgstr "Ausgestelltes Credential"
 
-msgid "Credential record"
-msgstr "Credential-Datensatz"
+msgid "Open device"
+msgstr "Gerät öffnen"
+
+msgid "Key and certificate record"
+msgstr "Schlüssel- und Zertifikatsdatensatz"
+
+msgid "Device assignment and certificate profile"
+msgstr "Gerätezuordnung und Zertifikatsprofil"
+
+msgid "Stored certificate, chain and key reference"
+msgstr "Gespeichertes Zertifikat, Kette und Schlüsselreferenz"
 
 #~ msgid "Must be at least %d characters long."
 #~ msgstr "Muss mindestens %d Zeichen lang sein."

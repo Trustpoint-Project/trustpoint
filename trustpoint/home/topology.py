@@ -387,7 +387,7 @@ def _devices(request: HttpRequest, as_of: datetime, domain: DomainModel | None =
         _focus_result(request, scope, records, context)
         if 'focus_record' in context:
             selected = context['focus_record']
-            context['follow_up'] = reverse(_lifecycle(selected), args=[selected.pk])
+            context['follow_up'] = reverse('home:device', args=[selected.pk])
         context['via'] = (
             'issuer' if request.GET.get('via') == 'issuer' and request.user.has_perm(Perm.MANAGE_CAS) else 'domain'
         )
@@ -420,13 +420,6 @@ def domain(request: HttpRequest, pk: int) -> HttpResponse:
     return render(request, 'home/topology/devices.html', context)
 
 
-def _lifecycle(record: DeviceModel) -> str:
-    """Keep the original setup destination available after device creation."""
-    if record.device_type == DeviceModel.DeviceType.OPC_UA_GDS_PUSH:
-        return 'devices:opc_ua_gds_push_certificate_lifecycle_management'
-    return 'devices:devices_certificate_lifecycle_management'
-
-
 @permission_required(Perm.MANAGE_DEVICES, raise_exception=True)
 def device(request: HttpRequest, pk: int) -> HttpResponse:
     """Inspect and manage one device without exposing onboarding secrets or private keys."""
@@ -438,7 +431,6 @@ def device(request: HttpRequest, pk: int) -> HttpResponse:
         if not bound_form.errors:
             messages.success(request, _('Device settings updated.'))
             return HttpResponseRedirect(request.get_full_path())
-    lifecycle = _lifecycle(record)
     issue = application_credential_route(request, record)
     issue_domain = ''
     if record.domain and record.domain.is_active and record.device_type != DeviceModel.DeviceType.AGENT_ONE_TO_ONE:
@@ -479,7 +471,7 @@ def device(request: HttpRequest, pk: int) -> HttpResponse:
         'state_reasons': state_reasons,
         'zero_touch': record.onboarding_config
         and record.onboarding_config.onboarding_protocol == OnboardingProtocol.AOKI,
-        'topology_table': reverse(lifecycle, kwargs={'pk': pk}),
+        'topology_table': reverse('devices:devices', query={'common_name': record.common_name}),
         'groups': groups,
         'dense': dense,
         'expanded': expanded,

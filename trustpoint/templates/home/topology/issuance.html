@@ -12,11 +12,13 @@
     <a class="tp-context" href="{% url 'home:device' device.pk %}{% querystring issuance=card.pk %}#issuance-{{ card.pk }}">{{ device.common_name }} ›</a>
     <div class="tp-node">
         <strong>{% translate 'Issued credential' %} · #{{ card.pk }}</strong>
+        <span class="tp-relation">{% translate 'Device assignment and certificate profile' %}</span>
         <span>{{ card.common_name }}</span>
         <span class="tp-relation">{% translate 'Profile' %} · {{ card.certificate_profile__display_name|default:card.certificate_profile__unique_name|default:"—" }}</span>
     </div>
     <div class="tp-path-record tp-node">
-        <strong>{% translate 'Credential record' %} · #{{ card.credential_id }}</strong>
+        <strong>{% translate 'Key and certificate record' %} · #{{ card.credential_id }}</strong>
+        <span class="tp-relation">{% translate 'Stored certificate, chain and key reference' %}</span>
         {% include "home/topology/credential_path.html" %}
     </div>
 </section>

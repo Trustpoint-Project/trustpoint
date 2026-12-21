@@ -91,8 +91,10 @@ def test_ordered_path_and_other_uses(admin_client: Client, paths: dict[str, Any]
     assert page.select_one('details:not([open]) .tp-chain')
     assert [strong.get_text(' ', strip=True) for strong in page.select('.tp-boundary .tp-node > strong')] == [
         f'Issued credential · #{paths["issued_credential"].pk}',
-        f'Credential record · #{first.pk}',
+        f'Key and certificate record · #{first.pk}',
     ]
+    assert 'Device assignment and certificate profile' in page.get_text()
+    assert 'Stored certificate, chain and key reference' in page.get_text()
     assert 'Issuance ·' not in page.get_text()
     assert [member['pk'] for member in response.context['card']['members']] == [shared.pk, second.certificate_id]
     link = page.select_one('.tp-chain a')['href']
@@ -107,7 +109,7 @@ def test_ordered_path_and_other_uses(admin_client: Client, paths: dict[str, Any]
     assert f'Issued credential · #{paths["issued_credential"].pk}' in detail.select_one('.tp-trail').get_text()
     assert 'Issuance ·' not in detail.get_text()
     links = [link.get_text(' ', strip=True) for link in detail.select('main a.tp-action')]
-    assert f'Credential record · #{second.pk} ›' in links
+    assert f'Key and certificate record · #{second.pk} ›' in links
     assert f'Primary certificate · #{second.certificate_id} ›' in links
     table = admin_client.get(certificate.context['topology_table'])
     assert list(table.context['certificates']) == [shared]

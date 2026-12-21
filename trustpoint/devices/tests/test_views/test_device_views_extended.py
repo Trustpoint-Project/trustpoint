@@ -367,9 +367,9 @@ class TestNoOnboardingIssueApplicationCredentialView:
         )
         response = admin_client.get(url)
         
-        # Should redirect to CLM page
+        # Should redirect to the device topology page
         assert response.status_code == 302
-        assert f'/certificate-lifecycle-management/{device.pk}/' in response.url
+        assert response.url == reverse('home:device', kwargs={'pk': device.pk})
         
         # Check for warning message
         messages = list(get_messages(response.wsgi_request))

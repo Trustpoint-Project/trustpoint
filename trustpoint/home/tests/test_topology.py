@@ -88,6 +88,12 @@ def test_drill_down(admin_client: Client, tls_client_credential_instance: dict[s
         reverse('pki:certificate-detail', args=[data['issued_credential'].credential.certificate_id]).encode()
         in detail.content
     )
+    assert b'Lifecycle management' not in detail.content
+    legacy = reverse('devices:devices_certificate_lifecycle_management', kwargs={'pk': device.pk})
+    assert f'href="{legacy}"'.encode() not in detail.content
+    assert detail.context['topology_table'] == reverse(
+        'devices:devices', query={'common_name': device.common_name}
+    )
 
 
 def test_dense_device_scope(client: Client, django_user_model: Any, device_instance: dict[str, Any]) -> None:
@@ -142,6 +148,8 @@ def test_pending_onboarding_is_neutral(admin_client: Client, domain_instance: di
     assert detail.context['device_state'] == DeviceState.NEUTRAL
     assert not detail.context['state_reasons']
     assert b'Pending' in detail.content
+    assert b'Unknown / Inactive' in detail.content
+    assert b'Neutral' not in detail.content
 
 
 def test_warning_explanation_and_domain_filter(

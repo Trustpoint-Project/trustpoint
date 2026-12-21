@@ -414,7 +414,7 @@ def test_clm_links_to_separate_replacement_page(policy, admin_client, admin_user
     assert response.status_code == 302
     config.refresh_from_db()
     assert config.est_password == ' exact spaces   '
-    assert response.url == endpoint
+    assert response.url == reverse('home:device', kwargs={'pk': device.pk})
 
 
 def test_secret_page_requires_manage_devices_permission(policy, client, django_user_model):

@@ -111,10 +111,7 @@ class AbstractIssuedCredentialRevocationView(
         if device is None:
             raise Http404
 
-        reverse_path = reverse(
-            f'{self.page_category}:{self.page_name}_certificate_lifecycle_management',
-            kwargs={'pk': device.pk},
-        )
+        reverse_path = reverse('home:device', kwargs={'pk': device.pk})
 
         revoke_form = self.form_class(self.request.POST)
         if revoke_form.is_valid():

@@ -214,7 +214,7 @@ class AbstractDeviceBaseCredentialDownloadView(PageContextMixin, DetailView[Issu
             context['form'] = kwargs['form']
 
         context['browser_otp_url'] = f'devices:{self.page_name}_browser_otp_view'
-        context['clm_url'] = f'devices:{self.page_name}_certificate_lifecycle_management'
+        context['clm_url'] = 'home:device'
 
         return context
 
@@ -494,7 +494,7 @@ class AbstractCertificateDownloadView(
             The context data for the view.
         """
         context = super().get_context_data(**kwargs)
-        context['clm_url'] = f'{self.page_category}:{self.page_name}_certificate_lifecycle_management'
+        context['clm_url'] = 'home:device'
         return context
 
 

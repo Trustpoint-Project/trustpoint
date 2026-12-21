@@ -20,7 +20,6 @@
     {% elif issue_domain %}
         <a class="tp-action" href="{{ issue_domain }}?next={{ request.get_full_path|urlencode }}">{% translate '+ Domain credential' %}</a>
     {% endif %}
-    <a class="tp-action" href="{{ topology_table }}">{% translate 'Lifecycle management' %} ›</a>
 </div>
 <p>{{ device.get_device_type_display }} · {{ device.serial_number|default:"—" }}</p>
 <p class="tp-device-state">

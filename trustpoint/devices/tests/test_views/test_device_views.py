@@ -183,7 +183,7 @@ def test_opc_ua_gds_push_domain_credential_form_renders(
     if method == 'get':
         assert response.context['form']['uris'].value() == f'urn:trustpoint:opcua:{device.rfc_4122_uuid}'
     assert b'name="csrfmiddlewaretoken"' in response.content
-    clm_url = reverse('devices:devices_certificate_lifecycle_management', kwargs={'pk': device.pk})
+    clm_url = reverse('home:device', kwargs={'pk': device.pk})
     assert f'href="{clm_url}"'.encode() in response.content
     if method == 'post':
         assert response.context['form'].errors['uris']
@@ -265,7 +265,7 @@ def test_opc_ua_domain_credential_failure_returns_to_device(
     ):
         response = admin_client.post(url, data={'uris': 'urn:trustpoint:test-device', 'days': 7})
     assert response.status_code == HTTPStatus.FOUND
-    assert response.url == reverse('devices:devices_certificate_lifecycle_management', kwargs={'pk': device.pk})
+    assert response.url == reverse('home:device', kwargs={'pk': device.pk})
     assert not IssuedCredentialModel.objects.filter(device=device).exists()
 
 
@@ -302,7 +302,7 @@ def test_manual_profile_issuance_still_issues_application_credential(
     assert identity in response.content
     response = admin_client.post(url, data={})
     assert response.status_code == HTTPStatus.FOUND
-    assert response.url == reverse('devices:devices_certificate_lifecycle_management', kwargs={'pk': device.pk})
+    assert response.url == reverse('home:device', kwargs={'pk': device.pk})
     issued = IssuedCredentialModel.objects.get(device=device)
     assert issued.issued_credential_type == IssuedCredentialModel.IssuedCredentialType.APPLICATION_CREDENTIAL
     assert issued.common_name == 'Manual Application'
@@ -343,7 +343,7 @@ def test_manual_domain_credential_issuance_for_manual_onboarding(
     )
     response = admin_client.post(url, data={})
     assert response.status_code == HTTPStatus.FOUND
-    assert response.url == reverse('devices:devices_certificate_lifecycle_management', kwargs={'pk': device.pk})
+    assert response.url == reverse('home:device', kwargs={'pk': device.pk})
     issued = IssuedCredentialModel.objects.get(device=device)
     assert issued.issued_credential_type == IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL
     assert issued.common_name == 'Manual Domain'
@@ -664,10 +664,9 @@ class TestDeviceCreateNoOnboardingView:
         response = admin_client.post(url, data=post_data)
 
         # Should redirect on success
-        assert response.status_code == 302
-
-        # Check device was created
+        assert response.status_code == HTTPStatus.FOUND
         device = DeviceModel.objects.get(common_name='new-test-device')
+        assert response.url == reverse('home:device', kwargs={'pk': device.pk})
         assert device.serial_number == 'SN99999'
         assert device.domain == domain
         assert device.device_type == DeviceModel.DeviceType.GENERIC_DEVICE
@@ -719,6 +718,7 @@ class TestDeviceCreateOnboardingView:
         assert response.status_code == 302
 
         device = DeviceModel.objects.get(common_name='onboarding-device')
+        assert response.url == reverse('home:device', kwargs={'pk': device.pk})
         assert device.onboarding_config is not None
         assert device.device_type == DeviceModel.DeviceType.GENERIC_DEVICE
 

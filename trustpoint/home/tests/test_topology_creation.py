@@ -86,7 +86,8 @@ def test_new_device_reveal(admin_client: Client, domain_instance: dict[str, Any]
     assert len(expanded.context['device_rows']) == 27
     assert not expanded.context.get('outside_preview')
     assert expanded.context['via'] == 'issuer'
-    assert b'Open lifecycle management' in expanded.content
+    assert b'Open device' in expanded.content
+    assert reverse('home:device', args=[device.pk]).encode() in expanded.content
     preview = admin_client.get(scope, {'focus': device.pk, 'sort': 'name'})
     assert not preview.context['excluded']
     assert b'Reveal in this list' in preview.content

@@ -43,8 +43,8 @@ class DeviceSecretChangeView(UserPermissionRequiredMixin, PageContextMixin, Form
         return context
 
     def get_success_url(self) -> str:
-        """Return to the device's certificate lifecycle management page."""
-        return reverse('devices:devices_certificate_lifecycle_management', kwargs={'pk': self.kwargs['pk']})
+        """Return to the device's topology page."""
+        return reverse('home:device', kwargs={'pk': self.kwargs['pk']})
 
     def form_valid(self, form: ChangeDeviceSecretForm) -> HttpResponse:
         """Replace the secret, keeping lifecycle errors on this page."""

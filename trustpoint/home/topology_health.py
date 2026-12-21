@@ -37,7 +37,7 @@ class DeviceState(IntegerChoices):
     CRITICAL = 0, gettext_lazy('Critical')
     WARNING = 1, gettext_lazy('Warning')
     ACTIVE = 2, gettext_lazy('Active')
-    NEUTRAL = 3, gettext_lazy('Neutral')
+    NEUTRAL = 3, gettext_lazy('Unknown / Inactive')
 
 
 def _worst(records: QuerySet[Any], rank: Case) -> Subquery:

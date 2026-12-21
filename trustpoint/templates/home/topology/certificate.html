@@ -22,7 +22,7 @@
     {% if device_id %}
         <a class="tp-action" href="{% url 'home:issuance' device_id issuance_id %}{% querystring show=None %}">{% translate 'Issued credential' %} · #{{ issuance_id }} ›</a>
     {% else %}
-        {% translate 'Credential record' %} · #{{ credential }}
+        {% translate 'Key and certificate record' %} · #{{ credential }}
     {% endif %}
     {% if cert.pk == primary %}
         <strong>{% translate 'Primary certificate' %} · #{{ primary }}</strong>
@@ -37,7 +37,7 @@
         <summary>{% if credential %}{% translate 'Other recorded chain uses' %}{% else %}{% translate 'Recorded chain uses' %}{% endif %} ({{ matches }})</summary>
         {% for owner, leaf, positions, total in uses %}
             <div class="tp-row">
-                <a class="tp-action" href="{% url 'home:path_certificate' owner leaf cert.pk %}">{% translate 'Credential record' %} · #{{ owner }} ›</a>
+                <a class="tp-action" href="{% url 'home:path_certificate' owner leaf cert.pk %}">{% translate 'Key and certificate record' %} · #{{ owner }} ›</a>
                 <a class="tp-action" href="{% url 'home:path_certificate' owner leaf leaf %}">{% translate 'Primary certificate' %} · #{{ leaf }} ›</a>
                 <span>{% translate 'Chain position' %} {{ positions|join:", " }} / {{ total }}</span>
             </div>

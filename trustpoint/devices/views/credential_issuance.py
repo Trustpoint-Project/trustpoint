@@ -154,7 +154,7 @@ class AbstractNoOnboardingIssueNewApplicationCredentialView(
             The context data for the view.
         """
         context = super().get_context_data(**kwargs)
-        context['clm_url'] = f'{self.page_category}:{self.page_name}_certificate_lifecycle_management'
+        context['clm_url'] = 'home:device'
         context['next_url'] = _safe_next(self.request)
         context['heading'] = gettext_lazy('Issue New Application Credential')
         sections = []
@@ -271,7 +271,7 @@ class AbstractNoOnboardingIssueNewApplicationCredentialView(
     def _get_redirect_url(self) -> HttpResponseRedirect:
         if next_url := _safe_next(self.request):
             return HttpResponseRedirect(next_url)
-        return redirect(f'{self.page_category}:{self.page_name}_certificate_lifecycle_management', pk=self.object.pk)
+        return redirect('home:device', pk=self.object.pk)
 
     def get(self, request: HttpRequest, *_args: Any, **_kwargs: Any) -> HttpResponse:
         """Adds checks if the device is configured for no-onboarding and has a domain set.
@@ -434,7 +434,7 @@ class AbstractOnboardingIssueNewApplicationCredentialView(
             The context data for the view.
         """
         context = super().get_context_data(**kwargs)
-        context['clm_url'] = f'{self.page_category}:{self.page_name}_certificate_lifecycle_management'
+        context['clm_url'] = 'home:device'
         context['next_url'] = _safe_next(self.request)
         context['heading'] = gettext_lazy('Issue New Application Credential')
         sections = []
@@ -512,25 +512,19 @@ class OpcUaGdsPushOnboardingIssueNewApplicationCredentialView(AbstractOnboarding
         if not self.object.onboarding_config:
             err_msg = gettext_lazy('Device is not configured for onboarding')
             messages.warning(request, err_msg)
-            return redirect(
-                f'{self.page_category}:{self.page_name}_certificate_lifecycle_management', pk=self.object.pk
-            )
+            return redirect('home:device', pk=self.object.pk)
 
         if not self.object.onboarding_config.get_pki_protocols():
             err_msg = gettext_lazy(
                 'All PKI protocols for this device to request application certificates are disabled.'
             )
             messages.warning(request, err_msg)
-            return redirect(
-                f'{self.page_category}:{self.page_name}_certificate_lifecycle_management', pk=self.object.pk
-            )
+            return redirect('home:device', pk=self.object.pk)
 
         if not self.object.domain:
             err_msg = gettext_lazy('No domain is configured for this device.')
             messages.warning(request, err_msg)
-            return redirect(
-                f'{self.page_category}:{self.page_name}_certificate_lifecycle_management', pk=self.object.pk
-            )
+            return redirect('home:device', pk=self.object.pk)
 
         # If CMP or EST are enabled, show the protocol selection page
         if self.object.onboarding_config.has_pki_protocol(
@@ -576,16 +570,14 @@ class AbstractIssueCredentialView[FormClass: forms.Form](
         if 'form' not in kwargs:
             context['form'] = self.form_class(**self.get_form_kwargs())
 
-        context['clm_url'] = f'devices:{self.page_name}_certificate_lifecycle_management'
+        context['clm_url'] = 'home:device'
         context['next_url'] = _safe_next(self.request)
         context['back_url'] = context['next_url'] or reverse(context['clm_url'], kwargs={'pk': self.object.pk})
         return context
 
     def get_success_url(self) -> str:
         """Return to the device after successful issuance."""
-        return _safe_next(self.request) or reverse(
-            f'devices:{self.page_name}_certificate_lifecycle_management', kwargs={'pk': self.object.pk}
-        )
+        return _safe_next(self.request) or reverse('home:device', kwargs={'pk': self.object.pk})
 
     def get_form_kwargs(self) -> dict[str, Any]:
         """This method adds the concerning device model to the form kwargs and returns them.
@@ -639,11 +631,7 @@ class AbstractIssueCredentialView[FormClass: forms.Form](
             except Exception as e:  # noqa: BLE001
                 messages.error(request, f'Failed to issue {self.friendly_name}: {e}')
                 return HttpResponseRedirect(
-                    _safe_next(request)
-                    or reverse(
-                        f'devices:{self.page_name}_certificate_lifecycle_management',
-                        kwargs={'pk': self.object.pk},
-                    )
+                    _safe_next(request) or reverse('home:device', kwargs={'pk': self.object.pk})
                 )
             return HttpResponseRedirect(self.get_success_url())
 
