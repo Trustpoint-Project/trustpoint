@@ -14,6 +14,7 @@ from . import (
     topology_creation,
     topology_panels,
     topology_renewal,
+    topology_revocation,
     topology_workflows,
     views,
 )
@@ -40,6 +41,7 @@ urlpatterns = [
     path('topology/devices/', topology.devices, name='devices'),
     path('topology/devices/<int:pk>/', topology.device, name='device'),
     path('topology/workflows/new/', topology_workflows.create_workflow, name='new_workflow'),
+    path('topology/revoke/', topology_revocation.revoke_scope, name='revoke_scope'),
     path(
         'topology/devices/<int:device_id>/credentials/<int:pk>/renew/',
         topology_renewal.renew_credential,

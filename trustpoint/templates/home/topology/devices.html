@@ -26,6 +26,9 @@
             {% if perms.users.manage_workflows %}
                 <a class="tp-action tp-subtle" href="{% url 'home:new_workflow' %}?scope=domain&amp;pk={{ domain.pk }}">{% translate 'Workflows' %}</a>
             {% endif %}
+            {% if perms.users.revoke_certificates %}
+                <a class="tp-action tp-subtle tp-critical" href="{% url 'home:revoke_scope' %}?scope=domain&amp;pk={{ domain.pk }}">{% translate 'Revoke all' %}</a>
+            {% endif %}
             {% include "home/topology/domain_gear.html" %}
         {% else %}
             <h1>{% translate 'All devices' %}</h1>

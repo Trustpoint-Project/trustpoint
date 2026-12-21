@@ -23,6 +23,9 @@
     {% if perms.users.manage_workflows %}
         <a class="tp-action tp-subtle" href="{% url 'home:new_workflow' %}?scope=device&amp;pk={{ device.pk }}">{% translate 'Workflows' %}</a>
     {% endif %}
+    {% if perms.users.revoke_certificates %}
+        <a class="tp-action tp-subtle tp-critical" href="{% url 'home:revoke_scope' %}?scope=device&amp;pk={{ device.pk }}">{% translate 'Revoke all' %}</a>
+    {% endif %}
 </div>
 <p>{{ device.get_device_type_display }} · {{ device.serial_number|default:"—" }}</p>
 <p class="tp-device-state">

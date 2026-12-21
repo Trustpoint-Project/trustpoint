@@ -21,6 +21,9 @@
         {% if perms.users.manage_workflows %}
             <a class="tp-action tp-subtle" href="{% url 'home:new_workflow' %}?scope=ca&amp;pk={{ ca.pk }}">{% translate 'Workflows' %}</a>
         {% endif %}
+        {% if perms.users.revoke_certificates %}
+            <a class="tp-action tp-subtle tp-critical" href="{% url 'home:revoke_scope' %}?scope=ca&amp;pk={{ ca.pk }}">{% translate 'Revoke all' %}</a>
+        {% endif %}
         {% include "home/topology/ca_gear.html" %}
     </div>
     <h2>{% if external %}{% translate 'External authority' %}{% else %}{% translate 'Records managed by this instance' %}{% endif %}</h2>

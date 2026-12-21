@@ -61,6 +61,7 @@
 .tp-action:hover { background-color: var(--bs-secondary-bg); color: var(--bs-body-color); }
 .tp-action.tp-subtle { color: var(--bs-secondary-color); font-size: .9rem; }
 .tp-action.tp-subtle:hover { color: var(--bs-body-color); }
+.tp-action.tp-subtle.tp-critical { color: var(--tp-critical); }
 .tp-action[aria-disabled="true"] { color: var(--bs-secondary-color); opacity: .65; cursor: default; }
 .tp-action[aria-disabled="true"]:hover { background-color: transparent; color: var(--bs-secondary-color); }
 .topology { max-width: 90rem; margin-inline: auto; overflow-wrap: anywhere; }

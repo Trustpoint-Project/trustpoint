@@ -1,0 +1,33 @@
+{% extends "home/topology/base.html" %}
+{% load i18n crispy_forms_tags %}
+{% block trail %}
+    <a href="{% url 'home:overview' %}">{% translate 'Overview' %}</a>
+    <span>{{ scope_name }}</span>
+{% endblock %}
+{% block canvas %}
+<div class="tp-row">
+    <h1>{% translate 'Revoke all' %} · {{ scope_name }}</h1>
+    <a class="tp-action" href="{{ back_url }}">← {% translate 'Back' %}</a>
+</div>
+<p class="tp-relation">{% translate 'Review the scope before revoking its active certificates.' %}</p>
+<section class="tp-boundary">
+    <dl class="tp-protocols">
+        <dt>{{ count_label }}</dt>
+        <dd>{{ count }}</dd>
+    </dl>
+    {% if remote_message %}
+        <p class="tp-relation">{{ remote_message }}</p>
+    {% endif %}
+    <p class="tp-critical">{% translate 'Revocation is permanent. This action cannot be undone.' %}</p>
+    <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="scope" value="{{ kind }}">
+        <input type="hidden" name="pk" value="{{ scope.pk }}">
+        {{ form|crispy }}
+        <div class="tp-row mt-3">
+            <a class="btn btn-secondary" href="{{ back_url }}">{% translate 'Cancel' %}</a>
+            <button class="btn btn-danger" type="submit" {% if count == 0 %}disabled{% endif %}>{% translate 'Revoke all' %}</button>
+        </div>
+    </form>
+</section>
+{% endblock %}

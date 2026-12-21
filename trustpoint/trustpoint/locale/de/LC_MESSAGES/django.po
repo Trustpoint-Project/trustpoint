@@ -6286,6 +6286,45 @@ msgstr "Workflow erstellen"
 msgid "Create a scoped workflow from a template."
 msgstr "Einen bereichsbezogenen Workflow aus einer Vorlage erstellen."
 
+msgid "Active certificates"
+msgstr "Aktive Zertifikate"
+
+msgid "Active credentials"
+msgstr "Aktive Berechtigungen"
+
+msgid "Review the scope before revoking its active certificates."
+msgstr "Prüfen Sie den Bereich, bevor Sie seine aktiven Zertifikate widerrufen."
+
+msgid "Revoke all"
+msgstr "Alle widerrufen"
+
+msgid "Revocation is permanent. This action cannot be undone."
+msgstr "Der Widerruf ist dauerhaft. Diese Aktion kann nicht rückgängig gemacht werden."
+
+msgid "One remote RA credential is managed by its remote CA and will not be revoked."
+msgstr "Eine Remote-RA-Berechtigung wird von ihrer Remote-CA verwaltet und nicht widerrufen."
+
+#, python-format
+msgid "%(count)d remote RA credentials are managed by their remote CA and will not be revoked."
+msgstr "%(count)d Remote-RA-Berechtigungen werden von ihrer Remote-CA verwaltet und nicht widerrufen."
+
+msgid "No credentials were revoked."
+msgstr "Es wurden keine Berechtigungen widerrufen."
+
+msgid "Successfully revoked one active certificate."
+msgstr "Ein aktives Zertifikat erfolgreich widerrufen."
+
+#, python-format
+msgid "Successfully revoked %(count)d active certificates."
+msgstr "%(count)d aktive Zertifikate erfolgreich widerrufen."
+
+msgid "Successfully revoked one active credential."
+msgstr "Eine aktive Berechtigung erfolgreich widerrufen."
+
+#, python-format
+msgid "Successfully revoked %(count)d active credentials."
+msgstr "%(count)d aktive Berechtigungen erfolgreich widerrufen."
+
 msgid "Choose a workflow template."
 msgstr "Wählen Sie eine Workflow-Vorlage."
 
@@ -6527,9 +6566,6 @@ msgstr "Erneuert Berechtigung"
 
 #~ msgid "The provided password is not valid."
 #~ msgstr "Das angegebene Passwort ist ungültig."
-
-#~ msgid "No credentials were revoked."
-#~ msgstr "Es wurden keine Credentials widerrufen."
 
 #~ msgid "Import a new truststore prior to configuring a new pattern"
 #~ msgstr "Vor dem Anlegen eines Musters einen neuen Truststore importieren"
