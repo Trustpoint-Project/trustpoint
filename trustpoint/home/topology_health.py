@@ -52,7 +52,7 @@ def with_device_state(records: QuerySet[DeviceModel], selected_state: str, as_of
         prefix='credential__certificate__', as_of=as_of, expiry_days=DEVICE_EXPIRY_DAYS
     )
     certificate = Case(
-        When(conditions['revoked'] | conditions['expired'], then=Value(DeviceState.CRITICAL)),
+        When(conditions['expired'], then=Value(DeviceState.CRITICAL)),
         When(conditions['expiring'] | conditions['not_yet_valid'], then=Value(DeviceState.WARNING)),
         When(conditions['valid'], then=Value(DeviceState.ACTIVE)),
         default=Value(DeviceState.NEUTRAL),
@@ -227,6 +227,9 @@ def device_state_conditions(
         'valid': DeviceState.ACTIVE,
     }
     for card in cards:
+        if card['health'] == 'revoked':
+            states.append(DeviceState.NEUTRAL)
+            continue
         state = card_states.get(card['severity'], DeviceState.NEUTRAL)
         states.append(state)
         if state in (DeviceState.CRITICAL, DeviceState.WARNING):

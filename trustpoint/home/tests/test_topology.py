@@ -17,7 +17,7 @@ from django.utils import timezone
 from devices.models import DeviceModel
 from home.topology_health import DeviceState
 from onboarding.models import OnboardingConfigModel, OnboardingProtocol, OnboardingStatus
-from pki.models import CaModel, CertificateModel
+from pki.models import CaModel, CertificateModel, RevokedCertificateModel
 from pki.tests.credential_helpers import issue_test_credential
 from pki.util.x509 import CertificateGenerator
 
@@ -135,6 +135,26 @@ def test_filtered_ca_table_keeps_children(admin_client: Client, issuing_ca_insta
         assert parent.unique_name.encode() in response.content
     assert admin_client.get(url, {'record': 'invalid'}).status_code == HTTPStatus.NOT_FOUND
     assert admin_client.get(url, {'scope': 'unknown'}).status_code == HTTPStatus.NOT_FOUND
+
+
+def test_revoked_credential_does_not_make_device_critical(
+    admin_client: Client, tls_client_credential_instance: dict[str, Any]
+) -> None:
+    """Revoking an old credential is normal lifecycle work, not a device health failure."""
+    data = tls_client_credential_instance
+    device, issued = data['device'], data['issued_credential']
+    RevokedCertificateModel.objects.create(certificate=issued.credential.certificate)
+    url = reverse('home:device', args=[device.pk])
+    revoked_only = admin_client.get(url)
+    assert revoked_only.context['device_state'] != DeviceState.CRITICAL
+    assert not any('Revoked' in reason['text'] for reason in revoked_only.context['state_reasons'])
+
+    issue_test_credential(device, 'tls_client', common_name='Replacement client')
+    with_replacement = admin_client.get(url)
+    assert with_replacement.context['device_state'] == DeviceState.ACTIVE
+    assert not any('Revoked' in reason['text'] for reason in with_replacement.context['state_reasons'])
+    active_devices = admin_client.get(reverse('home:devices'), {'state': str(DeviceState.ACTIVE.value)})
+    assert device in list(active_devices.context['records'])
 
 
 def test_pending_onboarding_is_neutral(admin_client: Client, domain_instance: dict[str, Any]) -> None:
