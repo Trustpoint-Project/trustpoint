@@ -25,6 +25,7 @@ from django.views.decorators.vary import vary_on_headers
 from devices.models import DeviceModel
 from devices.presentation import application_credential_route, domain_credential_route
 from devices.views.clm import clm_device_context, save_clm_device_form
+from management.models import NotificationModel, NotificationStatus
 from onboarding.models import OnboardingProtocol
 from pki.models import CaModel, DomainModel, IssuedCredentialModel
 from users.permissions import AppPermissions as Perm
@@ -235,10 +236,11 @@ def authority(request: HttpRequest, pk: int) -> HttpResponse:
     group = 'external' if external else ('management' if ca.is_management_ca else 'issuing')
     table = reverse('pki:cas', query={'record': pk})
     related = {table: ca.unique_name, reverse('pki:crls', query={'ca': pk}): _('CRLs')}
+    health = authority_summaries(CaModel.objects.filter(pk=pk), now)[pk]
     context: dict[str, Any] = {
         'ca': ca,
         'accepts_child': accepts_child(ca),
-        'health': authority_summaries(CaModel.objects.filter(pk=pk), now)[pk],
+        'health': health,
         'group': group,
         'external': external,
         'legacy_root': CaModel.CaTypeChoice.AUTOGEN_ROOT,
@@ -249,6 +251,7 @@ def authority(request: HttpRequest, pk: int) -> HttpResponse:
         'related_tables': related,
         'topology_table': table,
     }
+    context.update(_health_notification_links(request, ca, health.state))
     if (
         request.user.has_perm(Perm.MANAGE_DOMAINS)
         and ca.can_issue_endpoint_certificates
@@ -290,6 +293,24 @@ def _domain_collection(request: HttpRequest, records: QuerySet[DomainModel], now
     shown = DomainModel.objects.filter(pk__in=[item.pk for item in context['records']])
     context['summaries'] = domain_summaries(request, shown, now)
     return context
+
+
+def _health_notification_links(request: HttpRequest, ca: CaModel, state: DeviceState) -> dict[str, Any]:
+    """Link an authority warning to its open notification or a CA-filtered list."""
+    if state not in (DeviceState.WARNING, DeviceState.CRITICAL) or not request.user.has_perm(Perm.MANAGE_NOTIFICATIONS):
+        return {}
+    notifications = NotificationModel.objects.filter(issuing_ca_id=ca.pk).exclude(
+        statuses__status=NotificationStatus.StatusChoices.SOLVED
+    )
+    count = notifications.count()
+    if count == 0:
+        return {}
+    if count == 1:
+        notification_pk = notifications.values_list('pk', flat=True).first()
+        url = reverse('management:notification_details', args=[notification_pk])
+    else:
+        url = reverse('management:notifications', query={'issuing_ca': ca.pk})
+    return {'health_notification_url': url, 'health_notification_count': count}
 
 
 @permission_required(Perm.MANAGE_DOMAINS, raise_exception=True)

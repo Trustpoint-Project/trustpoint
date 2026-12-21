@@ -6165,6 +6165,21 @@ msgstr "Ausgestelltes Credential"
 msgid "Open device"
 msgstr "Gerät öffnen"
 
+msgid "1-to-1 Agent"
+msgstr "1-zu-1-Agent"
+
+msgid "Add 1-to-1 agent"
+msgstr "1-zu-1-Agent hinzufügen"
+
+msgid "Agent OS Path"
+msgstr "Agent-OS-Pfad"
+
+msgid "The path where the agent will store certificates and keys (e.g., /etc/trustpoint or C:\\trustpoint)"
+msgstr "Der Pfad, unter dem der Agent Zertifikate und Schlüssel speichert (z. B. /etc/trustpoint oder C:\\trustpoint)"
+
+msgid "Onboarding protocol: REST - Username & Password (fixed). PKI protocol: REST (fixed)."
+msgstr "Onboarding-Protokoll: REST – Benutzername & Passwort (fest). PKI-Protokoll: REST (fest)."
+
 msgid "Key and certificate record"
 msgstr "Schlüssel- und Zertifikatsdatensatz"
 

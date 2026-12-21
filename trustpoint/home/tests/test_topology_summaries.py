@@ -17,9 +17,10 @@ from devices.models import DeviceModel
 from home.tests.test_topology import sign_in
 from home.topology_health import DeviceState
 from home.topology_summaries import authority_summaries
-from management.models import SecurityConfig
+from management.models import NotificationModel, SecurityConfig
 from pki.models import CaModel, CertificateModel
 from pki.models.crl import CrlModel
+from pki.util.x509 import CertificateGenerator
 
 pytestmark = pytest.mark.django_db
 
@@ -144,3 +145,68 @@ def test_empty_ra_has_unknown_health(admin_client: Client) -> None:
     assert admin_client.get(reverse('home:overview')).context['issuing_states'] == {DeviceState.NEUTRAL: 1}
     page = admin_client.get(reverse('home:authorities', args=['issuing']))
     assert b'Unknown' in page.content
+
+
+def test_authority_warning_links_to_notifications(admin_client: Client, issuing_ca_instance: dict[str, Any]) -> None:
+    """A CA warning opens its single notification or the CA-filtered notification table."""
+    ca = issuing_ca_instance['issuing_ca']
+    records = CaModel.objects.filter(pk=ca.pk)
+    records.update(crl_cycle_enabled=True)
+    CrlModel.objects.filter(ca=ca).update(is_active=False)
+    first = NotificationModel.objects.create(
+        notification_source=NotificationModel.NotificationSource.ISSUING_CA,
+        notification_type=NotificationModel.NotificationTypes.WARNING,
+        message_type=NotificationModel.NotificationMessageType.CRL_EXPIRING,
+        message_data={'ca_name': ca.unique_name, 'next_update': '2026-12-31 00:00:00'},
+        issuing_ca=ca,
+    )
+    url = reverse('home:authority', args=[ca.pk])
+    response = admin_client.get(url)
+    assert response.context['health'].state == DeviceState.WARNING
+    assert response.context['health_notification_url'] == reverse('management:notification_details', args=[first.pk])
+    assert b'Notifications (1)' in response.content
+
+    second = NotificationModel.objects.create(
+        notification_source=NotificationModel.NotificationSource.ISSUING_CA,
+        notification_type=NotificationModel.NotificationTypes.WARNING,
+        message_type=NotificationModel.NotificationMessageType.CRL_EXPIRED,
+        message_data={'ca_name': ca.unique_name, 'next_update': '2026-12-20 00:00:00'},
+        issuing_ca=ca,
+    )
+    other_cert, _ = CertificateGenerator.create_root_ca('Other CA')
+    other_ca = CaModel.create_keyless_ca('Other CA', other_cert)
+    NotificationModel.objects.create(
+        notification_source=NotificationModel.NotificationSource.ISSUING_CA,
+        notification_type=NotificationModel.NotificationTypes.WARNING,
+        message_type=NotificationModel.NotificationMessageType.CRL_EXPIRED,
+        message_data={'ca_name': other_ca.unique_name, 'next_update': '2026-12-20 00:00:00'},
+        issuing_ca=other_ca,
+    )
+    response = admin_client.get(url)
+    filtered = reverse('management:notifications', query={'issuing_ca': ca.pk})
+    assert response.context['health_notification_count'] == 2
+    assert response.context['health_notification_url'] == filtered
+    assert b'Notifications (2)' in response.content
+    notifications = admin_client.get(filtered)
+    assert {item.pk for item in notifications.context['notifications']} == {first.pk, second.pk}
+
+
+def test_authority_notification_link_requires_permission(
+    client: Client, django_user_model: Any, issuing_ca_instance: dict[str, Any]
+) -> None:
+    """CA access alone does not expose notification destinations."""
+    ca = issuing_ca_instance['issuing_ca']
+    CaModel.objects.filter(pk=ca.pk).update(crl_cycle_enabled=True)
+    CrlModel.objects.filter(ca=ca).update(is_active=False)
+    NotificationModel.objects.create(
+        notification_source=NotificationModel.NotificationSource.ISSUING_CA,
+        notification_type=NotificationModel.NotificationTypes.WARNING,
+        message_type=NotificationModel.NotificationMessageType.CRL_EXPIRING,
+        message_data={'ca_name': ca.unique_name, 'next_update': '2026-12-31 00:00:00'},
+        issuing_ca=ca,
+    )
+    sign_in(client, django_user_model, 'manage_cas')
+    response = client.get(reverse('home:authority', args=[ca.pk]))
+    assert response.status_code == HTTPStatus.OK
+    assert 'health_notification_url' not in response.context
+    assert b'Notifications (1)' not in response.content

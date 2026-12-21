@@ -180,6 +180,13 @@
         event.preventDefault();
         confirmLeave(leave);
     });
+    panel.addEventListener('click', event => {
+        if (event.target !== panel) return;
+        const rect = panel.getBoundingClientRect();
+        if (event.clientX >= rect.left && event.clientX <= rect.right
+            && event.clientY >= rect.top && event.clientY <= rect.bottom) return;
+        confirmLeave(leave);
+    });
     panel.querySelectorAll('[data-close-panel]').forEach(button => {
         button.addEventListener('click', () => confirmLeave(leave));
     });

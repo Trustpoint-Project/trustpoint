@@ -50,14 +50,14 @@
 
                 {% if unread_only %}
                     <a
-                        href="{% url 'management:notifications' %}"
+                        href="{% querystring unread_only=None %}"
                         class="btn btn-sm btn-outline-secondary"
                     >
                         {% trans 'Show All' %}
                     </a>
                 {% else %}
                     <a
-                        href="{% url 'management:notifications' %}?unread_only=1"
+                        href="{% querystring unread_only=1 %}"
                         class="btn btn-sm btn-outline-secondary"
                     >
                         {% trans 'Show Only Unread' %}

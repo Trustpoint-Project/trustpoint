@@ -6,8 +6,10 @@
         {% url 'home:create_device' domain.pk 'onboarding' as onboard %}
         {% url 'home:create_device' domain.pk 'manual' as manual %}
         {% url 'home:create_device' domain.pk 'gds' as gds %}
+        {% url 'home:create_device' domain.pk 'agent' as agent %}
         <a class="dropdown-item" id="add-onboarding" data-create data-panel="{{ onboard }}" href="{{ onboard }}" aria-label="{% translate 'Add device with onboarding' %} · {{ domain.unique_name }}">{% translate 'With onboarding' %}</a>
         <a class="dropdown-item" id="add-manual" data-create data-panel="{{ manual }}" href="{{ manual }}" aria-label="{% translate 'Add device without onboarding' %} · {{ domain.unique_name }}">{% translate 'Without onboarding' %}</a>
         <a class="dropdown-item" id="add-gds" data-create data-panel="{{ gds }}" href="{{ gds }}" aria-label="{% translate 'Add OPC UA GDS Push device' %} · {{ domain.unique_name }}">{% translate 'OPC UA GDS Push' %}</a>
+        <a class="dropdown-item" id="add-agent" data-create data-panel="{{ agent }}" href="{{ agent }}" aria-label="{% translate 'Add 1-to-1 agent' %} · {{ domain.unique_name }}">{% translate '1-to-1 Agent' %}</a>
     </div>
 </div>

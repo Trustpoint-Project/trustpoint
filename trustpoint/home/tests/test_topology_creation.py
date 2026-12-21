@@ -11,9 +11,11 @@ from bs4 import BeautifulSoup
 from django.test import Client
 from django.urls import reverse
 
+from agents.models import TrustpointAgent
 from devices.models import DeviceModel, NoOnboardingPkiProtocol
 from home.tests.test_topology import sign_in
 from management.models import SecurityConfig
+from onboarding.models import OnboardingPkiProtocol, OnboardingProtocol
 from pki.models import CaModel, DomainModel
 
 pytestmark = pytest.mark.django_db
@@ -40,7 +42,7 @@ def test_domain_from_issuer(admin_client: Client, issuing_ca_instance: dict[str,
     assert admin_client.post(url, {'unique_name': 'Rejected'}).status_code == HTTPStatus.NOT_FOUND
 
 
-@pytest.mark.parametrize('method', ['manual', 'onboarding', 'gds'])
+@pytest.mark.parametrize('method', ['manual', 'onboarding', 'gds', 'agent'])
 def test_device_form_scope(admin_client: Client, domain_instance: dict[str, Any], method: str) -> None:
     """All setup methods require the active domain on both requests."""
     domain = domain_instance['domain']
@@ -53,6 +55,34 @@ def test_device_form_scope(admin_client: Client, domain_instance: dict[str, Any]
     assert 'common_name' in invalid.json()['fields']
     DomainModel.objects.filter(pk=domain.pk).update(is_active=False)
     assert admin_client.post(url, {}).status_code == HTTPStatus.NOT_FOUND
+
+
+def test_new_agent_via_domain_device_menu(admin_client: Client, domain_instance: dict[str, Any]) -> None:
+    """The domain + Device menu offers 1-to-1 agent creation bound to that domain."""
+    domain = domain_instance['domain']
+    SecurityConfig.objects.create(permitted_onboarding_protocols=[OnboardingProtocol.REST_USERNAME_PASSWORD.value])
+    detail = admin_client.get(reverse('home:domain', args=[domain.pk]))
+    url = reverse('home:create_device', args=[domain.pk, 'agent'])
+    page = BeautifulSoup(detail.content, 'html.parser')
+    assert page.select_one(f'#add-agent[data-panel="{url}"]')
+    response = admin_client.post(
+        url,
+        {
+            'domain': '9999999',
+            'common_name': 'agent-one',
+            'serial_number': 'SN-AGENT',
+            'agent_os_path': '/var/lib/trustpoint',
+            'onboarding_protocol': str(OnboardingProtocol.REST_USERNAME_PASSWORD.value),
+            'onboarding_pki_protocols': [str(OnboardingPkiProtocol.REST.value)],
+        },
+        headers=PANEL,
+    )
+    assert response.status_code == HTTPStatus.CREATED
+    device = DeviceModel.objects.get(common_name='agent-one')
+    assert device.device_type == DeviceModel.DeviceType.AGENT_ONE_TO_ONE
+    assert device.domain_id == domain.pk
+    agent = TrustpointAgent.objects.get(device=device)
+    assert agent.os_path == '/var/lib/trustpoint'
 
 
 def test_new_device_reveal(admin_client: Client, domain_instance: dict[str, Any]) -> None:

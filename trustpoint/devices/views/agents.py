@@ -38,6 +38,37 @@ from users.models import TrustpointUser
 from users.permissions import AppPermissions
 
 
+def create_one_to_one_agent(form: AgentOnboardingCreateForm, actor: TrustpointUser | None) -> DeviceModel:
+    """Persist a 1-to-1 agent device, its agent record and default profile assignment."""
+    with transaction.atomic():
+        device = form.save(device_type=DeviceModel.DeviceType.AGENT_ONE_TO_ONE)
+        agent_uuid = uuid.uuid4().hex.upper()
+        agent_os_path = form.cleaned_data.get('agent_os_path', '/etc/trustpoint')
+        agent = TrustpointAgent.objects.create(
+            name=device.common_name,
+            agent_id=agent_uuid,
+            device=device,
+            os_path=agent_os_path,
+        )
+        default_wf = AgentProfileDefinition.objects.filter(name='Domain Credential Update', is_active=True).first()
+        if default_wf is not None:
+            AgentAssignedProfile.objects.get_or_create(
+                agent=agent,
+                workflow_definition=default_wf,
+                defaults={
+                    'renewal_threshold_days': 30,
+                    'next_certificate_update_scheduled': timezone.now() + timedelta(days=1),
+                },
+            )
+        AuditLog.create_entry(
+            operation_type=AuditLog.OperationType.DEVICE_ADDED,
+            target=device,
+            target_display=f'Device: {device.common_name}',
+            actor=actor,
+        )
+    return device
+
+
 class AgentTableView(AbstractDeviceTableView):
     """Table View listing devices that are registered as automation agents (1-to-1)."""
 
@@ -114,37 +145,7 @@ class AgentCreateOneToOneOnboardingView(
         actor = self.request.user if isinstance(self.request.user, TrustpointUser) else None
         form.actor = actor  # type: ignore[attr-defined]
         try:
-            with transaction.atomic():
-                self.object = form.save(device_type=DeviceModel.DeviceType.AGENT_ONE_TO_ONE)
-                agent_uuid = uuid.uuid4().hex.upper()
-                agent_os_path = form.cleaned_data.get('agent_os_path', '/etc/trustpoint')
-                agent = TrustpointAgent.objects.create(
-                    name=self.object.common_name,
-                    agent_id=agent_uuid,
-                    device=self.object,
-                    os_path=agent_os_path,
-                )
-
-                default_wf = AgentProfileDefinition.objects.filter(
-                    name='Domain Credential Update', is_active=True
-                ).first()
-                if default_wf is not None:
-                    AgentAssignedProfile.objects.get_or_create(
-                        agent=agent,
-                        workflow_definition=default_wf,
-                        # Give the freshly onboarded credential a short grace period. The first
-                        # acknowledgement then schedules the next renewal from the certificate expiry.
-                        defaults={
-                            'renewal_threshold_days': 30,
-                            'next_certificate_update_scheduled': timezone.now() + timedelta(days=1),
-                        },
-                    )
-                AuditLog.create_entry(
-                    operation_type=AuditLog.OperationType.DEVICE_ADDED,
-                    target=self.object,
-                    target_display=f'Device: {self.object.common_name}',
-                    actor=actor,
-                )
+            self.object = create_one_to_one_agent(form, actor)
         except (ValidationError, ValueError) as exc:
             form.add_error(None, exc if isinstance(exc, ValidationError) else str(exc))
             return self.form_invalid(form)

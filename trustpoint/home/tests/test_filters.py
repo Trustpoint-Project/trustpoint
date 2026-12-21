@@ -55,6 +55,16 @@ class NotificationFilterTests(TestCase):
 
         assert result == self.queryset
 
+    def test_filter_by_issuing_ca(self) -> None:
+        """Filter notifications by an issuing CA primary key."""
+        mock_queryset = Mock()
+        mock_queryset.filter.return_value = mock_queryset
+
+        NotificationFilter.filter_by_issuing_ca(mock_queryset, 'field', '18')
+
+        mock_queryset.filter.assert_called_once_with(issuing_ca_id=18)
+        assert NotificationFilter.filter_by_issuing_ca(self.queryset, 'field', 'invalid') is self.queryset
+
     def test_filter_by_date_range_today(self) -> None:
         """Test filter_by_date_range with 'today' value."""
         mock_queryset = Mock()
@@ -113,3 +123,4 @@ class NotificationFilterTests(TestCase):
         assert NotificationFilter.Meta.model == NotificationModel
         assert 'notification_type' in NotificationFilter.Meta.fields
         assert 'notification_source' in NotificationFilter.Meta.fields
+        assert 'issuing_ca' in NotificationFilter.Meta.fields

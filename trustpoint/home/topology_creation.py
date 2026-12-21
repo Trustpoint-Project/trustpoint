@@ -10,17 +10,24 @@ from typing import TYPE_CHECKING, Any
 
 from django import forms
 from django.contrib import messages
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.http import Http404, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils.translation import gettext as _
 
-from devices.forms import NoOnboardingCreateForm, OnboardingCreateForm, OpcUaGdsPushCreateForm
+from devices.forms import (
+    AgentOnboardingCreateForm,
+    NoOnboardingCreateForm,
+    OnboardingCreateForm,
+    OpcUaGdsPushCreateForm,
+)
 from devices.models import DeviceModel
+from devices.views.agents import create_one_to_one_agent
 from devices.views.device_create import DeviceCreateView
 from pki.views.domains import DomainCreateView
 from trustpoint.views.base import UserPermissionRequiredMixin
+from users.models import TrustpointUser
 from users.permissions import AppPermissions as Perm
 
 if TYPE_CHECKING:
@@ -83,7 +90,12 @@ class CreateDevice(DeviceCreateView):
 
     def get_form_class(self) -> type[forms.Form]:
         """Only offer setup methods supported by the device creation flow."""
-        methods = {'onboarding': OnboardingCreateForm, 'manual': NoOnboardingCreateForm, 'gds': OpcUaGdsPushCreateForm}
+        methods = {
+            'onboarding': OnboardingCreateForm,
+            'manual': NoOnboardingCreateForm,
+            'gds': OpcUaGdsPushCreateForm,
+            'agent': AgentOnboardingCreateForm,
+        }
         method = methods.get(self.kwargs['method'])
         if method is None:
             raise Http404
@@ -108,10 +120,25 @@ class CreateDevice(DeviceCreateView):
         }
         return form
 
+    def _save_and_audit(self, form: forms.Form, device_type: DeviceModel.DeviceType) -> bool:
+        """Persist an agent with its linked agent record, otherwise reuse device creation."""
+        if not isinstance(form, AgentOnboardingCreateForm):
+            return super()._save_and_audit(form, device_type)
+        actor = self.request.user if isinstance(self.request.user, TrustpointUser) else None
+        form.actor = actor  # type: ignore[attr-defined]
+        try:
+            self.object = create_one_to_one_agent(form, actor)
+        except (ValidationError, ValueError) as exc:
+            form.add_error(None, exc if isinstance(exc, ValidationError) else str(exc))
+            return False
+        return True
+
     def form_valid(self, form: forms.Form) -> HttpResponse:
         """Save through the standard device creation transaction and audit log."""
         kind = (
-            DeviceModel.DeviceType.OPC_UA_GDS_PUSH
+            DeviceModel.DeviceType.AGENT_ONE_TO_ONE
+            if isinstance(form, AgentOnboardingCreateForm)
+            else DeviceModel.DeviceType.OPC_UA_GDS_PUSH
             if isinstance(form, OpcUaGdsPushCreateForm)
             else DeviceModel.DeviceType.GENERIC_DEVICE
         )
