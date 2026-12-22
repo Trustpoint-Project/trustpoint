@@ -1,7 +1,6 @@
 {% extends "home/topology/base.html" %}
 {% load i18n %}
 {% block trail %}
-    <a href="{% url 'home:overview' %}">{% translate 'Overview' %}</a>
     <a href="{% url 'home:authorities' 'all' %}">{% translate 'Certificate authorities' %}</a>
     <span>{% translate 'Add new CA' %}</span>
 {% endblock %}

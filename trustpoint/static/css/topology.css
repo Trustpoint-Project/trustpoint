@@ -292,10 +292,13 @@ a.tp-tile:hover, a.tp-node:hover { border-color: var(--bs-body-color); }
     .tp-tree-managed-boundary { padding: 1rem; }
 }
 .tp-card-actions { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: .25rem; }
-.tp-workflow-form { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-top: 1rem; }
-.tp-workflow-form .form-control, .tp-workflow-form .form-select { min-height: 2.75rem; flex: 1 1 14rem; max-width: 28rem; }
-.tp-workflow-field { flex: 1 1 14rem; max-width: 28rem; }
-.tp-workflow-field .form-control { width: 100%; max-width: none; }
+.tp-workflow-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .75rem; margin-top: 1rem; }
+.tp-workflow-form .form-control, .tp-workflow-form .form-select { min-height: 2.75rem; }
+.tp-workflow-field { flex: 1 1 14rem; max-width: 28rem; display: flex; flex-direction: column; gap: .35rem; }
+.tp-workflow-field[hidden] { display: none; }
+.tp-workflow-field .form-label { margin: 0; color: var(--bs-secondary-color); font-size: .9rem; }
+.tp-workflow-field .form-control, .tp-workflow-field .form-select { width: 100%; max-width: none; }
+.tp-workflow-form > .btn { min-height: 2.75rem; }
 .tp-device-settings > summary { font-weight: 650; }
 .tp-device-settings-body { margin-top: 1rem; }
 .tp-device-links { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }

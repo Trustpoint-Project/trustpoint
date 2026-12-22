@@ -2,7 +2,6 @@
 {% load i18n %}
 {% load crispy_forms_filters %}
 {% block trail %}
-    <a href="{% url 'home:overview' %}">{% translate 'Overview' %}</a>
     <a href="{% url 'home:authorities' 'all' %}">{% translate 'Certificate authorities' %}</a>
     <span>{% translate 'Add new CA' %}</span>
 {% endblock %}

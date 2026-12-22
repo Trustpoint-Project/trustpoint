@@ -78,7 +78,6 @@
 {% endblock head %}
 
 {% block trail %}
-    <a href="{% url 'home:overview' %}">{% translate 'Overview' %}</a>
     <a href="{% url 'pki:certificates' %}">{% translate 'Certificates' %}</a>
     <span>{% if cert.common_name %}{{ cert.common_name }}{% else %}{{ cert.serial_number }}{% endif %}</span>
 {% endblock %}
