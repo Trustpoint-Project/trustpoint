@@ -32,27 +32,68 @@
                 <p class="tp-relation mb-0">{% translate 'Showing the first 500 objects per type. Open an object page for a specific shortcut.' %}</p>
             {% endif %}
         {% endif %}
-        <select class="form-select" name="template" required aria-label="{% translate 'Workflow template' %}">
+        <select id="workflow-template-select" class="form-select" name="template" required aria-label="{% translate 'Workflow template' %}">
             {% for template in workflow_templates %}
-                <option value="{{ template.key }}" title="{{ template.description }}">{{ template.title }}</option>
+                <option
+                    value="{{ template.key }}"
+                    title="{{ template.description }}"
+                    data-requires-recipient="{% if template.requires_recipient %}true{% else %}false{% endif %}"
+                    data-requires-webhook="{% if template.requires_webhook_url %}true{% else %}false{% endif %}"
+                >{{ template.title }}</option>
             {% endfor %}
         </select>
-        <input
-            type="email"
-            class="form-control"
-            name="recipient"
-            value="{{ workflow_recipient_default }}"
-            placeholder="{% translate 'Recipient email for mail workflows' %}"
-            aria-label="{% translate 'Recipient email' %}"
-        >
-        <input
-            type="url"
-            class="form-control"
-            name="webhook_url"
-            placeholder="{% translate 'Webhook URL for webhook workflows' %}"
-            aria-label="{% translate 'Webhook URL' %}"
-        >
+        <div class="tp-workflow-field" data-template-field="recipient" hidden>
+            <label class="form-label mb-1" for="workflow-recipient">{% translate 'Recipient email' %}</label>
+            <input
+                id="workflow-recipient"
+                type="email"
+                class="form-control"
+                name="recipient"
+                value="{{ workflow_recipient_default }}"
+                placeholder="{% translate 'Recipient email for mail workflows' %}"
+                aria-label="{% translate 'Recipient email' %}"
+            >
+        </div>
+        <div class="tp-workflow-field" data-template-field="webhook_url" hidden>
+            <label class="form-label mb-1" for="workflow-webhook-url">{% translate 'Webhook URL' %}</label>
+            <input
+                id="workflow-webhook-url"
+                type="url"
+                class="form-control"
+                name="webhook_url"
+                placeholder="{% translate 'Webhook URL for webhook workflows' %}"
+                aria-label="{% translate 'Webhook URL' %}"
+            >
+        </div>
         <button class="btn btn-primary" type="submit">{% translate 'Create workflow' %}</button>
     </form>
 </section>
+<script nonce="{{ csp_nonce }}">
+(function () {
+    var templateSelect = document.getElementById('workflow-template-select');
+    if (!templateSelect) return;
+    var fields = {
+        recipient: document.querySelector('[data-template-field="recipient"]'),
+        webhook_url: document.querySelector('[data-template-field="webhook_url"]'),
+    };
+
+    function syncFields() {
+        var option = templateSelect.options[templateSelect.selectedIndex];
+        var needsRecipient = option && option.dataset.requiresRecipient === 'true';
+        var needsWebhook = option && option.dataset.requiresWebhook === 'true';
+        Object.keys(fields).forEach(function (key) {
+            var field = fields[key];
+            var input = field && field.querySelector('input');
+            var visible = key === 'recipient' ? needsRecipient : needsWebhook;
+            if (!field || !input) return;
+            field.hidden = !visible;
+            input.disabled = !visible;
+            input.required = visible;
+        });
+    }
+
+    templateSelect.addEventListener('change', syncFields);
+    syncFields();
+})();
+</script>
 {% endblock %}

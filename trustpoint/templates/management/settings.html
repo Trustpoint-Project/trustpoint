@@ -22,7 +22,7 @@
   <div class="tp-settings-content">
 
     <div id="panel-security" class="tp-settings-panel">
-      <div class="tp-row mb-3"><a class="tp-action tp-subtle" href="{% url 'home:new_workflow' %}?scope=trustpoint&group=settings-security">{% trans "Workflows" %}</a></div>
+      <div class="tp-row mb-3"><a class="tp-action" href="{% url 'home:new_workflow' %}?scope=trustpoint&group=settings-security">{% trans "Workflows" %}</a></div>
       {% include 'management/includes/security_configuration.html' with form=security_form %}
     </div>
 
@@ -268,22 +268,22 @@
     </div>
 
     <div id="panel-log" class="tp-settings-panel">
-      <div class="tp-row mb-3"><a class="tp-action tp-subtle" href="{% url 'home:new_workflow' %}?scope=trustpoint">{% trans "Workflows" %}</a></div>
+      <div class="tp-row mb-3"><a class="tp-action" href="{% url 'home:new_workflow' %}?scope=trustpoint">{% trans "Workflows" %}</a></div>
       {% include 'management/includes/log_configuration.html' with form=logging_form %}
     </div>
 
     <div id="panel-notifications" class="tp-settings-panel">
-      <div class="tp-row mb-3"><a class="tp-action tp-subtle" href="{% url 'home:new_workflow' %}?scope=trustpoint&group=settings-notifications">{% trans "Workflows" %}</a></div>
+      <div class="tp-row mb-3"><a class="tp-action" href="{% url 'home:new_workflow' %}?scope=trustpoint&group=settings-notifications">{% trans "Workflows" %}</a></div>
       {% include 'management/includes/notification_configuration.html' with form=notification_form %}
     </div>
 
     <div id="panel-metrics" class="tp-settings-panel">
-      <div class="tp-row mb-3"><a class="tp-action tp-subtle" href="{% url 'home:new_workflow' %}?scope=trustpoint&group=settings-metrics">{% trans "Workflows" %}</a></div>
+      <div class="tp-row mb-3"><a class="tp-action" href="{% url 'home:new_workflow' %}?scope=trustpoint&group=settings-metrics">{% trans "Workflows" %}</a></div>
       {% include 'management/includes/metrics_configuration.html' with form=prometheus_form %}
     </div>
 
     <div id="panel-mcp" class="tp-settings-panel">
-      <div class="tp-row mb-3"><a class="tp-action tp-subtle" href="{% url 'home:new_workflow' %}?scope=trustpoint&group=settings-mcp">{% trans "Workflows" %}</a></div>
+      <div class="tp-row mb-3"><a class="tp-action" href="{% url 'home:new_workflow' %}?scope=trustpoint&group=settings-mcp">{% trans "Workflows" %}</a></div>
       {% include 'management/includes/mcp_server_configuration.html' %}
     </div>
 

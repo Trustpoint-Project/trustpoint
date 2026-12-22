@@ -294,6 +294,8 @@ a.tp-tile:hover, a.tp-node:hover { border-color: var(--bs-body-color); }
 .tp-card-actions { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: .25rem; }
 .tp-workflow-form { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-top: 1rem; }
 .tp-workflow-form .form-control, .tp-workflow-form .form-select { min-height: 2.75rem; flex: 1 1 14rem; max-width: 28rem; }
+.tp-workflow-field { flex: 1 1 14rem; max-width: 28rem; }
+.tp-workflow-field .form-control { width: 100%; max-width: none; }
 .tp-device-settings > summary { font-weight: 650; }
 .tp-device-settings-body { margin-top: 1rem; }
 .tp-device-links { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }

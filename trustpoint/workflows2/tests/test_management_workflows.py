@@ -114,6 +114,30 @@ def test_central_shortcut_lists_all_options(admin_client):
     assert 'name="target"' in content
     assert 'settings_mcp_activated_email' in content
     assert 'ca_crl_expired_notification' in content
+    assert 'data-requires-recipient="true"' in content
+    assert 'data-requires-webhook="true"' in content
+    assert 'data-template-field="recipient"' in content
+    assert 'data-template-field="webhook_url"' in content
+
+
+def test_management_workflow_shortcuts_are_visible(admin_client) -> None:
+    """Management pages expose their workflow shortcut in the page header."""
+    from django.test import Client
+
+    assert isinstance(admin_client, Client)
+    pages = {
+        reverse('management:tls'): 'group=tls',
+        reverse('management:role_management'): 'group=roles',
+        reverse('management:organization'): 'group=organizations',
+        reverse('management:user_management'): 'group=users',
+        reverse('management:user_authentication'): 'group=user-authentication',
+    }
+    for url, query in pages.items():
+        page = admin_client.get(url)
+        assert page.status_code == 200
+        content = page.content.decode()
+        assert reverse('home:new_workflow') in content
+        assert query in content
 
 
 def test_domain_and_ca_created_events(admin_client):

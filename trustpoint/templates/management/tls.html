@@ -9,13 +9,13 @@
     {# Header                                                      #}
     {# ============================================================ #}
     <div class="card-header">
-        <h1 class="mb-1">
-            {% trans 'TLS Certificates' %}
-        </h1>
+        <div class="tp-row">
+            <h1>{% trans 'TLS Certificates' %}</h1>
+            <a class="tp-action" href="{% url 'home:new_workflow' %}?scope=trustpoint&group=tls">{% trans 'Workflows' %} ›</a>
+        </div>
 
         <p class="mb-0 text-muted">
             {% trans 'Manage the TLS certificates available to Trustpoint and select the certificate used by the application.' %}
-            <a class="tp-action tp-subtle" href="{% url 'home:new_workflow' %}?scope=trustpoint&group=tls">{% trans 'Workflows' %}</a>
         </p>
     </div>
 
