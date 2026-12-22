@@ -6648,6 +6648,48 @@ msgstr "Webhook-URL für Webhook-Workflows"
 msgid "Showing the first 500 objects per type. Open an object page for a specific shortcut."
 msgstr "Die ersten 500 Objekte pro Typ werden angezeigt. Öffnen Sie eine Objektseite für eine bestimmte Verknüpfung."
 
+msgid "Trigger"
+msgstr "Auslöser"
+
+msgid "Tool"
+msgstr "Werkzeug"
+
+msgid "Mail"
+msgstr "E-Mail"
+
+msgid "Notification"
+msgstr "Benachrichtigung"
+
+msgid "Webhook"
+msgstr "Webhook"
+
+msgid "Approval"
+msgstr "Freigabe"
+
+msgid "Enrollment requested"
+msgstr "Registrierung angefordert"
+
+msgid "Credential issued"
+msgstr "Berechtigung ausgestellt"
+
+msgid "Credential revoked"
+msgstr "Berechtigung widerrufen"
+
+msgid "Credential expiring"
+msgstr "Berechtigung läuft ab"
+
+msgid "Mail + notification"
+msgstr "E-Mail + Benachrichtigung"
+
+msgid "Onboarding completed"
+msgstr "Onboarding abgeschlossen"
+
+msgid "Choose a trigger and tool."
+msgstr "Wählen Sie einen Auslöser und ein Werkzeug."
+
+msgid "Choose a trigger and tool that matches the selected scope."
+msgstr "Wählen Sie einen Auslöser und ein Werkzeug, das zum ausgewählten Bereich passt."
+
 #~ msgid "Must be at least %d characters long."
 #~ msgstr "Muss mindestens %d Zeichen lang sein."
 

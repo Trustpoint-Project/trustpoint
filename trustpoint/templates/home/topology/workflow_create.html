@@ -35,15 +35,22 @@
             {% endif %}
         {% endif %}
         <div class="tp-workflow-field">
-            <label class="form-label" for="workflow-template-select">{% translate 'Workflow template' %}</label>
-            <select id="workflow-template-select" class="form-select" name="template" required aria-label="{% translate 'Workflow template' %}">
-                {% for template in workflow_templates %}
+            <label class="form-label" for="workflow-trigger-select">{% translate 'Trigger' %}</label>
+            <select id="workflow-trigger-select" class="form-select" name="trigger" required aria-label="{% translate 'Trigger' %}">
+                {% for trigger in workflow_triggers %}
+                    <option value="{{ trigger.key }}">{{ trigger.label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="tp-workflow-field">
+            <label class="form-label" for="workflow-tool-select">{% translate 'Tool' %}</label>
+            <select id="workflow-tool-select" class="form-select" name="tool" required aria-label="{% translate 'Tool' %}">
+                {% for tool in workflow_initial_tools %}
                     <option
-                        value="{{ template.key }}"
-                        title="{{ template.description }}"
-                        data-requires-recipient="{% if template.requires_recipient %}true{% else %}false{% endif %}"
-                        data-requires-webhook="{% if template.requires_webhook_url %}true{% else %}false{% endif %}"
-                    >{{ template.title }}</option>
+                        value="{{ tool.key }}"
+                        data-requires-recipient="{% if tool.requires_recipient %}true{% else %}false{% endif %}"
+                        data-requires-webhook="{% if tool.requires_webhook_url %}true{% else %}false{% endif %}"
+                    >{{ tool.label }}</option>
                 {% endfor %}
             </select>
         </div>
@@ -73,17 +80,23 @@
         <button class="btn btn-primary" type="submit">{% translate 'Create workflow' %}</button>
     </form>
 </section>
+{{ workflow_triggers|json_script:"workflow-trigger-options" }}
 <script nonce="{{ csp_nonce }}">
 (function () {
-    var templateSelect = document.getElementById('workflow-template-select');
-    if (!templateSelect) return;
+    var triggerSelect = document.getElementById('workflow-trigger-select');
+    var toolSelect = document.getElementById('workflow-tool-select');
+    var triggerDataElement = document.getElementById('workflow-trigger-options');
+    if (!triggerSelect || !toolSelect || !triggerDataElement) return;
+    var triggers = JSON.parse(triggerDataElement.textContent);
+    var triggersByKey = {};
+    triggers.forEach(function (trigger) { triggersByKey[trigger.key] = trigger; });
     var fields = {
         recipient: document.querySelector('[data-template-field="recipient"]'),
         webhook_url: document.querySelector('[data-template-field="webhook_url"]'),
     };
 
     function syncFields() {
-        var option = templateSelect.options[templateSelect.selectedIndex];
+        var option = toolSelect.options[toolSelect.selectedIndex];
         var needsRecipient = option && option.dataset.requiresRecipient === 'true';
         var needsWebhook = option && option.dataset.requiresWebhook === 'true';
         Object.keys(fields).forEach(function (key) {
@@ -97,7 +110,23 @@
         });
     }
 
-    templateSelect.addEventListener('change', syncFields);
+    function syncTools() {
+        var trigger = triggersByKey[triggerSelect.value];
+        var tools = trigger ? trigger.tools : [];
+        toolSelect.replaceChildren();
+        tools.forEach(function (tool) {
+            var option = document.createElement('option');
+            option.value = tool.key;
+            option.textContent = tool.label;
+            option.dataset.requiresRecipient = tool.requires_recipient ? 'true' : 'false';
+            option.dataset.requiresWebhook = tool.requires_webhook_url ? 'true' : 'false';
+            toolSelect.appendChild(option);
+        });
+        syncFields();
+    }
+
+    triggerSelect.addEventListener('change', syncTools);
+    toolSelect.addEventListener('change', syncFields);
     syncFields();
 })();
 </script>

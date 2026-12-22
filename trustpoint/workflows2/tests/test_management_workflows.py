@@ -66,13 +66,12 @@ def test_management_shortcut_creates_email_notification_webhook(admin_client):
     page = admin_client.get(reverse('home:new_workflow'), {'scope': 'trustpoint', 'group': 'settings-mcp'})
     assert page.status_code == 200
     form_url = reverse('home:new_workflow') + '?scope=trustpoint&group=settings-mcp'
-    template = get_workflow_template('settings_mcp_activated_email')
-    assert template is not None
     response = admin_client.post(
         form_url,
         {
             'scope': 'trustpoint',
-            'template': 'settings_mcp_activated_email',
+            'trigger': 'settings_mcp_activated',
+            'tool': 'email',
             'recipient': 'ops@example.com',
         },
     )
@@ -86,7 +85,8 @@ def test_management_shortcut_creates_email_notification_webhook(admin_client):
         form_url,
         {
             'scope': 'trustpoint',
-            'template': 'settings_mcp_deactivated_webhook',
+            'trigger': 'settings_mcp_deactivated',
+            'tool': 'webhook',
             'webhook_url': 'http://127.0.0.1/hook',
         },
     )
@@ -97,7 +97,8 @@ def test_management_shortcut_creates_email_notification_webhook(admin_client):
         form_url,
         {
             'scope': 'trustpoint',
-            'template': 'settings_mcp_deactivated_webhook',
+            'trigger': 'settings_mcp_deactivated',
+            'tool': 'webhook',
             'webhook_url': 'http://10.0.0.5/hook',
         },
     )
@@ -112,10 +113,13 @@ def test_central_shortcut_lists_all_options(admin_client):
     assert response.status_code == 200
     content = response.content.decode()
     assert 'name="target"' in content
+    assert 'name="trigger"' in content
+    assert 'name="tool"' in content
+    assert 'User added' in content
     assert 'settings_mcp_activated_email' in content
     assert 'ca_crl_expired_notification' in content
-    assert 'data-requires-recipient="true"' in content
-    assert 'data-requires-webhook="true"' in content
+    assert '"requires_recipient": true' in content
+    assert '"requires_webhook_url": true' in content
     assert 'data-template-field="recipient"' in content
     assert 'data-template-field="webhook_url"' in content
 
@@ -397,3 +401,52 @@ def test_certificate_auth_noop_does_not_emit(admin_client) -> None:
         response = view.form_valid(form)
     assert response.status_code == 302
     assert not Workflow2Run.objects.filter(trigger_on=Triggers.USER_AUTHENTICATION_CHANGED).exists()
+
+
+def test_every_shortcut_template_has_trigger_and_tool() -> None:
+    """Every shortcut template is grouped under a trigger with one selectable tool."""
+    from workflows2.services.device_templates import workflow_trigger_options, workflow_templates
+
+    templates = workflow_templates()
+    triggers = workflow_trigger_options(templates)
+    template_keys = {template.key for template in templates}
+    seen: set[str] = set()
+    for trigger in triggers:
+        assert trigger['key']
+        assert trigger['label']
+        tools = trigger['tools']
+        assert tools
+        assert len({tool['key'] for tool in tools}) == len(tools)
+        for tool in tools:
+            assert tool['key']
+            assert tool['label']
+            assert tool['template_key'] in template_keys
+            seen.add(tool['template_key'])
+    assert seen == template_keys
+
+
+def test_all_shortcut_groups_use_trigger_and_tool_selectors(admin_client) -> None:
+    """Every page shortcut group renders the two-selector trigger/tool form."""
+    groups = (
+        'cas',
+        'domains',
+        'settings-mcp',
+        'settings-metrics',
+        'settings-notifications',
+        'settings-security',
+        'tls',
+        'user-authentication',
+        'users',
+        'roles',
+        'organizations',
+        'devices',
+        'login',
+        'system',
+    )
+    for group in groups:
+        response = admin_client.get(reverse('home:new_workflow'), {'scope': 'trustpoint', 'group': group})
+        assert response.status_code == 200
+        content = response.content.decode()
+        assert 'name="trigger"' in content
+        assert 'name="tool"' in content
+        assert 'workflow-trigger-options' in content

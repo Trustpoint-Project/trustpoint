@@ -31,8 +31,10 @@ from workflows2.services.definitions import WorkflowDefinitionService
 from workflows2.services.device_templates import (
     WorkflowScope,
     get_workflow_template,
+    get_workflow_template_for_trigger,
     workflow_templates,
     workflow_templates_for,
+    workflow_trigger_options,
 )
 
 if TYPE_CHECKING:
@@ -151,16 +153,23 @@ def _scope_targets() -> tuple[list[dict[str, str]], bool]:
     return targets, truncated
 
 
-def _submit_workflow(  # noqa: C901, PLR0911
+def _submit_workflow(  # noqa: C901, PLR0911, PLR0912
     request: HttpRequest, scope: WorkflowScope, form_url: str
 ) -> HttpResponse:
     """Validate and create definitions for one submitted shortcut form."""
-    template = get_workflow_template(request.POST.get('template', ''))
+    template_key = request.POST.get('template', '').strip()
+    if template_key:
+        template = get_workflow_template(template_key)
+    else:
+        template = get_workflow_template_for_trigger(
+            request.POST.get('trigger', '').strip(),
+            request.POST.get('tool', '').strip(),
+        )
     if template is None:
-        messages.error(request, _('Choose a workflow template.'))
+        messages.error(request, _('Choose a trigger and tool.'))
         return redirect(form_url)
     if scope.kind not in template.scope_kinds:
-        messages.error(request, _('Choose a workflow template that matches the selected scope.'))
+        messages.error(request, _('Choose a trigger and tool that matches the selected scope.'))
         return redirect(form_url)
 
     recipient = request.POST.get('recipient', '').strip()
@@ -234,13 +243,15 @@ def create_workflow(request: HttpRequest) -> HttpResponse:
         return _submit_workflow(request, scope, request.get_full_path())
     group = request.GET.get('group', '')
     templates = workflow_templates_for(scope.kind, group) if scope is not None else workflow_templates()
+    triggers = workflow_trigger_options(templates)
     scope_targets, targets_truncated = _scope_targets() if scope is None else ([], False)
     return render(
         request,
         'home/topology/workflow_create.html',
         {
             'scope': scope,
-            'workflow_templates': templates,
+            'workflow_triggers': triggers,
+            'workflow_initial_tools': triggers[0]['tools'] if triggers else [],
             'workflow_scope_targets': scope_targets,
             'workflow_scope_targets_truncated': targets_truncated,
             'workflow_selected_target': request.GET.get('target', ''),

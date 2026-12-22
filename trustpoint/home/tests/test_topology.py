@@ -577,17 +577,19 @@ def test_workflow_shortcut_create_scoped_definitions(admin_client: Client, devic
     page = BeautifulSoup(admin_client.get(form_url).content, 'html.parser')
     form = page.select_one('form.tp-workflow-form')
     assert form
-    assert {option['value'] for option in form.select('select[name="template"] option')} == {
+    assert {option['value'] for option in form.select('select[name="trigger"] option')} == {
         'approval_enrollment',
         'email_issued',
         'email_revoked',
         'email_expiring',
         'onboarding_handover',
     }
+    assert form.select_one('select[name="tool"]')
+    assert 'workflow-trigger-options' in admin_client.get(form_url).content.decode()
 
     approval = admin_client.post(
         form_url,
-        {'scope': 'device', 'pk': str(device.pk), 'template': 'approval_enrollment'},
+        {'scope': 'device', 'pk': str(device.pk), 'trigger': 'approval_enrollment', 'tool': 'approval'},
     )
     assert approval.status_code == HTTPStatus.FOUND
     assert approval.url == reverse('home:device', args=[device.pk])
@@ -603,14 +605,26 @@ def test_workflow_shortcut_create_scoped_definitions(admin_client: Client, devic
 
     invalid = admin_client.post(
         form_url,
-        {'scope': 'device', 'pk': str(device.pk), 'template': 'email_issued', 'recipient': 'not-an-email'},
+        {
+            'scope': 'device',
+            'pk': str(device.pk),
+            'trigger': 'email_issued',
+            'tool': 'email',
+            'recipient': 'not-an-email',
+        },
     )
     assert invalid.status_code == HTTPStatus.FOUND
     assert Workflow2Definition.objects.filter(trigger_on='certificate.issued').count() == 0
 
     created = admin_client.post(
         form_url,
-        {'scope': 'device', 'pk': str(device.pk), 'template': 'email_issued', 'recipient': 'ops@example.com'},
+        {
+            'scope': 'device',
+            'pk': str(device.pk),
+            'trigger': 'email_issued',
+            'tool': 'email',
+            'recipient': 'ops@example.com',
+        },
     )
     assert created.status_code == HTTPStatus.FOUND
     email_definition = Workflow2Definition.objects.get(trigger_on='certificate.issued')

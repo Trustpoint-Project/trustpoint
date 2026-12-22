@@ -63,6 +63,10 @@ class WorkflowTemplate:
     description: Any
     requires_recipient: bool
     builder: Callable[[WorkflowScope, str, str], list[tuple[str, str]]]
+    trigger_key: str
+    trigger_label: Any
+    tool_key: str
+    tool_label: Any
     scope_kinds: tuple[WorkflowScopeKind, ...] = ('device', 'domain', 'ca')
     group: str = ''
     requires_webhook_url: bool = False
@@ -224,6 +228,10 @@ WORKFLOW_TEMPLATES: tuple[WorkflowTemplate, ...] = (
         description=_('Require approval before CMP, EST, or REST enrollment in this scope.'),
         requires_recipient=False,
         builder=_approval_builder,
+        trigger_key='approval_enrollment',
+        trigger_label=_('Enrollment requested'),
+        tool_key='approval',
+        tool_label=_('Approval'),
     ),
     WorkflowTemplate(
         key='email_issued',
@@ -243,6 +251,10 @@ WORKFLOW_TEMPLATES: tuple[WorkflowTemplate, ...] = (
                 'Valid until: ${event.certificate.not_valid_after}'
             ),
         ),
+        trigger_key='email_issued',
+        trigger_label=_('Credential issued'),
+        tool_key='email',
+        tool_label=_('Mail'),
     ),
     WorkflowTemplate(
         key='email_revoked',
@@ -261,6 +273,10 @@ WORKFLOW_TEMPLATES: tuple[WorkflowTemplate, ...] = (
                 'Revocation reason: ${event.certificate.revocation_reason}'
             ),
         ),
+        trigger_key='email_revoked',
+        trigger_label=_('Credential revoked'),
+        tool_key='email',
+        tool_label=_('Mail'),
     ),
     WorkflowTemplate(
         key='email_expiring',
@@ -268,6 +284,10 @@ WORKFLOW_TEMPLATES: tuple[WorkflowTemplate, ...] = (
         description=_('Email a reminder and create a warning notification when a credential is expiring.'),
         requires_recipient=True,
         builder=_expiry_builder,
+        trigger_key='email_expiring',
+        trigger_label=_('Credential expiring'),
+        tool_key='email_notification',
+        tool_label=_('Mail + notification'),
     ),
     WorkflowTemplate(
         key='onboarding_handover',
@@ -302,6 +322,10 @@ WORKFLOW_TEMPLATES: tuple[WorkflowTemplate, ...] = (
                 },
             ],
         ),
+        trigger_key='onboarding_handover',
+        trigger_label=_('Onboarding completed'),
+        tool_key='email',
+        tool_label=_('Mail'),
     ),
 )
 
@@ -680,6 +704,14 @@ def _event_workflow_templates() -> tuple[WorkflowTemplate, ...]:
                     description=spec.short,
                     requires_recipient=requires_recipient,
                     builder=_build_event_template(spec, action),
+                    trigger_key=spec.base_key,
+                    trigger_label=spec.label,
+                    tool_key=action,
+                    tool_label={
+                        'email': _('Mail'),
+                        'notification': _('Notification'),
+                        'webhook': _('Webhook'),
+                    }[action],
                     scope_kinds=spec.scope_kinds,
                     group=spec.group,
                     requires_webhook_url=requires_webhook,
@@ -705,6 +737,42 @@ def workflow_templates_for(scope_kind: WorkflowScopeKind, group: str = '') -> tu
     )
 
 
+def workflow_trigger_options(templates: tuple[WorkflowTemplate, ...]) -> list[dict[str, Any]]:
+    """Group templates into trigger choices, each with its available tools."""
+    triggers: dict[str, dict[str, Any]] = {}
+    for template in templates:
+        trigger = triggers.get(template.trigger_key)
+        if trigger is None:
+            trigger = {
+                'key': template.trigger_key,
+                'label': str(template.trigger_label),
+                'tools': [],
+            }
+            triggers[template.trigger_key] = trigger
+        trigger['tools'].append(
+            {
+                'key': template.tool_key,
+                'label': str(template.tool_label),
+                'requires_recipient': template.requires_recipient,
+                'requires_webhook_url': template.requires_webhook_url,
+                'template_key': template.key,
+            }
+        )
+    return list(triggers.values())
+
+
 def get_workflow_template(key: str) -> WorkflowTemplate | None:
     """Return one workflow template by its stable key."""
     return next((template for template in workflow_templates() if template.key == key), None)
+
+
+def get_workflow_template_for_trigger(trigger_key: str, tool_key: str) -> WorkflowTemplate | None:
+    """Return the template matching one trigger and tool selection."""
+    return next(
+        (
+            template
+            for template in workflow_templates()
+            if template.trigger_key == trigger_key and template.tool_key == tool_key
+        ),
+        None,
+    )
