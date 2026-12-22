@@ -8,9 +8,6 @@ document.addEventListener('click', (event) => {
         case 'back': history.back(); break;
         case 'dashboard': window.location.href = '/home/dashboard/'; break;
         case 'query': updateQueryParam(event, element.dataset.tpParam, value); break;
-        case 'filter-type': toggleFilterType(value); break;
-        case 'filter-source': toggleFilterSource(value); break;
-        case 'date-range': setDateRange(value); break;
         case 'revoke-devices': revokeSelectedDevices(); break;
         case 'delete-devices': deleteSelectedDevices(); break;
         case 'toggle-devices': toggleAllDevices(element); break;

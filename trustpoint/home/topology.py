@@ -32,7 +32,6 @@ from pki.services.credential_renewal import credential_renewal_modes
 from users.permissions import AppPermissions as Perm
 
 from .templatetags.topology_navigation import topology_navigation
-from .topology_child import accepts_child
 from .topology_health import DeviceState, attach_paths, credential_cards, device_state_conditions, with_device_state
 from .topology_summaries import authority_summaries, breakdown, domain_summaries
 
@@ -241,7 +240,6 @@ def authority(request: HttpRequest, pk: int) -> HttpResponse:
     health = authority_summaries(CaModel.objects.filter(pk=pk), now)[pk]
     context: dict[str, Any] = {
         'ca': ca,
-        'accepts_child': accepts_child(ca),
         'health': health,
         'group': group,
         'external': external,

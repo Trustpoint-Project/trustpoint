@@ -6325,6 +6325,120 @@ msgstr "Eine aktive Berechtigung erfolgreich widerrufen."
 msgid "Successfully revoked %(count)d active credentials."
 msgstr "%(count)d aktive Berechtigungen erfolgreich widerrufen."
 
+msgid "Notification filters"
+msgstr "Benachrichtigungsfilter"
+
+msgid "Only unread"
+msgstr "Nur ungelesene"
+
+msgid "Add CA"
+msgstr "CA hinzufügen"
+
+msgid "Add new CA"
+msgstr "Neue CA hinzufügen"
+
+msgid "Add new Management CA"
+msgstr "Neue Management-CA hinzufügen"
+
+msgid "Choose the role of the new CA. The role is fixed for the lifetime of the CA."
+msgstr "Wählen Sie die Rolle der neuen CA. Die Rolle ist für die gesamte Lebensdauer der CA festgelegt."
+
+msgid "Issues certificates for endpoints such as domains, devices, and agents."
+msgstr "Stellt Zertifikate für Endpunkte wie Domains, Geräte und Agenten aus."
+
+msgid "Issues certificates for Trustpoint itself, such as TLS server and user authentication certificates."
+msgstr "Stellt Zertifikate für Trustpoint selbst aus, z. B. TLS-Server- und Benutzerauthentifizierungszertifikate."
+
+msgid "Create Management CA"
+msgstr "Management-CA erstellen"
+
+msgid "Choose how the new CA should be created or connected."
+msgstr "Wählen Sie, wie die neue CA erstellt oder verbunden werden soll."
+
+msgid "Import existing Issuing CA"
+msgstr "Bestehende ausstellende CA importieren"
+
+msgid "Import an existing private key and CA certificate into Trustpoint."
+msgstr "Importiert einen vorhandenen privaten Schlüssel und ein CA-Zertifikat in Trustpoint."
+
+msgid "Import the private key and CA certificate from a single PKCS#12 container."
+msgstr "Importiert privaten Schlüssel und CA-Zertifikat aus einem einzelnen PKCS#12-Container."
+
+msgid "Import the private key and CA certificate from separate files."
+msgstr "Importiert privaten Schlüssel und CA-Zertifikat aus separaten Dateien."
+
+msgid "Generate keypair and request certificate"
+msgstr "Schlüsselpaar erzeugen und Zertifikat anfordern"
+
+msgid "Generate and securely store the CA keypair in Trustpoint and request the certificate from an external PKI."
+msgstr "Erzeugt und speichert das CA-Schlüsselpaar sicher in Trustpoint und fordert das Zertifikat bei einer externen PKI an."
+
+msgid "Automatically request the Issuing CA certificate using Enrollment over Secure Transport."
+msgstr "Fordert das Zertifikat der ausstellenden CA automatisch per Enrollment over Secure Transport an."
+
+msgid "Automatically request the Issuing CA certificate using the Certificate Management Protocol."
+msgstr "Fordert das Zertifikat der ausstellenden CA automatisch per Certificate Management Protocol an."
+
+msgid "Generate CSR"
+msgstr "CSR erzeugen"
+
+msgid "Generate a CSR in Trustpoint, have it signed by an external PKI and upload the issued certificate."
+msgstr "Erzeugt eine CSR in Trustpoint, lässt sie von einer externen PKI signieren und lädt das ausgestellte Zertifikat hoch."
+
+msgid "Configure Remote Issuing CA"
+msgstr "Remote ausstellende CA konfigurieren"
+
+msgid "Connect Trustpoint to an existing remote CA and use Trustpoint as a Registration Authority."
+msgstr "Verbindet Trustpoint mit einer vorhandenen Remote-CA und verwendet Trustpoint als Registration Authority."
+
+msgid "Remote CA using EST"
+msgstr "Remote-CA per EST"
+
+msgid "Configure an external CA using EST and operate Trustpoint as a Registration Authority."
+msgstr "Konfiguriert eine externe CA per EST und betreibt Trustpoint als Registration Authority."
+
+msgid "Remote CA using CMP"
+msgstr "Remote-CA per CMP"
+
+msgid "Configure an external CA using CMP and operate Trustpoint as a Registration Authority."
+msgstr "Konfiguriert eine externe CA per CMP und betreibt Trustpoint als Registration Authority."
+
+msgid "Self-signed Issuing CA"
+msgstr "Selbstsignierte ausstellende CA"
+
+msgid "Self-signed Management CA"
+msgstr "Selbstsignierte Management-CA"
+
+msgid "Choose a unique name and any key type supported by the active crypto backend to create a self-signed CA using the default issuing CA profile."
+msgstr "Wählen Sie einen eindeutigen Namen und einen vom aktiven Krypto-Backend unterstützten Schlüsseltyp, um eine selbstsignierte CA mit dem Standardprofil für ausstellende CAs zu erstellen."
+
+msgid "Self-signed CA creation is disabled in the Security Settings."
+msgstr "Die Erstellung selbstsignierter CAs ist in den Sicherheitseinstellungen deaktiviert."
+
+msgid "Security Settings"
+msgstr "Sicherheitseinstellungen"
+
+msgid "Create Self-Signed CA"
+msgstr "Selbstsignierte CA erstellen"
+
+msgid "Create Self-Signed Management CA"
+msgstr "Selbstsignierte Management-CA erstellen"
+
+msgid "Create Self-Signed Issuing CA"
+msgstr "Selbstsignierte ausstellende CA erstellen"
+
+msgid "Generate the CA key in the active crypto backend and sign its certificate with the default issuing CA profile."
+msgstr "Erzeugt den CA-Schlüssel im aktiven Krypto-Backend und signiert das Zertifikat mit dem Standardprofil für ausstellende CAs."
+
+msgid "CA Details"
+msgstr "CA-Details"
+
+msgid "Choose a unique name and a key type supported by the active crypto backend."
+msgstr "Wählen Sie einen eindeutigen Namen und einen vom aktiven Krypto-Backend unterstützten Schlüsseltyp."
+
+msgid "Create CA"
+msgstr "CA erstellen"
+
 msgid "Choose a workflow template."
 msgstr "Wählen Sie eine Workflow-Vorlage."
 
