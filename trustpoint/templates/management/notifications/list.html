@@ -1,7 +1,7 @@
-{% extends 'trustpoint/base.html' %}
+{% extends "management/base.html" %}
 {% load i18n %}
 
-{% block content %}
+{% block canvas %}
 <div class="card">
     <div class="card-header">
         <h1 class="mb-1">{% trans 'Notifications' %}</h1>
@@ -57,6 +57,9 @@
                 {% if request.GET.sort %}
                     <input type="hidden" name="sort" value="{{ request.GET.sort }}">
                 {% endif %}
+                {% if list_view == 'tiles' %}
+                    <input type="hidden" name="view" value="tiles">
+                {% endif %}
                 <fieldset class="col-sm-6 col-lg-3">
                     <legend class="form-label fs-6">{% trans 'Severity' %}</legend>
                     {% for value, label in severity_choices %}
@@ -98,56 +101,88 @@
         </section>
 
         <section>
-            <div class="mb-3">
-                <h2 class="h4 mb-1">{% trans 'Notifications' %}</h2>
-                <p class="text-muted mb-0">{% trans 'Review notifications matching the currently selected filters.' %}</p>
+            <div class="tp-row mb-3">
+                <div>
+                    <h2 class="h4 mb-1">{% trans 'Notifications' %}</h2>
+                    <p class="text-muted mb-0">{% trans 'Review notifications matching the currently selected filters.' %}</p>
+                </div>
+                <div class="btn-group btn-group-sm" role="group" aria-label="{% trans 'List view' %}">
+                    <a class="btn {% if list_view == 'table' %}btn-body{% else %}btn-outline-secondary{% endif %}" href="{{ request.path }}{% querystring view=None %}" {% if list_view == 'table' %}aria-current="true"{% endif %}>{% trans 'Table' %}</a>
+                    <a class="btn {% if list_view == 'tiles' %}btn-body{% else %}btn-outline-secondary{% endif %}" href="{{ request.path }}{% querystring view='tiles' %}" {% if list_view == 'tiles' %}aria-current="true"{% endif %}>{% trans 'Tiles' %}</a>
+                </div>
             </div>
             <hr class="mb-4">
-            <div class="table-responsive">
-                <table class="table table-hover align-middle">
-                    <thead>
-                        <tr>
-                            <th scope="col" class="text-nowrap">
-                                <a href="#" class="text-decoration-none text-body" data-tp-action="query" data-tp-param="sort" data-tp-value="notification_type">{% trans 'Type' %}</a>
-                            </th>
-                            <th scope="col" class="text-nowrap">
-                                <a href="#" class="text-decoration-none text-body" data-tp-action="query" data-tp-param="sort" data-tp-value="notification_source">{% trans 'Source' %}</a>
-                            </th>
-                            <th scope="col">{% trans 'Domain' %}</th>
-                            <th scope="col">{% trans 'Description' %}</th>
-                            <th scope="col" class="text-nowrap">
-                                <a href="#" class="text-decoration-none text-body" data-tp-action="query" data-tp-param="sort" data-tp-value="created_at">{% trans 'Created at' %}</a>
-                            </th>
-                            <th scope="col" class="text-end">{% trans 'Actions' %}</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for notification in notifications %}
+            {% if list_view == 'tiles' %}
+                <div class="tp-grid tp-groups my-0 tp-notification-grid">
+                    {% for notification in notifications %}
+                        <article class="tp-node">
+                            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                                {{ notification.type_badge }}
+                                <span class="text-muted small">{{ notification.created }}</span>
+                            </div>
+                            <strong>{{ notification.short_translated }}</strong>
+                            <span class="text-muted small">
+                                {{ notification.get_notification_source_display }}
+                                {% if notification.domain %} · {{ notification.domain.unique_name }}{% endif %}
+                            </span>
+                            <div class="d-flex flex-wrap gap-2">
+                                <a href="{% url 'management:notification_details' notification.id %}?next={{ request.get_full_path|urlencode }}" class="btn btn-sm btn-outline-secondary">{% trans 'Details' %}</a>
+                                {% if notification.can_delete %}
+                                    <a href="{% url 'management:notification_delete' notification.id %}" class="btn btn-sm btn-outline-secondary">{% trans 'Delete' %}</a>
+                                {% endif %}
+                            </div>
+                        </article>
+                    {% empty %}
+                        <p class="text-muted mb-0">{% trans 'No notifications available.' %}</p>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle">
+                        <thead>
                             <tr>
-                                <td>{{ notification.type_badge }}</td>
-                                <td>{{ notification.get_notification_source_display }}</td>
-                                <td>{{ notification.domain.unique_name|default:"—" }}</td>
-                                <td>{{ notification.short_translated }}</td>
-                                <td class="text-nowrap">{{ notification.created }}</td>
-                                <td class="text-end">
-                                    <div class="d-flex justify-content-end gap-2">
-                                        <a href="{% url 'management:notification_details' notification.id %}?next={{ request.get_full_path|urlencode }}" class="btn btn-sm btn-outline-secondary">{% trans 'Details' %}</a>
-                                        {% if notification.can_delete %}
-                                            <a href="{% url 'management:notification_delete' notification.id %}" class="btn btn-sm btn-outline-secondary">{% trans 'Delete' %}</a>
-                                        {% endif %}
-                                    </div>
-                                </td>
+                                <th scope="col" class="text-nowrap">
+                                    <a href="#" class="text-decoration-none text-body" data-tp-action="query" data-tp-param="sort" data-tp-value="notification_type">{% trans 'Type' %}</a>
+                                </th>
+                                <th scope="col" class="text-nowrap">
+                                    <a href="#" class="text-decoration-none text-body" data-tp-action="query" data-tp-param="sort" data-tp-value="notification_source">{% trans 'Source' %}</a>
+                                </th>
+                                <th scope="col">{% trans 'Domain' %}</th>
+                                <th scope="col">{% trans 'Description' %}</th>
+                                <th scope="col" class="text-nowrap">
+                                    <a href="#" class="text-decoration-none text-body" data-tp-action="query" data-tp-param="sort" data-tp-value="created_at">{% trans 'Created at' %}</a>
+                                </th>
+                                <th scope="col" class="text-end">{% trans 'Actions' %}</th>
                             </tr>
-                        {% empty %}
-                            <tr>
-                                <td colspan="6" class="text-center text-muted py-5">{% trans 'No notifications available.' %}</td>
-                            </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-            </div>
+                        </thead>
+                        <tbody>
+                            {% for notification in notifications %}
+                                <tr>
+                                    <td>{{ notification.type_badge }}</td>
+                                    <td>{{ notification.get_notification_source_display }}</td>
+                                    <td>{{ notification.domain.unique_name|default:"—" }}</td>
+                                    <td>{{ notification.short_translated }}</td>
+                                    <td class="text-nowrap">{{ notification.created }}</td>
+                                    <td class="text-end">
+                                        <div class="d-flex justify-content-end gap-2">
+                                            <a href="{% url 'management:notification_details' notification.id %}?next={{ request.get_full_path|urlencode }}" class="btn btn-sm btn-outline-secondary">{% trans 'Details' %}</a>
+                                            {% if notification.can_delete %}
+                                                <a href="{% url 'management:notification_delete' notification.id %}" class="btn btn-sm btn-outline-secondary">{% trans 'Delete' %}</a>
+                                            {% endif %}
+                                        </div>
+                                    </td>
+                                </tr>
+                            {% empty %}
+                                <tr>
+                                    <td colspan="6" class="text-center text-muted py-5">{% trans 'No notifications available.' %}</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% endif %}
             {% include 'trustpoint/pagination.html' %}
         </section>
     </div>
 </div>
-{% endblock content %}
+{% endblock canvas %}

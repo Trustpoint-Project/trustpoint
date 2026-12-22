@@ -1,0 +1,8 @@
+{% extends "home/topology/base.html" %}
+{% load i18n %}
+
+{% block title %}{% trans "Management" %} · Trustpoint{% endblock %}
+
+{% block trail %}
+    <a href="{% url 'home:management' %}">{% trans 'Management' %}</a>
+{% endblock %}

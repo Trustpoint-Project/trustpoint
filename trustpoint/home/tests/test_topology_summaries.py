@@ -17,7 +17,7 @@ from devices.models import DeviceModel
 from home.tests.test_topology import sign_in
 from home.topology_health import DeviceState
 from home.topology_summaries import authority_summaries
-from management.models import NotificationModel, SecurityConfig
+from management.models import NotificationModel, NotificationStatus, SecurityConfig
 from pki.models import CaModel, CertificateModel, DomainModel
 from pki.models.crl import CrlModel
 from pki.util.x509 import CertificateGenerator
@@ -283,6 +283,55 @@ def test_notification_filters_accept_multiple_values(admin_client: Client) -> No
     assert {item.pk for item in response.context['notifications']} == {created[0].pk, created[1].pk}
     assert response.context['selected_notification_types'] == {'CRI', 'WAR'}
     assert response.context['selected_notification_sources'] == {'S', 'D'}
+
+
+def test_notification_list_table_and_tiles_views_preserve_unread_filter(admin_client: Client) -> None:
+    """The notifications list switches between table and tiles without losing filters."""
+    unread = NotificationModel.objects.create(
+        notification_source=NotificationModel.NotificationSource.SYSTEM,
+        notification_type=NotificationModel.NotificationTypes.WARNING,
+        message_type=NotificationModel.NotificationMessageType.CRL_EXPIRING,
+        message_data={'ca_name': 'Unread CA', 'next_update': '2026-12-31 00:00:00'},
+    )
+    read = NotificationModel.objects.create(
+        notification_source=NotificationModel.NotificationSource.DOMAIN,
+        notification_type=NotificationModel.NotificationTypes.INFO,
+        message_type=NotificationModel.NotificationMessageType.CRL_MISSING,
+        message_data={'ca_name': 'Read CA'},
+    )
+    new, _ = NotificationStatus.objects.get_or_create(status=NotificationStatus.StatusChoices.NEW)
+    unread.statuses.add(new)
+
+    url = reverse('management:notifications')
+    table = admin_client.get(url, {'unread_only': '1'})
+    assert table.context['list_view'] == 'table'
+    assert [item.pk for item in table.context['notifications']] == [unread.pk]
+    table_page = BeautifulSoup(table.content, 'html.parser')
+    assert table_page.select_one('.table-responsive table')
+    assert not table_page.select_one('.tp-notification-grid')
+    tiles_link = next(
+        link for link in table_page.select('.tp-row .btn-group a') if link.get_text(strip=True) == 'Tiles'
+    )
+    assert 'unread_only=1' in str(tiles_link['href'])
+    assert 'view=tiles' in str(tiles_link['href'])
+
+    tiles = admin_client.get(tiles_link['href'])
+    assert tiles.context['list_view'] == 'tiles'
+    assert [item.pk for item in tiles.context['notifications']] == [unread.pk]
+    assert read.pk not in [item.pk for item in tiles.context['notifications']]
+    tiles_page = BeautifulSoup(tiles.content, 'html.parser')
+    grid = tiles_page.select_one('.tp-notification-grid')
+    assert grid
+    assert len(grid.select('.tp-node')) == 1
+    details_url = reverse('management:notification_details', args=[unread.pk])
+    assert grid.select_one(f'a[href^="{details_url}"]')
+    assert tiles_page.select_one('form[role="search"] input[name="view"][value="tiles"]')
+    table_link = next(
+        link for link in tiles_page.select('.tp-row .btn-group a') if link.get_text(strip=True) == 'Table'
+    )
+    assert 'unread_only=1' in str(table_link['href'])
+    assert 'view=tiles' not in str(table_link['href'])
+    assert admin_client.get(table_link['href']).context['list_view'] == 'table'
 
 
 def test_notification_filter_rejects_huge_ca_key(admin_client: Client) -> None:

@@ -1,7 +1,7 @@
-{% extends 'trustpoint/base.html' %}
+{% extends "management/base.html" %}
 {% load i18n crispy_forms_filters static %}
 
-{% block content %}
+{% block canvas %}
 <div class="card">
     <div class="card-header">
         <h1 class="mb-1">{{ title }}</h1>
@@ -144,4 +144,4 @@
 {% if import_form.errors %}<script nonce="{{ csp_nonce }}">document.addEventListener('DOMContentLoaded', () => new bootstrap.Modal(document.getElementById('truststore-import')).show());</script>{% endif %}
 {% endif %}
 <script src="{% static 'js/management/tls_external_csr.js' %}"></script>
-{% endblock content %}
+{% endblock canvas %}

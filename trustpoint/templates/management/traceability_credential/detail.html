@@ -1,9 +1,9 @@
-{% extends 'trustpoint/base.html' %}
+{% extends "management/base.html" %}
 {% load i18n internationalization_tags %}
 
 {% block title %}{{ credential.name }}{% endblock %}
 
-{% block content %}
+{% block canvas %}
 <div class="card">
     <div class="card-header">
         <h1 class="mb-1">{{ credential.name }}</h1>
@@ -98,4 +98,4 @@
         </div>
     </div>
 </div>
-{% endblock content %}
+{% endblock canvas %}

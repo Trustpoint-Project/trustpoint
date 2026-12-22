@@ -1,11 +1,11 @@
-{% extends 'trustpoint/base.html' %}
+{% extends "management/base.html" %}
 {% load i18n %}
 
 {% block head %}
     <script src="{% url 'javascript-catalog' %}"></script>
 {% endblock head %}
 
-{% block content %}
+{% block canvas %}
 <div class="tp-settings-layout">
 
   <div class="tp-settings-tabs">
@@ -340,4 +340,4 @@
     activate(saved);
 }());
 </script>
-{% endblock content %}
+{% endblock canvas %}

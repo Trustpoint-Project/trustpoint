@@ -135,6 +135,7 @@ class NotificationsListView(
             notification.created = self._render_created_at(notification)
 
         context['unread_only'] = self.request.GET.get('unread_only', '') == '1'
+        context['list_view'] = 'tiles' if self.request.GET.get('view') == 'tiles' else 'table'
         context['selected_notification_types'] = set(self._multi_values(self.request.GET, 'notification_type'))
         context['selected_notification_sources'] = set(self._multi_values(self.request.GET, 'notification_source'))
         context['severity_choices'] = (

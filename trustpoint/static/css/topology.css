@@ -78,6 +78,8 @@
 .tp-node .tp-kvp-list { margin: .75rem 0 0; }
 .topology a { color: var(--bs-body-color); }
 .topology a:hover { text-decoration: underline !important; text-underline-offset: .25em; }
+.topology a.btn { color: var(--bs-btn-color); text-decoration: none !important; }
+.topology a.btn:hover { color: var(--bs-btn-hover-color); }
 .tp-row > :first-child { margin-inline-end: auto; }
 .tp-row .btn-body { color: var(--bs-body-bg); background: var(--bs-body-color); min-height: 2.75rem; }
 .tp-trail { margin-block-end: 1.5rem; color: var(--bs-secondary-color); }
@@ -295,3 +297,64 @@ a.tp-tile:hover, a.tp-node:hover { border-color: var(--bs-body-color); }
 .tp-device-settings > summary { font-weight: 650; }
 .tp-device-settings-body { margin-top: 1rem; }
 .tp-device-links { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
+
+/* Management views keep Bootstrap card markup; map it to the topology styling. */
+.topology .container-fluid { padding-inline: 0; }
+.topology .card {
+    --bs-card-border-color: var(--tp-line);
+    --bs-card-border-width: 1.5px;
+    --bs-card-border-radius: 1rem;
+    --bs-card-inner-border-radius: calc(1rem - 1.5px);
+    --bs-card-spacer-x: clamp(1rem, 2.25vw, 2rem);
+    --bs-card-spacer-y: clamp(1rem, 2.25vw, 2rem);
+    --bs-card-cap-padding-x: clamp(1rem, 2.25vw, 2rem);
+    --bs-card-cap-padding-y: 1rem;
+    --bs-card-cap-bg: transparent;
+    --bs-card-bg: transparent;
+}
+.topology .card > .card-header { border-bottom: 0; padding-bottom: 0; }
+.topology .card > .card-header + .card-body { padding-top: 0; }
+.topology .card > .card-footer { border-top: 0; padding-top: 0; }
+.topology .card .card {
+    --bs-card-border-color: var(--bs-border-color);
+    --bs-card-border-radius: .75rem;
+    --bs-card-inner-border-radius: .75rem;
+    --bs-card-spacer-x: 1.25rem;
+    --bs-card-spacer-y: 1.25rem;
+    --bs-card-cap-padding-x: 1.25rem;
+    --bs-card-cap-padding-y: .75rem;
+    --bs-card-bg: var(--bs-tertiary-bg);
+}
+.topology .card .card > .card-header { padding-bottom: .75rem; border-bottom: 1px solid var(--bs-border-color); }
+.topology .card .card > .card-footer { padding-top: .75rem; border-top: 1px solid var(--bs-border-color); }
+.topology .tp-settings-layout { padding: 0; }
+.topology .tp-settings-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.5rem;
+    margin-bottom: 1.5rem;
+    border-bottom: 1px solid var(--bs-border-color);
+}
+.topology .tp-settings-tab-link {
+    padding: .75rem .25rem;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    color: var(--bs-secondary-color);
+    font-weight: 500;
+    text-decoration: none !important;
+}
+.topology .tp-settings-tab-link:hover,
+.topology .tp-settings-tab-link:focus {
+    color: var(--bs-body-color);
+    background: transparent;
+    border-bottom-color: var(--bs-border-color);
+    text-decoration: none !important;
+}
+.topology .tp-settings-tab-link.active {
+    color: var(--bs-primary);
+    background: transparent;
+    border-bottom-color: var(--bs-primary);
+    font-weight: 600;
+}

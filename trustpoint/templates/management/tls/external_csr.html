@@ -1,7 +1,7 @@
-{% extends 'trustpoint/base.html' %}
+{% extends "management/base.html" %}
 {% load i18n crispy_forms_filters static %}
 
-{% block content %}
+{% block canvas %}
 <div class="card">
     <div class="card-header">
         <div class="d-flex justify-content-between align-items-start gap-2">
@@ -82,4 +82,4 @@
     </div>
 </div>
 <script src="{% static 'js/management/tls_external_csr.js' %}"></script>
-{% endblock content %}
+{% endblock canvas %}
