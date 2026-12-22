@@ -12,6 +12,7 @@
     const previewBox = document.getElementById('profile-preview');
     const previewBody = document.getElementById('profile-preview-body');
     const csrfToken = form.querySelector('input[name="csrfmiddlewaretoken"]');
+    const profileIdInput = document.getElementById('profile-id');
     const initialEditorValue = editor.value;
     const initialDisplayName = displayNameInput ? displayNameInput.value : '';
     const initialCredentialType = credentialTypeSelect ? credentialTypeSelect.value : '';
@@ -39,8 +40,8 @@
         if (displayNameInput && document.activeElement !== displayNameInput) {
             displayNameInput.value = typeof data.display_name === 'string' ? data.display_name : '';
         }
-        if (credentialTypeSelect && document.activeElement !== credentialTypeSelect && data.credential_type) {
-            credentialTypeSelect.value = data.credential_type;
+        if (credentialTypeSelect && document.activeElement !== credentialTypeSelect) {
+            credentialTypeSelect.value = data.credential_type || 'application';
         }
     }
 
@@ -119,6 +120,7 @@
         try {
             const body = new FormData();
             body.append('profile_json', editor.value);
+            if (profileIdInput && profileIdInput.value) body.append('profile_id', profileIdInput.value);
             if (csrfToken) body.append('csrfmiddlewaretoken', csrfToken.value);
             const response = await fetch(validateUrl, {
                 method: 'POST',

@@ -205,17 +205,6 @@ class CertProfileConfigForm(LoggerMixin, forms.ModelForm[CertificateProfileModel
         self.cleaned_data['credential_type'] = self.instance.credential_type
         return json.dumps(json_dict)
 
-    @staticmethod
-    def _validity_total_days(validated: CertProfilePydanticModel) -> float:
-        """Return the total validity of *validated*, including absolute dates."""
-        return validity_days(validated.validity.model_dump()) or 0.0
-
-    @staticmethod
-    def _check_validity_against_security_config(validated: CertProfilePydanticModel) -> None:
-        """Raise ValidationError if the profile's validity exceeds the security policy limit."""
-        total_days = CertProfileConfigForm._validity_total_days(validated)
-        check_validity_days_against_security_config(total_days, credential_type=validated.credential_type)
-
 
 class ProfileBasedFormFieldBuilder(LoggerMixin):
     """Django form field builder that leverages JSONProfileVerifier.

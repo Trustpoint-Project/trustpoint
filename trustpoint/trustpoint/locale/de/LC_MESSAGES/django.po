@@ -6762,6 +6762,9 @@ msgstr "Domains, die es als Domain-Berechtigung verwenden"
 msgid "Domains allowing this profile"
 msgstr "Domains, die dieses Profil erlauben"
 
+msgid "Certificate authentication references"
+msgstr "Verweise auf die Zertifikatsauthentifizierung"
+
 #~ msgid "Must be at least %d characters long."
 #~ msgstr "Muss mindestens %d Zeichen lang sein."
 

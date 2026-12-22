@@ -15,6 +15,7 @@ from django.http import HttpResponse
 from django.test import RequestFactory
 from django.urls import reverse
 
+from management.models.certificate_authentication import CertificateAuthenticationConfig
 from pki.models import CertificateProfileModel
 from pki.serializer.cert_profile import CertProfileDetailSerializer, CertProfileSerializer
 from pki.views.cert_profiles import (
@@ -223,17 +224,23 @@ def test_api_rejects_deleting_a_profile_used_by_a_credential(tls_client_credenti
 
 
 @pytest.mark.django_db
-def test_profile_config_view_renders_topology_form(admin_client) -> None:
+def test_profile_config_view_renders_topology_form(admin_client, issuing_ca_instance) -> None:
     """The profile configuration view uses the topology layout and keeps builder hooks."""
     profile = CertificateProfileModel.objects.create(
         unique_name='topology-profile',
         profile_json={'type': 'cert_profile', 'subj': {}, 'ext': {}},
     )
+    config, _created = CertificateAuthenticationConfig.objects.get_or_create(
+        issuing_ca=issuing_ca_instance['issuing_ca']
+    )
+    config.certificate_profile = profile
+    config.save(update_fields=['certificate_profile'])
     response = admin_client.get(reverse('pki:cert_profiles-details', args=[profile.pk]))
     assert response.status_code == HTTPStatus.OK
     content = response.content.decode()
     assert 'tp-boundary' in content
     assert 'id="certificate-profile-form"' in content
+    assert 'id="profile-id"' in content
     assert 'id="json-editor"' in content
     assert 'id="profile-builder-trigger-btn"' in content
     assert 'id="profile-builder-sidebar"' in content
@@ -242,6 +249,7 @@ def test_profile_config_view_renders_topology_form(admin_client) -> None:
     assert 'name="display_name"' in content
     assert 'name="credential_type"' in content
     assert 'Referenced by issued credentials' in content
+    assert response.context['profile_usage']['certificate_authentication_count'] == 1
 
 
 @pytest.mark.django_db
@@ -292,6 +300,16 @@ def test_profile_json_validation_endpoint(admin_client) -> None:
     summary = {item['label']: item['value'] for item in valid_data['summary']}
     assert summary['Display name'] == 'Validated Profile'
     assert summary['Validity'] == '10 days'
+    assert 'basic constraints: ca: false' in summary['Extensions']
+
+    template_validity = {
+        'type': 'cert_profile',
+        'validity': {'not_before': '{{ time.now }}', 'not_after': '9999-12-31T23:59:59Z'},
+    }
+    template_response = admin_client.post(url, {'profile_json': json.dumps(template_validity)})
+    template_summary = {item['label']: item['value'] for item in template_response.json()['summary']}
+    assert 'not before' in template_summary['Validity']
+    assert 'not after' in template_summary['Validity']
 
     ca_profile = {
         'type': 'cert_profile',
@@ -308,6 +326,27 @@ def test_profile_json_validation_endpoint(admin_client) -> None:
     assert malformed.status_code == HTTPStatus.OK
     assert malformed.json()['valid'] is False
     assert any('Invalid JSON format' in error for error in malformed.json()['errors'])
+
+
+@pytest.mark.django_db
+def test_profile_json_validation_respects_domain_profile_lock(admin_client, domain_instance) -> None:
+    """Live validation rejects changing a credential type still locked by a domain."""
+    profile = CertificateProfileModel.objects.create(
+        unique_name='domain-locked-profile',
+        credential_type=CertificateProfileModel.ProfileCredentialType.DOMAIN,
+        profile_json={'type': 'cert_profile', 'credential_type': 'domain', 'subj': {}, 'ext': {}},
+    )
+    domain = domain_instance['domain']
+    domain.domain_credential_profile = profile
+    domain.save(update_fields=['domain_credential_profile'])
+    changed_profile = {'type': 'cert_profile', 'credential_type': 'application', 'subj': {}, 'ext': {}}
+    response = admin_client.post(
+        reverse('pki:cert_profiles-validate'),
+        {'profile_json': json.dumps(changed_profile), 'profile_id': str(profile.pk)},
+    )
+    data = response.json()
+    assert data['valid'] is False
+    assert any('used for domain credentials' in error for error in data['errors'])
 
 
 @pytest.mark.django_db

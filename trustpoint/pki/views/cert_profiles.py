@@ -30,6 +30,7 @@ from rest_framework import filters
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import BasePermission
 
+from management.models.certificate_authentication import CertificateAuthenticationConfig
 from management.security_change_audit import audit_security_change, security_change
 from pki.forms import CertificateIssuanceForm, CertProfileConfigForm
 from pki.forms.cert_profiles import parse_cert_profile_json, validate_cert_profile_dict
@@ -91,16 +92,18 @@ def _profile_summary(validated: CertProfilePydanticModel) -> list[dict[str, str]
 
     def describe(value: Any) -> str:
         if isinstance(value, dict):
-            parts: list[str] = []
-            if value.get('required'):
-                parts.append('required')
-            if value.get('mutable'):
-                parts.append('mutable')
-            if value.get('value') is not None:
-                parts.append(f'value={json.dumps(value["value"], ensure_ascii=False)}')
-            if value.get('default') is not None:
-                parts.append(f'default={json.dumps(value["default"], ensure_ascii=False)}')
-            return ', '.join(parts) or 'configured'
+            if any(key in value for key in ('value', 'default', 'required', 'mutable')):
+                parts: list[str] = []
+                if value.get('required'):
+                    parts.append('required')
+                if value.get('mutable'):
+                    parts.append('mutable')
+                if value.get('value') is not None:
+                    parts.append(f'value={json.dumps(value["value"], ensure_ascii=False)}')
+                if value.get('default') is not None:
+                    parts.append(f'default={json.dumps(value["default"], ensure_ascii=False)}')
+                return ', '.join(parts) or 'configured'
+            return ', '.join(f'{key}: {describe(nested)}' for key, nested in value.items()) or 'configured'
         return json.dumps(value, ensure_ascii=False)
 
     credential_label = str(
@@ -109,7 +112,16 @@ def _profile_summary(validated: CertProfilePydanticModel) -> list[dict[str, str]
         )
     )
     total_days = validity_days(validated.validity.model_dump())
-    validity = f'{total_days:g} days' if total_days else 'not set'
+    if total_days:
+        validity = f'{total_days:g} days'
+    else:
+        configured_validity = validated.validity.model_dump(exclude_unset=True)
+        validity_parts = [
+            f'{key.replace("_", " ")}: {describe(value)}'
+            for key, value in configured_validity.items()
+            if value is not None and key not in {'mutable', 'allow', 'reject_mods', 'required', 'default', 'value'}
+        ]
+        validity = ', '.join(validity_parts) or 'not set'
     subject = validated.subject.model_dump(exclude_unset=True)
     subject_text = ', '.join(f'{name}: {describe(value)}' for name, value in subject.items() if value is not None)
     extensions = validated.extensions.model_dump(exclude_unset=True)
@@ -132,6 +144,11 @@ def validate_cert_profile_json(request: HttpRequest) -> JsonResponse:
     try:
         json_dict = parse_cert_profile_json(request.POST.get('profile_json', ''))
         validated = validate_cert_profile_dict(json_dict)
+        profile_id = request.POST.get('profile_id', '')
+        if profile_id.isdecimal():
+            profile = CertificateProfileModel.objects.filter(pk=int(profile_id)).first()
+            if profile is not None:
+                profile.validate_credential_type_change(validated.credential_type)
     except DjangoValidationError as exc:
         return JsonResponse({'valid': False, 'errors': list(exc.messages), 'summary': []})
     return JsonResponse({'valid': True, 'errors': [], 'summary': _profile_summary(validated)})
@@ -206,6 +223,9 @@ class CertProfileConfigView(
                     IssuedCredentialModel.objects.filter(certificate_profile=self.object).count()
                     + RemoteIssuedCredentialModel.objects.filter(certificate_profile=self.object).count()
                 ),
+                'certificate_authentication_count': CertificateAuthenticationConfig.objects.filter(
+                    certificate_profile=self.object
+                ).count(),
             }
 
         if not raw_json or raw_json == 'null':

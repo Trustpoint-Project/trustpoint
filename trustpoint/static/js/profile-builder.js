@@ -9,7 +9,7 @@ class CertificateProfileBuilder {
     this.allFields = this.flattenFieldCatalog();
     this.sidebarOpen = false;
     this.lastCredentialType = this.currentCredentialType();
-    this.filteredFields = this.allFields.filter(field => this.fieldApplies(field));
+    this.filteredFields = this.allFields.filter(field => this.fieldApplies(field, this.lastCredentialType));
 
     this.init();
   }
@@ -78,8 +78,8 @@ class CertificateProfileBuilder {
     }
   }
 
-  fieldApplies(field) {
-    return !Array.isArray(field.credentialTypes) || field.credentialTypes.includes(this.currentCredentialType());
+  fieldApplies(field, credentialType) {
+    return !Array.isArray(field.credentialTypes) || field.credentialTypes.includes(credentialType);
   }
 
   toggleSidebar() {
@@ -100,7 +100,8 @@ class CertificateProfileBuilder {
   }
 
   filterFields(query) {
-    const available = this.allFields.filter(field => this.fieldApplies(field));
+    const credentialType = this.currentCredentialType();
+    const available = this.allFields.filter(field => this.fieldApplies(field, credentialType));
     if (!query) {
       this.filteredFields = available;
     } else {
@@ -233,7 +234,10 @@ class CertificateProfileBuilder {
 
     let formContent = '';
     const isProfileProperty = field.valueType === 'profile_property';
-    const childFields = this.allFields.filter(f => this.fieldApplies(f) && f.fullPath.startsWith(field.fullPath + '.'));
+    const credentialType = this.currentCredentialType();
+    const childFields = this.allFields.filter(
+      f => this.fieldApplies(f, credentialType) && f.fullPath.startsWith(field.fullPath + '.')
+    );
     const hasChildren = childFields.length > 0;
 
 

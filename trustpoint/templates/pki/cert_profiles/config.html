@@ -34,6 +34,7 @@
     data-validate-url="{% url 'pki:cert_profiles-validate' %}"
 >
     {% csrf_token %}
+    {% if profile %}<input type="hidden" id="profile-id" value="{{ profile.pk }}">{% endif %}
     {% if form.non_field_errors %}
         <div class="alert alert-danger mb-4" role="alert">
             {% for error in form.non_field_errors %}<div>{{ error }}</div>{% endfor %}
@@ -127,7 +128,8 @@
             <p class="tp-relation mt-3 mb-0">
                 {% trans 'Referenced by issued credentials' %}: {{ profile_usage.issued_credential_count }} ·
                 {% trans 'Domains using as domain credential' %}: {{ profile_usage.domain_credential_count }} ·
-                {% trans 'Domains allowing this profile' %}: {{ profile_usage.allowed_domain_count }}
+                {% trans 'Domains allowing this profile' %}: {{ profile_usage.allowed_domain_count }} ·
+                {% trans 'Certificate authentication references' %}: {{ profile_usage.certificate_authentication_count }}
             </p>
         {% endif %}
     </section>
@@ -192,6 +194,6 @@
 {% endif %}
 
 <script src="{% static 'js/fields-catalog.js' %}?v=3"></script>
-<script src="{% static 'js/profile-builder.js' %}?v=3"></script>
-<script src="{% static 'js/cert-profile-editor.js' %}?v=1"></script>
+<script src="{% static 'js/profile-builder.js' %}?v=4"></script>
+<script src="{% static 'js/cert-profile-editor.js' %}?v=2"></script>
 {% endblock %}
