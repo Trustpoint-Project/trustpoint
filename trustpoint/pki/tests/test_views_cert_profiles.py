@@ -246,7 +246,6 @@ def test_profile_config_view_renders_topology_form(admin_client, issuing_ca_inst
     assert 'id="profile-builder-trigger-btn"' in content
     assert 'id="profile-builder-sidebar"' in content
     assert 'id="profile-validation"' in content
-    assert 'id="profile-preview"' in content
     assert 'name="display_name"' in content
     assert 'name="credential_type"' in content
     assert 'Referenced by issued credentials' in content
@@ -298,25 +297,12 @@ def test_profile_json_validation_endpoint(admin_client) -> None:
     valid_data = valid_response.json()
     assert valid_data['valid'] is True
     assert valid_data['errors'] == []
-    summary = {item['label']: item['value'] for item in valid_data['summary']}
-    assert summary['Display name'] == 'Validated Profile'
-    assert summary['Validity'] == '10 days'
-    assert 'basic constraints: ca: false' in summary['Extensions']
-
-    template_validity = {
-        'type': 'cert_profile',
-        'validity': {'not_before': '{{ time.now }}', 'not_after': '9999-12-31T23:59:59Z'},
-    }
-    template_response = admin_client.post(url, {'profile_json': json.dumps(template_validity)})
-    template_summary = {item['label']: item['value'] for item in template_response.json()['summary']}
-    assert 'not before' in template_summary['Validity']
-    assert 'not after' in template_summary['Validity']
+    assert 'summary' not in valid_data
 
     zero_duration = {'type': 'cert_profile', 'validity': {'duration': 'PT0S'}}
     zero_response = admin_client.post(url, {'profile_json': json.dumps(zero_duration)})
     assert zero_response.status_code == HTTPStatus.OK
-    zero_summary = {item['label']: item['value'] for item in zero_response.json()['summary']}
-    assert 'duration' in zero_summary['Validity']
+    assert zero_response.json() == {'valid': True, 'errors': []}
 
     ca_profile = {
         'type': 'cert_profile',

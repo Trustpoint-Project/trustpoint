@@ -46,8 +46,6 @@ function load({ editorValue, starters = [], fetchImpl, runTimers = false }) {
         'id_credential_type': makeElement('application'),
         'profile-template-select': makeElement(''),
         'profile-validation': makeElement(),
-        'profile-preview': makeElement(),
-        'profile-preview-body': makeElement(),
         'profile-id': makeElement('42'),
         'profile-starters': { textContent: JSON.stringify(starters) },
     };
@@ -113,18 +111,14 @@ test('metadata fields update the profile JSON', () => {
     assert.equal('display_name' in JSON.parse(editor.value), false);
 });
 
-test('validation request sends profile id and renders summary', async () => {
+test('validation request sends profile id and shows valid status', async () => {
     const calls = [];
     const fetchImpl = async (url, options) => {
         calls.push({ url, options });
         return {
             ok: true,
             status: 200,
-            json: async () => ({
-                valid: true,
-                errors: [],
-                summary: [{ label: 'Display name', value: 'Test' }],
-            }),
+            json: async () => ({ valid: true, errors: [] }),
         };
     };
     const elements = load({
@@ -141,6 +135,6 @@ test('validation request sends profile id and renders summary', async () => {
     assert.equal(entries.profile_json, elements['json-editor'].value);
     assert.equal(entries.profile_id, '42');
     assert.equal(entries.csrfmiddlewaretoken, 'csrf-token');
-    assert.equal(elements['profile-preview'].hidden, false);
-    assert.equal(elements['profile-preview-body'].children.length, 1);
+    assert.equal(elements['profile-validation'].children.length, 1);
+    assert.equal(elements['profile-validation'].children[0].textContent, 'Profile is valid.');
 });

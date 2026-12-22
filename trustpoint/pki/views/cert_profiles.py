@@ -43,8 +43,6 @@ from pki.models import (
     RemoteIssuedCredentialModel,
 )
 from pki.serializer.cert_profile import CertProfileDetailSerializer, CertProfileSerializer
-from pki.util.cert_profile import CertProfileModel as CertProfilePydanticModel
-from pki.util.cert_profile import validity_days
 from shared.api import AuditedModelViewSet
 from shared.views import AuditedBulkDeleteView, FormErrorMessageMixin
 from trustpoint.logger import LoggerMixin
@@ -88,56 +86,6 @@ def _profile_starters() -> list[dict[str, Any]]:
     return sorted(starters, key=lambda starter: str(starter['label']).lower())
 
 
-def _profile_summary(validated: CertProfilePydanticModel) -> list[dict[str, str]]:
-    """Build a compact human-readable summary of a validated certificate profile."""
-
-    def describe(value: Any) -> str:
-        if isinstance(value, dict):
-            if any(key in value for key in ('value', 'default', 'required', 'mutable')):
-                parts: list[str] = []
-                if value.get('required'):
-                    parts.append('required')
-                if value.get('mutable'):
-                    parts.append('mutable')
-                if value.get('value') is not None:
-                    parts.append(f'value={json.dumps(value["value"], ensure_ascii=False)}')
-                if value.get('default') is not None:
-                    parts.append(f'default={json.dumps(value["default"], ensure_ascii=False)}')
-                return ', '.join(parts) or 'configured'
-            return ', '.join(f'{key}: {describe(nested)}' for key, nested in value.items()) or 'configured'
-        return json.dumps(value, ensure_ascii=False, default=str)
-
-    credential_label = str(
-        dict(CertificateProfileModel.ProfileCredentialType.choices).get(
-            validated.credential_type, validated.credential_type
-        )
-    )
-    total_days = validity_days(validated.validity.model_dump())
-    if total_days:
-        validity = f'{total_days:g} days'
-    else:
-        configured_validity = validated.validity.model_dump(exclude_unset=True)
-        validity_parts = [
-            f'{key.replace("_", " ")}: {describe(value)}'
-            for key, value in configured_validity.items()
-            if value is not None and key not in {'mutable', 'allow', 'reject_mods', 'required', 'default', 'value'}
-        ]
-        validity = ', '.join(validity_parts) or 'not set'
-    subject = validated.subject.model_dump(exclude_unset=True)
-    subject_text = ', '.join(f'{name}: {describe(value)}' for name, value in subject.items() if value is not None)
-    extensions = validated.extensions.model_dump(exclude_unset=True)
-    extension_text = ', '.join(
-        f'{name.replace("_", " ")}: {describe(value)}' for name, value in extensions.items() if value is not None
-    )
-    return [
-        {'label': 'Display name', 'value': validated.display_name or '—'},
-        {'label': 'Credential type', 'value': credential_label},
-        {'label': 'Validity', 'value': validity},
-        {'label': 'Subject rules', 'value': subject_text or 'not configured'},
-        {'label': 'Extensions', 'value': extension_text or 'not configured'},
-    ]
-
-
 @permission_required(AppPermissions.MANAGE_CERTIFICATE_PROFILES, raise_exception=True)
 @require_POST
 def validate_cert_profile_json(request: HttpRequest) -> JsonResponse:
@@ -151,8 +99,8 @@ def validate_cert_profile_json(request: HttpRequest) -> JsonResponse:
             if profile is not None:
                 profile.validate_credential_type_change(validated.credential_type)
     except DjangoValidationError as exc:
-        return JsonResponse({'valid': False, 'errors': list(exc.messages), 'summary': []})
-    return JsonResponse({'valid': True, 'errors': [], 'summary': _profile_summary(validated)})
+        return JsonResponse({'valid': False, 'errors': list(exc.messages)})
+    return JsonResponse({'valid': True, 'errors': []})
 
 
 class CertProfileTableView(

@@ -9,8 +9,6 @@
     const credentialTypeSelect = document.getElementById('id_credential_type');
     const templateSelect = document.getElementById('profile-template-select');
     const validationBox = document.getElementById('profile-validation');
-    const previewBox = document.getElementById('profile-preview');
-    const previewBody = document.getElementById('profile-preview-body');
     const csrfToken = form.querySelector('input[name="csrfmiddlewaretoken"]');
     const profileIdInput = document.getElementById('profile-id');
     const initialEditorValue = editor.value;
@@ -66,29 +64,12 @@
     function renderValidation(result) {
         if (!validationBox) return;
         validationBox.replaceChildren();
-        if (previewBox && previewBody) {
-            previewBox.hidden = true;
-            previewBody.replaceChildren();
-        }
 
         if (result.valid) {
             const status = document.createElement('p');
             status.className = 'tp-valid mb-0';
             status.textContent = validationBox.dataset.validLabel || 'Profile is valid.';
             validationBox.appendChild(status);
-            if (previewBox && previewBody) {
-                (result.summary || []).forEach((item) => {
-                    const row = document.createElement('div');
-                    const key = document.createElement('div');
-                    const value = document.createElement('div');
-                    key.textContent = item.label;
-                    value.textContent = item.value;
-                    row.appendChild(key);
-                    row.appendChild(value);
-                    previewBody.appendChild(row);
-                });
-                previewBox.hidden = false;
-            }
             return;
         }
 
