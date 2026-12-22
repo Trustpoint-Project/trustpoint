@@ -103,7 +103,6 @@ class SimplifiedDomainOverviewView(DeviceHealthPresentationMixin, ContextDataMix
                 [
                     self.request.GET.get('common_name'),
                     self.request.GET.get('serial_number'),
-                    self.request.GET.get('domain'),
                     self.request.GET.get('enrollment_state'),
                     self.request.GET.get('domain_credential_state'),
                     self.request.GET.get('application_certificate_state'),
