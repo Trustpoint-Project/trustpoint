@@ -204,7 +204,7 @@ def test_authority_warning_links_to_notifications(admin_client: Client, issuing_
     assert detail_link
     details = admin_client.get(detail_link['href'])
     details_page = BeautifulSoup(details.content, 'html.parser')
-    assert details_page.select_one('.card-footer a.btn-secondary')['href'] == filtered
+    assert details_page.select_one(f'a.tp-action[href="{filtered}"]')
     toggle_form = details_page.select_one(
         f'form[action="{reverse("management:notification_toggle_read", args=[first.pk])}"]'
     )
@@ -218,6 +218,7 @@ def test_authority_warning_links_to_notifications(admin_client: Client, issuing_
     assert mark_all.status_code == HTTPStatus.FOUND
     assert mark_all.url == filtered
     assert details_page.select_one(f'a[href="{reverse("home:authority", args=[ca.pk])}"]')
+    assert details_page.select_one('main .tp-boundary')
     authority_page = BeautifulSoup(admin_client.get(url).content, 'html.parser')
     assert [tag.name for tag in authority_page.select('h1, h2')][0] == 'h1'
 

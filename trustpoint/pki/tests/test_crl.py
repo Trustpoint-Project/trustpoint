@@ -691,6 +691,9 @@ def test_crl_detail_view(issuing_ca_instance: dict[str, Any], authenticated_clie
     assert 'revoked_certificates' in response.context
     assert 'extensions' in response.context
     assert 'pki/crls/details.html' in [t.name for t in response.templates]
+    content = response.content.decode()
+    assert 'class="tp-boundary"' in content
+    assert 'id="crl-detail-tabs"' in content
 
 
 def test_crl_detail_view_with_revoked_certificates(

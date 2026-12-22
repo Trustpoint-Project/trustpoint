@@ -206,4 +206,6 @@ def test_certificate_table_scope_and_return(admin_client: Client, paths: dict[st
     certificate = BeautifulSoup(admin_client.get(origin).content, 'html.parser')
     full = reverse('pki:certificate-detail', args=[shared.pk])
     details = admin_client.get(certificate.select_one(f'main a[href^="{full}"]')['href'])
-    assert BeautifulSoup(details.content, 'html.parser').select_one(f'main a[href="{origin}"]')
+    details_page = BeautifulSoup(details.content, 'html.parser')
+    assert details_page.select_one(f'main a[href="{origin}"]')
+    assert details_page.select_one('main .tp-boundary')

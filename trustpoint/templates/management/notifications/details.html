@@ -1,47 +1,44 @@
-{% extends 'trustpoint/base.html' %}
+{% extends "home/topology/base.html" %}
 {% load i18n %}
-{% load static %}
-{% load crispy_forms_filters %}
-{% load internationalization_tags %}
 
-{% block content %}
-    <div class="card">
-        <div class="card-header">
-            <h1>{% trans "Notification Details" %}</h1>
-        </div>
+{% block title %}{% trans "Notification Details" %} · Trustpoint{% endblock %}
 
-        <div class="card-body">
-            {% include 'shared/partials/notification_detail_body.html' with management_details=True %}
-        </div>
+{% block trail %}
+    <a href="{% url 'home:overview' %}">{% translate 'Overview' %}</a>
+    <a href="{% url 'management:notifications' %}">{% translate 'Notifications' %}</a>
+    <span>{% trans "Notification Details" %}</span>
+{% endblock %}
 
-        <div class="card-footer">
-            <div class="tp-card-btn-footer">
-                <a href="{{ back_url }}" class="btn btn-secondary">{% trans "Back" %}</a>
-                {% if not is_solved %}
+{% block canvas %}
+<div class="tp-row">
+    <h1>{% trans "Notification Details" %}</h1>
+    {% if not is_solved %}
+        <div class="d-flex flex-wrap gap-2">
+            <form method="post" action="{% url 'management:notification_toggle_read' notification.pk %}">
+                {% csrf_token %}
+                {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
                 {% if is_read %}
-                    <form method="post" action="{% url 'management:notification_toggle_read' notification.pk %}" class="d-inline">
-                        {% csrf_token %}
-                        {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
-                        <button type="submit" class="btn btn-outline-secondary">{% trans 'Mark as Unread' %}</button>
-                    </form>
+                    <button type="submit" class="btn btn-outline-secondary">{% trans 'Mark as Unread' %}</button>
                 {% else %}
-                    <form method="post" action="{% url 'management:notification_toggle_read' notification.pk %}" class="d-inline">
-                        {% csrf_token %}
-                        {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
-                        <button type="submit" class="btn btn-outline-primary">{% trans 'Mark as Read' %}</button>
-                    </form>
+                    <button type="submit" class="btn btn-outline-primary">{% trans 'Mark as Read' %}</button>
                 {% endif %}
-                {% endif %}
-                {% if notification.notification_type == 'WAR' or notification.notification_type == 'CRI' %}
-                    {% if not is_solved %}
-                        <form method="post" action="{% url 'management:mark_as_solved' notification.pk %}" class="d-inline">
-                            {% csrf_token %}
-                            {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
-                            <button type="submit" class="btn btn-success">{% trans 'Mark as Solved' %}</button>
-                        </form>
-                    {% endif %}
-                {% endif %}
-            </div>
+            </form>
+            {% if notification.notification_type == 'WAR' or notification.notification_type == 'CRI' %}
+                <form method="post" action="{% url 'management:mark_as_solved' notification.pk %}">
+                    {% csrf_token %}
+                    {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
+                    <button type="submit" class="btn btn-success">{% trans 'Mark as Solved' %}</button>
+                </form>
+            {% endif %}
         </div>
-    </div>
-{% endblock content %}
+    {% endif %}
+    <a class="tp-action" href="{{ back_url }}">← {% trans "Back" %}</a>
+</div>
+
+<p class="tp-relation">{% trans "Review the notification message and its related records." %}</p>
+
+<section class="tp-boundary">
+    <h2 class="mt-0">{% trans "Details" %}</h2>
+    {% include 'shared/partials/notification_detail_body.html' with management_details=True %}
+</section>
+{% endblock canvas %}

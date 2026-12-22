@@ -6562,6 +6562,68 @@ msgstr "Nicht von Trustpoint gespeichert (CSR-Erneuerung)"
 msgid "Renews credential"
 msgstr "Erneuert Berechtigung"
 
+#, python-format
+msgid "Review the Certificate Revocation List associated with CA \"%(ca_name)s\"."
+msgstr "Überprüfen Sie die Zertifikatsperrliste der CA \"%(ca_name)s\"."
+
+msgid "Review Certificate Revocation List information, revoked certificates and extensions."
+msgstr "Überprüfen Sie die Informationen zur Zertifikatsperrliste, widerrufene Zertifikate und Erweiterungen."
+
+msgid "Review issuer, validity, status and lifecycle information for this CRL."
+msgstr "Überprüfen Sie Aussteller, Gültigkeit, Status und Lebenszyklusinformationen dieser CRL."
+
+msgid "Certificates and serial numbers contained in this Certificate Revocation List."
+msgstr "Zertifikate und Seriennummern in dieser Zertifikatsperrliste."
+
+msgid "Review the X.509 extensions contained in this CRL."
+msgstr "Überprüfen Sie die in dieser CRL enthaltenen X.509-Erweiterungen."
+
+msgid "No extensions are present in this CRL."
+msgstr "In dieser CRL sind keine Erweiterungen vorhanden."
+
+msgid "PEM-encoded representation of this Certificate Revocation List."
+msgstr "PEM-kodierte Darstellung dieser Zertifikatsperrliste."
+
+msgid "Copy to clipboard"
+msgstr "In die Zwischenablage kopieren"
+
+msgid "Certificate topology"
+msgstr "Zertifikat-Topologie"
+
+msgid "PEM-encoded representation of this certificate."
+msgstr "PEM-kodierte Darstellung dieses Zertifikats."
+
+msgid "Review certificate identity, validity, cryptographic properties, extensions and hierarchy."
+msgstr "Überprüfen Sie Identität, Gültigkeit, kryptografische Eigenschaften, Erweiterungen und Hierarchie des Zertifikats."
+
+#, python-format
+msgid "Review certificate information for \"%(common_name)s\"."
+msgstr "Überprüfen Sie die Zertifikatsinformationen für \"%(common_name)s\"."
+
+msgid "Bits"
+msgstr "Bits"
+
+msgid "Extended Key Usage Extension"
+msgstr "Erweiterte-Schlüsselverwendung-Erweiterung"
+
+msgid "Mark as Read"
+msgstr "Als gelesen markieren"
+
+msgid "Mark as Unread"
+msgstr "Als ungelesen markieren"
+
+msgid "Review the notification message and its related records."
+msgstr "Überprüfen Sie die Benachrichtigungsnachricht und zugehörige Datensätze."
+
+msgid "Read"
+msgstr "Gelesen"
+
+msgid "Read Status:"
+msgstr "Lesestatus:"
+
+msgid "Unread"
+msgstr "Ungelesen"
+
 #~ msgid "Must be at least %d characters long."
 #~ msgstr "Muss mindestens %d Zeichen lang sein."
 
