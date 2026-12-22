@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, Mock, patch
 import pytest
 from django.http import HttpResponse
 from django.test import RequestFactory
+from django.urls import reverse
 
 from pki.models import CertificateProfileModel
 from pki.serializer.cert_profile import CertProfileDetailSerializer, CertProfileSerializer
@@ -218,3 +219,20 @@ def test_api_rejects_deleting_a_profile_used_by_a_credential(tls_client_credenti
     with pytest.raises(ValidationError, match='referenced by issued credentials'):
         view.perform_destroy(profile)
     assert CertificateProfileModel.objects.filter(pk=profile.pk).exists()
+
+
+@pytest.mark.django_db
+def test_profile_config_view_renders_topology_form(admin_client) -> None:
+    """The profile configuration view uses the topology layout and keeps builder hooks."""
+    profile = CertificateProfileModel.objects.create(
+        unique_name='topology-profile',
+        profile_json={'type': 'cert_profile', 'subj': {}, 'ext': {}},
+    )
+    response = admin_client.get(reverse('pki:cert_profiles-details', args=[profile.pk]))
+    assert response.status_code == HTTPStatus.OK
+    content = response.content.decode()
+    assert 'tp-boundary' in content
+    assert 'id="certificate-profile-form"' in content
+    assert 'id="json-editor"' in content
+    assert 'id="profile-builder-trigger-btn"' in content
+    assert 'id="profile-builder-sidebar"' in content

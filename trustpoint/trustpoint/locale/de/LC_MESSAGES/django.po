@@ -6690,6 +6690,30 @@ msgstr "Wählen Sie einen Auslöser und ein Werkzeug."
 msgid "Choose a trigger and tool that matches the selected scope."
 msgstr "Wählen Sie einen Auslöser und ein Werkzeug, das zum ausgewählten Bereich passt."
 
+msgid "Certificate Profile JSON"
+msgstr "Zertifikatsprofil-JSON"
+
+msgid "Configure the profile identifier, default availability, and certificate rules."
+msgstr "Profilkennung, Standardverfügbarkeit und Zertifikatsregeln konfigurieren."
+
+msgid "Default in new domains"
+msgstr "Standard in neuen Domains"
+
+msgid "Edit the JSON rules that define certificate content and validation."
+msgstr "Bearbeiten Sie die JSON-Regeln, die Zertifikatsinhalt und -validierung definieren."
+
+msgid "Identify the profile and choose whether it is selected by default for new domains."
+msgstr "Identifizieren Sie das Profil und legen Sie fest, ob es für neue Domains standardmäßig ausgewählt wird."
+
+msgid "Open profile builder"
+msgstr "Profil-Builder öffnen"
+
+msgid "Press <kbd>Ctrl+K</kbd> to toggle the profile builder."
+msgstr "Drücken Sie <kbd>Ctrl+K</kbd>, um den Profil-Builder umzuschalten."
+
+msgid "Save Changes"
+msgstr "Änderungen speichern"
+
 #~ msgid "Must be at least %d characters long."
 #~ msgstr "Muss mindestens %d Zeichen lang sein."
 
