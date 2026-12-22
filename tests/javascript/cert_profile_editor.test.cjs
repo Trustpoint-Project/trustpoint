@@ -15,6 +15,9 @@ function makeElement(value = '') {
         value,
         dataset: {},
         textContent: '',
+        className: '',
+        hidden: false,
+        children: [],
         addEventListener(type, listener) {
             (listeners[type] ||= []).push(listener);
         },
@@ -25,10 +28,17 @@ function makeElement(value = '') {
             this.dispatch(event.type);
             return true;
         },
+        replaceChildren() {
+            this.children = [];
+        },
+        appendChild(child) {
+            this.children.push(child);
+            return child;
+        },
     };
 }
 
-function load({ editorValue, starters = [] }) {
+function load({ editorValue, starters = [], fetchImpl, runTimers = false }) {
     const elements = {
         'certificate-profile-form': makeElement(),
         'json-editor': makeElement(editorValue),
@@ -42,16 +52,22 @@ function load({ editorValue, starters = [] }) {
         'profile-starters': { textContent: JSON.stringify(starters) },
     };
     const form = elements['certificate-profile-form'];
+    form.dataset.validateUrl = '/pki/cert-profiles/validate/';
     form.querySelector = () => ({ value: 'csrf-token' });
     const context = {
         document: {
             activeElement: null,
             getElementById: id => elements[id] || null,
+            createElement: () => makeElement(),
         },
         window: {
-            setTimeout: () => 1,
+            setTimeout: (callback) => {
+                if (runTimers) callback();
+                return 1;
+            },
             clearTimeout() {},
         },
+        fetch: fetchImpl || (() => Promise.reject(new Error('unexpected fetch'))),
         Event: class {
             constructor(type) {
                 this.type = type;
@@ -95,4 +111,36 @@ test('metadata fields update the profile JSON', () => {
     elements['id_display_name'].value = '';
     elements['id_display_name'].dispatch('change');
     assert.equal('display_name' in JSON.parse(editor.value), false);
+});
+
+test('validation request sends profile id and renders summary', async () => {
+    const calls = [];
+    const fetchImpl = async (url, options) => {
+        calls.push({ url, options });
+        return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+                valid: true,
+                errors: [],
+                summary: [{ label: 'Display name', value: 'Test' }],
+            }),
+        };
+    };
+    const elements = load({
+        editorValue: JSON.stringify({ type: 'cert_profile' }),
+        fetchImpl,
+        runTimers: true,
+    });
+    await new Promise(resolve => setImmediate(resolve));
+
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, '/pki/cert-profiles/validate/');
+    assert.equal(calls[0].options.method, 'POST');
+    const entries = Object.fromEntries(Array.from(calls[0].options.body.entries()));
+    assert.equal(entries.profile_json, elements['json-editor'].value);
+    assert.equal(entries.profile_id, '42');
+    assert.equal(entries.csrfmiddlewaretoken, 'csrf-token');
+    assert.equal(elements['profile-preview'].hidden, false);
+    assert.equal(elements['profile-preview-body'].children.length, 1);
 });

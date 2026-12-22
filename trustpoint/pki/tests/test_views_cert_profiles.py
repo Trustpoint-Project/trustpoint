@@ -15,6 +15,7 @@ from django.http import HttpResponse
 from django.test import RequestFactory
 from django.urls import reverse
 
+from devices.models import GdsPushCertificateMapping
 from management.models.certificate_authentication import CertificateAuthenticationConfig
 from pki.models import CertificateProfileModel
 from pki.serializer.cert_profile import CertProfileDetailSerializer, CertProfileSerializer
@@ -311,6 +312,12 @@ def test_profile_json_validation_endpoint(admin_client) -> None:
     assert 'not before' in template_summary['Validity']
     assert 'not after' in template_summary['Validity']
 
+    zero_duration = {'type': 'cert_profile', 'validity': {'duration': 'PT0S'}}
+    zero_response = admin_client.post(url, {'profile_json': json.dumps(zero_duration)})
+    assert zero_response.status_code == HTTPStatus.OK
+    zero_summary = {item['label']: item['value'] for item in zero_response.json()['summary']}
+    assert 'duration' in zero_summary['Validity']
+
     ca_profile = {
         'type': 'cert_profile',
         'credential_type': 'ca',
@@ -347,6 +354,25 @@ def test_profile_json_validation_respects_domain_profile_lock(admin_client, doma
     data = response.json()
     assert data['valid'] is False
     assert any('used for domain credentials' in error for error in data['errors'])
+
+
+@pytest.mark.django_db
+def test_profile_usage_counts_gds_push_mappings(admin_client, tls_client_credential_instance) -> None:
+    """The edit page reports profiles used as GDS Push certificate overrides."""
+    profile = CertificateProfileModel.objects.create(
+        unique_name='gds-mapping-profile',
+        profile_json={'type': 'cert_profile', 'subj': {}, 'ext': {}},
+    )
+    GdsPushCertificateMapping.objects.create(
+        device=tls_client_credential_instance['device'],
+        issued_credential=tls_client_credential_instance['issued_credential'],
+        certificate_group_id='group-1',
+        certificate_type_id='type-1',
+        profile_override=profile,
+    )
+    response = admin_client.get(reverse('pki:cert_profiles-details', args=[profile.pk]))
+    assert response.status_code == HTTPStatus.OK
+    assert response.context['profile_usage']['gds_push_mapping_count'] == 1
 
 
 @pytest.mark.django_db

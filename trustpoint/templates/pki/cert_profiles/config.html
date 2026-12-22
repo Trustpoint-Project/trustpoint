@@ -129,7 +129,8 @@
                 {% trans 'Referenced by issued credentials' %}: {{ profile_usage.issued_credential_count }} ·
                 {% trans 'Domains using as domain credential' %}: {{ profile_usage.domain_credential_count }} ·
                 {% trans 'Domains allowing this profile' %}: {{ profile_usage.allowed_domain_count }} ·
-                {% trans 'Certificate authentication references' %}: {{ profile_usage.certificate_authentication_count }}
+                {% trans 'Certificate authentication references' %}: {{ profile_usage.certificate_authentication_count }} ·
+                {% trans 'GDS Push profile references' %}: {{ profile_usage.gds_push_mapping_count }}
             </p>
         {% endif %}
     </section>
@@ -195,5 +196,5 @@
 
 <script src="{% static 'js/fields-catalog.js' %}?v=3"></script>
 <script src="{% static 'js/profile-builder.js' %}?v=4"></script>
-<script src="{% static 'js/cert-profile-editor.js' %}?v=2"></script>
+<script src="{% static 'js/cert-profile-editor.js' %}?v=3"></script>
 {% endblock %}

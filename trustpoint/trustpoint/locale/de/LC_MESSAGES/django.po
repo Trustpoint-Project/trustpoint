@@ -6765,6 +6765,9 @@ msgstr "Domains, die dieses Profil erlauben"
 msgid "Certificate authentication references"
 msgstr "Verweise auf die Zertifikatsauthentifizierung"
 
+msgid "GDS Push profile references"
+msgstr "Verweise auf das GDS-Push-Profil"
+
 #~ msgid "Must be at least %d characters long."
 #~ msgstr "Muss mindestens %d Zeichen lang sein."
 

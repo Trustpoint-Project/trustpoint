@@ -30,6 +30,7 @@ from rest_framework import filters
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import BasePermission
 
+from devices.models import GdsPushCertificateMapping
 from management.models.certificate_authentication import CertificateAuthenticationConfig
 from management.security_change_audit import audit_security_change, security_change
 from pki.forms import CertificateIssuanceForm, CertProfileConfigForm
@@ -104,7 +105,7 @@ def _profile_summary(validated: CertProfilePydanticModel) -> list[dict[str, str]
                     parts.append(f'default={json.dumps(value["default"], ensure_ascii=False)}')
                 return ', '.join(parts) or 'configured'
             return ', '.join(f'{key}: {describe(nested)}' for key, nested in value.items()) or 'configured'
-        return json.dumps(value, ensure_ascii=False)
+        return json.dumps(value, ensure_ascii=False, default=str)
 
     credential_label = str(
         dict(CertificateProfileModel.ProfileCredentialType.choices).get(
@@ -225,6 +226,9 @@ class CertProfileConfigView(
                 ),
                 'certificate_authentication_count': CertificateAuthenticationConfig.objects.filter(
                     certificate_profile=self.object
+                ).count(),
+                'gds_push_mapping_count': GdsPushCertificateMapping.objects.filter(
+                    profile_override=self.object
                 ).count(),
             }
 
