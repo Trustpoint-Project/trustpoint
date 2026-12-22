@@ -188,11 +188,19 @@ function buildTriggerModel(context, catalog) {
     caIds: [],
     domainIds: [],
     deviceIds: [],
+    userIds: [],
+    roleIds: [],
+    organizationIds: [],
+    tlsIds: [],
   };
   const triggerSources = catalog?.trigger_sources || {
     cas: [],
     domains: [],
     devices: [],
+    users: [],
+    roles: [],
+    organizations: [],
+    tls_credentials: [],
   };
 
   return {
@@ -227,7 +235,7 @@ function buildTriggerModel(context, catalog) {
           ${renderGuideNote(
             currentSources.trustpoint
               ? 'Saved filters stay visible, but dispatch is currently using all sources.'
-              : 'Only explicit CA, domain, or device filters are considered.',
+              : 'Only explicit object filters are considered.',
           )}
         `,
       )}
@@ -251,6 +259,34 @@ function buildTriggerModel(context, catalog) {
         sourceKind: 'device_ids',
         entries: triggerSources.devices || [],
         selectedValues: currentSources.deviceIds || [],
+      })}
+      ${renderSourceSelector({
+        title: 'Users',
+        singularTitle: 'user',
+        sourceKind: 'user_ids',
+        entries: triggerSources.users || [],
+        selectedValues: currentSources.userIds || [],
+      })}
+      ${renderSourceSelector({
+        title: 'Roles',
+        singularTitle: 'role',
+        sourceKind: 'role_ids',
+        entries: triggerSources.roles || [],
+        selectedValues: currentSources.roleIds || [],
+      })}
+      ${renderSourceSelector({
+        title: 'Organizations',
+        singularTitle: 'organization',
+        sourceKind: 'organization_ids',
+        entries: triggerSources.organizations || [],
+        selectedValues: currentSources.organizationIds || [],
+      })}
+      ${renderSourceSelector({
+        title: 'TLS credentials',
+        singularTitle: 'TLS credential',
+        sourceKind: 'tls_ids',
+        entries: triggerSources.tls_credentials || [],
+        selectedValues: currentSources.tlsIds || [],
       })}
     `,
     reference: describeTriggerReference(triggerSpec),

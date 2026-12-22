@@ -60,6 +60,10 @@ function buildInvalidContext(message) {
       caIds: [],
       domainIds: [],
       deviceIds: [],
+      userIds: [],
+      roleIds: [],
+      organizationIds: [],
+      tlsIds: [],
     },
     triggerSourceFieldKey: null,
     stepIds: [],
@@ -110,19 +114,20 @@ export function deriveSemanticContext(yamlText, offset) {
         ? rootObj.trigger.sources
         : {};
 
+    const intList = (value) => (Array.isArray(value) ? value.filter((item) => Number.isInteger(item)) : []);
     const currentTriggerSources = {
       trustpoint: Boolean(triggerSourcesObj.trustpoint),
-      caIds: Array.isArray(triggerSourcesObj.ca_ids)
-        ? triggerSourcesObj.ca_ids.filter((value) => Number.isInteger(value))
-        : [],
-      domainIds: Array.isArray(triggerSourcesObj.domain_ids)
-        ? triggerSourcesObj.domain_ids.filter((value) => Number.isInteger(value))
-        : [],
+      caIds: intList(triggerSourcesObj.ca_ids),
+      domainIds: intList(triggerSourcesObj.domain_ids),
       deviceIds: Array.isArray(triggerSourcesObj.device_ids)
         ? triggerSourcesObj.device_ids
             .filter((value) => typeof value === 'string' && value.trim())
             .map((value) => value.trim())
         : [],
+      userIds: intList(triggerSourcesObj.user_ids),
+      roleIds: intList(triggerSourcesObj.role_ids),
+      organizationIds: intList(triggerSourcesObj.organization_ids),
+      tlsIds: intList(triggerSourcesObj.tls_ids),
     };
 
     const triggerSourceFieldKey =

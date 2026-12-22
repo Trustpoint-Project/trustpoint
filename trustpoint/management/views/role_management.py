@@ -227,7 +227,7 @@ class RoleEditView(
                 after=group_has_mcp_access(self.object),
                 action='updated',
             )
-            if self.object is not None:
+            if self.object is not None and form.changed_data:
                 emit_role_event('updated', self.object, actor)
         messages.success(
             self.request,
@@ -341,6 +341,7 @@ class RoleViewSet(viewsets.ModelViewSet[Group]):
                 after=group_has_mcp_access(group),
                 action='created',
             )
+            emit_role_event('created', group, _audit_actor(self.request))
 
     def perform_update(self, serializer: Any) -> None:
         """Update the role and audit the definition and any MCP access change."""
@@ -362,6 +363,7 @@ class RoleViewSet(viewsets.ModelViewSet[Group]):
                 after=group_has_mcp_access(group),
                 action='updated',
             )
+            emit_role_event('updated', group, _audit_actor(self.request))
 
     def update(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         """Update the role, refusing changes to fixed built-in roles."""
@@ -409,6 +411,7 @@ class RoleViewSet(viewsets.ModelViewSet[Group]):
                 after=False,
                 action='deleted',
             )
+            emit_role_event('deleted', deleted_role, _audit_actor(request))
         return response
 
     @action(detail=False, methods=['get'], url_path='available-permissions')

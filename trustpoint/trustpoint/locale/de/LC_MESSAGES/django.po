@@ -6645,6 +6645,9 @@ msgstr "Webhook-URL"
 msgid "Webhook URL for webhook workflows"
 msgstr "Webhook-URL für Webhook-Workflows"
 
+msgid "Showing the first 500 objects per type. Open an object page for a specific shortcut."
+msgstr "Die ersten 500 Objekte pro Typ werden angezeigt. Öffnen Sie eine Objektseite für eine bestimmte Verknüpfung."
+
 #~ msgid "Must be at least %d characters long."
 #~ msgstr "Muss mindestens %d Zeichen lang sein."
 

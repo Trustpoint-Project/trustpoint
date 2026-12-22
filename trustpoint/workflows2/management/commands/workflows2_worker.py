@@ -88,6 +88,9 @@ class Command(BaseCommand):
         self.stdout.write('[workflows2_worker] writing initial heartbeat ...')
         Workflow2WorkerHeartbeat.beat(worker_id)
         self.stdout.write(self.style.SUCCESS('[workflows2_worker] initial heartbeat written.'))
+        from workflows2.integrations.management import emit_system_started_once  # noqa: PLC0415
+
+        emit_system_started_once(process='worker')
 
         runtime = WorkflowRuntimeService(executor=WorkflowExecutor())
         worker = Workflow2DbWorker(

@@ -20,5 +20,3 @@ class Workflows2Config(AppConfig):
 
         # Register signal integrations.
         from .integrations import certificates, devices, management  # noqa: F401, PLC0415
-
-        management.connect_signals()

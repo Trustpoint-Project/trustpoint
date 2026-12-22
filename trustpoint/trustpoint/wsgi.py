@@ -16,3 +16,7 @@ from django.core.wsgi import get_wsgi_application
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'trustpoint.settings')
 
 application = get_wsgi_application()
+
+from workflows2.integrations.management import emit_system_started_once  # noqa: E402
+
+emit_system_started_once(process='wsgi')

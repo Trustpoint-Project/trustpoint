@@ -119,6 +119,9 @@ class HumanUserTokenObtainPairSerializer(TokenObtainSerializer):
         refresh['tp_api_token_version'] = self.user.api_token_version
         if api_settings.UPDATE_LAST_LOGIN:
             update_last_login(TrustpointUser, self.user)
+        from workflows2.integrations.management import emit_login_succeeded  # noqa: PLC0415
+
+        emit_login_succeeded(self.user, request=self.context.get('request'), method='api_token')
         return {'refresh': str(refresh), 'access': str(refresh.access_token)}
 
 

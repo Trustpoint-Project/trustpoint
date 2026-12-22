@@ -147,7 +147,10 @@ class Workflow2HttpViewTests(TestCase):
 
         payload = response.json()
         self.assertIn('trigger_sources', payload)
-        self.assertEqual(sorted(payload['trigger_sources'].keys()), ['cas', 'devices', 'domains'])
+        self.assertEqual(
+            sorted(payload['trigger_sources'].keys()),
+            ['cas', 'devices', 'domains', 'organizations', 'roles', 'tls_credentials', 'users'],
+        )
         self.assertIsInstance(payload['trigger_sources']['cas'], list)
         self.assertIsInstance(payload['trigger_sources']['domains'], list)
         self.assertIsInstance(payload['trigger_sources']['devices'], list)

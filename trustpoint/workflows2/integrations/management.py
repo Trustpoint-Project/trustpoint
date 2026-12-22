@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING, Any
 from django.apps import apps
 from django.conf import settings
 from django.contrib.auth.signals import user_logged_in, user_login_failed
-from django.core.signals import request_started
 from django.db.models.signals import post_save, pre_delete, pre_save
 from django.dispatch import receiver
 from django.utils import timezone
@@ -284,6 +283,57 @@ def _emit_user_event(on: str, user: Any, actor: Any | None = None) -> None:
     _emit(on, {'user': serialize_user(user), 'actor': _actor(actor)}, source)
 
 
+def _request_auth_method(request: Any | None) -> str:
+    path = getattr(request, 'path', '') if request is not None else ''
+    if path.startswith('/api/token'):
+        return 'api_token'
+    if path.startswith('/users/oidc'):
+        return 'oidc'
+    if path.startswith('/mcp'):
+        return 'mcp_oauth'
+    return 'web'
+
+
+def emit_login_succeeded(user: Any, *, request: Any | None = None, method: str | None = None) -> None:
+    """Emit auth.login_succeeded for any human login or token issuance path."""
+    source = EventSource(trustpoint=False, user_id=getattr(user, 'pk', None))
+    data = {
+        'user': serialize_user(user),
+        'auth': {
+            'username': getattr(user, 'username', '') or '',
+            'success': True,
+            'method': method or _request_auth_method(request),
+            'ip_address': request.META.get('REMOTE_ADDR', '') if request is not None else '',
+        },
+        'actor': _actor(user),
+    }
+    _emit(Triggers.AUTH_LOGIN_SUCCEEDED, data, source)
+
+
+def emit_login_failed(
+    *,
+    username: str = '',
+    user: Any | None = None,
+    request: Any | None = None,
+    method: str | None = None,
+) -> None:
+    """Emit auth.login_failed without leaking credentials."""
+    user_data = serialize_user(user)
+    user_data['username'] = username or user_data['username']
+    source = EventSource(trustpoint=user is None, user_id=getattr(user, 'pk', None))
+    data = {
+        'user': user_data,
+        'auth': {
+            'username': username,
+            'success': False,
+            'method': method or _request_auth_method(request),
+            'ip_address': request.META.get('REMOTE_ADDR', '') if request is not None else '',
+        },
+        'actor': _actor(user),
+    }
+    _emit(Triggers.AUTH_LOGIN_FAILED, data, source)
+
+
 # ---------------------------------------------------------------------------
 # Model lifecycle signals
 # ---------------------------------------------------------------------------
@@ -297,6 +347,11 @@ _USER_TRACKED_FIELDS = (
     'role_id',
     'organization_id',
     'password',
+    'oidc_subject',
+    'oidc_issuer',
+    'must_change_password',
+    'language',
+    'timezone',
 )
 
 
@@ -431,43 +486,18 @@ def _on_active_tls_saved(
 
 @receiver(user_logged_in)
 def _on_user_logged_in(sender: Any, request: Any, user: Any, **_kwargs: Any) -> None:  # noqa: ARG001
-    source = EventSource(trustpoint=False, user_id=getattr(user, 'pk', None))
-    ip_address = request.META.get('REMOTE_ADDR', '') if request is not None else ''
-    data = {
-        'user': serialize_user(user),
-        'auth': {
-            'username': getattr(user, 'username', '') or '',
-            'success': True,
-            'method': 'web',
-            'ip_address': ip_address,
-        },
-        'actor': _actor(user),
-    }
-    _emit(Triggers.AUTH_LOGIN_SUCCEEDED, data, source)
+    emit_login_succeeded(user, request=request)
 
 
 @receiver(user_login_failed)
 def _on_user_login_failed(sender: Any, credentials: dict[str, Any], request: Any = None, **_kwargs: Any) -> None:  # noqa: ARG001
     username = str(credentials.get('username') or '').strip()
     user = TrustpointUser.objects.filter(username=username).first() if username else None
-    user_data = serialize_user(user) if user is not None else serialize_user(None)
-    user_data['username'] = username or user_data['username']
-    source = EventSource(trustpoint=user is None, user_id=getattr(user, 'pk', None))
-    data = {
-        'user': user_data,
-        'auth': {
-            'username': username,
-            'success': False,
-            'method': 'web',
-            'ip_address': request.META.get('REMOTE_ADDR', '') if request is not None else '',
-        },
-        'actor': _actor(user),
-    }
-    _emit(Triggers.AUTH_LOGIN_FAILED, data, source)
+    emit_login_failed(username=username, user=user, request=request)
 
 
-def emit_system_started_once(*_args: Any, **_kwargs: Any) -> None:
-    """Emit system.started once per process on the first handled request."""
+def emit_system_started_once(*, process: str = 'web') -> None:
+    """Emit system.started once at process startup."""
     global _SYSTEM_STARTED_EMITTED  # noqa: PLW0603
     if _SYSTEM_STARTED_EMITTED:
         return
@@ -475,20 +505,17 @@ def emit_system_started_once(*_args: Any, **_kwargs: Any) -> None:
     if not apps.ready:
         return
     source = EventSource(trustpoint=True)
+    now = timezone.now()
     _emit(
         Triggers.SYSTEM_STARTED,
         {
             'system': {
                 'version': str(getattr(settings, 'APP_VERSION', '')),
-                'started_at': timezone.now().isoformat(),
+                'started_at': now.isoformat(),
                 'pid': os.getpid(),
+                'process': process,
             }
         },
         source,
-        idempotency_key=f'system.started:{os.getpid()}:{_iso(timezone.now())}',
+        idempotency_key=f'system.started:{process}:{os.getpid()}:{_iso(now)}',
     )
-
-
-def connect_signals() -> None:
-    """Connect process-level signals once during app startup."""
-    request_started.connect(emit_system_started_once, dispatch_uid='workflows2-system-started')

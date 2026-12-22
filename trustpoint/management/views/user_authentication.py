@@ -178,11 +178,12 @@ class CertificateAuthenticationConfigureView(
                     action='certificate_authentication_configuration_updated',
                     details={'issuing_ca': selected_ca.pk, 'certificate_profile': config.certificate_profile_id},
                 )
-                emit_user_authentication_changed(
-                    'certificate',
-                    list(form.changed_data) or ['configuration'],
-                    self.request.user,
-                )
+                if form.changed_data:
+                    emit_user_authentication_changed(
+                        'certificate',
+                        list(form.changed_data),
+                        self.request.user,
+                    )
         except ValidationError as exc:
             form.add_error(None, exc)
         except ValueError as exc:

@@ -108,22 +108,39 @@ def _return_url(scope: WorkflowScope) -> str:
     return reverse('home:workflows')
 
 
-def _scope_targets() -> list[dict[str, str]]:
+MAX_SCOPE_TARGETS_PER_KIND = 500
+
+
+def _scope_targets() -> tuple[list[dict[str, str]], bool]:
     targets = [{'value': 'trustpoint', 'label': 'Trustpoint (global)'}]
+    truncated = False
+    limit = MAX_SCOPE_TARGETS_PER_KIND + 1
     for kind, label, rows in (
-        ('device', 'Device', DeviceModel.objects.order_by('common_name').values_list('pk', 'common_name')),
-        ('domain', 'Domain', DomainModel.objects.order_by('unique_name').values_list('pk', 'unique_name')),
-        ('ca', 'CA', CaModel.objects.order_by('unique_name').values_list('pk', 'unique_name')),
-        ('user', 'User', TrustpointUser.objects.order_by('username').values_list('pk', 'username')),
-        ('role', 'Role', Group.objects.order_by('name').values_list('pk', 'name')),
-        ('organization', 'Organization', OrganizationModel.objects.order_by('name').values_list('pk', 'name')),
+        ('device', 'Device', DeviceModel.objects.order_by('common_name').values_list('pk', 'common_name')[:limit]),
+        ('domain', 'Domain', DomainModel.objects.order_by('unique_name').values_list('pk', 'unique_name')[:limit]),
+        ('ca', 'CA', CaModel.objects.order_by('unique_name').values_list('pk', 'unique_name')[:limit]),
+        ('user', 'User', TrustpointUser.objects.order_by('username').values_list('pk', 'username')[:limit]),
+        ('role', 'Role', Group.objects.order_by('name').values_list('pk', 'name')[:limit]),
+        (
+            'organization',
+            'Organization',
+            OrganizationModel.objects.order_by('name').values_list('pk', 'name')[:limit],
+        ),
     ):
-        targets.extend({'value': f'{kind}:{pk}', 'label': f'{label}: {name or f"#{pk}"}'} for pk, name in rows)
-    for credential in (
+        limited_rows = list(rows)
+        if len(limited_rows) > MAX_SCOPE_TARGETS_PER_KIND:
+            truncated = True
+            limited_rows = limited_rows[:MAX_SCOPE_TARGETS_PER_KIND]
+        targets.extend({'value': f'{kind}:{pk}', 'label': f'{label}: {name or f"#{pk}"}'} for pk, name in limited_rows)
+    credentials = list(
         CredentialModel.objects.select_related('certificate')
         .filter(credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER)
-        .order_by('pk')
-    ):
+        .order_by('pk')[:limit]
+    )
+    if len(credentials) > MAX_SCOPE_TARGETS_PER_KIND:
+        truncated = True
+        credentials = credentials[:MAX_SCOPE_TARGETS_PER_KIND]
+    for credential in credentials:
         common_name = credential.certificate.common_name if credential.certificate else ''
         targets.append(
             {
@@ -131,7 +148,7 @@ def _scope_targets() -> list[dict[str, str]]:
                 'label': f'TLS credential: {common_name or f"#{credential.pk}"}',
             }
         )
-    return targets
+    return targets, truncated
 
 
 def _submit_workflow(  # noqa: C901, PLR0911
@@ -217,13 +234,15 @@ def create_workflow(request: HttpRequest) -> HttpResponse:
         return _submit_workflow(request, scope, request.get_full_path())
     group = request.GET.get('group', '')
     templates = workflow_templates_for(scope.kind, group) if scope is not None else workflow_templates()
+    scope_targets, targets_truncated = _scope_targets() if scope is None else ([], False)
     return render(
         request,
         'home/topology/workflow_create.html',
         {
             'scope': scope,
             'workflow_templates': templates,
-            'workflow_scope_targets': _scope_targets() if scope is None else [],
+            'workflow_scope_targets': scope_targets,
+            'workflow_scope_targets_truncated': targets_truncated,
             'workflow_selected_target': request.GET.get('target', ''),
             'workflow_recipient_default': getattr(request.user, 'email', '') or '',
         },

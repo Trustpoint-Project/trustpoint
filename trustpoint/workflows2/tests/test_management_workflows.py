@@ -10,17 +10,19 @@ from typing import Any
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Group
+from django.contrib.auth.models import Group, Permission
 from django.contrib.auth.signals import user_logged_in, user_login_failed
 from django.core.management import call_command
 from django.urls import reverse
+from rest_framework.test import APIClient
 from django.utils import timezone
 
-from management.models import NotificationConfig
+from management.models import NotificationConfig, PrometheusConfig
 from management.models.organization import OrganizationModel
 from pki.models import CaModel, CrlModel, DomainModel
 from pki.tests.managed_ca_helpers import create_managed_root_ca
 from pki.util.x509 import CertificateGenerator
+from users.models import GroupProfile
 from workflows2.events.triggers import Triggers
 from workflows2.models import Workflow2Definition, Workflow2Run
 from workflows2.services.definitions import WorkflowDefinitionService
@@ -254,8 +256,120 @@ def test_system_started_emits_once_per_process() -> None:
     _create_from_scope(manager, 'system_started_notification')
     try:
         integration._SYSTEM_STARTED_EMITTED = False  # noqa: SLF001
-        integration.emit_system_started_once()
-        integration.emit_system_started_once()
-        assert Workflow2Run.objects.filter(trigger_on=Triggers.SYSTEM_STARTED).count() == 1
+        integration.emit_system_started_once(process='worker')
+        integration.emit_system_started_once(process='worker')
+        runs = Workflow2Run.objects.filter(trigger_on=Triggers.SYSTEM_STARTED)
+        assert runs.count() == 1
+        assert runs.get().event_json['system']['process'] == 'worker'
     finally:
         integration._SYSTEM_STARTED_EMITTED = True  # noqa: SLF001
+
+
+def test_api_token_login_emits_success_event(django_user_model) -> None:
+    """Successful human JWT login must emit the same auth.login_succeeded event as web login."""
+    manager = WorkflowScope('trustpoint', None, 'Trustpoint')
+    _create_from_scope(manager, 'auth_login_succeeded_notification')
+    user = django_user_model.objects.create_superuser(username='api-login', password='StrongPass123!')
+    response = APIClient().post(
+        reverse('token_obtain_pair'),
+        {'username': user.username, 'password': 'StrongPass123!'},
+        format='json',
+    )
+    assert response.status_code == 200
+    run = Workflow2Run.objects.filter(trigger_on=Triggers.AUTH_LOGIN_SUCCEEDED, event_json__user__id=user.pk).first()
+    assert run is not None
+    assert run.event_json['auth']['method'] == 'api_token'
+
+
+def test_role_api_and_web_noop_events(admin_client, django_user_model) -> None:
+    """Role API mutations emit events and an unchanged web role save does not."""
+    manager = WorkflowScope('trustpoint', None, 'Trustpoint')
+    _create_from_scope(manager, 'role_created_notification')
+    _create_from_scope(manager, 'role_updated_notification')
+    _create_from_scope(manager, 'role_deleted_notification')
+
+    superuser = django_user_model.objects.create_superuser(username='role-api-admin', password='StrongPass123!')
+    api = APIClient()
+    api.force_authenticate(user=superuser)
+    created = api.post(reverse('roles-list'), {'name': 'API workflow role'}, format='json')
+    assert created.status_code == 201, created.data
+    group = Group.objects.get(name='API workflow role')
+    assert Workflow2Run.objects.filter(trigger_on=Triggers.ROLE_CREATED, event_json__role__id=group.pk).exists()
+    updated = api.patch(reverse('roles-detail', args=[group.pk]), {'name': 'API workflow role 2'}, format='json')
+    assert updated.status_code == 200, updated.data
+    assert Workflow2Run.objects.filter(trigger_on=Triggers.ROLE_UPDATED, event_json__role__id=group.pk).exists()
+    deleted = api.delete(reverse('roles-detail', args=[group.pk]))
+    assert deleted.status_code == 204
+    assert Workflow2Run.objects.filter(trigger_on=Triggers.ROLE_DELETED, event_json__role__id=group.pk).exists()
+
+    # Web form no-op must not emit another update run.
+    web_group, _ = Group.objects.get_or_create(name='Web workflow role')
+    GroupProfile.objects.get_or_create(group=web_group)
+    before = Workflow2Run.objects.filter(trigger_on=Triggers.ROLE_UPDATED).count()
+    response = admin_client.post(
+        reverse('management:edit_role', args=[web_group.pk]),
+        {'name': web_group.name, 'grants_staff': '', 'grants_superuser': '', 'permissions': []},
+    )
+    assert response.status_code == 302
+    assert Workflow2Run.objects.filter(trigger_on=Triggers.ROLE_UPDATED).count() == before
+
+
+def test_user_details_sso_update_emits_updated_event() -> None:
+    """Changes to tracked account fields like OIDC identity emit user.updated."""
+    manager = WorkflowScope('trustpoint', None, 'Trustpoint')
+    _create_from_scope(manager, 'user_updated_notification')
+    user = get_user_model().objects.create_user(username='sso-workflow-user', password='x')
+    user.oidc_subject = 'subject-123'
+    user.oidc_issuer = 'https://idp.example'
+    user.save(update_fields=['oidc_subject', 'oidc_issuer'])
+    run = Workflow2Run.objects.filter(trigger_on=Triggers.USER_UPDATED, event_json__user__id=user.pk).first()
+    assert run is not None
+    assert 'oidc_subject' in run.event_json['changed_fields']
+
+
+def test_settings_metrics_view_emits_toggle(admin_client) -> None:
+    """Posting the metrics settings view emits settings.metrics_activated."""
+    manager = WorkflowScope('trustpoint', None, 'Trustpoint')
+    _create_from_scope(manager, 'settings_metrics_activated_notification')
+    response = admin_client.post(reverse('management:settings-metrics'), {'enabled': 'on'})
+    assert response.status_code == 302
+    assert PrometheusConfig.get().enabled is True
+    assert Workflow2Run.objects.filter(trigger_on=Triggers.SETTINGS_METRICS_ACTIVATED).exists()
+
+
+def test_certificate_auth_noop_does_not_emit(admin_client) -> None:
+    """Saving the certificate authentication form without changes must not emit a change."""
+    from unittest.mock import Mock, patch
+
+    from django.contrib.messages.storage.fallback import FallbackStorage
+    from django.test import RequestFactory
+
+    from management.views.user_authentication import CertificateAuthenticationConfigureView
+
+    manager = WorkflowScope('trustpoint', None, 'Trustpoint')
+    _create_from_scope(manager, 'user_authentication_changed_notification')
+    request = RequestFactory().post('/management/user-authentication/certificate/')
+    request.user = admin_client.session.get('_auth_user_id')
+    user = get_user_model().objects.get(pk=request.user)
+    request.user = user
+    request.session = {}
+    request._messages = FallbackStorage(request)
+    form = Mock()
+    form.cleaned_data = {'selected_ca_id': 1, 'certificate_profile': Mock(pk=2)}
+    form.changed_data = []
+    form.add_error = Mock()
+    view = CertificateAuthenticationConfigureView()
+    view.request = request
+    with (
+        patch('management.views.user_authentication.ManagementCAService.select_issuing_ca') as select,
+        patch('management.views.user_authentication.user_client_certificate_request'),
+        patch('management.views.user_authentication.CertificateAuthenticationConfig.objects.get') as get_config,
+        patch('management.views.user_authentication.record_operational_settings_change'),
+    ):
+        select.return_value = Mock(pk=1)
+        config = Mock()
+        config.certificate_profile_id = None
+        get_config.return_value = config
+        response = view.form_valid(form)
+    assert response.status_code == 302
+    assert not Workflow2Run.objects.filter(trigger_on=Triggers.USER_AUTHENTICATION_CHANGED).exists()

@@ -28,6 +28,9 @@
                     <option value="{{ target.value }}"{% if workflow_selected_target == target.value %} selected{% endif %}>{{ target.label }}</option>
                 {% endfor %}
             </select>
+            {% if workflow_scope_targets_truncated %}
+                <p class="tp-relation mb-0">{% translate 'Showing the first 500 objects per type. Open an object page for a specific shortcut.' %}</p>
+            {% endif %}
         {% endif %}
         <select class="form-select" name="template" required aria-label="{% translate 'Workflow template' %}">
             {% for template in workflow_templates %}
