@@ -21,6 +21,7 @@ from django.utils import timezone
 from management.models import NotificationConfig, NotificationModel, NotificationStatus
 from management.notifications import create_open_notification, resolve_notification
 from pki.models import CaModel, CrlModel
+from workflows2.integrations.management import emit_crl_expired
 
 
 class Command(BaseCommand):
@@ -101,6 +102,7 @@ class Command(BaseCommand):
                 continue
 
             if next_update <= current_time:
+                self._emit_crl_expired(crl)
                 active_keys.update(
                     self._create_notification(
                         crl=crl,
@@ -131,6 +133,11 @@ class Command(BaseCommand):
         for notification in open_notifications.iterator():
             if (notification.event, notification.issuing_ca_id, notification.domain_id) not in active_keys:
                 resolve_notification(notification)
+
+    @staticmethod
+    def _emit_crl_expired(crl: CrlModel) -> None:
+        if crl.ca is not None:
+            emit_crl_expired(crl.ca, crl)
 
     def _create_notification(  # noqa: PLR0913 - one call site builds the full notification
         self,

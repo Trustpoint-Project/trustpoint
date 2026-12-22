@@ -6,10 +6,10 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
-from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.contrib.auth.decorators import permission_required
+from django.contrib.auth.models import Group
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import transaction
@@ -20,51 +20,130 @@ from django.utils.translation import gettext as _
 from django.views.decorators.http import require_http_methods
 
 from devices.models import DeviceModel
-from pki.models import CaModel, DomainModel
+from management.models.organization import OrganizationModel
+from pki.models import CaModel, CredentialModel, DomainModel
+from users.models import TrustpointUser
 from users.permissions import AppPermissions as Perm
+from util.validation import ValidationError as WebhookValidationError
+from util.validation import validate_webhook_url
 from workflows2.models import Workflow2Definition
 from workflows2.services.definitions import WorkflowDefinitionService
 from workflows2.services.device_templates import (
     WorkflowScope,
     get_workflow_template,
     workflow_templates,
+    workflow_templates_for,
 )
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
 
 
-def _resolve_scope(request: HttpRequest) -> WorkflowScope:
+def _resolve_scope_target(raw_target: str) -> WorkflowScope | None:
+    if raw_target == 'trustpoint':
+        return WorkflowScope(kind='trustpoint', pk=None, name='Trustpoint')
+    kind, _sep, raw_pk = raw_target.partition(':')
+    if not raw_pk.isdecimal():
+        return None
+    return _resolve_scope_kind(kind, int(raw_pk))
+
+
+def _resolve_scope_kind(kind: str, pk: int) -> WorkflowScope | None:
+    models = {
+        'device': (DeviceModel, 'common_name'),
+        'domain': (DomainModel, 'unique_name'),
+        'ca': (CaModel, 'unique_name'),
+        'user': (TrustpointUser, 'username'),
+        'role': (Group, 'name'),
+        'organization': (OrganizationModel, 'name'),
+    }
+    if kind == 'trustpoint':
+        return WorkflowScope(kind='trustpoint', pk=None, name='Trustpoint')
+    if kind == 'tls':
+        credential = get_object_or_404(
+            CredentialModel.objects.select_related('certificate').filter(
+                credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER
+            ),
+            pk=pk,
+        )
+        common_name = credential.certificate.common_name if credential.certificate else ''
+        return WorkflowScope(kind='tls', pk=credential.pk, name=common_name or f'TLS credential #{credential.pk}')
+    if kind not in models:
+        raise Http404
+    model, field = models[kind]
+    obj = get_object_or_404(model, pk=pk)
+    name = getattr(obj, field) or f'#{obj.pk}'
+    return WorkflowScope(kind=kind, pk=obj.pk, name=str(name))  # type: ignore[arg-type]
+
+
+def _resolve_scope(request: HttpRequest) -> WorkflowScope | None:
     kind = request.GET.get('scope') or request.POST.get('scope') or ''
+    if not kind:
+        target = request.GET.get('target') or request.POST.get('target') or ''
+        return _resolve_scope_target(target) if target else None
+    if kind == 'trustpoint':
+        return WorkflowScope(kind='trustpoint', pk=None, name='Trustpoint')
     raw_pk = request.GET.get('pk') or request.POST.get('pk') or ''
     if not raw_pk.isdecimal():
         raise Http404
-    pk = int(raw_pk)
-    if kind == 'device':
-        device = get_object_or_404(DeviceModel.objects.only('pk', 'common_name'), pk=pk)
-        return WorkflowScope(kind='device', pk=device.pk, name=device.common_name)
-    if kind == 'domain':
-        domain = get_object_or_404(DomainModel.objects.only('pk', 'unique_name'), pk=pk)
-        return WorkflowScope(kind='domain', pk=domain.pk, name=domain.unique_name)
-    if kind == 'ca':
-        ca = get_object_or_404(CaModel.objects.only('pk', 'unique_name'), pk=pk)
-        return WorkflowScope(kind='ca', pk=ca.pk, name=ca.unique_name)
-    raise Http404
+    scope = _resolve_scope_kind(kind, int(raw_pk))
+    if scope is None:
+        raise Http404
+    return scope
 
 
 def _return_url(scope: WorkflowScope) -> str:
-    if scope.kind == 'device':
-        return reverse('home:device', args=[scope.pk])
-    if scope.kind == 'domain':
-        return reverse('home:domain', args=[scope.pk])
-    return reverse('home:authority', args=[scope.pk])
+    routes = {
+        'device': ('home:device', [scope.pk]),
+        'domain': ('home:domain', [scope.pk]),
+        'ca': ('home:authority', [scope.pk]),
+        'user': ('management:configure_user', [scope.pk]),
+        'role': ('management:role_management', []),
+        'organization': ('management:organization', []),
+        'tls': ('management:tls', []),
+    }
+    if scope.kind in routes:
+        name, args = routes[scope.kind]
+        return reverse(name, args=args)
+    return reverse('home:workflows')
 
 
-def _submit_workflow(request: HttpRequest, scope: WorkflowScope, form_url: str) -> HttpResponse:
+def _scope_targets() -> list[dict[str, str]]:
+    targets = [{'value': 'trustpoint', 'label': 'Trustpoint (global)'}]
+    for kind, label, rows in (
+        ('device', 'Device', DeviceModel.objects.order_by('common_name').values_list('pk', 'common_name')),
+        ('domain', 'Domain', DomainModel.objects.order_by('unique_name').values_list('pk', 'unique_name')),
+        ('ca', 'CA', CaModel.objects.order_by('unique_name').values_list('pk', 'unique_name')),
+        ('user', 'User', TrustpointUser.objects.order_by('username').values_list('pk', 'username')),
+        ('role', 'Role', Group.objects.order_by('name').values_list('pk', 'name')),
+        ('organization', 'Organization', OrganizationModel.objects.order_by('name').values_list('pk', 'name')),
+    ):
+        targets.extend({'value': f'{kind}:{pk}', 'label': f'{label}: {name or f"#{pk}"}'} for pk, name in rows)
+    for credential in (
+        CredentialModel.objects.select_related('certificate')
+        .filter(credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER)
+        .order_by('pk')
+    ):
+        common_name = credential.certificate.common_name if credential.certificate else ''
+        targets.append(
+            {
+                'value': f'tls:{credential.pk}',
+                'label': f'TLS credential: {common_name or f"#{credential.pk}"}',
+            }
+        )
+    return targets
+
+
+def _submit_workflow(  # noqa: C901, PLR0911
+    request: HttpRequest, scope: WorkflowScope, form_url: str
+) -> HttpResponse:
     """Validate and create definitions for one submitted shortcut form."""
     template = get_workflow_template(request.POST.get('template', ''))
     if template is None:
         messages.error(request, _('Choose a workflow template.'))
+        return redirect(form_url)
+    if scope.kind not in template.scope_kinds:
+        messages.error(request, _('Choose a workflow template that matches the selected scope.'))
         return redirect(form_url)
 
     recipient = request.POST.get('recipient', '').strip()
@@ -78,7 +157,18 @@ def _submit_workflow(request: HttpRequest, scope: WorkflowScope, form_url: str) 
             messages.error(request, _('Enter a valid recipient email address.'))
             return redirect(form_url)
 
-    definitions = template.builder(scope, recipient)
+    webhook_url = request.POST.get('webhook_url', '').strip()
+    if template.requires_webhook_url:
+        if not webhook_url:
+            messages.error(request, _('Enter a webhook URL for this workflow template.'))
+            return redirect(form_url)
+        try:
+            validate_webhook_url(webhook_url)
+        except WebhookValidationError as exc:
+            messages.error(request, str(exc))
+            return redirect(form_url)
+
+    definitions = template.builder(scope, recipient, webhook_url)
     existing_names = set(
         Workflow2Definition.objects.filter(name__in=[name for name, _yaml in definitions]).values_list(
             'name', flat=True
@@ -118,17 +208,23 @@ def _submit_workflow(request: HttpRequest, scope: WorkflowScope, form_url: str) 
 @permission_required(Perm.MANAGE_WORKFLOWS, raise_exception=True)
 @require_http_methods(['GET', 'POST'])
 def create_workflow(request: HttpRequest) -> HttpResponse:
-    """Render and submit the scoped workflow template shortcut."""
+    """Render and submit the scoped workflow template shortcut or central chooser."""
     scope = _resolve_scope(request)
-    form_url = f'{reverse("home:new_workflow")}?{urlencode({"scope": scope.kind, "pk": scope.pk})}'
     if request.method == 'POST':
-        return _submit_workflow(request, scope, form_url)
+        if scope is None:
+            messages.error(request, _('Choose an object or Trustpoint as the workflow scope.'))
+            return redirect(request.get_full_path())
+        return _submit_workflow(request, scope, request.get_full_path())
+    group = request.GET.get('group', '')
+    templates = workflow_templates_for(scope.kind, group) if scope is not None else workflow_templates()
     return render(
         request,
         'home/topology/workflow_create.html',
         {
             'scope': scope,
-            'workflow_templates': workflow_templates(),
+            'workflow_templates': templates,
+            'workflow_scope_targets': _scope_targets() if scope is None else [],
+            'workflow_selected_target': request.GET.get('target', ''),
             'workflow_recipient_default': getattr(request.user, 'email', '') or '',
         },
     )

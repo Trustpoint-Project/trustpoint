@@ -12,7 +12,10 @@
     </h1>
     <a class="tp-action" href="{% url 'pki:issuing_cas-add-role_select' %}">← {% translate 'Back' %}</a>
 </div>
-<p class="tp-relation">{% translate 'Choose how the new CA should be created or connected.' %}</p>
+<p class="tp-relation">
+    {% translate 'Choose how the new CA should be created or connected.' %}
+    <a class="tp-action tp-subtle" href="{% url 'home:new_workflow' %}?scope=trustpoint&group=cas">{% translate 'Workflows' %}</a>
+</p>
 
 <section class="tp-boundary">
     <h2>{% translate 'Import existing Issuing CA' %}</h2>

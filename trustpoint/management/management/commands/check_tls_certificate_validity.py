@@ -20,6 +20,7 @@ from django.utils import timezone
 from management.models import NotificationConfig, NotificationModel
 from management.notifications import notify_operational_issue, resolve_operational_issue
 from pki.models.truststore import ActiveTrustpointTlsServerCredentialModel
+from workflows2.integrations.management import emit_tls_expired
 
 
 class Command(BaseCommand):
@@ -82,6 +83,7 @@ class Command(BaseCommand):
         expiring_threshold = current_time + timedelta(days=config.cert_expiry_warning_days)
 
         if not_valid_after <= current_time:
+            emit_tls_expired(credential)
             resolve_operational_issue('TLS_CERT_EXPIRING')
             self._create_notification(
                 event='TLS_CERT_EXPIRED',

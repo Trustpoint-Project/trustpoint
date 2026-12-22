@@ -8,12 +8,16 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from django.contrib.auth.models import Group
 from django.urls import NoReverseMatch, reverse
 from django.utils.translation import gettext as _
 
 from devices.models import DeviceModel
+from management.models.organization import OrganizationModel
+from pki.models import CredentialModel
 from pki.models.ca import CaModel
 from pki.models.domain import DomainModel
+from users.models import TrustpointUser
 
 
 def _json_object(value: Any) -> dict[str, Any]:
@@ -64,6 +68,14 @@ def summarize_source(source_json: dict[str, Any] | None) -> str:
         parts.append(_('Domain %(id)s') % {'id': source['domain_id']})
     if source.get('device_id'):
         parts.append(_('Device %(id)s') % {'id': source['device_id']})
+    if source.get('user_id') is not None:
+        parts.append(_('User %(id)s') % {'id': source['user_id']})
+    if source.get('role_id') is not None:
+        parts.append(_('Role %(id)s') % {'id': source['role_id']})
+    if source.get('organization_id') is not None:
+        parts.append(_('Organization %(id)s') % {'id': source['organization_id']})
+    if source.get('tls_id') is not None:
+        parts.append(_('TLS credential %(id)s') % {'id': source['tls_id']})
 
     return ' · '.join(parts) if parts else _('No source scope metadata')
 
@@ -80,7 +92,9 @@ def compact_value(value: Any, *, max_length: int = 96) -> str:
     return f'{text[: max_length - 1]}…'
 
 
-def resolve_source_context(source_json: dict[str, Any] | None) -> dict[str, Any]:
+def resolve_source_context(  # noqa: C901, PLR0912, PLR0915
+    source_json: dict[str, Any] | None,
+) -> dict[str, Any]:
     """Resolve source scope identifiers into human-readable labels."""
     source = _json_object(source_json)
     rows: list[dict[str, str | None]] = []
@@ -147,6 +161,58 @@ def resolve_source_context(source_json: dict[str, Any] | None) -> dict[str, Any]
             }
         )
 
+    user_id = source.get('user_id')
+    if user_id is not None:
+        user = TrustpointUser.objects.filter(pk=user_id).only('id', 'username').first()
+        rows.append(
+            {
+                'label': _('User'),
+                'value': user.username if user is not None else _('User #%(id)s') % {'id': user_id},
+                'meta': f'ID {user_id}',
+                'url': _safe_reverse('management:configure_user', pk=user_id),
+            }
+        )
+
+    role_id = source.get('role_id')
+    if role_id is not None:
+        role = Group.objects.filter(pk=role_id).only('id', 'name').first()
+        rows.append(
+            {
+                'label': _('Role'),
+                'value': role.name if role is not None else _('Role #%(id)s') % {'id': role_id},
+                'meta': f'ID {role_id}',
+                'url': _safe_reverse('management:role_management'),
+            }
+        )
+
+    organization_id = source.get('organization_id')
+    if organization_id is not None:
+        organization = OrganizationModel.objects.filter(pk=organization_id).only('id', 'name').first()
+        rows.append(
+            {
+                'label': _('Organization'),
+                'value': organization.name
+                if organization is not None
+                else _('Organization #%(id)s') % {'id': organization_id},
+                'meta': f'ID {organization_id}',
+                'url': _safe_reverse('management:organization'),
+            }
+        )
+
+    tls_id = source.get('tls_id')
+    if tls_id is not None:
+        credential = CredentialModel.objects.select_related('certificate').filter(pk=tls_id).first()
+        common_name = credential.certificate.common_name if credential and credential.certificate else ''
+
+        rows.append(
+            {
+                'label': _('TLS credential'),
+                'value': common_name or _('TLS credential #%(id)s') % {'id': tls_id},
+                'meta': f'ID {tls_id}',
+                'url': _safe_reverse('management:tls'),
+            }
+        )
+
     summary_parts = [row['value'] for row in rows if row['label'] != 'Origin' and row['value'] is not None]
     summary = rows[0]['value'] if len(rows) == 1 else ' · '.join(summary_parts) or rows[0]['value']
 
@@ -191,9 +257,7 @@ def _append_device_rows(rows: list[dict[str, str | None]], *, device: dict[str, 
             }
         )
     if device.get('serial_number'):
-        rows.append(
-            {'label': _('Serial number'), 'value': str(device['serial_number']), 'meta': '', 'url': None}
-        )
+        rows.append({'label': _('Serial number'), 'value': str(device['serial_number']), 'meta': '', 'url': None})
     domain_id = device.get('domain_id')
     if isinstance(domain_id, (str, int)):
         try:

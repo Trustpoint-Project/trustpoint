@@ -19,7 +19,7 @@ from pki.tests.credential_helpers import issue_test_credential
 from workflows2.events.triggers import Triggers
 from workflows2.models import Workflow2Definition, Workflow2Run
 from workflows2.services.definitions import WorkflowDefinitionService
-from workflows2.services.device_templates import WorkflowScope, get_workflow_template, workflow_templates
+from workflows2.services.device_templates import WorkflowScope, get_workflow_template, workflow_templates, workflow_templates_for
 
 pytestmark = pytest.mark.django_db
 
@@ -48,9 +48,13 @@ def test_workflow_templates_compile_and_scope(device_instance: dict[str, Any]) -
     device = device_instance['device']
     scope = _scope(device)
     keys = {template.key for template in workflow_templates()}
-    assert keys == {'approval_enrollment', 'email_issued', 'email_revoked', 'email_expiring', 'onboarding_handover'}
-    for template in workflow_templates():
-        definitions = template.builder(scope, 'ops@example.com' if template.requires_recipient else '')
+    assert {'approval_enrollment', 'email_issued', 'email_revoked', 'email_expiring', 'onboarding_handover'} <= keys
+    for template in workflow_templates_for('device'):
+        definitions = template.builder(
+            scope,
+            'ops@example.com' if template.requires_recipient else '',
+            'http://10.0.0.5/hook' if template.requires_webhook_url else '',
+        )
         assert definitions
         for name, yaml_text in definitions:
             result = WorkflowDefinitionService().compile_yaml(yaml_text)

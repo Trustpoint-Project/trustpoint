@@ -16,6 +16,9 @@
 
         <p class="mb-0 text-muted">
             {% if object %}
+                <a class="tp-action tp-subtle" href="{% url 'home:new_workflow' %}?scope=role&pk={{ object.pk }}&group=roles">{% trans "Workflows" %}</a>
+            {% endif %}
+            {% if object %}
                 {% trans "Review the role configuration, administrative privileges and assigned permissions." %}
             {% else %}
                 {% trans "Create a new role and define its administrative privileges and permissions." %}

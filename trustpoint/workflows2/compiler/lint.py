@@ -31,85 +31,103 @@ class SchemaLinter:
     _TOP_LEVEL_KEYS: ClassVar[frozenset[str]] = frozenset({'schema', 'name', 'enabled', 'trigger', 'apply', 'workflow'})
     _WORKFLOW_KEYS: ClassVar[frozenset[str]] = frozenset({'start', 'steps', 'flow'})
     _TRIGGER_KEYS: ClassVar[frozenset[str]] = frozenset({'on', 'sources', 'phase'})
-    _TRIGGER_SOURCES_KEYS: ClassVar[frozenset[str]] = frozenset({'trustpoint', 'ca_ids', 'domain_ids', 'device_ids'})
+    _TRIGGER_SOURCES_KEYS: ClassVar[frozenset[str]] = frozenset(
+        {'trustpoint', 'ca_ids', 'domain_ids', 'device_ids', 'user_ids', 'role_ids', 'organization_ids', 'tls_ids'}
+    )
 
     _STEP_SPECS: ClassVar[dict[str, _StepSpec]] = {
         'email': _StepSpec(
-            allowed_keys=frozenset({
-                'type',
-                'title',
-                'to',
-                'cc',
-                'bcc',
-                'subject',
-                'body',
-            })
+            allowed_keys=frozenset(
+                {
+                    'type',
+                    'title',
+                    'to',
+                    'cc',
+                    'bcc',
+                    'subject',
+                    'body',
+                }
+            )
         ),
         'webhook': _StepSpec(
-            allowed_keys=frozenset({
-                'type',
-                'title',
-                'method',
-                'url',
-                'headers',
-                'body',
-                'timeout_seconds',
-                'capture',
-            })
+            allowed_keys=frozenset(
+                {
+                    'type',
+                    'title',
+                    'method',
+                    'url',
+                    'headers',
+                    'body',
+                    'timeout_seconds',
+                    'capture',
+                }
+            )
         ),
         'notification': _StepSpec(
-            allowed_keys=frozenset({
-                'type',
-                'title',
-                'severity',
-                'source',
-                'short',
-                'long',
-                'initial_status',
-                'event',
-                'related',
-            })
+            allowed_keys=frozenset(
+                {
+                    'type',
+                    'title',
+                    'severity',
+                    'source',
+                    'short',
+                    'long',
+                    'initial_status',
+                    'event',
+                    'related',
+                }
+            )
         ),
         'logic': _StepSpec(
-            allowed_keys=frozenset({
-                'type',
-                'title',
-                'cases',
-                'default',
-            })
+            allowed_keys=frozenset(
+                {
+                    'type',
+                    'title',
+                    'cases',
+                    'default',
+                }
+            )
         ),
         'set': _StepSpec(
-            allowed_keys=frozenset({
-                'type',
-                'title',
-                'vars',
-            })
+            allowed_keys=frozenset(
+                {
+                    'type',
+                    'title',
+                    'vars',
+                }
+            )
         ),
         'set_status': _StepSpec(
-            allowed_keys=frozenset({
-                'type',
-                'title',
-                'status',
-                'reason',
-                'message',
-            })
+            allowed_keys=frozenset(
+                {
+                    'type',
+                    'title',
+                    'status',
+                    'reason',
+                    'message',
+                }
+            )
         ),
         'compute': _StepSpec(
-            allowed_keys=frozenset({
-                'type',
-                'title',
-                'set',
-            })
+            allowed_keys=frozenset(
+                {
+                    'type',
+                    'title',
+                    'set',
+                }
+            )
         ),
         'approval': _StepSpec(
-            allowed_keys=frozenset({
-                'type',
-                'title',
-                'approved_outcome',
-                'rejected_outcome',
-                'timeout_outcome',
-                'timeout_seconds',
-            })
+            allowed_keys=frozenset(
+                {
+                    'type',
+                    'title',
+                    'approved_outcome',
+                    'rejected_outcome',
+                    'timeout_outcome',
+                    'timeout_seconds',
+                }
+            )
         ),
     }
 

@@ -35,6 +35,7 @@ from users import audit
 from users.form import GroupPermissionForm
 from users.models import TrustpointUser
 from users.permissions import AppPermissions
+from workflows2.integrations.management import emit_role_event
 
 
 def _audit_actor(request: HttpRequest) -> TrustpointUser | None:
@@ -139,6 +140,8 @@ class RoleCreateView(
                     after=group_has_mcp_access(self.object),
                     action='created',
                 )
+                if self.object is not None:
+                    emit_role_event('created', self.object, actor)
         messages.success(
             self.request,
             _('Role "%(name)s" created successfully.') % {'name': name},
@@ -224,6 +227,8 @@ class RoleEditView(
                 after=group_has_mcp_access(self.object),
                 action='updated',
             )
+            if self.object is not None:
+                emit_role_event('updated', self.object, actor)
         messages.success(
             self.request,
             _('Role "%(name)s" updated successfully.') % {'name': self.object.name},
@@ -302,6 +307,7 @@ class RoleDeleteView(
                 after=False,
                 action='deleted',
             )
+            emit_role_event('deleted', deleted_role, actor)
         messages.success(
             self.request,
             _('Role "%(name)s" deleted successfully.') % {'name': self.object.name},

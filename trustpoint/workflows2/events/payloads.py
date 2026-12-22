@@ -87,12 +87,22 @@ def _isoformat_or_none(value: Any) -> str | None:
 
 def serialize_source(source: Any) -> dict[str, Any]:
     """Serialize an event source object into plain JSON-compatible data."""
-    return {
+    payload = {
         'trustpoint': bool(getattr(source, 'trustpoint', False)),
         'ca_id': _json_scalar(getattr(source, 'ca_id', None)),
         'domain_id': _json_scalar(getattr(source, 'domain_id', None)),
         'device_id': _json_scalar(getattr(source, 'device_id', None)),
     }
+    for key, attr in (
+        ('user_id', 'user_id'),
+        ('role_id', 'role_id'),
+        ('organization_id', 'organization_id'),
+        ('tls_id', 'tls_id'),
+    ):
+        value = _json_scalar(getattr(source, attr, None))
+        if value is not None:
+            payload[key] = value
+    return payload
 
 
 def build_device_snapshot(device: Any) -> dict[str, Any]:

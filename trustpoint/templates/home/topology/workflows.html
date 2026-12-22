@@ -4,6 +4,7 @@
 {% block canvas %}
 <div class="tp-row">
     <h1>{% translate 'Workflows' %}</h1>
+    <a class="tp-action" href="{% url 'home:new_workflow' %}">{% translate 'Workflow shortcuts' %}</a>
     <a class="tp-action" href="{% url 'workflows2:definitions_new' %}">+ {% translate 'Definition' %}</a>
 </div>
 <div class="tp-grid tp-groups">

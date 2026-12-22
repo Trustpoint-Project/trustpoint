@@ -387,3 +387,117 @@ SOURCE_CONTEXT = ctx(
         example='550e8400-e29b-41d4-a716-446655440000',
     ),
 )
+
+
+ACTOR_CONTEXT = ctx(
+    ContextVar('event.actor.id', 'int', _('Acting user ID.'), title=_('Actor ID'), group='event.actor'),
+    ContextVar('event.actor.username', 'string', _('Acting username.'), title=_('Actor username'), group='event.actor'),
+)
+
+USER_CONTEXT = ctx(
+    ContextVar('event.user.id', 'int', _('Target user ID.'), title=_('User ID'), group='event.user'),
+    ContextVar('event.user.username', 'string', _('Target username.'), title=_('Username'), group='event.user'),
+    ContextVar(
+        'event.user.is_admin',
+        'bool',
+        _('Whether the user has administrative grants.'),
+        title=_('Admin user'),
+        group='event.user',
+    ),
+    ContextVar('event.user.role_name', 'string', _('Role name of the user.'), title=_('Role'), group='event.user'),
+    ContextVar(
+        'event.user.organization_name',
+        'string',
+        _('Organization of the user.'),
+        title=_('Organization'),
+        group='event.user',
+    ),
+)
+
+ROLE_CONTEXT = ctx(
+    ContextVar('event.role.id', 'int', _('Role ID.'), title=_('Role ID'), group='event.role'),
+    ContextVar('event.role.name', 'string', _('Role name.'), title=_('Role name'), group='event.role'),
+    ContextVar(
+        'event.role.grants_staff',
+        'bool',
+        _('Whether the role grants staff access.'),
+        title=_('Grants staff'),
+        group='event.role',
+    ),
+    ContextVar(
+        'event.role.grants_superuser',
+        'bool',
+        _('Whether the role grants superuser access.'),
+        title=_('Grants superuser'),
+        group='event.role',
+    ),
+)
+
+ORGANIZATION_CONTEXT = ctx(
+    ContextVar(
+        'event.organization.id', 'int', _('Organization ID.'), title=_('Organization ID'), group='event.organization'
+    ),
+    ContextVar(
+        'event.organization.name',
+        'string',
+        _('Organization name.'),
+        title=_('Organization name'),
+        group='event.organization',
+    ),
+    ContextVar(
+        'event.organization.organization',
+        'string',
+        _('Organization O value.'),
+        title=_('Organization (O)'),
+        group='event.organization',
+    ),
+)
+
+CA_CONTEXT = ctx(
+    ContextVar('event.ca.id', 'int', _('CA ID.'), title=_('CA ID'), group='event.ca'),
+    ContextVar('event.ca.unique_name', 'string', _('CA unique name.'), title=_('CA name'), group='event.ca'),
+    ContextVar(
+        'event.ca.ca_role', 'string', _('CA role, e.g. issuing or management.'), title=_('CA role'), group='event.ca'
+    ),
+)
+
+DOMAIN_CONTEXT = ctx(
+    ContextVar('event.domain.id', 'int', _('Domain ID.'), title=_('Domain ID'), group='event.domain'),
+    ContextVar(
+        'event.domain.unique_name', 'string', _('Domain unique name.'), title=_('Domain name'), group='event.domain'
+    ),
+)
+
+TLS_CONTEXT = ctx(
+    ContextVar('event.tls.id', 'int', _('TLS credential ID.'), title=_('TLS credential ID'), group='event.tls'),
+    ContextVar(
+        'event.tls.common_name', 'string', _('TLS certificate common name.'), title=_('Common name'), group='event.tls'
+    ),
+    ContextVar(
+        'event.tls.not_valid_after',
+        'string',
+        _('TLS certificate expiry in ISO 8601 format.'),
+        title=_('Valid until'),
+        group='event.tls',
+    ),
+)
+
+AUTH_CONTEXT = ctx(
+    ContextVar('event.auth.username', 'string', _('Login username.'), title=_('Username'), group='event.auth'),
+    ContextVar('event.auth.success', 'bool', _('Whether the login succeeded.'), title=_('Success'), group='event.auth'),
+    ContextVar(
+        'event.auth.method', 'string', _('Authentication method.'), title=_('Authentication method'), group='event.auth'
+    ),
+    ContextVar('event.auth.ip_address', 'string', _('Client IP address.'), title=_('Client IP'), group='event.auth'),
+)
+
+SYSTEM_CONTEXT = ctx(
+    ContextVar('event.system.version', 'string', _('Trustpoint version.'), title=_('Version'), group='event.system'),
+    ContextVar(
+        'event.system.started_at',
+        'string',
+        _('Process start time in ISO 8601 format.'),
+        title=_('Started at'),
+        group='event.system',
+    ),
+)

@@ -6624,6 +6624,27 @@ msgstr "Lesestatus:"
 msgid "Unread"
 msgstr "Ungelesen"
 
+msgid "Shortcut"
+msgstr "Verknüpfung"
+
+msgid "Workflow shortcuts"
+msgstr "Workflow-Verknüpfungen"
+
+msgid "Create a workflow from any available shortcut template."
+msgstr "Einen Workflow aus einer beliebigen verfügbaren Vorlage erstellen."
+
+msgid "Workflow scope"
+msgstr "Workflow-Bereich"
+
+msgid "Choose scope"
+msgstr "Bereich wählen"
+
+msgid "Webhook URL"
+msgstr "Webhook-URL"
+
+msgid "Webhook URL for webhook workflows"
+msgstr "Webhook-URL für Webhook-Workflows"
+
 #~ msgid "Must be at least %d characters long."
 #~ msgstr "Muss mindestens %d Zeichen lang sein."
 

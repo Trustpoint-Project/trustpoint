@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from django.utils.translation import gettext_lazy as _
@@ -15,26 +15,43 @@ from workflows2.compiler.yaml_format import dump_yaml_text
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-WorkflowScopeKind = Literal['device', 'domain', 'ca']
+WorkflowScopeKind = Literal['device', 'domain', 'ca', 'trustpoint', 'user', 'role', 'organization', 'tls']
 
 
 @dataclass(frozen=True)
 class WorkflowScope:
-    """Identify the topology record a workflow trigger is scoped to."""
+    """Identify the topology record or system scope a workflow trigger is scoped to."""
 
     kind: WorkflowScopeKind
-    pk: int
+    pk: int | None
     name: str
 
     @property
     def label(self) -> str:
         """Return the human-readable scope kind."""
-        return {'device': 'Device', 'domain': 'Domain', 'ca': 'CA'}[self.kind]
+        return {
+            'device': 'Device',
+            'domain': 'Domain',
+            'ca': 'CA',
+            'trustpoint': 'Trustpoint',
+            'user': 'User',
+            'role': 'Role',
+            'organization': 'Organization',
+            'tls': 'TLS credential',
+        }[self.kind]
 
     @property
     def source_key(self) -> str:
         """Return the trigger source key for this scope kind."""
-        return {'device': 'device_ids', 'domain': 'domain_ids', 'ca': 'ca_ids'}[self.kind]
+        return {
+            'device': 'device_ids',
+            'domain': 'domain_ids',
+            'ca': 'ca_ids',
+            'user': 'user_ids',
+            'role': 'role_ids',
+            'organization': 'organization_ids',
+            'tls': 'tls_ids',
+        }.get(self.kind, 'trustpoint')
 
 
 @dataclass(frozen=True)
@@ -45,7 +62,10 @@ class WorkflowTemplate:
     title: Any
     description: Any
     requires_recipient: bool
-    builder: Callable[[WorkflowScope, str], list[tuple[str, str]]]
+    builder: Callable[[WorkflowScope, str, str], list[tuple[str, str]]]
+    scope_kinds: tuple[WorkflowScopeKind, ...] = ('device', 'domain', 'ca')
+    group: str = ''
+    requires_webhook_url: bool = False
 
 
 def _yaml(definition: dict[str, Any]) -> str:
@@ -57,6 +77,8 @@ def _workflow_name(scope: WorkflowScope, label: str) -> str:
 
 
 def _sources(scope: WorkflowScope) -> dict[str, Any]:
+    if scope.kind == 'trustpoint':
+        return {'trustpoint': True}
     return {'trustpoint': False, scope.source_key: [scope.pk]}
 
 
@@ -104,7 +126,7 @@ def _approval_definition(scope: WorkflowScope, trigger_on: str, protocol: str) -
     return name, _yaml(definition)
 
 
-def _approval_builder(scope: WorkflowScope, _recipient: str) -> list[tuple[str, str]]:
+def _approval_builder(scope: WorkflowScope, _recipient: str, _webhook_url: str = '') -> list[tuple[str, str]]:
     return [
         _approval_definition(scope, 'cmp.initialization', 'CMP'),
         _approval_definition(scope, 'est.simpleenroll', 'EST'),
@@ -119,8 +141,8 @@ def _email_builder(
     subject: str,
     body: str,
     apply: list[dict[str, Any]] | None = None,
-) -> Callable[[WorkflowScope, str], list[tuple[str, str]]]:
-    def build(scope: WorkflowScope, recipient: str) -> list[tuple[str, str]]:
+) -> Callable[[WorkflowScope, str, str], list[tuple[str, str]]]:
+    def build(scope: WorkflowScope, recipient: str, _webhook_url: str = '') -> list[tuple[str, str]]:
         name = _workflow_name(scope, label)
         definition: dict[str, Any] = {
             'schema': 'trustpoint.workflow.v2',
@@ -148,7 +170,7 @@ def _email_builder(
     return build
 
 
-def _expiry_builder(scope: WorkflowScope, recipient: str) -> list[tuple[str, str]]:
+def _expiry_builder(scope: WorkflowScope, recipient: str, _webhook_url: str = '') -> list[tuple[str, str]]:
     name = _workflow_name(scope, 'Credential expiry reminder')
     definition = {
         'schema': 'trustpoint.workflow.v2',
@@ -284,11 +306,405 @@ WORKFLOW_TEMPLATES: tuple[WorkflowTemplate, ...] = (
 )
 
 
+@dataclass(frozen=True)
+class EventTemplateSpec:
+    """Describe one event exposed by the management shortcut catalog."""
+
+    base_key: str
+    label: str
+    trigger_on: str
+    group: str
+    scope_kinds: tuple[WorkflowScopeKind, ...]
+    subject: str
+    short: str
+    severity: str = 'info'
+    notification_source: str = 'system'
+    apply: tuple[dict[str, Any], ...] = ()
+    related: dict[str, str] = field(default_factory=dict)
+
+
+def _build_event_template(
+    spec: EventTemplateSpec, action: str
+) -> Callable[[WorkflowScope, str, str], list[tuple[str, str]]]:
+    def build(scope: WorkflowScope, recipient: str, webhook_url: str = '') -> list[tuple[str, str]]:
+        label = f'{spec.label} ({action})'
+        name = _workflow_name(scope, label)
+        trigger: dict[str, Any] = {'on': spec.trigger_on, 'sources': _sources(scope)}
+        definition: dict[str, Any] = {
+            'schema': 'trustpoint.workflow.v2',
+            'name': name,
+            'enabled': True,
+            'trigger': trigger,
+        }
+        if spec.apply:
+            definition['apply'] = [dict(item) for item in spec.apply]
+        long_text = spec.short + '\n\nDetails:\n${json(event)}'
+        steps: dict[str, dict[str, Any]]
+        if action == 'email':
+            steps = {
+                'email': {
+                    'type': 'email',
+                    'title': spec.label,
+                    'to': [recipient],
+                    'subject': spec.subject,
+                    'body': spec.short + '\n\nDetails:\n${json(event)}',
+                }
+            }
+            flow: list[dict[str, Any]] = []
+        elif action == 'notification':
+            step: dict[str, Any] = {
+                'type': 'notification',
+                'title': spec.label,
+                'severity': spec.severity,
+                'source': spec.notification_source,
+                'short': spec.short,
+                'long': long_text,
+                'event': 'workflow.' + spec.trigger_on,
+            }
+            if spec.related:
+                step['related'] = spec.related
+            steps = {'notify': step}
+            flow = []
+        else:
+            steps = {
+                'call': {
+                    'type': 'webhook',
+                    'title': spec.label,
+                    'method': 'POST',
+                    'url': webhook_url,
+                    'timeout_seconds': 10,
+                    'headers': {'Content-Type': 'application/json'},
+                    'body': '${json(event)}',
+                }
+            }
+            flow = []
+        definition['workflow'] = {'start': next(iter(steps)), 'steps': steps, 'flow': flow}
+        return [(name, _yaml(definition))]
+
+    return build
+
+
+EVENT_TEMPLATE_SPECS: tuple[EventTemplateSpec, ...] = (
+    EventTemplateSpec(
+        'ca_crl_expired',
+        'CRL outdated - no longer valid',
+        'ca.crl_expired',
+        'cas',
+        ('ca', 'trustpoint'),
+        'CRL outdated for ${event.ca.unique_name}',
+        'The active CRL for ${event.ca.unique_name} is no longer valid.',
+        'warning',
+        'issuing_ca',
+        related={'issuing_ca_id': '${event.ca.id}'},
+    ),
+    EventTemplateSpec(
+        'domain_created',
+        'New domain added',
+        'domain.created',
+        'domains',
+        ('trustpoint',),
+        'New domain added: ${event.domain.unique_name}',
+        'A new domain was added: ${event.domain.unique_name}.',
+    ),
+    EventTemplateSpec(
+        'ca_created_issuing',
+        'New issuing CA added',
+        'ca.created',
+        'cas',
+        ('trustpoint',),
+        'New issuing CA added: ${event.ca.unique_name}',
+        'A new issuing CA was added: ${event.ca.unique_name}.',
+        apply=({'compare': {'left': '${event.ca.ca_role}', 'op': '==', 'right': 'issuing'}},),
+    ),
+    EventTemplateSpec(
+        'ca_created_management',
+        'New management CA added',
+        'ca.created',
+        'cas',
+        ('trustpoint',),
+        'New management CA added: ${event.ca.unique_name}',
+        'A new management CA was added: ${event.ca.unique_name}.',
+        apply=({'compare': {'left': '${event.ca.ca_role}', 'op': '==', 'right': 'management'}},),
+    ),
+    EventTemplateSpec(
+        'settings_mcp_activated',
+        'MCP activated',
+        'settings.mcp_activated',
+        'settings-mcp',
+        ('trustpoint',),
+        'Trustpoint MCP server activated',
+        'The MCP server was activated.',
+    ),
+    EventTemplateSpec(
+        'settings_mcp_deactivated',
+        'MCP deactivated',
+        'settings.mcp_deactivated',
+        'settings-mcp',
+        ('trustpoint',),
+        'Trustpoint MCP server deactivated',
+        'The MCP server was deactivated.',
+    ),
+    EventTemplateSpec(
+        'settings_metrics_activated',
+        'Prometheus activated',
+        'settings.metrics_activated',
+        'settings-metrics',
+        ('trustpoint',),
+        'Prometheus metrics export activated',
+        'The Prometheus metrics endpoint was activated.',
+    ),
+    EventTemplateSpec(
+        'settings_metrics_deactivated',
+        'Prometheus deactivated',
+        'settings.metrics_deactivated',
+        'settings-metrics',
+        ('trustpoint',),
+        'Prometheus metrics export deactivated',
+        'The Prometheus metrics endpoint was deactivated.',
+    ),
+    EventTemplateSpec(
+        'settings_notifications_activated',
+        'Notifications activated',
+        'settings.notifications_activated',
+        'settings-notifications',
+        ('trustpoint',),
+        'Notifications activated',
+        'Trustpoint notifications were activated.',
+    ),
+    EventTemplateSpec(
+        'settings_notifications_deactivated',
+        'Notifications deactivated',
+        'settings.notifications_deactivated',
+        'settings-notifications',
+        ('trustpoint',),
+        'Notifications deactivated',
+        'Trustpoint notifications were deactivated.',
+    ),
+    EventTemplateSpec(
+        'settings_security_changed',
+        'Security settings changed',
+        'settings.security_changed',
+        'settings-security',
+        ('trustpoint',),
+        'Security settings changed',
+        'Security mode or security settings changed.',
+        'warning',
+    ),
+    EventTemplateSpec(
+        'tls_changed',
+        'TLS server credential changed',
+        'tls.changed',
+        'tls',
+        ('tls', 'trustpoint'),
+        'TLS server credential changed: ${event.tls.common_name}',
+        'A TLS server credential was changed, added or activated.',
+    ),
+    EventTemplateSpec(
+        'tls_expired',
+        'TLS server credential expired',
+        'tls.expired',
+        'tls',
+        ('tls', 'trustpoint'),
+        'TLS server credential expired: ${event.tls.common_name}',
+        'The active TLS server credential has expired.',
+        'critical',
+    ),
+    EventTemplateSpec(
+        'user_authentication_changed',
+        'User authentication changed',
+        'user_authentication.changed',
+        'user-authentication',
+        ('trustpoint',),
+        'User authentication settings changed',
+        'User authentication settings were changed.',
+        'warning',
+    ),
+    EventTemplateSpec(
+        'user_created',
+        'User added',
+        'user.created',
+        'users',
+        ('trustpoint',),
+        'User added: ${event.user.username}',
+        'A new user account was added: ${event.user.username}.',
+    ),
+    EventTemplateSpec(
+        'user_updated',
+        'User changed',
+        'user.updated',
+        'users',
+        ('user', 'trustpoint'),
+        'User changed: ${event.user.username}',
+        'A user account was changed: ${event.user.username}.',
+    ),
+    EventTemplateSpec(
+        'user_deleted',
+        'User deleted',
+        'user.deleted',
+        'users',
+        ('user', 'trustpoint'),
+        'User deleted: ${event.user.username}',
+        'A user account was deleted: ${event.user.username}.',
+        'warning',
+    ),
+    EventTemplateSpec(
+        'role_created',
+        'Role added',
+        'role.created',
+        'roles',
+        ('trustpoint',),
+        'Role added: ${event.role.name}',
+        'A new role was added: ${event.role.name}.',
+    ),
+    EventTemplateSpec(
+        'role_updated',
+        'Role changed',
+        'role.updated',
+        'roles',
+        ('role', 'trustpoint'),
+        'Role changed: ${event.role.name}',
+        'A role was changed: ${event.role.name}.',
+    ),
+    EventTemplateSpec(
+        'role_deleted',
+        'Role deleted',
+        'role.deleted',
+        'roles',
+        ('role', 'trustpoint'),
+        'Role deleted: ${event.role.name}',
+        'A role was deleted: ${event.role.name}.',
+        'warning',
+    ),
+    EventTemplateSpec(
+        'organization_created',
+        'Organization added',
+        'organization.created',
+        'organizations',
+        ('trustpoint',),
+        'Organization added: ${event.organization.name}',
+        'A new organization was added: ${event.organization.name}.',
+    ),
+    EventTemplateSpec(
+        'organization_updated',
+        'Organization changed',
+        'organization.updated',
+        'organizations',
+        ('organization', 'trustpoint'),
+        'Organization changed: ${event.organization.name}',
+        'An organization was changed: ${event.organization.name}.',
+    ),
+    EventTemplateSpec(
+        'organization_deleted',
+        'Organization deleted',
+        'organization.deleted',
+        'organizations',
+        ('organization', 'trustpoint'),
+        'Organization deleted: ${event.organization.name}',
+        'An organization was deleted: ${event.organization.name}.',
+        'warning',
+    ),
+    EventTemplateSpec(
+        'device_created',
+        'New device added',
+        'device.created',
+        'devices',
+        ('trustpoint',),
+        'New device added: ${event.device.common_name}',
+        'A new device was added: ${event.device.common_name}.',
+    ),
+    EventTemplateSpec(
+        'auth_login_succeeded',
+        'User login succeeded',
+        'auth.login_succeeded',
+        'login',
+        ('user', 'trustpoint'),
+        'User login succeeded: ${event.auth.username}',
+        'A user login succeeded for ${event.auth.username}.',
+    ),
+    EventTemplateSpec(
+        'auth_login_failed',
+        'User login failed',
+        'auth.login_failed',
+        'login',
+        ('user', 'trustpoint'),
+        'User login failed: ${event.auth.username}',
+        'A user login failed for ${event.auth.username}.',
+        'warning',
+    ),
+    EventTemplateSpec(
+        'admin_login_succeeded',
+        'Admin login succeeded',
+        'auth.login_succeeded',
+        'login',
+        ('user', 'trustpoint'),
+        'Admin login succeeded: ${event.auth.username}',
+        'An administrator login succeeded for ${event.auth.username}.',
+        apply=({'compare': {'left': '${event.user.is_admin}', 'op': '==', 'right': True}},),
+    ),
+    EventTemplateSpec(
+        'admin_login_failed',
+        'Admin login failed',
+        'auth.login_failed',
+        'login',
+        ('user', 'trustpoint'),
+        'Admin login failed: ${event.auth.username}',
+        'An administrator login failed for ${event.auth.username}.',
+        'warning',
+        apply=({'compare': {'left': '${event.user.is_admin}', 'op': '==', 'right': True}},),
+    ),
+    EventTemplateSpec(
+        'system_started',
+        'Trustpoint started',
+        'system.started',
+        'system',
+        ('trustpoint',),
+        'Trustpoint started',
+        'A Trustpoint process started.',
+        'info',
+    ),
+)
+
+
+def _event_workflow_templates() -> tuple[WorkflowTemplate, ...]:
+    templates: list[WorkflowTemplate] = []
+    for spec in EVENT_TEMPLATE_SPECS:
+        for action, suffix, requires_recipient, requires_webhook in (
+            ('email', 'Email', True, False),
+            ('notification', 'Notification', False, False),
+            ('webhook', 'Webhook', False, True),
+        ):
+            templates.append(
+                WorkflowTemplate(
+                    key=f'{spec.base_key}_{action}',
+                    title=f'{spec.label} - {suffix}',
+                    description=spec.short,
+                    requires_recipient=requires_recipient,
+                    builder=_build_event_template(spec, action),
+                    scope_kinds=spec.scope_kinds,
+                    group=spec.group,
+                    requires_webhook_url=requires_webhook,
+                )
+            )
+    return tuple(templates)
+
+
+EVENT_WORKFLOW_TEMPLATES = _event_workflow_templates()
+
+
 def workflow_templates() -> tuple[WorkflowTemplate, ...]:
     """Return the workflow templates offered in topology shortcuts."""
-    return WORKFLOW_TEMPLATES
+    return WORKFLOW_TEMPLATES + EVENT_WORKFLOW_TEMPLATES
+
+
+def workflow_templates_for(scope_kind: WorkflowScopeKind, group: str = '') -> tuple[WorkflowTemplate, ...]:
+    """Return templates compatible with one scope kind, optionally filtered by page group."""
+    return tuple(
+        template
+        for template in workflow_templates()
+        if scope_kind in template.scope_kinds and (not group or template.group == group)
+    )
 
 
 def get_workflow_template(key: str) -> WorkflowTemplate | None:
     """Return one workflow template by its stable key."""
-    return next((template for template in WORKFLOW_TEMPLATES if template.key == key), None)
+    return next((template for template in workflow_templates() if template.key == key), None)
