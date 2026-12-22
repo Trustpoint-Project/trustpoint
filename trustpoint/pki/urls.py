@@ -414,6 +414,11 @@ urlpatterns = [
     # Certificate Profile views
     path('cert-profiles/', cert_profiles.CertProfileTableView.as_view(), name='cert_profiles'),
     path(
+        'cert-profiles/validate/',
+        cert_profiles.validate_cert_profile_json,
+        name='cert_profiles-validate',
+    ),
+    path(
         'cert-profiles/config/<int:pk>/',
         cert_profiles.CertProfileConfigView.as_view(),
         name='cert_profiles-details',

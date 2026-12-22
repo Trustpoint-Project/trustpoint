@@ -110,6 +110,41 @@ def check_validity_days_against_security_config(total_days: float, *, credential
         )
 
 
+def parse_cert_profile_json(profile_json: Any) -> dict[str, Any]:
+    """Parse certificate profile JSON input into a dictionary."""
+    if isinstance(profile_json, dict):
+        return dict(profile_json)
+    try:
+        parsed = json.loads(str(profile_json))
+    except json.JSONDecodeError as e:
+        error_message = f'Invalid JSON format: {e!s}'
+        raise forms.ValidationError(error_message) from e
+    if not isinstance(parsed, dict):
+        error_message = 'This JSON is not a valid certificate profile: expected a JSON object.'
+        raise forms.ValidationError(error_message)
+    return parsed
+
+
+def validate_cert_profile_dict(json_dict: dict[str, Any]) -> CertProfilePydanticModel:
+    """Validate a parsed profile object against the profile model and security policy."""
+    try:
+        validated = CertProfilePydanticModel.model_validate(json_dict)
+        validate_ca_credential_type(validated)
+    except PydanticValidationError as e:
+        error_message = f'This JSON is not a valid certificate profile: {e!s}'
+        raise forms.ValidationError(error_message) from e
+    except ValueError as e:
+        raise forms.ValidationError(str(e)) from e
+    max_name_length = CertificateProfileModel.MAX_DISPLAY_NAME_LENGTH
+    if validated.display_name is not None and len(validated.display_name) > max_name_length:
+        raise ValidationError(_('The profile display name is too long.'))
+    check_validity_days_against_security_config(
+        validity_days(validated.validity.model_dump()) or 0.0,
+        credential_type=validated.credential_type,
+    )
+    return validated
+
+
 class CertProfileConfigForm(LoggerMixin, forms.ModelForm[CertificateProfileModel]):
     """Form for creating or updating Certificate Profiles.
 
@@ -126,7 +161,12 @@ class CertProfileConfigForm(LoggerMixin, forms.ModelForm[CertificateProfileModel
         """Meta information for the CertProfileConfigForm."""
 
         model = CertificateProfileModel
-        fields: ClassVar[list[str]] = ['unique_name', 'profile_json', 'is_default']
+        fields: ClassVar[list[str]] = ['unique_name', 'display_name', 'credential_type', 'profile_json', 'is_default']
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Allow older callers that submit only profile JSON to omit metadata fields."""
+        super().__init__(*args, **kwargs)
+        self.fields['credential_type'].required = False
 
     def clean_unique_name(self) -> str:
         """Validates the unique name to ensure it is not already in use.
@@ -150,32 +190,19 @@ class CertProfileConfigForm(LoggerMixin, forms.ModelForm[CertificateProfileModel
             ValidationError: If the profile JSON is not a valid certificate profile,
                 or if the configured validity exceeds the security policy limit.
         """
-        profile_json = self.cleaned_data['profile_json']
-        if type(profile_json) is dict:
-            json_dict = profile_json
-        else:
-            try:
-                json_dict = json.loads(str(profile_json))
-            except json.JSONDecodeError as e:
-                error_message = f'Invalid JSON format: {e!s}'
-                raise forms.ValidationError(error_message) from e
-        try:
-            validated = CertProfilePydanticModel.model_validate(json_dict)
-            validate_ca_credential_type(validated)
-        except PydanticValidationError as e:
-            error_message = f'This JSON is not a valid certificate profile: {e!s}'
-            raise forms.ValidationError(error_message) from e
-        except ValueError as e:
-            raise forms.ValidationError(str(e)) from e
-        max_name_length = CertificateProfileModel.MAX_DISPLAY_NAME_LENGTH
-        if validated.display_name is not None and len(validated.display_name) > max_name_length:
-            raise ValidationError(_('The profile display name is too long.'))
+        json_dict = parse_cert_profile_json(self.cleaned_data['profile_json'])
+        if 'display_name' in self.data:
+            json_dict['display_name'] = self.cleaned_data.get('display_name') or ''
+        if 'credential_type' in self.data:
+            credential_type = self.cleaned_data.get('credential_type')
+            if credential_type:
+                json_dict['credential_type'] = credential_type
+        validated = validate_cert_profile_dict(json_dict)
         self.instance.validate_credential_type_change(validated.credential_type)
         self.instance.display_name = validated.display_name or ''
         self.instance.credential_type = validated.credential_type
-
-        self._check_validity_against_security_config(validated)
-
+        self.cleaned_data['display_name'] = self.instance.display_name
+        self.cleaned_data['credential_type'] = self.instance.credential_type
         return json.dumps(json_dict)
 
     @staticmethod

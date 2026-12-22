@@ -18,13 +18,21 @@
 {% block canvas %}
 <div class="tp-row">
     <h1>{% if is_new %}{% trans 'Add Certificate Profile' %}{% else %}{% trans 'Edit Certificate Profile' %}{% endif %}</h1>
+    {% if not is_new and profile %}
+        <a class="tp-action" href="{% url 'pki:cert_profiles-add' %}?clone={{ profile.pk }}">{% trans 'Duplicate' %}</a>
+    {% endif %}
     <a class="tp-action" href="{% url 'pki:cert_profiles' %}">← {% trans 'Back' %}</a>
 </div>
 <p class="tp-relation">
     {% trans 'Configure the profile identifier, default availability, and certificate rules.' %}
 </p>
 
-<form id="certificate-profile-form" method="post" autocomplete="off">
+<form
+    id="certificate-profile-form"
+    method="post"
+    autocomplete="off"
+    data-validate-url="{% url 'pki:cert_profiles-validate' %}"
+>
     {% csrf_token %}
     {% if form.non_field_errors %}
         <div class="alert alert-danger mb-4" role="alert">
@@ -37,6 +45,20 @@
         <p class="tp-relation">
             {% trans 'Identify the profile and choose whether it is selected by default for new domains.' %}
         </p>
+        {% if is_new and profile_starters %}
+            <div class="mb-4">
+                <label class="form-label" for="profile-template-select">{% trans 'Start from template' %}</label>
+                <select id="profile-template-select" class="form-select">
+                    <option value="">{% trans 'Blank profile' %}</option>
+                    {% for starter in profile_starters %}
+                        <option value="{{ starter.key }}">{{ starter.label }}</option>
+                    {% endfor %}
+                </select>
+                <div class="form-text">
+                    {% trans 'Template profiles provide a starting point for common certificate use cases.' %}
+                </div>
+            </div>
+        {% endif %}
         <div class="tp-kvp-list mb-0">
             <div>
                 <div><label for="unique_name">{% trans 'Unique Name' %}</label></div>
@@ -55,6 +77,40 @@
                 </div>
             </div>
             <div>
+                <div><label for="id_display_name">{% trans 'Display Name' %}</label></div>
+                <div>
+                    <input
+                        type="text"
+                        class="form-control {% if form.display_name.errors %}is-invalid{% endif %}"
+                        name="display_name"
+                        value="{{ form.display_name.value|default_if_none:'' }}"
+                        id="id_display_name"
+                        aria-describedby="display_name_error"
+                    />
+                    {% for error in form.display_name.errors %}
+                        <div class="invalid-feedback" id="display_name_error">{{ error }}</div>
+                    {% endfor %}
+                </div>
+            </div>
+            <div>
+                <div><label for="id_credential_type">{% trans 'Credential Type' %}</label></div>
+                <div>
+                    <select
+                        class="form-select {% if form.credential_type.errors %}is-invalid{% endif %}"
+                        id="id_credential_type"
+                        name="credential_type"
+                        aria-describedby="credential_type_error"
+                    >
+                        {% for value, label in form.fields.credential_type.choices %}
+                            <option value="{{ value }}"{% if form.credential_type.value == value %} selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                    {% for error in form.credential_type.errors %}
+                        <div class="invalid-feedback" id="credential_type_error">{{ error }}</div>
+                    {% endfor %}
+                </div>
+            </div>
+            <div>
                 <div><label for="id_is_default">{% trans 'Default in new domains' %}</label></div>
                 <div>
                     <input
@@ -67,6 +123,13 @@
                 </div>
             </div>
         </div>
+        {% if profile_usage %}
+            <p class="tp-relation mt-3 mb-0">
+                {% trans 'Referenced by issued credentials' %}: {{ profile_usage.issued_credential_count }} ·
+                {% trans 'Domains using as domain credential' %}: {{ profile_usage.domain_credential_count }} ·
+                {% trans 'Domains allowing this profile' %}: {{ profile_usage.allowed_domain_count }}
+            </p>
+        {% endif %}
     </section>
 
     <section class="tp-boundary mb-4">
@@ -93,9 +156,23 @@
         {% for error in form.profile_json.errors %}
             <div class="invalid-feedback d-block" id="profile_json_error">{{ error }}</div>
         {% endfor %}
-        <p class="tp-relation profile-builder-tip mt-3 mb-0">
+        <p class="tp-relation profile-builder-tip mt-3 mb-1">
             {% blocktrans %}Press <kbd>Ctrl+K</kbd> to toggle the profile builder.{% endblocktrans %}
         </p>
+        <div
+            id="profile-validation"
+            class="mt-2"
+            role="status"
+            aria-live="polite"
+            data-valid-label="{% trans 'Profile is valid.' %}"
+            data-invalid-label="{% trans 'Profile is invalid.' %}"
+            data-checking-label="{% trans 'Checking profile…' %}"
+            data-error-label="{% trans 'Could not validate the profile.' %}"
+        ></div>
+        <section id="profile-preview" class="tp-node mt-3" hidden>
+            <h3 class="h5 mb-0">{% trans 'Profile Preview' %}</h3>
+            <div id="profile-preview-body" class="tp-kvp-list mb-0"></div>
+        </section>
     </section>
 
     <div class="tp-row mt-3">
@@ -105,6 +182,7 @@
 </form>
 
 {% include "pki/cert_profiles/includes/profile-builder-sidebar.html" %}
+{% if profile_starters %}{{ profile_starters|json_script:"profile-starters" }}{% endif %}
 {% if json_valid %}
     {{ profile_json|json_script:"json-data" }}
     <script nonce="{{ csp_nonce }}">
@@ -113,6 +191,7 @@
     </script>
 {% endif %}
 
-<script src="{% static 'js/fields-catalog.js' %}?v=2"></script>
-<script src="{% static 'js/profile-builder.js' %}?v=2"></script>
+<script src="{% static 'js/fields-catalog.js' %}?v=3"></script>
+<script src="{% static 'js/profile-builder.js' %}?v=3"></script>
+<script src="{% static 'js/cert-profile-editor.js' %}?v=1"></script>
 {% endblock %}

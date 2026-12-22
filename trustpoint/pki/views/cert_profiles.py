@@ -7,17 +7,21 @@ from __future__ import annotations
 
 import contextlib
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from django.contrib import messages
+from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import ProtectedError
-from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
+from django.http import HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.urls import reverse_lazy
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
+from django.views.decorators.http import require_POST
 from django.views.generic.edit import FormView, UpdateView
 from django.views.generic.list import ListView
 from django_filters.rest_framework import DjangoFilterBackend
@@ -28,8 +32,17 @@ from rest_framework.permissions import BasePermission
 
 from management.security_change_audit import audit_security_change, security_change
 from pki.forms import CertificateIssuanceForm, CertProfileConfigForm
-from pki.models import CertificateProfileModel
+from pki.forms.cert_profiles import parse_cert_profile_json, validate_cert_profile_dict
+from pki.models import (
+    CertificateProfileModel,
+    DomainAllowedCertificateProfileModel,
+    DomainModel,
+    IssuedCredentialModel,
+    RemoteIssuedCredentialModel,
+)
 from pki.serializer.cert_profile import CertProfileDetailSerializer, CertProfileSerializer
+from pki.util.cert_profile import CertProfileModel as CertProfilePydanticModel
+from pki.util.cert_profile import validity_days
 from shared.api import AuditedModelViewSet
 from shared.views import AuditedBulkDeleteView, FormErrorMessageMixin
 from trustpoint.logger import LoggerMixin
@@ -51,6 +64,77 @@ class CertProfileContextMixin(ContextDataMixin):
 
     context_page_category = 'pki'
     context_page_name = 'cert_profiles'
+
+
+def _profile_starters() -> list[dict[str, Any]]:
+    """Load bundled default profiles usable as starters for new profiles."""
+    profile_dir = Path(__file__).resolve().parent.parent / 'default_certificate_profiles'
+    starters: list[dict[str, Any]] = []
+    for profile_file in sorted(profile_dir.glob('*.json')):
+        if profile_file.stem == 'test':
+            continue
+        with contextlib.suppress(OSError, json.JSONDecodeError):
+            profile = json.loads(profile_file.read_text(encoding='utf-8'))
+            if isinstance(profile, dict):
+                starters.append(
+                    {
+                        'key': profile_file.stem,
+                        'label': profile.get('display_name') or profile_file.stem.replace('_', ' ').title(),
+                        'profile': profile,
+                    }
+                )
+    return sorted(starters, key=lambda starter: str(starter['label']).lower())
+
+
+def _profile_summary(validated: CertProfilePydanticModel) -> list[dict[str, str]]:
+    """Build a compact human-readable summary of a validated certificate profile."""
+
+    def describe(value: Any) -> str:
+        if isinstance(value, dict):
+            parts: list[str] = []
+            if value.get('required'):
+                parts.append('required')
+            if value.get('mutable'):
+                parts.append('mutable')
+            if value.get('value') is not None:
+                parts.append(f'value={json.dumps(value["value"], ensure_ascii=False)}')
+            if value.get('default') is not None:
+                parts.append(f'default={json.dumps(value["default"], ensure_ascii=False)}')
+            return ', '.join(parts) or 'configured'
+        return json.dumps(value, ensure_ascii=False)
+
+    credential_label = str(
+        dict(CertificateProfileModel.ProfileCredentialType.choices).get(
+            validated.credential_type, validated.credential_type
+        )
+    )
+    total_days = validity_days(validated.validity.model_dump())
+    validity = f'{total_days:g} days' if total_days else 'not set'
+    subject = validated.subject.model_dump(exclude_unset=True)
+    subject_text = ', '.join(f'{name}: {describe(value)}' for name, value in subject.items() if value is not None)
+    extensions = validated.extensions.model_dump(exclude_unset=True)
+    extension_text = ', '.join(
+        f'{name.replace("_", " ")}: {describe(value)}' for name, value in extensions.items() if value is not None
+    )
+    return [
+        {'label': 'Display name', 'value': validated.display_name or '—'},
+        {'label': 'Credential type', 'value': credential_label},
+        {'label': 'Validity', 'value': validity},
+        {'label': 'Subject rules', 'value': subject_text or 'not configured'},
+        {'label': 'Extensions', 'value': extension_text or 'not configured'},
+    ]
+
+
+@permission_required(AppPermissions.MANAGE_CERTIFICATE_PROFILES, raise_exception=True)
+@require_POST
+def validate_cert_profile_json(request: HttpRequest) -> JsonResponse:
+    """Validate and summarize a certificate profile JSON payload for live preview."""
+    try:
+        json_dict = parse_cert_profile_json(request.POST.get('profile_json', ''))
+        validated = validate_cert_profile_dict(json_dict)
+    except DjangoValidationError as exc:
+        return JsonResponse({'valid': False, 'errors': list(exc.messages), 'summary': []})
+    return JsonResponse({'valid': True, 'errors': [], 'summary': _profile_summary(validated)})
 
 
 class CertProfileTableView(
@@ -100,9 +184,7 @@ class CertProfileConfigView(
         form = context['form']
 
         raw_json = form['profile_json'].value()
-
-        if not form['unique_name'].value():
-            context['is_new'] = True
+        context['is_new'] = self.object is None
 
         default_json = {  # new profile default
             'type': 'cert_profile',
@@ -112,6 +194,19 @@ class CertProfileConfigView(
         }
 
         context['json_valid'] = True
+        if context['is_new']:
+            context['profile_starters'] = _profile_starters()
+        elif self.object is not None:
+            context['profile_usage'] = {
+                'domain_credential_count': DomainModel.objects.filter(domain_credential_profile=self.object).count(),
+                'allowed_domain_count': DomainAllowedCertificateProfileModel.objects.filter(
+                    certificate_profile=self.object
+                ).count(),
+                'issued_credential_count': (
+                    IssuedCredentialModel.objects.filter(certificate_profile=self.object).count()
+                    + RemoteIssuedCredentialModel.objects.filter(certificate_profile=self.object).count()
+                ),
+            }
 
         if not raw_json or raw_json == 'null':
             context['profile_json'] = default_json
@@ -146,11 +241,21 @@ class CertProfileConfigView(
         clone_id = self.request.GET.get('clone')
         if clone_id:
             clone = get_object_or_404(CertificateProfileModel, pk=clone_id)
-            initial['unique_name'] = f'{clone.unique_name}-copy'
+            base_name = f'{clone.unique_name}-copy'
+            unique_name = base_name
+            suffix = 2
+            while CertificateProfileModel.objects.filter(unique_name=unique_name).exists():
+                unique_name = f'{base_name}-{suffix}'
+                suffix += 1
+            initial['unique_name'] = unique_name
+            initial['display_name'] = clone.display_name
+            initial['credential_type'] = clone.credential_type
             initial['profile_json'] = clone.profile_json
             initial['is_default'] = False
             return initial
         initial['unique_name'] = ''
+        initial['display_name'] = ''
+        initial['credential_type'] = CertificateProfileModel.ProfileCredentialType.APPLICATION
         return initial
 
     def form_valid(self, form: CertProfileConfigForm) -> HttpResponse:

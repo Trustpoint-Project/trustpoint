@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 from http import HTTPStatus
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
@@ -236,3 +237,86 @@ def test_profile_config_view_renders_topology_form(admin_client) -> None:
     assert 'id="json-editor"' in content
     assert 'id="profile-builder-trigger-btn"' in content
     assert 'id="profile-builder-sidebar"' in content
+    assert 'id="profile-validation"' in content
+    assert 'id="profile-preview"' in content
+    assert 'name="display_name"' in content
+    assert 'name="credential_type"' in content
+    assert 'Referenced by issued credentials' in content
+
+
+@pytest.mark.django_db
+def test_profile_config_new_view_offers_starters_and_clone(admin_client) -> None:
+    """New profiles offer starter templates, and cloning preserves metadata with a unique name."""
+    source = CertificateProfileModel.objects.create(
+        unique_name='starter-source',
+        display_name='Starter Source',
+        credential_type=CertificateProfileModel.ProfileCredentialType.DOMAIN,
+        profile_json={'type': 'cert_profile', 'credential_type': 'domain', 'subj': {}, 'ext': {}},
+    )
+    add_url = reverse('pki:cert_profiles-add')
+    page = admin_client.get(add_url)
+    assert page.status_code == HTTPStatus.OK
+    content = page.content.decode()
+    assert 'id="profile-template-select"' in content
+    assert 'id="profile-starters"' in content
+    assert 'TLS Server' in content
+    assert page.context['is_new'] is True
+
+    CertificateProfileModel.objects.create(unique_name='starter-source-copy', profile_json={'type': 'cert_profile'})
+    clone_page = admin_client.get(add_url, {'clone': source.pk})
+    assert clone_page.status_code == HTTPStatus.OK
+    clone_form = clone_page.context['form']
+    assert clone_page.context['is_new'] is True
+    assert clone_form['unique_name'].value() == 'starter-source-copy-2'
+    assert clone_form['display_name'].value() == 'Starter Source'
+    assert clone_form['credential_type'].value() == 'domain'
+
+
+@pytest.mark.django_db
+def test_profile_json_validation_endpoint(admin_client) -> None:
+    """The live validation endpoint reports errors and a readable summary."""
+    url = reverse('pki:cert_profiles-validate')
+    valid_profile = {
+        'type': 'cert_profile',
+        'display_name': 'Validated Profile',
+        'credential_type': 'application',
+        'subj': {'common_name': {'default': 'device.example', 'required': True}},
+        'ext': {'basic_constraints': {'ca': False}},
+        'validity': {'days': 10},
+    }
+    valid_response = admin_client.post(url, {'profile_json': json.dumps(valid_profile)})
+    assert valid_response.status_code == HTTPStatus.OK
+    valid_data = valid_response.json()
+    assert valid_data['valid'] is True
+    assert valid_data['errors'] == []
+    summary = {item['label']: item['value'] for item in valid_data['summary']}
+    assert summary['Display name'] == 'Validated Profile'
+    assert summary['Validity'] == '10 days'
+
+    ca_profile = {
+        'type': 'cert_profile',
+        'credential_type': 'ca',
+        'ext': {'basic_constraints': {'ca': False}},
+    }
+    invalid_response = admin_client.post(url, {'profile_json': json.dumps(ca_profile)})
+    assert invalid_response.status_code == HTTPStatus.OK
+    invalid_data = invalid_response.json()
+    assert invalid_data['valid'] is False
+    assert any('basic_constraints.ca=true' in error for error in invalid_data['errors'])
+
+    malformed = admin_client.post(url, {'profile_json': '{not json'})
+    assert malformed.status_code == HTTPStatus.OK
+    assert malformed.json()['valid'] is False
+    assert any('Invalid JSON format' in error for error in malformed.json()['errors'])
+
+
+@pytest.mark.django_db
+def test_profile_list_offers_duplicate(admin_client) -> None:
+    """Certificate profile rows expose a duplicate action."""
+    profile = CertificateProfileModel.objects.create(
+        unique_name='duplicate-source', profile_json={'type': 'cert_profile'}
+    )
+    response = admin_client.get(reverse('pki:cert_profiles'))
+    assert response.status_code == HTTPStatus.OK
+    content = response.content.decode()
+    assert f'{reverse("pki:cert_profiles-add")}?clone={profile.pk}' in content

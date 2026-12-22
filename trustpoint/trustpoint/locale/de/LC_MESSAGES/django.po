@@ -6714,6 +6714,54 @@ msgstr "Drücken Sie <kbd>Ctrl+K</kbd>, um den Profil-Builder umzuschalten."
 msgid "Save Changes"
 msgstr "Änderungen speichern"
 
+msgid "Blank profile"
+msgstr "Leeres Profil"
+
+msgid "Checking profile…"
+msgstr "Profil wird geprüft…"
+
+msgid "Could not validate the profile."
+msgstr "Das Profil konnte nicht validiert werden."
+
+msgid "Credential Type"
+msgstr "Berechtigungstyp"
+
+msgid "Duplicate"
+msgstr "Duplizieren"
+
+msgid "Manage certificate profiles and review where they are available."
+msgstr "Zertifikatsprofile verwalten und prüfen, wo sie verfügbar sind."
+
+msgid "No certificate profiles have been added yet."
+msgstr "Es wurden noch keine Zertifikatsprofile hinzugefügt."
+
+msgid "Profile Preview"
+msgstr "Profilvorschau"
+
+msgid "Profile is invalid."
+msgstr "Das Profil ist ungültig."
+
+msgid "Profile is valid."
+msgstr "Das Profil ist gültig."
+
+msgid "Select all certificate profiles"
+msgstr "Alle Zertifikatsprofile auswählen"
+
+msgid "Start from template"
+msgstr "Aus Vorlage starten"
+
+msgid "Template profiles provide a starting point for common certificate use cases."
+msgstr "Vorlagenprofile bieten einen Ausgangspunkt für häufige Zertifikatsanwendungsfälle."
+
+msgid "Referenced by issued credentials"
+msgstr "Von ausgestellten Berechtigungen referenziert"
+
+msgid "Domains using as domain credential"
+msgstr "Domains, die es als Domain-Berechtigung verwenden"
+
+msgid "Domains allowing this profile"
+msgstr "Domains, die dieses Profil erlauben"
+
 #~ msgid "Must be at least %d characters long."
 #~ msgstr "Muss mindestens %d Zeichen lang sein."
 
@@ -6807,9 +6855,6 @@ msgstr "Änderungen speichern"
 
 #~ msgid "OpcUa-Server"
 #~ msgstr "OpcUa-Server"
-
-#~ msgid "Credential Type"
-#~ msgstr "Art des Credentials"
 
 #~ msgid "Credential Purpose"
 #~ msgstr "Zweck des Credentials"

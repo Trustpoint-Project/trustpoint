@@ -7,8 +7,9 @@ class CertificateProfileBuilder {
 
     this.fieldCatalog = window.initializeFieldCatalog();
     this.allFields = this.flattenFieldCatalog();
-    this.filteredFields = this.allFields;
     this.sidebarOpen = false;
+    this.lastCredentialType = this.currentCredentialType();
+    this.filteredFields = this.allFields.filter(field => this.fieldApplies(field));
 
     this.init();
   }
@@ -57,7 +58,28 @@ class CertificateProfileBuilder {
       }
     });
 
+    this.editor?.addEventListener('input', () => {
+      const credentialType = this.currentCredentialType();
+      if (credentialType !== this.lastCredentialType) {
+        this.lastCredentialType = credentialType;
+        this.filterFields(this.searchInput ? this.searchInput.value : '');
+      }
+    });
+
     this.renderFields();
+  }
+
+  currentCredentialType() {
+    try {
+      const data = JSON.parse(this.editor ? this.editor.value : '');
+      return data && typeof data === 'object' && data.credential_type ? data.credential_type : 'application';
+    } catch (e) {
+      return 'application';
+    }
+  }
+
+  fieldApplies(field) {
+    return !Array.isArray(field.credentialTypes) || field.credentialTypes.includes(this.currentCredentialType());
   }
 
   toggleSidebar() {
@@ -78,13 +100,15 @@ class CertificateProfileBuilder {
   }
 
   filterFields(query) {
+    const available = this.allFields.filter(field => this.fieldApplies(field));
     if (!query) {
-      this.filteredFields = this.allFields;
+      this.filteredFields = available;
     } else {
       const q = query.toLowerCase();
-      this.filteredFields = this.allFields.filter(f =>
+      this.filteredFields = available.filter(f =>
         f.name.toLowerCase().includes(q) ||
-        f.fullPath.toLowerCase().includes(q)
+        f.fullPath.toLowerCase().includes(q) ||
+        (f.description && f.description.toLowerCase().includes(q))
       );
     }
     this.renderFields();
@@ -209,7 +233,7 @@ class CertificateProfileBuilder {
 
     let formContent = '';
     const isProfileProperty = field.valueType === 'profile_property';
-    const childFields = this.allFields.filter(f => f.fullPath.startsWith(field.fullPath + '.'));
+    const childFields = this.allFields.filter(f => this.fieldApplies(f) && f.fullPath.startsWith(field.fullPath + '.'));
     const hasChildren = childFields.length > 0;
 
 
