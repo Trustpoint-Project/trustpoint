@@ -62,10 +62,28 @@ class NotificationsListView(
     page_category = 'management'
     page_name = 'notifications'
 
+    @staticmethod
+    def _multi_values(params: Any, key: str) -> list[str]:
+        """Normalize repeated or comma-separated filter values."""
+        values: list[str] = []
+        for raw in params.getlist(key):
+            for part in str(raw).split(','):
+                value = part.strip()
+                if value and value not in values:
+                    values.append(value)
+        return values
+
     def get_queryset(self) -> Any:
         """Returns a queryset of NotificationModel instances."""
         all_notifications = NotificationModel.objects.select_related('domain', 'issuing_ca')
-        notification_filter = NotificationFilter(self.request.GET, queryset=all_notifications)
+        params = self.request.GET.copy()
+        for key in ('notification_type', 'notification_source'):
+            values = self._multi_values(self.request.GET, key)
+            if values:
+                params[key] = ','.join(values)
+            else:
+                params.pop(key, None)
+        notification_filter = NotificationFilter(params, queryset=all_notifications)
         qs = notification_filter.qs
 
         show_unread = self.request.GET.get('unread_only', '') == '1'
@@ -117,6 +135,21 @@ class NotificationsListView(
             notification.created = self._render_created_at(notification)
 
         context['unread_only'] = self.request.GET.get('unread_only', '') == '1'
+        context['selected_notification_types'] = set(self._multi_values(self.request.GET, 'notification_type'))
+        context['selected_notification_sources'] = set(self._multi_values(self.request.GET, 'notification_source'))
+        context['severity_choices'] = (
+            ('CRI', _('Critical')),
+            ('WAR', _('Warning')),
+            ('INF', _('Info')),
+            ('SET', _('Setup')),
+        )
+        context['source_choices'] = (
+            ('S', _('System')),
+            ('D', _('Domain')),
+            ('E', _('Device')),
+            ('I', _('Issuing CA')),
+            ('C', _('Certificate')),
+        )
         issuing_ca = parse_pk(self.request.GET.get('issuing_ca', ''))
         issuing_ca_filter = CaModel.objects.filter(pk=issuing_ca).first() if issuing_ca is not None else None
         context['issuing_ca_filter'] = issuing_ca_filter

@@ -57,27 +57,24 @@
                 {% if request.GET.sort %}
                     <input type="hidden" name="sort" value="{{ request.GET.sort }}">
                 {% endif %}
-                <div class="col-sm-6 col-lg-3">
-                    <label class="form-label" for="notification-type-filter">{% trans 'Severity' %}</label>
-                    <select class="form-select" id="notification-type-filter" name="notification_type">
-                        <option value="">{% trans 'All' %}</option>
-                        <option value="CRI" {% if request.GET.notification_type == 'CRI' %}selected{% endif %}>{% trans 'Critical' %}</option>
-                        <option value="WAR" {% if request.GET.notification_type == 'WAR' %}selected{% endif %}>{% trans 'Warning' %}</option>
-                        <option value="INF" {% if request.GET.notification_type == 'INF' %}selected{% endif %}>{% trans 'Info' %}</option>
-                        <option value="SET" {% if request.GET.notification_type == 'SET' %}selected{% endif %}>{% trans 'Setup' %}</option>
-                    </select>
-                </div>
-                <div class="col-sm-6 col-lg-3">
-                    <label class="form-label" for="notification-source-filter">{% trans 'Source' %}</label>
-                    <select class="form-select" id="notification-source-filter" name="notification_source">
-                        <option value="">{% trans 'All' %}</option>
-                        <option value="S" {% if request.GET.notification_source == 'S' %}selected{% endif %}>{% trans 'System' %}</option>
-                        <option value="D" {% if request.GET.notification_source == 'D' %}selected{% endif %}>{% trans 'Domain' %}</option>
-                        <option value="E" {% if request.GET.notification_source == 'E' %}selected{% endif %}>{% trans 'Device' %}</option>
-                        <option value="I" {% if request.GET.notification_source == 'I' %}selected{% endif %}>{% trans 'Issuing CA' %}</option>
-                        <option value="C" {% if request.GET.notification_source == 'C' %}selected{% endif %}>{% trans 'Certificate' %}</option>
-                    </select>
-                </div>
+                <fieldset class="col-sm-6 col-lg-3">
+                    <legend class="form-label fs-6">{% trans 'Severity' %}</legend>
+                    {% for value, label in severity_choices %}
+                        <div class="form-check form-check-inline">
+                            <input class="form-check-input" type="checkbox" id="notification-type-{{ value }}" name="notification_type" value="{{ value }}" {% if value in selected_notification_types %}checked{% endif %}>
+                            <label class="form-check-label" for="notification-type-{{ value }}">{{ label }}</label>
+                        </div>
+                    {% endfor %}
+                </fieldset>
+                <fieldset class="col-sm-6 col-lg-3">
+                    <legend class="form-label fs-6">{% trans 'Source' %}</legend>
+                    {% for value, label in source_choices %}
+                        <div class="form-check form-check-inline">
+                            <input class="form-check-input" type="checkbox" id="notification-source-{{ value }}" name="notification_source" value="{{ value }}" {% if value in selected_notification_sources %}checked{% endif %}>
+                            <label class="form-check-label" for="notification-source-{{ value }}">{{ label }}</label>
+                        </div>
+                    {% endfor %}
+                </fieldset>
                 <div class="col-sm-6 col-lg-3">
                     <label class="form-label" for="notification-date-filter">{% trans 'Time Range' %}</label>
                     <select class="form-select" id="notification-date-filter" name="date_range">

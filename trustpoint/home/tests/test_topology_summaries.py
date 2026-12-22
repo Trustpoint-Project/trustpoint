@@ -253,6 +253,37 @@ def test_authority_warning_without_notification_links_to_filtered_list(
     assert admin_client.get(reverse('management:notifications')).context['issuing_ca_health'] is None
 
 
+def test_notification_filters_accept_multiple_values(admin_client: Client) -> None:
+    """Repeated severity and source query values combine with OR semantics."""
+    created = [
+        NotificationModel.objects.create(
+            notification_source=NotificationModel.NotificationSource.SYSTEM,
+            notification_type=NotificationModel.NotificationTypes.CRITICAL,
+            message_type=NotificationModel.NotificationMessageType.CRL_EXPIRING,
+            message_data={'ca_name': 'CA 1', 'next_update': '2026-12-31 00:00:00'},
+        ),
+        NotificationModel.objects.create(
+            notification_source=NotificationModel.NotificationSource.DOMAIN,
+            notification_type=NotificationModel.NotificationTypes.WARNING,
+            message_type=NotificationModel.NotificationMessageType.CRL_EXPIRED,
+            message_data={'ca_name': 'CA 2', 'next_update': '2026-12-20 00:00:00'},
+        ),
+        NotificationModel.objects.create(
+            notification_source=NotificationModel.NotificationSource.DEVICE,
+            notification_type=NotificationModel.NotificationTypes.INFO,
+            message_type=NotificationModel.NotificationMessageType.CRL_MISSING,
+            message_data={'ca_name': 'CA 3'},
+        ),
+    ]
+    response = admin_client.get(
+        reverse('management:notifications'),
+        {'notification_type': ['CRI', 'WAR'], 'notification_source': ['S', 'D']},
+    )
+    assert {item.pk for item in response.context['notifications']} == {created[0].pk, created[1].pk}
+    assert response.context['selected_notification_types'] == {'CRI', 'WAR'}
+    assert response.context['selected_notification_sources'] == {'S', 'D'}
+
+
 def test_notification_filter_rejects_huge_ca_key(admin_client: Client) -> None:
     """An oversized issuing CA query value is ignored instead of raising a 500."""
     response = admin_client.get(reverse('management:notifications'), {'issuing_ca': '9' * 5000})
