@@ -267,7 +267,7 @@ wheels = [
 
 [[package]]
 name = "asyncua"
-version = "2.2.0"
+version = "3.0.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiosqlite" },
@@ -277,9 +277,9 @@ dependencies = [
     { name = "pytz" },
     { name = "sortedcontainers" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/1e/53/cc3a5f62988da737a592e2a89f6666d43cacb67f90afd80eea410619d5c2/asyncua-2.2.0.tar.gz", hash = "sha256:44bd1843ce39cd7bcbcbdf00200560742139a3e411535a5a3cbbe326ea5c43b0", size = 946569, upload-time = "2026-12-06T15:30:17.179Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/84/8c/79c7a193c25a4ead679e73d2105824a56e6a788b8e28d494d8fc7efcf720/asyncua-3.0.1.tar.gz", hash = "sha256:c5f0da147a2f428e6278828e12025cb7b2ebd45e77fa1f0019535b9047d29424", size = 1006855, upload-time = "2026-12-23T13:01:13.769Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b6/77/0629e59c2d1904b3120605fe477c38964f6d2530673bdacc6415573e03b6/asyncua-2.2.0-py3-none-any.whl", hash = "sha256:6389d9cbf7408ff578e2deaa6e935a257a028377402d9f93e3598ac4fb7a4c5b", size = 994664, upload-time = "2026-12-06T15:30:15.164Z" },
+    { url = "https://files.pythonhosted.org/packages/32/6f/dfa8c46bcf0ca14a0af0e27100437e07bb96e934958f311d2df9caabfebe/asyncua-3.0.1-py3-none-any.whl", hash = "sha256:b6a099f391ba8ede6a2d99a0808b66b1b8df5bff1ccd2fbd017b0203ee5240a0", size = 1059329, upload-time = "2026-12-23T13:01:11.944Z" },
 ]
 
 [[package]]
@@ -2708,7 +2708,7 @@ docs = [
 requires-dist = [
     { name = "argon2-cffi", specifier = ">=25.1.0" },
     { name = "asn1crypto", specifier = ">=1.5.1" },
-    { name = "asyncua", specifier = "~=2.2.0" },
+    { name = "asyncua", specifier = "~=3.0.1" },
     { name = "crispy-bootstrap5", specifier = "~=2026.3" },
     { name = "cryptography", specifier = ">=50.0.0" },
     { name = "django", specifier = ">=6.1,<7" },
