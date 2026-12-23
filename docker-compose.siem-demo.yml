@@ -15,7 +15,7 @@
 
 services:
   openobserve:
-    image: openobserve/openobserve:v1.2.0
+    image: openobserve/openobserve:v1.3.0
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
