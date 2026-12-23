@@ -1,2 +1,2 @@
-asyncua~=2.2.0
+asyncua~=3.0.1
 cryptography>=45
