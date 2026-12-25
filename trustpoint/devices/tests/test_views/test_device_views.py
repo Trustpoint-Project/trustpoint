@@ -787,6 +787,12 @@ class TestDeviceCertificateLifecycleManagementSummaryView:
         assert response.status_code == 200
         assert 'devices/credentials/certificate_lifecycle_management.html' in [t.name for t in response.templates]
         assert response.context['object'] == device
+        for name in (
+            'devices_gds_push_certificate_mappings',
+            'devices_update_trustlist',
+            'devices_update_server_certificate_confirm',
+        ):
+            assert reverse(f'devices:{name}', kwargs={'pk': device.pk}).encode() not in response.content
 
     def test_clm_summary_view_invalid_device(self, admin_client: Client) -> None:
         """Test GET request with invalid device ID returns 404."""
@@ -862,6 +868,12 @@ class TestOpcUaGdsPushCertificateLifecycleManagementSummaryView:
         assert b'id="device-settings"' in response.content
         assert b'Device Settings' in response.content
         assert b'Show Settings & Details' in response.content
+        for name in (
+            'devices_gds_push_certificate_mappings',
+            'devices_update_trustlist',
+            'devices_update_server_certificate_confirm',
+        ):
+            assert reverse(f'devices:{name}', kwargs={'pk': device.pk}).encode() in response.content
 
     def test_opcua_gds_push_clm_post_requires_manage_devices(self, device_instance_onboarding: dict[str, Any]) -> None:
         """A logged-in user without MANAGE_DEVICES cannot edit a GDS Push device."""
