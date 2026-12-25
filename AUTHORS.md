@@ -36,6 +36,7 @@ Full Name is required, all other fields are optional.
 
 ## Project Authors
 
+* Abdul Azhar Jamesh (Abdul-Azhar-Jamesh)
 * Alexander Harig
 * Chirag Gupta (chiruu12)
 * Christian Schwinne (Aircoookie) <christian.schwinne A hshl.de> - Hamm-Lippstadt University of Applied Sciences
