@@ -6,7 +6,7 @@
 
 {% block trail %}
     <a href="{% url 'home:authorities' 'external' %}">{% translate 'Keyless CAs' %}</a>
-    <span>{{ keyless_ca.unique_name }}</span>
+    <span aria-current="page">{{ keyless_ca.unique_name }}</span>
 {% endblock %}
 
 {% block canvas %}

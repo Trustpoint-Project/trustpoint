@@ -1,7 +1,7 @@
 {% extends "home/topology/base.html" %}
 {% load i18n static internationalization_tags %}
 {% block title %}{% translate 'Simplified view' %} · Trustpoint{% endblock %}
-{% block trail %}<span>{% translate 'Simplified view' %}</span>{% endblock %}
+{% block trail %}<span aria-current="page">{% translate 'Simplified view' %}</span>{% endblock %}
 {% block topology_refresh %}{% endblock %}
 {% block canvas %}
 <div class="tp-row">

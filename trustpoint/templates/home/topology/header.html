@@ -1,19 +1,19 @@
 {% load i18n static topology_navigation %}
 <header class="tp-page-header border-bottom">
     <a class="tp-brand" href="{% url 'home:overview' %}" aria-label="{% translate 'Trustpoint overview' %}">
-        <img src="{% static 'img/trustpoint_logo_default.png' %}" alt="Trustpoint" class="light-only">
-        <img src="{% static 'img/trustpoint_logo_white.png' %}" alt="Trustpoint" class="dark-only">
+        <img src="{% static 'img/trustpoint_logo_default.png' %}" alt="Trustpoint">
     </a>
-    <a class="tp-action" href="{% url 'home:overview' %}">{% translate 'Overview' %}</a>
     {% if mcp_enabled %}
-        <span class="badge text-bg-danger" title="{% translate 'The MCP server is enabled and can expose read-only PKI metadata to connected clients.' %}">{% translate 'MCP enabled' %}</span>
+        <span class="badge text-bg-danger" title="{% translate 'The MCP server is enabled and can expose read-only PKI metadata to connected clients.' %}">
+            <i class="bi bi-shield-exclamation" aria-hidden="true"></i> {% translate 'MCP enabled' %}
+        </span>
     {% endif %}
     <div class="tp-utilities">
         {% if notification_alert_total and perms.users.manage_notifications %}
             <a class="tp-action" href="{% url 'management:notifications' %}?unread_only=1">
                 <i class="bi bi-bell" aria-hidden="true"></i> {% translate 'Alerts' %}
-                {% if notification_alert_critical_count %}<span class="badge text-bg-danger">{{ notification_alert_critical_count }} {% translate 'Critical' %}</span>{% endif %}
-                {% if notification_alert_warning_count %}<span class="badge text-bg-warning">{{ notification_alert_warning_count }} {% translate 'Warning' %}</span>{% endif %}
+                {% if notification_alert_critical_count %}<span class="badge text-bg-danger"><i class="bi bi-exclamation-octagon" aria-hidden="true"></i> {{ notification_alert_critical_count }} {% translate 'Critical' %}</span>{% endif %}
+                {% if notification_alert_warning_count %}<span class="badge text-bg-warning"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ notification_alert_warning_count }} {% translate 'Warning' %}</span>{% endif %}
             </a>
         {% endif %}
         {% if tables %}
@@ -35,9 +35,12 @@
                 </div>
             </div>
         {% endif %}
-        <a class="tp-action" href="{% url 'management:help' %}">{% translate 'Help' %}</a>
+        <a class="tp-action" href="{% url 'management:help' %}">
+            <i class="bi bi-question-circle" aria-hidden="true"></i> {% translate 'Help' %}
+        </a>
         <div class="dropdown">
             <button type="button" class="btn btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" aria-label="{% translate 'Account' %}">
+                <i class="bi bi-person-circle" aria-hidden="true"></i>
                 {{ request.user.profile_initials|default:request.user.username }}
             </button>
             <div class="dropdown-menu dropdown-menu-end">

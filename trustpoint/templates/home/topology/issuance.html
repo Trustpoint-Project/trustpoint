@@ -3,7 +3,7 @@
 {% block trail %}
     {% include "home/topology/device_trail.html" %}
     <a href="{% url 'home:device' device.pk %}{% querystring issuance=card.pk %}#issuance-{{ card.pk }}">{{ device.common_name }}</a>
-    <span>{{ card.common_name }} · #{{ card.pk }}</span>
+    <span aria-current="page">{{ card.common_name }} · #{{ card.pk }}</span>
 {% endblock %}
 {% block canvas %}
 <h1>{{ card.common_name }} · #{{ card.pk }}</h1>

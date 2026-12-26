@@ -4,7 +4,7 @@
     {% include "home/topology/device_trail.html" %}
     <a href="{% url 'home:device' device.pk %}?issuance={{ credential.pk }}#issuance-{{ credential.pk }}">{{ device.common_name }}</a>
     <a href="{% url 'home:issuance' device.pk credential.pk %}">{% translate 'Issued credential' %} · #{{ credential.pk }}</a>
-    <span>{% translate 'Renew' %}</span>
+    <span aria-current="page">{% translate 'Renew' %}</span>
 {% endblock %}
 {% block canvas %}
 <div class="tp-row">

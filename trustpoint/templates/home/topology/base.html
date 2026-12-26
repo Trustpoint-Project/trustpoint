@@ -1,17 +1,11 @@
 {% extends "trustpoint/base.html" %}
 {% load i18n static %}
 {% block content %}
-<div class="topology">
     {% block topology_refresh %}{% include "home/topology/refresh.html" %}{% endblock %}
-    <nav aria-label="{% translate 'Breadcrumb' %}" class="tp-trail">
-        <a href="{% url 'home:overview' %}">{% translate 'Overview' %}</a>
-        {% block trail %}{% endblock %}
-    </nav>
     {% block canvas %}{% endblock %}
-    {% include "home/topology/legend.html" %}
+    {% block legend %}{% include "home/topology/legend.html" %}{% endblock %}
     {% if ca or group or summaries or domain %}
         {% include "home/topology/panel.html" %}
         <script defer src="{% static 'js/topology-panel.js' %}"></script>
     {% endif %}
-</div>
 {% endblock %}

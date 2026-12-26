@@ -2,14 +2,13 @@
 {% load i18n %}
 {% load crispy_forms_filters %}
 
+{% block trail %}
+    <a href="{% url 'home:authorities' 'all' %}">{% trans 'Certificate authorities' %}</a>
+    <span aria-current="page">{% trans 'Add CA' %}</span>
+{% endblock %}
+
 {% block content %}
-<div class="topology">
     {% include "home/topology/refresh.html" %}
-    <nav aria-label="{% trans 'Breadcrumb' %}" class="tp-trail">
-        <a href="{% url 'home:overview' %}">{% trans 'Overview' %}</a>
-        <a href="{% url 'home:authorities' 'all' %}">{% trans 'Certificate authorities' %}</a>
-        <span>{% trans 'Add CA' %}</span>
-    </nav>
     <div class="tp-row">
         <h1>{% block form_title %}{% endblock %}</h1>
         <a class="tp-action" href="{% url 'pki:issuing_cas-add-method_select' %}">← {% trans 'Back' %}</a>
@@ -33,5 +32,4 @@
         </form>
     </section>
     {% include "home/topology/legend.html" %}
-</div>
 {% endblock content %}

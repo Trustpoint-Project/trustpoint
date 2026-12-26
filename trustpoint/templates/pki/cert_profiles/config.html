@@ -14,7 +14,7 @@
 
 {% block trail %}
     <a href="{% url 'pki:cert_profiles' %}">{% trans 'Certificate Profiles' %}</a>
-    <span>{% if is_new %}{% trans 'Add Certificate Profile' %}{% else %}{% trans 'Edit Certificate Profile' %}{% endif %}</span>
+    <span aria-current="page">{% if is_new %}{% trans 'Add Certificate Profile' %}{% else %}{% trans 'Edit Certificate Profile' %}{% endif %}</span>
 {% endblock %}
 
 {% block canvas %}

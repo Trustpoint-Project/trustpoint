@@ -9,7 +9,7 @@
             <a href="{% url 'home:domains' %}">{% translate 'Domains' %}</a>
         {% endif %}
         <span>{{ domain.unique_name }}</span>
-    {% else %}<span>{% translate 'All devices' %}</span>{% endif %}
+    {% else %}<span aria-current="page">{% translate 'All devices' %}</span>{% endif %}
 {% endblock %}
 {% block canvas %}
 {% if domain and perms.users.manage_cas and domain.issuing_ca_id %}

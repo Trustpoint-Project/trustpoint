@@ -18,7 +18,7 @@ documentation
 
 architecture/index
 pipeline
-trustpoint_view_design_guidelines
+STYLE_GUIDE
 security-response-headers
 ```
 

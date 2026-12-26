@@ -1,7 +1,7 @@
 {% extends "home/topology/base.html" %}
 {% load i18n %}
 {% block trail %}
-    <a href="{% url 'home:authorities' group %}">{% if external %}{% translate 'Keyless CAs' %}{% elif ca.is_management_ca %}{% translate 'Management CAs' %}{% else %}{% translate 'Issuing CAs' %}{% endif %}</a><span>{{ ca.unique_name }}</span>
+    <a href="{% url 'home:authorities' group %}">{% if external %}{% translate 'Keyless CAs' %}{% elif ca.is_management_ca %}{% translate 'Management CAs' %}{% else %}{% translate 'Issuing CAs' %}{% endif %}</a><span aria-current="page">{{ ca.unique_name }}</span>
 {% endblock %}
 {% block canvas %}
 {% if external_parent %}

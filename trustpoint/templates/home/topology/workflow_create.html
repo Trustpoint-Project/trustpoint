@@ -2,7 +2,7 @@
 {% load i18n %}
 {% block trail %}
     <a href="{% url 'home:workflows' %}">{% translate 'Workflows' %}</a>
-    <span>{% translate 'Shortcut' %}</span>
+    <span aria-current="page">{% translate 'Shortcut' %}</span>
 {% endblock %}
 {% block canvas %}
 <div class="tp-row">

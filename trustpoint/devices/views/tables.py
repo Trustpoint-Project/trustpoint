@@ -297,7 +297,7 @@ class AbstractDeviceTableView(
     def _get_clm_button_html(self, record: DeviceModel) -> SafeString:
         """Gets the HTML for the Manage button in the devices table."""
         return format_html(
-            '<a href="{}" class="btn btn-primary tp-table-btn w-100">{}</a>',
+            '<a href="{}" class="btn btn-outline-secondary tp-table-btn">{}</a>',
             reverse('home:device', kwargs={'pk': record.pk}),
             gettext_lazy('Manage'),
         )

@@ -9,77 +9,11 @@
 {% block head %}
     <script src="{% static 'js/copy_clipboard.js' %}"></script>
 
-    <style nonce="{{ csp_nonce }}">
-        .tp-certificate-tabs {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 1.5rem;
-            border-bottom: 1px solid var(--bs-border-color);
-        }
-
-        .tp-certificate-tabs .nav-item {
-            flex: 0 0 auto;
-        }
-
-        .tp-certificate-tabs .nav-link {
-            width: auto !important;
-            min-width: 0 !important;
-            flex: 0 0 auto !important;
-
-            padding: 0.75rem 0.25rem;
-            margin: 0;
-
-            border: 0 !important;
-            border-bottom: 2px solid transparent !important;
-            border-radius: 0 !important;
-
-            background: transparent !important;
-            color: var(--bs-secondary-color);
-
-            font-weight: 500;
-            box-shadow: none !important;
-        }
-
-        .tp-certificate-tabs .nav-link:hover,
-        .tp-certificate-tabs .nav-link:focus {
-            color: var(--bs-body-color);
-            background: transparent !important;
-            border-bottom-color: var(--bs-border-color) !important;
-        }
-
-        .tp-certificate-tabs .nav-link.active {
-            color: var(--bs-primary);
-            background: transparent !important;
-            border-bottom-color: var(--bs-primary) !important;
-            font-weight: 600;
-        }
-
-        .tp-pem-content {
-            max-height: 60vh;
-            white-space: pre;
-        }
-
-        .topology .tab-pane h2 {
-            margin-top: 1.5rem;
-        }
-
-        .topology .tab-pane h2:first-child {
-            margin-top: 0;
-        }
-
-        .topology .tab-pane hr.hr-m {
-            display: none;
-        }
-
-        .topology .tab-pane .tp-kvp-list {
-            margin: .75rem 0 1.5rem;
-        }
-    </style>
 {% endblock head %}
 
 {% block trail %}
     <a href="{% url 'pki:certificates' %}">{% translate 'Certificates' %}</a>
-    <span>{% if cert.common_name %}{{ cert.common_name }}{% else %}{{ cert.serial_number }}{% endif %}</span>
+    <span aria-current="page">{% if cert.common_name %}{{ cert.common_name }}{% else %}{{ cert.serial_number }}{% endif %}</span>
 {% endblock %}
 
 {% block canvas %}

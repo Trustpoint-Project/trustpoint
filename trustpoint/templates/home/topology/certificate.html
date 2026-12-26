@@ -8,7 +8,7 @@
     {% else %}
         <a href="{% url 'pki:certificates' %}">{% translate 'Certificates' %}</a>
     {% endif %}
-    <span>{{ cert.common_name }} #{{ cert.pk }}</span>
+    <span aria-current="page">{{ cert.common_name }} #{{ cert.pk }}</span>
 {% endblock %}
 {% block canvas %}
 <div class="tp-row">

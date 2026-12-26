@@ -2,7 +2,7 @@
 {% load i18n %}
 {% block trail %}
     {% include "home/topology/device_trail.html" %}
-    <span>{{ device.common_name }}</span>
+    <span aria-current="page">{{ device.common_name }}</span>
 {% endblock %}
 {% block canvas %}
 <div class="tp-row">

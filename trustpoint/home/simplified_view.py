@@ -174,7 +174,7 @@ class SimplifiedDomainOverviewView(DeviceHealthPresentationMixin, ContextDataMix
         clm_url = reverse('home:device', kwargs={'pk': record.pk})
 
         return format_html(
-            '<a href="{}" class="btn btn-primary tp-table-btn w-100">{}</a>', clm_url, gettext_lazy('Manage')
+            '<a href="{}" class="btn btn-outline-secondary tp-table-btn">{}</a>', clm_url, gettext_lazy('Manage')
         )
 
     def dispatch(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:

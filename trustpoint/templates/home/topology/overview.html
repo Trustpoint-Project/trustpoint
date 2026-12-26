@@ -2,7 +2,6 @@
 {% load i18n %}
 {% block title %}{% translate 'Overview' %} · Trustpoint{% endblock %}
 {% block content %}
-<div class="topology">
     {% include "home/topology/refresh.html" %}
     <section class="tp-boundary">
         <div class="tp-row">
@@ -81,5 +80,4 @@
         </div>
     </section>
     {% include "home/topology/legend.html" %}
-</div>
 {% endblock %}
