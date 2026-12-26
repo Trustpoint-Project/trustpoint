@@ -1,3 +1,4 @@
+import { normalizeDeviceIds } from '../shared/utils.js';
 import { parseDocument } from 'yaml';
 import { analyzeWorkflowVariableAvailability } from '../document/variable_availability.js';
 import {
@@ -119,11 +120,7 @@ export function deriveSemanticContext(yamlText, offset) {
       trustpoint: Boolean(triggerSourcesObj.trustpoint),
       caIds: intList(triggerSourcesObj.ca_ids),
       domainIds: intList(triggerSourcesObj.domain_ids),
-      deviceIds: Array.isArray(triggerSourcesObj.device_ids)
-        ? triggerSourcesObj.device_ids
-            .filter((value) => typeof value === 'string' && value.trim())
-            .map((value) => value.trim())
-        : [],
+      deviceIds: normalizeDeviceIds(triggerSourcesObj.device_ids),
       userIds: intList(triggerSourcesObj.user_ids),
       roleIds: intList(triggerSourcesObj.role_ids),
       organizationIds: intList(triggerSourcesObj.organization_ids),

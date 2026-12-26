@@ -119,6 +119,7 @@ class WorkflowDefinitionService:
         enabled: bool | None,
         yaml_text: str,
         actor: models.Model | AnonymousUser | None = None,
+        shortcut_key: str | None = None,
     ) -> tuple[Workflow2Definition | None, CompileResult]:
         """Create a new definition from validated YAML text."""
         res = self.compile_yaml(
@@ -131,6 +132,7 @@ class WorkflowDefinitionService:
         with transaction.atomic():
             obj = Workflow2Definition.objects.create(
                 name=self._extract_name(res.ir),
+                shortcut_key=shortcut_key,
                 enabled=self._extract_enabled(res.ir),
                 trigger_on=self._extract_trigger_on(res.ir),
                 yaml_text=res.formatted_yaml,

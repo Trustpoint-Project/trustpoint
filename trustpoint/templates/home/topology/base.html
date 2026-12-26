@@ -2,7 +2,7 @@
 {% load i18n static %}
 {% block content %}
 <div class="topology">
-    {% include "home/topology/refresh.html" %}
+    {% block topology_refresh %}{% include "home/topology/refresh.html" %}{% endblock %}
     <nav aria-label="{% translate 'Breadcrumb' %}" class="tp-trail">
         <a href="{% url 'home:overview' %}">{% translate 'Overview' %}</a>
         {% block trail %}{% endblock %}

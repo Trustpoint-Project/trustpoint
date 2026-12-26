@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 from django.contrib import messages
 from django.contrib.auth.decorators import permission_required
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -23,6 +23,7 @@ from devices.forms import RevokeIssuedCredentialForm
 from devices.models import DeviceModel
 from management.models import AuditLog
 from pki.models import CaModel, DomainModel, IssuedCredentialModel, RemoteIssuedCredentialModel
+from pki.models.credential import PrimaryCredentialCertificate
 from pki.services.revocation import revoke_primary_certificate
 from users.permissions import AppPermissions as Perm
 
@@ -61,9 +62,18 @@ def _return_url(kind: ScopeKind, scope: DeviceModel | DomainModel | CaModel) -> 
 
 def _active_credentials(scope: DeviceModel | DomainModel) -> QuerySet[IssuedCredentialModel]:
     now = timezone.now()
+    members = PrimaryCredentialCertificate.objects.filter(credential_id=OuterRef('credential_id'))
+    active = members.filter(certificate__revoked_certificate__isnull=True, certificate__not_valid_after__gt=now)
+    # Match the revocation service's primary fallback for legacy credentials without members.
     queryset = IssuedCredentialModel.objects.filter(
-        credential__certificate__revoked_certificate__isnull=True,
-        credential__certificate__not_valid_after__gte=now,
+        Exists(active)
+        | (
+            ~Exists(members)
+            & Q(
+                credential__certificate__revoked_certificate__isnull=True,
+                credential__certificate__not_valid_after__gt=now,
+            )
+        )
     ).select_related('device', 'domain', 'credential')
     if isinstance(scope, DeviceModel):
         return queryset.filter(device=scope)

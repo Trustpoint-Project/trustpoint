@@ -7,6 +7,9 @@
 {% block canvas %}
 <div class="tp-row">
     <h1>{{ device.common_name }}</h1>
+    {% if agent_setup %}
+        <a class="tp-action" href="{% url agent_setup pk=device.pk %}">{% translate 'Setup Agent' %}</a>
+    {% endif %}
     {% if issue_domain and issue_application %}
         <div class="dropdown">
             <button class="btn btn-body dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">+ {% translate 'Credential' %}</button>

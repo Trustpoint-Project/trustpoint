@@ -38,11 +38,11 @@ function makeElement(value = '') {
     };
 }
 
-function load({ editorValue, starters = [], fetchImpl, runTimers = false }) {
+function load({ editorValue, displayName = '', starters = [], fetchImpl, runTimers = false }) {
     const elements = {
         'certificate-profile-form': makeElement(),
         'json-editor': makeElement(editorValue),
-        'id_display_name': makeElement(''),
+        'id_display_name': makeElement(displayName),
         'id_credential_type': makeElement('application'),
         'profile-template-select': makeElement(''),
         'profile-validation': makeElement(),
@@ -92,6 +92,16 @@ test('starter without credential type resets select to application', () => {
     assert.equal(elements['id_credential_type'].value, 'application');
     assert.equal(elements['id_display_name'].value, '');
     assert.deepEqual(JSON.parse(elements['json-editor'].value), { type: 'cert_profile' });
+});
+
+test('clone retains column-only metadata until explicitly cleared', () => {
+    const fields = load({editorValue: '{"type":"cert_profile"}', displayName: 'Starter Source'});
+    const name = fields.id_display_name;
+    assert.equal(name.value, 'Starter Source');
+    assert.equal(JSON.parse(fields['json-editor'].value).display_name, name.value);
+    name.value = '';
+    name.dispatch('change');
+    assert.equal('display_name' in JSON.parse(fields['json-editor'].value), false);
 });
 
 test('metadata fields update the profile JSON', () => {

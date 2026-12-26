@@ -66,6 +66,15 @@ def test_missing_or_invalid_otp_never_creates_tokens(otp_device, extra):
     issue_token.assert_not_called()
 
 
+def test_rejected_second_factor_emits_one_failure(otp_device):
+    """The password succeeded, so Django has emitted no login failure for this request."""
+    with patch('users.oauth2_views.emit_login_failed') as failure:
+        assert login(otp='invalid-code').status_code == 401
+    failure.assert_called_once()
+    assert failure.call_args.kwargs['user'] == otp_device.user
+    assert failure.call_args.kwargs['method'] == 'api_token'
+
+
 def test_valid_otp_preserves_leading_zero_and_allows_refresh(otp_device, otp_code):
     assert otp_code.startswith('0')
     response = login(otp=otp_code)

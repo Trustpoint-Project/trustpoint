@@ -241,6 +241,7 @@ def test_profile_config_view_renders_topology_form(admin_client, issuing_ca_inst
     content = response.content.decode()
     assert 'tp-boundary' in content
     assert 'id="certificate-profile-form"' in content
+    assert 'topology-state.js' not in content
     assert 'id="profile-id"' in content
     assert 'id="json-editor"' in content
     assert 'id="profile-builder-trigger-btn"' in content

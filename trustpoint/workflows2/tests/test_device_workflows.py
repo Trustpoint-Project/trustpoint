@@ -8,18 +8,27 @@ from __future__ import annotations
 from datetime import timedelta
 from io import StringIO
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from django.core.management import call_command
-from django.utils import timezone
+from django.utils import timezone, translation
+from django_q.models import Schedule
 
-from management.models import NotificationConfig
+from management.models import NotificationConfig, NotificationModel
 from pki.models import CertificateModel
 from pki.tests.credential_helpers import issue_test_credential
 from workflows2.events.triggers import Triggers
+from workflows2.integrations.expiry import check_workflow_expiry
 from workflows2.models import Workflow2Definition, Workflow2Run
 from workflows2.services.definitions import WorkflowDefinitionService
-from workflows2.services.device_templates import WorkflowScope, get_workflow_template, workflow_templates, workflow_templates_for
+from workflows2.services.dispatch import EventSource, WorkflowDispatchService
+from workflows2.services.device_templates import (
+    WorkflowScope,
+    get_workflow_template,
+    workflow_templates,
+    workflow_templates_for,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -76,9 +85,50 @@ def test_workflow_templates_compile_and_scope(device_instance: dict[str, Any]) -
     approvals = _create_from_template(scope, 'approval_enrollment')
     assert {definition.trigger_on for definition in approvals} == {
         Triggers.CMP_INITIALIZATION,
+        Triggers.CMP_CERTIFICATION,
         Triggers.EST_SIMPLEENROLL,
         Triggers.REST_ENROLL,
     }
+
+
+@pytest.mark.parametrize('trigger', [Triggers.CMP_INITIALIZATION, Triggers.CMP_CERTIFICATION])
+def test_cmp_shortcut_dispatches_review(device_instance: dict[str, Any], trigger: str) -> None:
+    """Both CMP enrollment requests select exactly one approval for the chosen device."""
+    device = device_instance['device']
+    _create_from_template(_scope(device), 'approval_enrollment')
+    service = WorkflowDispatchService()
+    event = {'phase': 'before_issuance'}
+    assert not service.emit_event(on=trigger, event=event, source=EventSource(device_id=device.pk + 1))
+    instances = service.emit_event(on=trigger, event=event, source=EventSource(device_id=device.pk))
+    assert len(instances) == 1
+    assert instances[0].current_step == 'review'
+
+
+def test_expiry_schedule_tracks_subscriptions(device_instance: dict[str, Any]) -> None:
+    """Disable the fallback job with the last expiry definition and restore it on re-enable."""
+    scope = _scope(device_instance['device'])
+    (definition,) = _create_from_template(scope, 'email_expiring')
+    jobs = Schedule.objects.filter(func='workflows2.integrations.expiry.check_workflow_expiry')
+    assert jobs.count() == 1
+    definition.enabled = False
+    definition.save(update_fields=['enabled'])
+    assert not jobs.exists()
+    definition.enabled = True
+    definition.save(update_fields=['enabled'])
+    assert jobs.count() == 1
+    definition.delete()
+    assert not jobs.exists()
+
+
+def test_expiry_restore_tolerates_partial_schema(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Post-migrate restoration must not break partial migrations with missing tables."""
+    from django.apps import apps
+    from django.db import DatabaseError
+
+    from workflows2.integrations import expiry
+
+    monkeypatch.setattr(expiry, 'sync_expiry_schedule', Mock(side_effect=DatabaseError('missing table')))
+    expiry.restore_expiry_schedule(apps.get_app_config('workflows2'), apps=apps)
 
 
 def test_expiry_sweep_emits_expiring_event_once(tls_client_credential_instance: dict[str, Any]) -> None:
@@ -95,8 +145,13 @@ def test_expiry_sweep_emits_expiring_event_once(tls_client_credential_instance: 
     config.cert_expiry_warning_days = 7
     config.save(update_fields=['cert_expiry_warning_days'])
 
-    for _ in range(2):
-        call_command('check_certificate_validity', stdout=StringIO())
+    assert not config.enabled
+    assert Schedule.objects.filter(func='workflows2.integrations.expiry.check_workflow_expiry').exists()
+    check_workflow_expiry()
+    call_command('run_all_notifications', stdout=StringIO())
+    assert not NotificationModel.objects.filter(event='CERTIFICATE_EXPIRING').exists()
+    assert Workflow2Run.objects.filter(trigger_on=Triggers.CERTIFICATE_EXPIRING).count() == 1
+    call_command('check_certificate_validity', stdout=StringIO())
 
     runs = Workflow2Run.objects.filter(trigger_on=Triggers.CERTIFICATE_EXPIRING)
     assert runs.count() == 1
@@ -112,7 +167,8 @@ def test_onboarding_handover_matches_only_first_domain_credential(
     device = tls_client_credential_instance['device']
     _create_from_template(_scope(device), 'onboarding_handover')
 
-    issue_test_credential(device, 'domain_credential', common_name='First domain credential')
+    with translation.override('de'):
+        issue_test_credential(device, 'domain_credential', common_name='First domain credential')
     issue_test_credential(device, 'domain_credential', common_name='Second domain credential')
 
     runs = Workflow2Run.objects.filter(trigger_on=Triggers.CERTIFICATE_ISSUED)

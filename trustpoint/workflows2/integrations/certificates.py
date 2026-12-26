@@ -24,8 +24,14 @@ type CertificateRecord = IssuedCredentialModel | RemoteIssuedCredentialModel
 
 def _issued_credential_type_slug(record: CertificateRecord) -> str:
     """Return a stable slug for the issued credential type."""
-    display = record.get_issued_credential_type_display()
-    return display.strip().lower().replace(' ', '_')
+    if isinstance(record, RemoteIssuedCredentialModel):
+        kind = RemoteIssuedCredentialModel.RemoteIssuedCredentialType(record.issued_credential_type)
+        return (
+            'devownerid'
+            if kind == RemoteIssuedCredentialModel.RemoteIssuedCredentialType.DEV_OWNER_ID
+            else kind.name.lower()
+        )
+    return IssuedCredentialModel.IssuedCredentialType(record.issued_credential_type).name.lower()
 
 
 def _resolve_ca_id(*, domain: DomainModel | None, ca_id: int | None = None) -> int | None:

@@ -35,7 +35,7 @@ from users import audit
 from users.form import GroupPermissionForm
 from users.models import TrustpointUser
 from users.permissions import AppPermissions
-from workflows2.integrations.management import emit_role_event
+from workflows2.integrations.management import emit_role_event, serialize_role
 
 
 def _audit_actor(request: HttpRequest) -> TrustpointUser | None:
@@ -292,6 +292,7 @@ class RoleDeleteView(
         deleted_role = type(self.object).objects.get(pk=self.object.pk)
         actor = _audit_actor(self.request)
         with transaction.atomic():
+            snapshot = serialize_role(deleted_role)
             response = super().form_valid(form)
             audit.record_role_definition_changed(
                 role=deleted_role,
@@ -307,7 +308,7 @@ class RoleDeleteView(
                 after=False,
                 action='deleted',
             )
-            emit_role_event('deleted', deleted_role, actor)
+            emit_role_event('deleted', deleted_role, actor, snapshot=snapshot)
         messages.success(
             self.request,
             _('Role "%(name)s" deleted successfully.') % {'name': self.object.name},
@@ -396,6 +397,7 @@ class RoleViewSet(viewsets.ModelViewSet[Group]):
         before_snapshot = _role_snapshot(instance)
         deleted_role = Group.objects.get(pk=instance.pk)
         with transaction.atomic():
+            snapshot = serialize_role(deleted_role)
             response = super().destroy(request, *args, **kwargs)
             audit.record_role_definition_changed(
                 role=deleted_role,
@@ -411,7 +413,7 @@ class RoleViewSet(viewsets.ModelViewSet[Group]):
                 after=False,
                 action='deleted',
             )
-            emit_role_event('deleted', deleted_role, _audit_actor(request))
+            emit_role_event('deleted', deleted_role, _audit_actor(request), snapshot=snapshot)
         return response
 
     @action(detail=False, methods=['get'], url_path='available-permissions')

@@ -16,7 +16,6 @@ from datetime import timedelta
 from typing import Any
 
 from django.core.management.base import BaseCommand
-from django.db.models import Q
 from django.utils import timezone
 
 from management.models import NotificationConfig, NotificationModel, NotificationStatus
@@ -24,6 +23,7 @@ from management.notifications import create_open_notification
 from pki.models import CertificateModel, IssuedCredentialModel
 from workflows2.events.triggers import Triggers
 from workflows2.integrations.certificates import emit_certificate_expiring_for_certificate
+from workflows2.integrations.expiry import monitored_certificates
 from workflows2.models import Workflow2Definition
 
 
@@ -60,10 +60,7 @@ class Command(BaseCommand):
         expiring_threshold = current_time + timedelta(days=config.cert_expiry_warning_days)
 
         # Device certificates have their own revocation and CA/TLS checks.
-        managed_device_certificates = CertificateModel.objects.filter(revoked_certificate__isnull=True).exclude(
-            Q(credential__issuing_ca__isnull=False)
-            | Q(credential__activetrustpointtlsservercredentialmodel__isnull=False)
-        )
+        managed_device_certificates = monitored_certificates()
         expiring_certificates = managed_device_certificates.filter(
             not_valid_after__lte=expiring_threshold, not_valid_after__gt=current_time
         )

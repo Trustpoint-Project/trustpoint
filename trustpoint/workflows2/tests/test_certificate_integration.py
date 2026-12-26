@@ -6,6 +6,7 @@ from __future__ import annotations
 from datetime import datetime, UTC
 from unittest.mock import Mock, patch
 
+from pki.models import IssuedCredentialModel
 from workflows2.events.triggers import Triggers
 from workflows2.integrations.certificates import (
     emit_certificate_issued_for_record,
@@ -50,7 +51,7 @@ def _build_issued_record() -> Mock:
     record.domain = domain
     record.device = device
     record.issued_using_cert_profile = 'TLS Client'
-    record.get_issued_credential_type_display.return_value = 'Application Credential'
+    record.issued_credential_type = IssuedCredentialModel.IssuedCredentialType.APPLICATION_CREDENTIAL
     return record
 
 

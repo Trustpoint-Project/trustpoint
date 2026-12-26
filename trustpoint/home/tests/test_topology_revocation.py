@@ -98,6 +98,22 @@ def test_revoke_all_domain_scope(admin_client: Client, tls_client_credential_ins
     assert not RevokedCertificateModel.objects.filter(certificate=other.credential.certificate).exists()
 
 
+@pytest.mark.parametrize('scope', ['domain', 'device'])
+def test_revoke_earlier_member(
+    admin_client: Client, tls_client_credential_instance: dict[str, Any], scope: str
+) -> None:
+    """A revoked replacement must not hide an older active certificate."""
+    issued = tls_client_credential_instance['issued_credential']
+    earlier = issued.credential.certificate
+    replacement = issue_test_credential(issued.device, 'tls_client', common_name='replacement')
+    issued.credential.update_keyless_credential(replacement.credential.get_certificate(), [])
+    RevokedCertificateModel.objects.create(certificate=replacement.credential.certificate)
+    url = _revoke_url(scope, tls_client_credential_instance[scope].pk)
+    assert admin_client.get(url).context['count'] == 1
+    assert admin_client.post(url, {'revocation_reason': 'superseded'}).status_code == HTTPStatus.FOUND
+    assert RevokedCertificateModel.objects.filter(certificate=earlier).exists()
+
+
 def test_revoke_all_ca_scope(admin_client: Client, tls_client_credential_instance: dict[str, Any]) -> None:
     """The CA shortcut revokes certificates issued by that CA."""
     data = tls_client_credential_instance

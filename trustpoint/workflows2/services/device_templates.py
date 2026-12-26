@@ -77,13 +77,15 @@ def _yaml(definition: dict[str, Any]) -> str:
 
 
 def _workflow_name(scope: WorkflowScope, label: str) -> str:
-    return f'[{scope.label}] {scope.name}: {label}'
+    prefix = f'[{scope.label}] '
+    suffix = f': {label}'
+    return prefix + scope.name[: 200 - len(prefix) - len(suffix)] + suffix
 
 
 def _sources(scope: WorkflowScope) -> dict[str, Any]:
     if scope.kind == 'trustpoint':
         return {'trustpoint': True}
-    return {'trustpoint': False, scope.source_key: [scope.pk]}
+    return {'trustpoint': False, scope.source_key: [str(scope.pk) if scope.kind == 'device' else scope.pk]}
 
 
 def _approval_definition(scope: WorkflowScope, trigger_on: str, protocol: str) -> tuple[str, str]:
@@ -133,6 +135,7 @@ def _approval_definition(scope: WorkflowScope, trigger_on: str, protocol: str) -
 def _approval_builder(scope: WorkflowScope, _recipient: str, _webhook_url: str = '') -> list[tuple[str, str]]:
     return [
         _approval_definition(scope, 'cmp.initialization', 'CMP'),
+        _approval_definition(scope, 'cmp.certification', 'CMP certification'),
         _approval_definition(scope, 'est.simpleenroll', 'EST'),
         _approval_definition(scope, 'rest.enroll', 'REST'),
     ]

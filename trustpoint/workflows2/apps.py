@@ -19,4 +19,4 @@ class Workflows2Config(AppConfig):
         register_builtin_events()
 
         # Register signal integrations.
-        from .integrations import certificates, devices, management  # noqa: F401, PLC0415
+        from .integrations import certificates, devices, expiry, management  # noqa: F401, PLC0415

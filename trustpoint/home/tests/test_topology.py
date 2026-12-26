@@ -107,7 +107,10 @@ def test_dense_device_scope(client: Client, django_user_model: Any, device_insta
     assert len(response.context['records']) == preview_count
     assert response.context['matches'] == full_count
     assert b'Show all (26)' in response.content
-    assert device_instance['domain'].unique_name.encode() not in client.get(url, {'show': 'all'}).content
+    for view in ('tiles', 'table'):
+        assert (
+            device_instance['domain'].unique_name.encode() not in client.get(url, {'show': 'all', 'view': view}).content
+        )
     assert len(client.get(url, {'unassigned': '1', 'show': 'all'}).context['records']) == full_count
     result = client.get(url, {'q': 'pump-25'})
     assert b'pump-25' in result.content
@@ -256,6 +259,15 @@ def test_keyless_config_returns_to_topology(admin_client: Client) -> None:
     assert BeautifulSoup(table_config.content, 'html.parser').select_one(f'a[href="{table_back}"]')
     fallback = admin_client.get(reverse('pki:keyless_cas-config', args=[ca.pk]), {'back': 'https://evil.example/'})
     assert fallback.context['back_url'] == reverse('pki:cas')
+
+
+def test_external_child_under_managed_root(admin_client: Client, issuing_ca_instance: dict[str, Any]) -> None:
+    """Both external views retain matching children of managed context nodes."""
+    cert, _ = CertificateGenerator.create_root_ca('External child')
+    child = CaModel.create_keyless_ca('External child', cert, parent_ca=issuing_ca_instance['issuing_ca'])
+    url = reverse('home:authorities', args=['external'])
+    for view in ('tiles', 'table'):
+        assert child.unique_name.encode() in admin_client.get(url, {'view': view}).content
 
 
 def test_authority_hierarchy_shows_keyless_ancestors(admin_client: Client, issuing_ca_instance: dict[str, Any]) -> None:
@@ -596,6 +608,7 @@ def test_workflow_shortcut_create_scoped_definitions(admin_client: Client, devic
     approval_defs = Workflow2Definition.objects.filter(name__contains=device.common_name)
     assert {definition.trigger_on for definition in approval_defs} == {
         'cmp.initialization',
+        'cmp.certification',
         'est.simpleenroll',
         'rest.enroll',
     }

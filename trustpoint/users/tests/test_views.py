@@ -548,7 +548,9 @@ class TrustpointOTPLoginSecurityTest(TestCase):
         self.start_otp_login()
         expected_backend = self.client.session[PENDING_OTP_SESSION_KEY]['backend']
 
-        failed = self.client.post(self.otp_url, {'token': '000000'})
+        with patch('users.views.emit_login_failed') as failure:
+            failed = self.client.post(self.otp_url, {'token': '000000'})
+        failure.assert_called_once_with(username=self.user.get_username(), user=self.user, request=failed.wsgi_request)
         assert failed.status_code == 200
         self.assertContains(failed, 'Invalid or already used code')
         assert PENDING_OTP_SESSION_KEY in self.client.session

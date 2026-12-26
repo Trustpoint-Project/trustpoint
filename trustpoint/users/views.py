@@ -78,6 +78,7 @@ if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
 
 from users.permissions import AppPermissions
+from workflows2.integrations.management import emit_login_failed
 
 from .form import TrustpointPasswordChangeForm, TrustpointPasswordSetForm, TrustpointUserProfileForm
 
@@ -880,6 +881,7 @@ class OTPLoginView(FormView[OTPTokenForm]):
             messages.error(self.request, SSO_REQUIRED_MESSAGE)
             return cast('HttpResponse', redirect('users:login'))
         if not self.device.verify_token(form.cleaned_data['token']):
+            emit_login_failed(username=self.user.get_username(), user=self.user, request=self.request)
             form.add_error('token', _('Invalid or already used code. Wait briefly, then try a new code.'))
             return self.form_invalid(form)
 

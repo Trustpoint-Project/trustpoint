@@ -11,7 +11,7 @@
     const validationBox = document.getElementById('profile-validation');
     const csrfToken = form.querySelector('input[name="csrfmiddlewaretoken"]');
     const profileIdInput = document.getElementById('profile-id');
-    const initialEditorValue = editor.value;
+    let initialEditorValue = editor.value;
     const initialDisplayName = displayNameInput ? displayNameInput.value : '';
     const initialCredentialType = credentialTypeSelect ? credentialTypeSelect.value : '';
 
@@ -165,6 +165,13 @@
         });
     }
 
+    // Older profiles may store metadata only in the model columns.
+    const initial = parseEditor();
+    if (initial) {
+        if (!('display_name' in initial) && initialDisplayName) initial.display_name = initialDisplayName;
+        if (!('credential_type' in initial) && initialCredentialType) initial.credential_type = initialCredentialType;
+        initialEditorValue = editor.value = JSON.stringify(initial, null, 2);
+    }
     syncInputsFromJson();
     scheduleValidation(0);
 })();

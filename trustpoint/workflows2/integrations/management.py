@@ -236,7 +236,9 @@ def emit_user_authentication_changed(section: str, changed_fields: list[str], ac
     )
 
 
-def emit_role_event(action: str, role: Group, actor: Any | None = None) -> None:
+def emit_role_event(
+    action: str, role: Group, actor: Any | None = None, *, snapshot: dict[str, Any] | None = None
+) -> None:
     """Emit a role lifecycle event for the given role."""
     on = {
         'created': Triggers.ROLE_CREATED,
@@ -244,7 +246,7 @@ def emit_role_event(action: str, role: Group, actor: Any | None = None) -> None:
         'deleted': Triggers.ROLE_DELETED,
     }[action]
     source = EventSource(trustpoint=False, role_id=role.pk)
-    _emit(on, {'role': serialize_role(role), 'actor': _actor(actor)}, source)
+    _emit(on, {'role': snapshot if snapshot is not None else serialize_role(role), 'actor': _actor(actor)}, source)
 
 
 def emit_crl_expired(ca: CaModel, crl: CrlModel) -> None:
@@ -447,12 +449,29 @@ def _on_org_deleted(sender: Any, instance: OrganizationModel, **_kwargs: Any) ->
     _emit(Triggers.ORGANIZATION_DELETED, {'organization': serialize_organization(instance), 'actor': None}, source)
 
 
+@receiver(pre_save, sender=CredentialModel)
+def _track_tls_certificate(
+    sender: type[CredentialModel], instance: Any, update_fields: frozenset[str] | None, **_kwargs: Any
+) -> None:
+    """Track certificate changes separately from unrelated updates and pending keys."""
+    if instance.credential_type != CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER:
+        return
+    instance.workflow2_tls_changed = (
+        instance.pk is not None
+        and (update_fields is None or bool({'certificate', 'certificate_id'} & update_fields))
+        and sender.objects.filter(pk=instance.pk).exclude(certificate_id=instance.certificate_id).exists()
+    )
+
+
 @receiver(post_save, sender=CredentialModel)
 def _on_tls_credential_saved(sender: Any, instance: CredentialModel, *, created: bool, **_kwargs: Any) -> None:  # noqa: ARG001
-    if instance.credential_type != CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER or not created:
+    if instance.credential_type != CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER:
+        return
+    if not created and not getattr(instance, 'workflow2_tls_changed', False):
         return
     source = EventSource(trustpoint=False, tls_id=instance.pk)
-    _emit(Triggers.TLS_CHANGED, {'tls': serialize_tls_credential(instance, action='created')}, source)
+    action = 'created' if created else 'changed'
+    _emit(Triggers.TLS_CHANGED, {'tls': serialize_tls_credential(instance, action=action)}, source)
 
 
 @receiver(pre_delete, sender=CredentialModel)

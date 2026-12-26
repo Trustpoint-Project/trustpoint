@@ -12,7 +12,8 @@ from django.contrib.auth.decorators import permission_required
 from django.contrib.auth.models import Group
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
-from django.db import transaction
+from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -195,33 +196,37 @@ def _submit_workflow(  # noqa: C901, PLR0911, PLR0912
             return redirect(form_url)
 
     definitions = template.builder(scope, recipient, webhook_url)
-    existing_names = set(
-        Workflow2Definition.objects.filter(name__in=[name for name, _yaml in definitions]).values_list(
-            'name', flat=True
-        )
+    definition_names = [name for name, _yaml in definitions]
+    prefix = f'{scope.kind}:{scope.pk}:{template.key}:'
+    existing = Workflow2Definition.objects.filter(
+        Q(shortcut_key__startswith=prefix) | Q(shortcut_key__isnull=True, name__in=definition_names)
     )
-    if existing_names:
-        messages.error(
-            request,
-            _('A workflow with this template already exists for this scope: %(names)s.')
-            % {'names': ', '.join(sorted(existing_names))},
-        )
+    duplicate = _('A workflow with this template already exists for this scope.')
+    if existing.exists():
+        messages.error(request, duplicate)
         return redirect(form_url)
 
     service = WorkflowDefinitionService()
     created = 0
-    with transaction.atomic():
-        for _name, yaml_text in definitions:
-            definition, result = service.create_definition(
-                enabled=True,
-                yaml_text=yaml_text,
-                actor=request.user,
-            )
-            if not result.ok or definition is None:
-                transaction.set_rollback(True)
-                messages.error(request, result.error or _('The workflow could not be compiled.'))
-                return redirect(form_url)
-            created += 1
+    try:
+        with transaction.atomic():
+            for index, (_name, yaml_text) in enumerate(definitions):
+                definition, result = service.create_definition(
+                    enabled=True,
+                    yaml_text=yaml_text,
+                    actor=request.user,
+                    shortcut_key=f'{prefix}{index}',
+                )
+                if not result.ok or definition is None:
+                    transaction.set_rollback(True)
+                    messages.error(request, result.error or _('The workflow could not be compiled.'))
+                    return redirect(form_url)
+                created += 1
+    except IntegrityError:
+        if not existing.exists():
+            raise
+        messages.error(request, duplicate)
+        return redirect(form_url)
 
     messages.success(
         request,

@@ -14,16 +14,18 @@ from django.contrib.auth.models import Group, Permission
 from django.contrib.auth.signals import user_logged_in, user_login_failed
 from django.core.management import call_command
 from django.urls import reverse
-from rest_framework.test import APIClient
 from django.utils import timezone
+from rest_framework.test import APIClient
 
 from management.models import NotificationConfig, PrometheusConfig
 from management.models.organization import OrganizationModel
-from pki.models import CaModel, CrlModel, DomainModel
+from pki.models import CaModel, CertificateModel, CrlModel, DomainModel
+from pki.models.truststore import ActiveTrustpointTlsServerCredentialModel
 from pki.tests.managed_ca_helpers import create_managed_root_ca
 from pki.util.x509 import CertificateGenerator
 from users.models import GroupProfile
 from workflows2.events.triggers import Triggers
+from workflows2.integrations.expiry import check_workflow_expiry
 from workflows2.models import Workflow2Definition, Workflow2Run
 from workflows2.services.definitions import WorkflowDefinitionService
 from workflows2.services.device_templates import (
@@ -107,6 +109,37 @@ def test_management_shortcut_creates_email_notification_webhook(admin_client):
     assert 'http://10.0.0.5/hook' in webhook.yaml_text
 
 
+def test_shortcuts_follow_scope_identity(admin_client):
+    """Same-name targets can each have a shortcut and a rename cannot duplicate one."""
+    first = OrganizationModel.objects.create(pk=41, name='Shared')
+    second = OrganizationModel.objects.create(pk=42, name='Shared')
+    url = reverse('home:new_workflow')
+    for target in (first, second):
+        admin_client.post(
+            url, {'scope': 'organization', 'pk': target.pk, 'template': 'organization_updated_notification'}
+        )
+    first.name = 'Renamed'
+    first.save()
+    admin_client.post(url, {'scope': 'organization', 'pk': first.pk, 'template': 'organization_updated_notification'})
+    definitions = Workflow2Definition.objects.filter(trigger_on=Triggers.ORGANIZATION_UPDATED)
+    assert definitions.count() == 2
+    assert {item.ir_json['trigger']['sources']['organization_ids'][0] for item in definitions} == {first.pk, second.pk}
+
+
+def test_legacy_shortcut_without_key_still_blocks_duplicate(admin_client):
+    """Shortcut rows created before shortcut_key existed still prevent duplicates."""
+    organization = OrganizationModel.objects.create(pk=43, name='Legacy')
+    scope = WorkflowScope('organization', organization.pk, organization.name)
+    _create_from_scope(scope, 'organization_updated_notification')
+    before = Workflow2Definition.objects.count()
+    response = admin_client.post(
+        reverse('home:new_workflow'),
+        {'scope': 'organization', 'pk': organization.pk, 'template': 'organization_updated_notification'},
+    )
+    assert response.status_code == 302
+    assert Workflow2Definition.objects.count() == before
+
+
 def test_central_shortcut_lists_all_options(admin_client):
     """The centralized shortcut page lets the user pick scope and any template."""
     response = admin_client.get(reverse('home:new_workflow'))
@@ -144,7 +177,7 @@ def test_management_workflow_shortcuts_are_visible(admin_client) -> None:
         assert query in content
 
 
-def test_domain_and_ca_created_events(admin_client):
+def test_domain_and_ca_created_events(issuing_ca_instance):
     """Creating a domain or CA emits created events with role filters for CAs."""
     manager = WorkflowScope('trustpoint', None, 'Trustpoint')
     _create_from_scope(manager, 'domain_created_notification')
@@ -191,7 +224,7 @@ def test_user_role_organization_events() -> None:
     user.save()
     assert Workflow2Run.objects.filter(trigger_on=Triggers.USER_UPDATED, event_json__user__id=user.pk).exists()
 
-    org = OrganizationModel.objects.create(name='Workflow Org')
+    org = OrganizationModel.objects.create(pk=42, name='Workflow Org')
     assert Workflow2Run.objects.filter(
         trigger_on=Triggers.ORGANIZATION_CREATED, event_json__organization__id=org.pk
     ).exists()
@@ -217,8 +250,9 @@ def test_crl_expired_event_is_idempotent(issuing_ca_instance: dict[str, Any]) ->
     )
     manager = WorkflowScope('ca', ca.pk, ca.unique_name)
     _create_from_scope(manager, 'ca_crl_expired_notification')
-    for _ in range(2):
-        call_command('check_crl_validity', stdout=StringIO())
+    check_workflow_expiry()
+    assert Workflow2Run.objects.filter(trigger_on=Triggers.CA_CRL_EXPIRED).count() == 1
+    call_command('check_crl_validity', stdout=StringIO())
     assert Workflow2Run.objects.filter(trigger_on=Triggers.CA_CRL_EXPIRED).count() == 1
 
 
@@ -229,7 +263,6 @@ def test_tls_expired_and_login_events(
     from workflows2.integrations.management import (
         emit_security_changed,
         emit_settings_toggle,
-        emit_tls_expired,
         emit_user_authentication_changed,
     )
 
@@ -259,21 +292,12 @@ def test_tls_expired_and_login_events(
     emit_user_authentication_changed('oidc', ['enabled'], actor=user)
     assert Workflow2Run.objects.filter(trigger_on=Triggers.USER_AUTHENTICATION_CHANGED).exists()
 
-    from pki.models import CredentialModel
-
-    credential = CredentialModel.objects.filter(
-        credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER
-    ).first()
-    if credential is None:
-        credential = (
-            django_user_model._meta.apps.get_model('pki', 'CredentialModel')
-            .objects.filter(credential_type=CredentialModel.CredentialTypeChoice.ISSUING_CA)
-            .first()
-        )
-    if credential is not None:
-        emit_tls_expired(credential)
-        emit_tls_expired(credential)
-        assert Workflow2Run.objects.filter(trigger_on=Triggers.TLS_EXPIRED).count() == 1
+    credential = tls_client_credential_instance['issued_credential'].credential
+    ActiveTrustpointTlsServerCredentialModel.objects.create(credential=credential)
+    CertificateModel.objects.filter(pk=credential.certificate_id).update(not_valid_after=timezone.now())
+    check_workflow_expiry()
+    check_workflow_expiry()
+    assert Workflow2Run.objects.filter(trigger_on=Triggers.TLS_EXPIRED).count() == 1
 
 
 def test_system_started_emits_once_per_process() -> None:
@@ -326,9 +350,12 @@ def test_role_api_and_web_noop_events(admin_client, django_user_model) -> None:
     updated = api.patch(reverse('roles-detail', args=[group.pk]), {'name': 'API workflow role 2'}, format='json')
     assert updated.status_code == 200, updated.data
     assert Workflow2Run.objects.filter(trigger_on=Triggers.ROLE_UPDATED, event_json__role__id=group.pk).exists()
+    GroupProfile.objects.update_or_create(group=group, defaults={'grants_staff': True})
+    group.permissions.add(Permission.objects.get(codename='manage_devices'))
     deleted = api.delete(reverse('roles-detail', args=[group.pk]))
     assert deleted.status_code == 204
-    assert Workflow2Run.objects.filter(trigger_on=Triggers.ROLE_DELETED, event_json__role__id=group.pk).exists()
+    role = Workflow2Run.objects.get(trigger_on=Triggers.ROLE_DELETED, event_json__role__id=group.pk).event_json['role']
+    assert role['grants_staff'] and 'users.manage_devices' in role['permissions']
 
     # Web form no-op must not emit another update run.
     web_group, _ = Group.objects.get_or_create(name='Web workflow role')

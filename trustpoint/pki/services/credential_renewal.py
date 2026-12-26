@@ -51,11 +51,16 @@ def credential_renewal_modes(credential_ids: list[int]) -> dict[int, RenewalMode
 
 
 def _san(
-    certificate: x509.Certificate | x509.CertificateSigningRequest,
+    certificate: x509.Certificate | x509.CertificateSigningRequest | x509.CertificateBuilder,
 ) -> tuple[x509.SubjectAlternativeName, bool] | None:
     """Return the SAN value and critical flag when present."""
+    extensions = (
+        x509.Extensions(certificate._extensions)  # noqa: SLF001 - builders expose no public extension accessor
+        if isinstance(certificate, x509.CertificateBuilder)
+        else certificate.extensions
+    )
     try:
-        extension = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName)
+        extension = extensions.get_extension_for_class(x509.SubjectAlternativeName)
     except x509.ExtensionNotFound:
         return None
     return extension.value, extension.critical
@@ -113,6 +118,18 @@ def _configure_request(
     context.cert_requested = builder
 
 
+def _validate_replacement(context: ManualCredentialRequestContext, previous: IssuedCredentialModel) -> None:
+    """Reject policy changes to the identity before the issuance processor signs."""
+    if context.certificate_profile_model != previous.certificate_profile:
+        raise ValidationError(_('The existing certificate profile is no longer allowed for this domain.'))
+    builder = context.cert_requested_profile_validated
+    original = previous.credential.get_certificate()
+    if builder is None or builder._subject_name != original.subject or _san(builder) != _san(original):  # noqa: SLF001
+        raise ValidationError(
+            _('The current profile changes the subject or alternative names. Issue a new credential instead.')
+        )
+
+
 @transaction.atomic
 def renew_issued_credential(
     previous: IssuedCredentialModel,
@@ -139,10 +156,9 @@ def renew_issued_credential(
     mode = renewal_mode(previous.credential)
     if mode is None:
         raise ValidationError(_('Manual renewal is not available for this credential.'))
-    try:
-        profile = domain.get_allowed_cert_profile(previous.certificate_profile.unique_name)
-    except ValueError as exc:
-        raise ValidationError(_('The existing certificate profile is no longer allowed for this domain.')) from exc
+    profile = previous.certificate_profile
+    if not domain.certificate_profiles.filter(certificate_profile_id=profile.pk).exists():
+        raise ValidationError(_('The existing certificate profile is no longer allowed for this domain.'))
 
     context = ManualCredentialRequestContext(
         device=previous.device,
@@ -153,6 +169,7 @@ def renew_issued_credential(
     )
     _configure_request(context, previous, mode=mode, key_mode=key_mode, csr=csr)
     ManualAuthorization().authorize(context)
+    _validate_replacement(context, previous)
     CredentialIssueProcessor().process_operation(context)
     replacement = context.issued_credential
     if replacement is None:

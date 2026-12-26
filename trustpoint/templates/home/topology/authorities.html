@@ -55,9 +55,9 @@
     </div>
 {% elif group == 'external' %}
     <h2>{% translate 'External authorities' %}</h2>
-    {% if external_roots %}
+    {% if external_roots or managed_roots %}
         <ul class="tp-tree-list">
-            {% for node in external_roots %}
+            {% for node in external_roots|add:managed_roots %}
                 <li class="tp-tree-branch">{% include "home/topology/authority_branch.html" with node=node %}</li>
             {% endfor %}
         </ul>

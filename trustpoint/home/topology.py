@@ -515,5 +515,6 @@ def device(request: HttpRequest, pk: int) -> HttpResponse:
         'can_change_secret': clm['can_change_secret'],
         'is_agent_device': clm['is_agent_device'],
         'agent': clm.get('agent'),
+        'agent_setup': clm.get('issue_domain_cred_agent_url'),
     }
     return render(request, 'home/topology/device.html', context)

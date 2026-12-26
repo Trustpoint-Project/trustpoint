@@ -1,4 +1,4 @@
-import { uniqStrings } from '../shared/utils.js';
+import { normalizeDeviceIds, uniqStrings } from '../shared/utils.js';
 import { extractStepOutcomes } from '../document/catalog_lookup.js';
 import { deepClone } from '../shared/utils.js';
 import { parseDocument } from 'yaml';
@@ -104,9 +104,7 @@ function normalizeTriggerSources(rootObj) {
     trustpoint: Boolean(sources.trustpoint),
     ca_ids: intList(sources.ca_ids),
     domain_ids: intList(sources.domain_ids),
-    device_ids: Array.isArray(sources.device_ids)
-      ? sources.device_ids.filter((value) => typeof value === 'string' && value.trim()).map((value) => value.trim())
-      : [],
+    device_ids: normalizeDeviceIds(sources.device_ids),
     user_ids: intList(sources.user_ids),
     role_ids: intList(sources.role_ids),
     organization_ids: intList(sources.organization_ids),

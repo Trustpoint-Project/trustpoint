@@ -54,7 +54,7 @@
                             <thead>
                                 <tr>
                                     <th scope="col">{% translate 'Device' %}</th>
-                                    {% if not domain %}<th scope="col">{% translate 'Domain' %}</th>{% endif %}
+                                    {% if not domain and perms.users.manage_domains %}<th scope="col">{% translate 'Domain' %}</th>{% endif %}
                                     <th scope="col">{% translate 'State' %}</th>
                                     <th scope="col">{% translate 'Onboarding' %}</th>
                                     <th scope="col">{% translate 'PKI' %}</th>
@@ -69,11 +69,10 @@
                                         <td>
                                             <a {% if focus_record.pk == device.pk %}data-revealed{% endif %} href="{{ detail }}{% if domain %}?via={{ via }}{% endif %}"><strong>{{ device.common_name }}</strong></a>
                                         </td>
-                                        {% if not domain %}
+                                        {% if not domain and perms.users.manage_domains %}
                                             <td>
                                                 {% if not device.domain_id %}<span class="text-muted">{% translate 'No domain assigned' %}</span>
-                                                {% elif perms.users.manage_domains %}<a href="{% url 'home:domain' device.domain.pk %}">{{ device.domain.unique_name }}</a>
-                                                {% else %}{{ device.domain.unique_name }}{% endif %}
+                                                {% else %}<a href="{% url 'home:domain' device.domain.pk %}">{{ device.domain.unique_name }}</a>{% endif %}
                                             </td>
                                         {% endif %}
                                         <td>
@@ -111,7 +110,7 @@
                                     </tr>
                                 {% empty %}
                                     <tr>
-                                        <td colspan="{% if domain %}5{% else %}6{% endif %}" class="text-muted">
+                                        <td colspan="{% if domain or not perms.users.manage_domains %}5{% else %}6{% endif %}" class="text-muted">
                                             {% if total %}{% translate 'No matching devices' %}{% else %}{% translate 'No devices' %}{% endif %}
                                         </td>
                                     </tr>

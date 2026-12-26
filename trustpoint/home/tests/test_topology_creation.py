@@ -83,6 +83,8 @@ def test_new_agent_via_domain_device_menu(admin_client: Client, domain_instance:
     assert device.domain_id == domain.pk
     agent = TrustpointAgent.objects.get(device=device)
     assert agent.os_path == '/var/lib/trustpoint'
+    setup = reverse('devices:devices_agent_setup_profile_help', kwargs={'pk': device.pk})
+    assert setup.encode() in admin_client.get(reverse('home:device', args=[device.pk])).content
 
 
 def test_new_device_reveal(admin_client: Client, domain_instance: dict[str, Any]) -> None:

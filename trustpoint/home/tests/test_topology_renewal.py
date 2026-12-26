@@ -18,7 +18,7 @@ from django.test import Client
 from devices.models import DeviceModel
 from home.tests.test_topology import sign_in
 from management.models import AuditLog, SecurityConfig
-from pki.models import IssuedCredentialModel, RevokedCertificateModel
+from pki.models import CertificateProfileModel, IssuedCredentialModel, RevokedCertificateModel
 from pki.models.domain import DomainAllowedCertificateProfileModel
 from pki.services.credential_renewal import credential_renewal_modes
 from pki.tests.credential_helpers import issue_test_credential
@@ -97,6 +97,34 @@ def test_renew_generated_key_credential(
         admin_client.get(f'/home/topology/devices/{device.pk}/issuances/{replacement.pk}/').content, 'html.parser'
     )
     assert f'Renews credential · #{old.pk}' in issued_page.get_text(' ', strip=True)
+
+
+@pytest.mark.parametrize('change', ['alias', 'subject', 'san'])
+@pytest.mark.parametrize('key_mode', ['new', 'reuse'])
+def test_renew_rejects_profile_drift(
+    admin_client: Client, tls_client_credential_instance: dict[str, Any], change: str, key_mode: str
+) -> None:
+    """An alias or an updated profile must never silently change a renewal."""
+    old = tls_client_credential_instance['issued_credential']
+    profile = old.certificate_profile
+    if change == 'alias':
+        other = CertificateProfileModel.objects.create(unique_name='other', profile_json=profile.profile)
+        old.domain.set_allowed_cert_profiles({str(other.pk): profile.unique_name})
+    else:
+        _allow_profile(old.device, profile)
+        data = profile.profile
+        if change == 'subject':
+            data['subj']['cn'] = {'value': 'Different', 'mutable': False}
+        else:
+            data['ext']['subject_alternative_name'] = {'dns_names': {'value': ['different.example']}}
+        profile.profile_json = data
+        profile.save()
+    response = admin_client.post(
+        f'/home/topology/devices/{old.device_id}/credentials/{old.pk}/renew/', {'key_mode': key_mode}
+    )
+    assert response.status_code == HTTPStatus.OK
+    assert b'no longer allowed' in response.content or b'current profile changes' in response.content
+    assert not IssuedCredentialModel.objects.exclude(pk=old.pk).exists()
 
 
 def test_renew_preserves_opc_ua_san(admin_client: Client, device_instance: dict[str, Any]) -> None:
