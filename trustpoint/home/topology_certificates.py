@@ -13,6 +13,8 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.decorators import method_decorator
+from django.views.decorators.vary import vary_on_headers
 from django.views.generic import DetailView
 
 from devices.models import DeviceModel
@@ -33,6 +35,7 @@ if TYPE_CHECKING:
 
 
 @permission_required(Perm.MANAGE_DEVICES, raise_exception=True)
+@vary_on_headers('X-Topology-Check', 'X-Topology-Read')
 def issuance(request: HttpRequest, device_id: int, pk: int) -> HttpResponse:
     """Resolve the issuance through its device, using the same local or remote source as the card."""
     device = get_object_or_404(DeviceModel.objects.only('common_name', 'domain_id', 'device_type'), pk=device_id)
@@ -78,6 +81,7 @@ def _visible_credentials(request: HttpRequest) -> QuerySet[CredentialModel]:
     return CredentialModel.objects.filter(allowed)
 
 
+@method_decorator(vary_on_headers('X-Topology-Check', 'X-Topology-Read'), name='dispatch')
 class CertificateTopology(CertificateViewPermissionMixin, DetailView[CertificateModel]):
     """Show the selected certificate in one verified recorded path, plus other visible paths."""
 

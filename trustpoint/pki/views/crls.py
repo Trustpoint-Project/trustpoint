@@ -16,7 +16,9 @@ from django.db.models import ProtectedError, QuerySet
 from django.forms import Form
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
 from django.urls import reverse_lazy
+from django.utils.decorators import method_decorator
 from django.utils.translation import gettext as _
+from django.views.decorators.vary import vary_on_headers
 from django.views.generic import ListView
 from django.views.generic.detail import DetailView
 from django.views.generic.edit import FormView
@@ -249,6 +251,7 @@ class CrlDownloadView(UserPermissionRequiredMixin, CrlContextMixin, CrlObjectMix
         return response
 
 
+@method_decorator(vary_on_headers('X-Topology-Check', 'X-Topology-Read'), name='dispatch')
 class CrlDetailView(UserPermissionRequiredMixin, CrlContextMixin, CrlObjectMixin):
     """Detail view for a single CRL."""
 

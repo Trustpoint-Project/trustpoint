@@ -77,9 +77,11 @@ def test_expanded_device_poll(admin_client: Client, domain_instance: dict[str, A
     headers = {'X-Topology-Read': '1', 'X-Topology-Check': '1'}
     check = admin_client.get(url, headers=headers)
     assert b'pump-049' in full.content
+    assert b'data-auto-poll="false"' in full.content
     assert b'pump-049' not in check.content
     assert check.context['device_revision'] == full.context['device_revision']
     assert 'X-Topology-Check' in check['Vary']
+    assert 'X-Topology-Read' in check['Vary']
     DeviceModel.objects.filter(common_name='pump-049').update(common_name='pump-050')
     assert admin_client.get(url, headers=headers).context['device_revision'] != full.context['device_revision']
 

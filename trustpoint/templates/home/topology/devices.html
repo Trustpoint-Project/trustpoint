@@ -42,7 +42,7 @@
         {% include "home/topology/domain_health.html" %}
     {% endif %}
     {% if perms.users.manage_devices %}
-        <h2>{% translate 'Devices' %} · {{ total }}</h2>
+        <h2>{% translate 'Devices' %} · {{ matches }}</h2>
         <div class="tp-device-list">
             {% include "home/topology/search.html" %}
             {% include "home/topology/focus_result.html" %}

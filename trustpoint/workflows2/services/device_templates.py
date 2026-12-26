@@ -759,6 +759,7 @@ def workflow_trigger_options(templates: tuple[WorkflowTemplate, ...]) -> list[di
                 'requires_recipient': template.requires_recipient,
                 'requires_webhook_url': template.requires_webhook_url,
                 'template_key': template.key,
+                'scope_kinds': list(template.scope_kinds),
             }
         )
     return list(triggers.values())

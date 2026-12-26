@@ -457,11 +457,27 @@ class AbstractCertificateLifecycleManagementSummaryView(
 
     @classmethod
     def context_for(cls, request: HttpRequest, device: DeviceModel) -> dict[str, Any]:
-        """Build this view's context for an embedded device page."""
+        """Build only the device settings context needed by an embedded device page."""
+        from agents.models import TrustpointAgent  # noqa: PLC0415
+
         view = cls()
         view.setup(request)
         view.object = device
-        return view.get_context_data(object=device)
+        is_agent_device = device.device_type == DeviceModel.DeviceType.AGENT_ONE_TO_ONE
+        agent = TrustpointAgent.objects.filter(device=device).first() if is_agent_device else None
+        return {
+            'device_form': view.get_device_form(),
+            'can_change_secret': (
+                request.user.has_perm(AppPermissions.MANAGE_DEVICES) and ChangeDeviceSecretForm(device=device).available
+            ),
+            'is_agent_device': is_agent_device,
+            'agent': agent,
+            'issue_domain_cred_agent_url': (
+                f'{view.page_category}:{view.page_name}_agent_setup_profile_help'
+                if is_agent_device and can_view_secret_help(request)
+                else ''
+            ),
+        }
 
     @classmethod
     def save_form_for(cls, request: HttpRequest, device: DeviceModel) -> forms.Form:

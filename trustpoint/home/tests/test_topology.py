@@ -115,6 +115,7 @@ def test_dense_device_scope(client: Client, django_user_model: Any, device_insta
     result = client.get(url, {'q': 'pump-25'})
     assert b'pump-25' in result.content
     assert b'Show all' not in result.content
+    assert 'Devices · 1' in result.content.decode()
     table = client.get(response.context['topology_table'])
     assert table.context['paginator'].count == full_count
 
@@ -683,3 +684,11 @@ def test_devices_table_manage_links_to_topology(admin_client: Client, device_ins
     device = device_instance['device']
     page = BeautifulSoup(admin_client.get(reverse('devices:devices')).content, 'html.parser')
     assert page.select_one(f'a.tp-table-btn[href="{reverse("home:device", args=[device.pk])}"]')
+
+
+def test_management_pages_do_not_poll(admin_client: Client) -> None:
+    """Management pages do not include the topology auto-refresh script."""
+    response = admin_client.get(reverse('management:notifications'))
+    assert response.status_code == HTTPStatus.OK
+    assert b'topology-state.js' not in response.content
+    assert b'data-auto-poll' not in response.content

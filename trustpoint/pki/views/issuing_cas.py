@@ -87,6 +87,7 @@ from trustpoint.views.base import (
     ContextDataMixin,
     SortableTableMixin,
     UserPermissionRequiredMixin,
+    safe_next_url,
     safe_sort_param,
 )
 from users.permissions import AppPermissions
@@ -1154,15 +1155,7 @@ class KeylessCaConfigView(UserPermissionRequiredMixin, LoggerMixin, KeylessCaCon
         context = super().get_context_data(**kwargs)
         ca = context['keyless_ca']
         context['active_crl'] = ca.get_active_crl()
-        back = self.request.GET.get('back', '')
-        valid_back = (
-            back.startswith('/')
-            and not back.startswith('//')
-            and url_has_allowed_host_and_scheme(
-                back, allowed_hosts={self.request.get_host()}, require_https=self.request.is_secure()
-            )
-        )
-        context['back_url'] = back if valid_back else reverse('pki:cas')
+        context['back_url'] = safe_next_url(self.request, reverse('pki:cas'), param='back')
         return context
 
 

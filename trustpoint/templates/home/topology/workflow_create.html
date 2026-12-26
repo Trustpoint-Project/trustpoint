@@ -15,7 +15,7 @@
     {% if scope %}{% translate 'Create a scoped workflow from a template.' %}{% else %}{% translate 'Create a workflow from any available shortcut template.' %}{% endif %}
 </p>
 <section class="tp-boundary">
-    <form class="tp-workflow-form" method="post">
+    <form class="tp-workflow-form" method="post" data-scope-kind="{% if scope %}{{ scope.kind }}{% endif %}">
         {% csrf_token %}
         {% if scope %}
             <input type="hidden" name="scope" value="{{ scope.kind }}">
@@ -89,11 +89,47 @@
     if (!triggerSelect || !toolSelect || !triggerDataElement) return;
     var triggers = JSON.parse(triggerDataElement.textContent);
     var triggersByKey = {};
-    triggers.forEach(function (trigger) { triggersByKey[trigger.key] = trigger; });
+    var targetSelect = document.getElementById('workflow-scope-target');
+    var form = triggerSelect.form;
     var fields = {
         recipient: document.querySelector('[data-template-field="recipient"]'),
         webhook_url: document.querySelector('[data-template-field="webhook_url"]'),
     };
+
+    function scopeKind() {
+        if (targetSelect) {
+            var value = targetSelect.value || '';
+            return value ? value.split(':')[0] : '';
+        }
+        return form && form.dataset.scopeKind ? form.dataset.scopeKind : '';
+    }
+
+    function allowedTools(toolList, kind) {
+        return (toolList || []).filter(function (tool) {
+            var kinds = tool.scope_kinds || [];
+            return !kind || kinds.indexOf(kind) !== -1;
+        });
+    }
+
+    function rebuildTriggers(selectedKey) {
+        var kind = scopeKind();
+        triggersByKey = {};
+        triggerSelect.replaceChildren();
+        var firstKey = '';
+        triggers.forEach(function (trigger) {
+            var tools = allowedTools(trigger.tools, kind);
+            if (!tools.length) return;
+            triggersByKey[trigger.key] = {key: trigger.key, label: trigger.label, tools: tools};
+            if (!firstKey) firstKey = trigger.key;
+            var option = document.createElement('option');
+            option.value = trigger.key;
+            option.textContent = trigger.label;
+            triggerSelect.appendChild(option);
+        });
+        if (selectedKey && triggersByKey[selectedKey]) triggerSelect.value = selectedKey;
+        else if (firstKey) triggerSelect.value = firstKey;
+        syncTools();
+    }
 
     function syncFields() {
         var option = toolSelect.options[toolSelect.selectedIndex];
@@ -127,7 +163,8 @@
 
     triggerSelect.addEventListener('change', syncTools);
     toolSelect.addEventListener('change', syncFields);
-    syncFields();
+    if (targetSelect) targetSelect.addEventListener('change', function () { rebuildTriggers(''); });
+    rebuildTriggers(triggerSelect.value);
 })();
 </script>
 {% endblock %}

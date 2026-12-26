@@ -121,6 +121,7 @@ def _collection(request: HttpRequest, records: QuerySet[Any], **context: Any) ->
 
 
 @login_required
+@vary_on_headers('X-Topology-Check', 'X-Topology-Read')
 def overview(request: HttpRequest) -> HttpResponse:
     """Summarize the full permitted scope at one evaluation time."""
     now = timezone.now()
@@ -155,6 +156,7 @@ def overview(request: HttpRequest) -> HttpResponse:
 
 
 @login_required
+@vary_on_headers('X-Topology-Check', 'X-Topology-Read')
 def management(request: HttpRequest) -> HttpResponse:
     """Group management destinations without exposing inaccessible sections."""
     nav = topology_navigation(request)
@@ -169,12 +171,14 @@ def management(request: HttpRequest) -> HttpResponse:
 
 
 @permission_required(Perm.MANAGE_WORKFLOWS, raise_exception=True)
+@vary_on_headers('X-Topology-Check', 'X-Topology-Read')
 def workflows(request: HttpRequest) -> HttpResponse:
     """Show the workflow manager canvas. Approvers enter Waiting directly."""
     return render(request, 'home/topology/workflows.html')
 
 
 @permission_required(Perm.MANAGE_CAS, raise_exception=True)
+@vary_on_headers('X-Topology-Check', 'X-Topology-Read')
 def authorities(request: HttpRequest, group: str) -> HttpResponse:
     """Show recorded hierarchy in the selected role or external group."""
     groups = {
@@ -196,11 +200,10 @@ def authorities(request: HttpRequest, group: str) -> HttpResponse:
         records = records.exclude(ca_type=CaModel.CaTypeChoice.KEYLESS).filter(ca_role=role)
     records = records.filter(unique_name__icontains=request.GET.get('q', '').strip())
     selected_state = request.GET.get('state', '')
+    health: dict[int, Any] = {}
     if selected_state in {str(value) for value in DeviceState.values}:
-        summaries = authority_summaries(CaModel.objects.filter(pk__in=records.values('pk')), now)
-        records = records.filter(
-            pk__in=[pk for pk, item in summaries.items() if str(item.state.value) == selected_state]
-        )
+        health = authority_summaries(CaModel.objects.filter(pk__in=records.values('pk')), now)
+        records = records.filter(pk__in=[pk for pk, item in health.items() if str(item.state.value) == selected_state])
     table_scope = {'scope': group} if group in {'issuing', 'management', 'external'} else {}
     context = _collection(
         request,
@@ -214,7 +217,10 @@ def authorities(request: HttpRequest, group: str) -> HttpResponse:
     )
     external_roots, managed_roots, all_nodes = _authority_forest(list(context['records']))
     context.update(external_roots=external_roots, managed_roots=managed_roots)
-    context['health'] = authority_summaries(CaModel.objects.filter(pk__in=[node.ca.pk for node in all_nodes]), now)
+    missing_health = [node.ca.pk for node in all_nodes if node.ca.pk not in health]
+    if missing_health:
+        health.update(authority_summaries(CaModel.objects.filter(pk__in=missing_health), now))
+    context['health'] = health
     context['legacy_root'] = CaModel.CaTypeChoice.AUTOGEN_ROOT
     return render(request, 'home/topology/authorities.html', context)
 
@@ -229,6 +235,7 @@ def _domains(request: HttpRequest, records: QuerySet[DomainModel]) -> QuerySet[D
 
 
 @permission_required(Perm.MANAGE_CAS, raise_exception=True)
+@vary_on_headers('X-Topology-Check', 'X-Topology-Read')
 def authority(request: HttpRequest, pk: int) -> HttpResponse:
     """Display the authority's stored neighbors and available related tables."""
     now = timezone.now()
@@ -317,6 +324,7 @@ def _health_notification_links(request: HttpRequest, ca: CaModel, state: DeviceS
 
 
 @permission_required(Perm.MANAGE_DOMAINS, raise_exception=True)
+@vary_on_headers('X-Topology-Check', 'X-Topology-Read')
 def domains(request: HttpRequest) -> HttpResponse:
     """List domains with their visible issuer and device count."""
     context = _domain_collection(request, DomainModel.objects.all(), timezone.now())
@@ -332,6 +340,8 @@ def _device_records() -> QuerySet[DeviceModel]:
         'common_name',
         'serial_number',
         'device_type',
+        'rfc_4122_uuid',
+        'created_at',
         'domain__unique_name',
         'domain__is_active',
         'domain__issuing_ca__unique_name',
@@ -424,14 +434,14 @@ def _devices(request: HttpRequest, as_of: datetime, domain: DomainModel | None =
 
 
 @permission_required(Perm.MANAGE_DEVICES, raise_exception=True)
-@vary_on_headers('X-Topology-Check')
+@vary_on_headers('X-Topology-Check', 'X-Topology-Read')
 def devices(request: HttpRequest) -> HttpResponse:
     """Open the cross-domain inventory, including devices with no recorded domain."""
     return render(request, 'home/topology/devices.html', _devices(request, timezone.now()))
 
 
 @permission_required(Perm.MANAGE_DOMAINS, raise_exception=True)
-@vary_on_headers('X-Topology-Check')
+@vary_on_headers('X-Topology-Check', 'X-Topology-Read')
 def domain(request: HttpRequest, pk: int) -> HttpResponse:
     """Display one domain and, when permitted, the devices belonging to it."""
     record = get_object_or_404(DomainModel, pk=pk)
@@ -446,6 +456,7 @@ def domain(request: HttpRequest, pk: int) -> HttpResponse:
 
 
 @permission_required(Perm.MANAGE_DEVICES, raise_exception=True)
+@vary_on_headers('X-Topology-Check', 'X-Topology-Read')
 def device(request: HttpRequest, pk: int) -> HttpResponse:
     """Inspect and manage one device without exposing onboarding secrets or private keys."""
     record = get_object_or_404(_device_records(), pk=pk)

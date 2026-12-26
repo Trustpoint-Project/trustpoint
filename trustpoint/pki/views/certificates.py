@@ -15,7 +15,9 @@ from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
 from django.urls import reverse_lazy
 from django.utils import timezone
+from django.utils.decorators import method_decorator
 from django.utils.http import content_disposition_header
+from django.views.decorators.vary import vary_on_headers
 from django.views.generic.base import RedirectView
 from django.views.generic.detail import DetailView
 from django.views.generic.list import ListView
@@ -223,6 +225,7 @@ class CertificateTableView(
 OID_MAP = {oid.dotted_string: oid.verbose_name for oid in NameOid}
 
 
+@method_decorator(vary_on_headers('X-Topology-Check', 'X-Topology-Read'), name='dispatch')
 class CertificateDetailView(CertificateViewPermissionMixin, CertificatesContextMixin, DetailView[CertificateModel]):
     """The certificate detail view."""
 

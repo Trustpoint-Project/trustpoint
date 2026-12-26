@@ -17,6 +17,7 @@ from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
+from django.views.decorators.vary import vary_on_headers
 
 from pki.forms.csr import CsrIssuanceForm
 from pki.models import IssuedCredentialModel
@@ -51,6 +52,7 @@ def _renewal_form(mode: str, request: HttpRequest) -> forms.Form:
 
 
 @permission_required(Perm.ISSUE_CERTIFICATES, raise_exception=True)
+@vary_on_headers('X-Topology-Check', 'X-Topology-Read')
 def renew_credential(request: HttpRequest, device_id: int, pk: int) -> HttpResponse:
     """Explicitly renew one local credential, preserving its profile, subject and SAN."""
     credential = get_object_or_404(

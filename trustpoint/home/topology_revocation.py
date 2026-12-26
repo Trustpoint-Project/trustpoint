@@ -18,6 +18,7 @@ from django.utils import timezone
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
 from django.views.decorators.http import require_http_methods
+from django.views.decorators.vary import vary_on_headers
 
 from devices.forms import RevokeIssuedCredentialForm
 from devices.models import DeviceModel
@@ -143,6 +144,7 @@ def _revoke_ca(ca: CaModel, *, reason: str, actor: Any) -> int:
 
 @permission_required(Perm.REVOKE_CERTIFICATES, raise_exception=True)
 @require_http_methods(['GET', 'POST'])
+@vary_on_headers('X-Topology-Check', 'X-Topology-Read')
 def revoke_scope(request: HttpRequest) -> HttpResponse:
     """Confirm and revoke all active certificates in a device, domain, or CA scope."""
     kind, scope = _resolve_scope(request)

@@ -1,5 +1,5 @@
 {% load i18n static %}
-<div class="tp-refresh" data-access="{{ request.user.pk }}{% if perms.users.issue_certificates %}|issue{% endif %}{% if perms.users.view_help_pages %}|help{% endif %}{% if perms.users.download_credentials %}|download{% endif %}{% for links in nav.values %}{% for route in links %}|{{ route }}{% endfor %}{% endfor %}"
+<div class="tp-refresh" data-auto-poll="{% if request.GET.show == 'all' %}false{% else %}true{% endif %}" data-access="{{ request.user.pk }}{% if perms.users.issue_certificates %}|issue{% endif %}{% if perms.users.view_help_pages %}|help{% endif %}{% if perms.users.download_credentials %}|download{% endif %}{% for links in nav.values %}{% for route in links %}|{{ route }}{% endfor %}{% endfor %}"
      data-update="{% translate 'Updates available' %}" data-failure="{% translate 'Unable to refresh. Showing the last successful view.' %}"
      data-retry="{% translate 'Retry' %}" data-label="{% translate 'Refresh' %}">
     <strong role="status" aria-live="polite"></strong>

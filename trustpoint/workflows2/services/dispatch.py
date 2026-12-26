@@ -259,6 +259,8 @@ class WorkflowDispatchService:
     ) -> tuple[Workflow2Run | None, list[Workflow2Instance]]:
         """Dispatch an event and return the exact run plus any created workflow instances."""
         normalized_idempotency_key = idempotency_key or ''
+        if not Workflow2Definition.objects.filter(enabled=True, trigger_on=on).exists():
+            return None, []
         run = self.get_or_create_run(
             on=on,
             event=event,

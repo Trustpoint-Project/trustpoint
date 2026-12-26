@@ -2,6 +2,7 @@
 {% load i18n static internationalization_tags %}
 {% block title %}{% translate 'Simplified view' %} · Trustpoint{% endblock %}
 {% block trail %}<span>{% translate 'Simplified view' %}</span>{% endblock %}
+{% block topology_refresh %}{% endblock %}
 {% block canvas %}
 <div class="tp-row">
     <div>
@@ -26,16 +27,6 @@
         {% endif %}
     {% endfor %}
 </div>
-
-{% if messages %}
-    <div class="messages tp-messages">
-        {% for message in messages %}
-            <div class="tp-message alert {% if message.tags == 'error' %}alert-danger{% elif message.tags %}alert-{{ message.tags }}{% endif %} d-flex" role="alert">
-                <div>{{ message }}</div>
-            </div>
-        {% endfor %}
-    </div>
-{% endif %}
 
 {% for domain in domains %}
     <section class="tp-boundary">

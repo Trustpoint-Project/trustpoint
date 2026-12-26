@@ -19,7 +19,7 @@ from rest_framework.test import APIClient
 
 from management.models import NotificationConfig, PrometheusConfig
 from management.models.organization import OrganizationModel
-from pki.models import CaModel, CertificateModel, CrlModel, DomainModel
+from pki.models import CaModel, CertificateModel, CrlModel, CredentialModel, DomainModel
 from pki.models.truststore import ActiveTrustpointTlsServerCredentialModel
 from pki.tests.managed_ca_helpers import create_managed_root_ca
 from pki.util.x509 import CertificateGenerator
@@ -450,6 +450,9 @@ def test_every_shortcut_template_has_trigger_and_tool() -> None:
             assert tool['template_key'] in template_keys
             seen.add(tool['template_key'])
     assert seen == template_keys
+    for trigger in triggers:
+        for tool in trigger['tools']:
+            assert tool['scope_kinds']
 
 
 def test_all_shortcut_groups_use_trigger_and_tool_selectors(admin_client) -> None:
@@ -477,3 +480,14 @@ def test_all_shortcut_groups_use_trigger_and_tool_selectors(admin_client) -> Non
         assert 'name="trigger"' in content
         assert 'name="tool"' in content
         assert 'workflow-trigger-options' in content
+
+
+def test_pending_tls_credential_does_not_emit_changed() -> None:
+    """Creating a TLS key without a certificate must not emit tls.changed."""
+    manager = WorkflowScope('trustpoint', None, 'Trustpoint')
+    _create_from_scope(manager, 'tls_changed_notification')
+    CredentialModel.objects.create(
+        credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER,
+        private_key='pending-key',
+    )
+    assert not Workflow2Run.objects.filter(trigger_on=Triggers.TLS_CHANGED).exists()

@@ -7,6 +7,7 @@
     const notice = panel?.querySelector('[data-panel-notice]');
     const buttons = canvas.querySelectorAll('[data-refresh]');
     const access = new Set(bar.dataset.access.split('|'));
+    const autoPoll = bar.dataset.autoPoll !== 'false';
     let pending = false;
     let changed = false;
     let timer;
@@ -78,6 +79,12 @@
 
     async function check(manual = false) {
         if (pending || document.hidden) return;
+        if (!manual && !autoPoll) return;
+        if (manual && !panel?.open) {
+            remember();
+            location.reload();
+            return;
+        }
         pending = true;
         buttons.forEach(button => { button.disabled = true; });
         try {
@@ -112,12 +119,12 @@
 
     function schedule() {
         clearInterval(timer);
-        if (!document.hidden) timer = setInterval(check, 60000);
+        if (!document.hidden && autoPoll) timer = setInterval(check, 60000);
     }
     buttons.forEach(button => button.addEventListener('click', () => check(true)));
     document.addEventListener('visibilitychange', () => {
         schedule();
-        if (!document.hidden) check();
+        if (!document.hidden && autoPoll) check();
     });
     schedule();
 

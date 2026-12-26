@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from django.contrib.messages import get_messages
 from django.http import HttpResponse, JsonResponse
 
+from pki.forms import IssuingCaCrlCycleForm
 from pki.models.domain import DomainAllowedCertificateProfileModel
 from pki.views.domains import DomainConfigView
 from pki.views.issuing_cas import IssuingCaConfigView
@@ -32,6 +33,15 @@ class AuthorityPanel(IssuingCaConfigView):
     def get_queryset(self) -> QuerySet[CaModel]:
         """Keep the original exclusions and reject inactive or remote authorities."""
         return super().get_queryset().filter(is_active=True).exclude(ca_type__in=REMOTE_RA_TYPES)
+
+    def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
+        """Render only the CRL cycle form instead of the full CA configuration context."""
+        del kwargs
+        return {
+            'object': self.object,
+            'issuing_ca': self.object,
+            'crl_cycle_form': IssuingCaCrlCycleForm(instance=self.object),
+        }
 
     def post(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
         """Return the bound error form or acknowledge the existing handler's save."""

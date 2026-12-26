@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 from contextlib import suppress
@@ -357,12 +358,28 @@ _USER_TRACKED_FIELDS = (
 )
 
 
+_USER_TRACKED_UPDATE_FIELDS = frozenset(_USER_TRACKED_FIELDS) | frozenset({'role', 'organization'})
+
+
 def _user_snapshot(user: TrustpointUser) -> dict[str, Any]:
-    return {field: getattr(user, field) for field in _USER_TRACKED_FIELDS}
+    snapshot = {field: getattr(user, field) for field in _USER_TRACKED_FIELDS}
+    if snapshot.get('password'):
+        snapshot['password'] = hashlib.sha256(str(snapshot['password']).encode()).hexdigest()
+    return snapshot
 
 
 @receiver(pre_save, sender=TrustpointUser)
-def _cache_user_snapshot(sender: Any, instance: TrustpointUser, **_kwargs: Any) -> None:  # noqa: ARG001
+def _cache_user_snapshot(
+    sender: Any,  # noqa: ARG001
+    instance: TrustpointUser,
+    update_fields: Any = None,
+    **_kwargs: Any,
+) -> None:
+    if update_fields is not None and not (set(update_fields) & _USER_TRACKED_UPDATE_FIELDS):
+        instance.workflow2_before_user = None  # type: ignore[attr-defined]
+        instance.workflow2_skip_update = True  # type: ignore[attr-defined]
+        return
+    instance.workflow2_skip_update = False  # type: ignore[attr-defined]
     if not instance.pk:
         instance.workflow2_before_user = None  # type: ignore[attr-defined]
         return
@@ -374,6 +391,8 @@ def _cache_user_snapshot(sender: Any, instance: TrustpointUser, **_kwargs: Any) 
 def _on_user_saved(sender: Any, instance: TrustpointUser, *, created: bool, **_kwargs: Any) -> None:  # noqa: ARG001
     if created:
         _emit_user_event(Triggers.USER_CREATED, instance)
+        return
+    if getattr(instance, 'workflow2_skip_update', False):
         return
     before = getattr(instance, 'workflow2_before_user', None)
     after = _user_snapshot(instance)
@@ -467,6 +486,8 @@ def _track_tls_certificate(
 def _on_tls_credential_saved(sender: Any, instance: CredentialModel, *, created: bool, **_kwargs: Any) -> None:  # noqa: ARG001
     if instance.credential_type != CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER:
         return
+    if instance.certificate_id is None:
+        return
     if not created and not getattr(instance, 'workflow2_tls_changed', False):
         return
     source = EventSource(trustpoint=False, tls_id=instance.pk)
@@ -477,6 +498,8 @@ def _on_tls_credential_saved(sender: Any, instance: CredentialModel, *, created:
 @receiver(pre_delete, sender=CredentialModel)
 def _on_tls_credential_deleted(sender: Any, instance: CredentialModel, **_kwargs: Any) -> None:  # noqa: ARG001
     if instance.credential_type != CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER:
+        return
+    if instance.certificate_id is None:
         return
     source = EventSource(trustpoint=False, tls_id=instance.pk)
     _emit(Triggers.TLS_CHANGED, {'tls': serialize_tls_credential(instance, action='deleted')}, source)

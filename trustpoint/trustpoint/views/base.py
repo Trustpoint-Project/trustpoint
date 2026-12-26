@@ -33,9 +33,9 @@ if TYPE_CHECKING:
     from django_stubs_ext import StrPromise
 
 
-def safe_next_url(request: HttpRequest, default: str = '') -> str:
-    """Return a validated same-origin return URL from ``next``, otherwise ``default``."""
-    target = request.POST.get('next') or request.GET.get('next') or ''
+def safe_next_url(request: HttpRequest, default: str = '', *, param: str = 'next') -> str:
+    """Return a validated same-origin return URL from ``param``, otherwise ``default``."""
+    target = request.POST.get(param) or request.GET.get(param) or ''
     if not target.startswith('/') or target.startswith('//') or '\\' in target:
         return default
     if not url_has_allowed_host_and_scheme(

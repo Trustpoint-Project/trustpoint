@@ -19,6 +19,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.translation import gettext as _
 from django.views.decorators.http import require_http_methods
+from django.views.decorators.vary import vary_on_headers
 
 from devices.models import DeviceModel
 from management.models.organization import OrganizationModel
@@ -64,9 +65,9 @@ def _resolve_scope_kind(kind: str, pk: int) -> WorkflowScope | None:
         return WorkflowScope(kind='trustpoint', pk=None, name='Trustpoint')
     if kind == 'tls':
         credential = get_object_or_404(
-            CredentialModel.objects.select_related('certificate').filter(
-                credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER
-            ),
+            CredentialModel.objects.select_related('certificate')
+            .only('pk', 'certificate__common_name')
+            .filter(credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER),
             pk=pk,
         )
         common_name = credential.certificate.common_name if credential.certificate else ''
@@ -137,6 +138,7 @@ def _scope_targets() -> tuple[list[dict[str, str]], bool]:
         targets.extend({'value': f'{kind}:{pk}', 'label': f'{label}: {name or f"#{pk}"}'} for pk, name in limited_rows)
     credentials = list(
         CredentialModel.objects.select_related('certificate')
+        .only('pk', 'certificate__common_name')
         .filter(credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER)
         .order_by('pk')[:limit]
     )
@@ -238,6 +240,7 @@ def _submit_workflow(  # noqa: C901, PLR0911, PLR0912
 
 @permission_required(Perm.MANAGE_WORKFLOWS, raise_exception=True)
 @require_http_methods(['GET', 'POST'])
+@vary_on_headers('X-Topology-Check', 'X-Topology-Read')
 def create_workflow(request: HttpRequest) -> HttpResponse:
     """Render and submit the scoped workflow template shortcut or central chooser."""
     scope = _resolve_scope(request)
