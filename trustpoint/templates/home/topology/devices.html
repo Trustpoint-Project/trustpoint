@@ -33,6 +33,7 @@
         {% else %}
             <h1>{% translate 'All devices' %}</h1>
             {% if perms.users.manage_devices %}
+                <a class="tp-action" href="{% url 'devices:agents' %}">{% translate 'Agents' %} ›</a>
                 <a class="tp-action" href="{% url 'devices:devices_create' %}">+ {% translate 'Device' %}</a>
             {% endif %}
         {% endif %}
@@ -68,6 +69,13 @@
                                     <tr>
                                         <td>
                                             <a {% if focus_record.pk == device.pk %}data-revealed{% endif %} href="{{ detail }}{% if domain %}?via={{ via }}{% endif %}"><strong>{{ device.common_name }}</strong></a>
+                                            {% for agent in device.agents.all %}
+                                                <div class="tp-relation">
+                                                    <span class="badge text-bg-secondary">{% translate 'Agent' %}</span>
+                                                    {{ agent.name }}
+                                                    · <a href="{% url 'agents:assigned-profiles-list' agent_id=agent.pk %}">{% translate 'Profiles' %} ›</a>
+                                                </div>
+                                            {% endfor %}
                                         </td>
                                         {% if not domain and perms.users.manage_domains %}
                                             <td>
@@ -137,6 +145,12 @@
                                 {% endif %}
                                 {% include "home/topology/protocols.html" %}
                             </a>
+                            {% for agent in device.agents.all %}
+                                <p class="tp-relation mb-0">
+                                    <span class="badge text-bg-secondary">{% translate 'Agent' %}</span>
+                                    {{ agent.name }}
+                                </p>
+                            {% endfor %}
                             {% for card in badges|slice:":2" %}
                                 <a class="tp-tile tp-{{ card.severity }}" href="{{ detail }}?issuance={{ card.pk }}{% if domain %}&amp;via={{ via }}{% endif %}#issuance-{{ card.pk }}">
                                     {{ card.certificate_profile__display_name|default:card.certificate_profile__unique_name|default:card.common_name }} · {{ card.pk }} · {{ card.status }} ›
@@ -147,6 +161,9 @@
                                     +{{ badges|length|add:"-2" }} · {{ badges.2.status }} ›
                                 </a>
                             {% endif %}
+                            {% for agent in device.agents.all %}
+                                <a class="tp-action" href="{% url 'agents:assigned-profiles-list' agent_id=agent.pk %}">{% translate 'Agent profiles' %} ›</a>
+                            {% endfor %}
                         </div>
                     {% empty %}
                         <p>{% if total %}{% translate 'No matching devices' %}{% else %}{% translate 'No devices' %}{% endif %}</p>

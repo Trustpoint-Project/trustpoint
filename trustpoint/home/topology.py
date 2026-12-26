@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.exceptions import PermissionDenied
-from django.db.models import Count, F, Q
+from django.db.models import Count, F, Prefetch, Q
 from django.db.models.functions import Lower
 from django.http import Http404, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, render
@@ -22,6 +22,7 @@ from django.utils import timezone
 from django.utils.translation import gettext as _
 from django.views.decorators.vary import vary_on_headers
 
+from agents.models import TrustpointAgent
 from devices.models import DeviceModel
 from devices.presentation import application_credential_route, domain_credential_route
 from devices.views.clm import clm_device_context, save_clm_device_form
@@ -406,6 +407,7 @@ def _device_revision(request: HttpRequest, rows: list[tuple[Any, list[dict[str, 
     digest = hashlib.sha256()
     for device, badges in rows:
         config = device.onboarding_config or device.no_onboarding_config
+        agents = sorted((agent.pk, agent.name) for agent in device.agents.all())
         tile = (
             device.pk,
             device.common_name,
@@ -415,6 +417,7 @@ def _device_revision(request: HttpRequest, rows: list[tuple[Any, list[dict[str, 
             config.pki_protocols if config else None,
             device.onboarding_config.onboarding_protocol if device.onboarding_config else None,
             device.onboarding_config.onboarding_status if device.onboarding_config else None,
+            agents,
             len(badges),
             [
                 (
@@ -434,7 +437,9 @@ def _device_revision(request: HttpRequest, rows: list[tuple[Any, list[dict[str, 
 
 def _devices(request: HttpRequest, as_of: datetime, domain: DomainModel | None = None) -> dict[str, Any]:
     """Filter before disclosure, preserving actual membership for every visible record."""
-    records = _device_records()
+    records = _device_records().prefetch_related(
+        Prefetch('agents', queryset=TrustpointAgent.objects.only('pk', 'name', 'device_id'))
+    )
     table_query: dict[str, str] = {}
     if domain:
         records = records.filter(domain=domain)
@@ -574,7 +579,8 @@ def device(request: HttpRequest, pk: int) -> HttpResponse:
         'device_form': clm['device_form'],
         'can_change_secret': clm['can_change_secret'],
         'is_agent_device': clm['is_agent_device'],
-        'agent': clm.get('agent'),
+        'agent': clm.get('agent')
+        or (record.agents.first() if record.device_type == DeviceModel.DeviceType.AGENT_ONE_TO_ONE else None),
         'agent_setup': clm.get('issue_domain_cred_agent_url'),
     }
     return render(request, 'home/topology/device.html', context)

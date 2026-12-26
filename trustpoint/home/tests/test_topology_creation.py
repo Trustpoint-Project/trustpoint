@@ -84,7 +84,28 @@ def test_new_agent_via_domain_device_menu(admin_client: Client, domain_instance:
     agent = TrustpointAgent.objects.get(device=device)
     assert agent.os_path == '/var/lib/trustpoint'
     setup = reverse('devices:devices_agent_setup_profile_help', kwargs={'pk': device.pk})
-    assert setup.encode() in admin_client.get(reverse('home:device', args=[device.pk])).content
+    profiles = reverse('agents:assigned-profiles-list', args=[agent.pk])
+    detail = admin_client.get(reverse('home:device', args=[device.pk]))
+    assert setup.encode() in detail.content
+    detail_page = BeautifulSoup(detail.content, 'html.parser')
+    assert detail_page.select_one(f'.tp-device-links a[href="{profiles}"]')
+    assert detail_page.select_one(f'.tp-device-links a[href="{reverse("devices:agents")}"]')
+
+    inventory = admin_client.get(reverse('home:devices'))
+    inventory_page = BeautifulSoup(inventory.content, 'html.parser')
+    assert inventory_page.select_one(f'a[href="{reverse("home:device", args=[device.pk])}"]')
+    assert inventory_page.select_one(f'.tp-device-grid .badge')
+    assert inventory_page.select_one(f'.tp-device-grid a[href="{profiles}"]')
+    filtered = admin_client.get(
+        reverse('home:devices'), {'type': str(DeviceModel.DeviceType.AGENT_ONE_TO_ONE.value), 'view': 'table'}
+    )
+    filtered_page = BeautifulSoup(filtered.content, 'html.parser')
+    row = filtered_page.select_one(f'a[href="{reverse("home:device", args=[device.pk])}"]')
+    assert row
+    assert filtered_page.select_one(f'a[href="{profiles}"]')
+    badge = filtered_page.select_one('.tp-device-table .badge')
+    assert badge
+    assert badge.get_text(strip=True) == 'Agent'
 
 
 def test_new_device_reveal(admin_client: Client, domain_instance: dict[str, Any]) -> None:
