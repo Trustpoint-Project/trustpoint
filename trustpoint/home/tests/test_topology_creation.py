@@ -84,25 +84,36 @@ def test_new_agent_via_domain_device_menu(admin_client: Client, domain_instance:
     agent = TrustpointAgent.objects.get(device=device)
     assert agent.os_path == '/var/lib/trustpoint'
     setup = reverse('devices:devices_agent_setup_profile_help', kwargs={'pk': device.pk})
-    profiles = reverse('agents:assigned-profiles-list', args=[agent.pk])
-    detail = admin_client.get(reverse('home:device', args=[device.pk]))
+    detail_url = reverse('home:device', args=[device.pk])
+    detail = admin_client.get(detail_url)
     assert setup.encode() in detail.content
     detail_page = BeautifulSoup(detail.content, 'html.parser')
-    assert detail_page.select_one(f'.tp-device-links a[href="{profiles}"]')
     assert detail_page.select_one(f'.tp-device-links a[href="{reverse("devices:agents")}"]')
+    assert detail_page.select_one('.tp-device-links a[href="#agent"]')
+    agent_section = detail_page.select_one('#agent')
+    assert agent_section
+    assert agent.agent_id in agent_section.get_text(' ', strip=True)
+    assert agent_section.select_one(f'a[href="{reverse("agents:assigned-profiles-create", args=[agent.pk])}"]')
+    assert agent_section.select_one(f'a[href="{reverse("agents:profiles")}"]')
+
+    legacy_agents = admin_client.get(reverse('devices:agents'))
+    assert legacy_agents.status_code == HTTPStatus.FOUND
+    assert legacy_agents.url == f'{reverse("home:devices")}?type={DeviceModel.DeviceType.AGENT_ONE_TO_ONE.value}'
 
     inventory = admin_client.get(reverse('home:devices'))
     inventory_page = BeautifulSoup(inventory.content, 'html.parser')
-    assert inventory_page.select_one(f'a[href="{reverse("home:device", args=[device.pk])}"]')
-    assert inventory_page.select_one(f'.tp-device-grid .badge')
-    assert inventory_page.select_one(f'.tp-device-grid a[href="{profiles}"]')
+    assert inventory_page.select_one(f'a[href="{detail_url}"]')
+    assert inventory_page.select_one('.tp-device-grid .badge')
+    assert inventory_page.select_one('.tp-device-grid a[href$="#agent"]')
+    assert inventory_page.select_one(f'a[href="{reverse("agents:profiles")}"]')
+    assert inventory_page.select_one(f'a[href="{reverse("devices:agents_create_one_to_one")}"]')
     filtered = admin_client.get(
         reverse('home:devices'), {'type': str(DeviceModel.DeviceType.AGENT_ONE_TO_ONE.value), 'view': 'table'}
     )
     filtered_page = BeautifulSoup(filtered.content, 'html.parser')
-    row = filtered_page.select_one(f'a[href="{reverse("home:device", args=[device.pk])}"]')
+    row = filtered_page.select_one(f'a[href="{detail_url}"]')
     assert row
-    assert filtered_page.select_one(f'a[href="{profiles}"]')
+    assert filtered_page.select_one('a[href$="#agent"]')
     badge = filtered_page.select_one('.tp-device-table .badge')
     assert badge
     assert badge.get_text(strip=True) == 'Agent'

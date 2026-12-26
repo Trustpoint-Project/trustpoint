@@ -16,10 +16,6 @@
             <dd class="font-monospace">{{ device.rfc_4122_uuid }}</dd>
             <dt>{% translate 'Created' %}</dt>
             <dd>{{ device.created_at|local_datetime }}</dd>
-            {% if is_agent_device and agent %}
-                <dt>{% translate 'Last Seen' %}</dt>
-                <dd>{% if agent.last_seen_at %}{{ agent.last_seen_at|local_datetime }}{% else %}{% translate 'Never' %}{% endif %}</dd>
-            {% endif %}
         </dl>
         <form method="post" action="">
             {% csrf_token %}

@@ -33,7 +33,9 @@
         {% else %}
             <h1>{% translate 'All devices' %}</h1>
             {% if perms.users.manage_devices %}
-                <a class="tp-action" href="{% url 'devices:agents' %}">{% translate 'Agents' %} ›</a>
+                <a class="tp-action" href="{% url 'home:devices' %}?type={{ agent_device_type }}">{% translate 'Agent devices' %} ›</a>
+                <a class="tp-action" href="{% url 'agents:profiles' %}">{% translate 'Agent profiles' %} ›</a>
+                <a class="tp-action" href="{% url 'devices:agents_create_one_to_one' %}">+ {% translate 'Agent' %}</a>
                 <a class="tp-action" href="{% url 'devices:devices_create' %}">+ {% translate 'Device' %}</a>
             {% endif %}
         {% endif %}
@@ -73,7 +75,7 @@
                                                 <div class="tp-relation">
                                                     <span class="badge text-bg-secondary">{% translate 'Agent' %}</span>
                                                     {{ agent.name }}
-                                                    · <a href="{% url 'agents:assigned-profiles-list' agent_id=agent.pk %}">{% translate 'Profiles' %} ›</a>
+                                                    · <a href="{{ detail }}{% if domain %}?via={{ via }}{% endif %}#agent">{% translate 'Profiles' %} ›</a>
                                                 </div>
                                             {% endfor %}
                                         </td>
@@ -162,7 +164,7 @@
                                 </a>
                             {% endif %}
                             {% for agent in device.agents.all %}
-                                <a class="tp-action" href="{% url 'agents:assigned-profiles-list' agent_id=agent.pk %}">{% translate 'Agent profiles' %} ›</a>
+                                <a class="tp-action" href="{{ detail }}{% if domain %}?via={{ via }}{% endif %}#agent">{% translate 'Agent profiles' %} ›</a>
                             {% endfor %}
                         </div>
                     {% empty %}

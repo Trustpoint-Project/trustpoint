@@ -1,5 +1,5 @@
 {% extends "home/topology/base.html" %}
-{% load i18n %}
+{% load i18n internationalization_tags %}
 {% block trail %}
     {% include "home/topology/device_trail.html" %}
     <span aria-current="page">{{ device.common_name }}</span>
@@ -41,12 +41,83 @@
     {% if device.domain_id and perms.users.manage_domains %}<a href="{% url 'home:domain' device.domain_id %}">{% translate 'Domain' %} · {{ device.domain.unique_name }} ›</a>{% endif %}
     {% if device.domain_id and device.domain.issuing_ca_id and perms.users.manage_cas %}<a href="{% url 'home:authority' device.domain.issuing_ca_id %}">{% translate 'Issuing CA' %} · {{ device.domain.issuing_ca.unique_name }} ›</a>{% endif %}
     {% if agent %}
-        <a href="{% url 'agents:assigned-profiles-list' agent_id=agent.pk %}">{% translate 'Agent profiles' %} ›</a>
-        <a href="{% url 'devices:agents' %}">{% translate 'Agents' %} ›</a>
+        <a href="#agent">{% translate 'Agent profiles' %} ›</a>
+        <a href="{% url 'devices:agents' %}">{% translate 'Agent devices' %} ›</a>
     {% endif %}
 </p>
 {% include "home/topology/protocols.html" %}
 {% include "home/topology/device_settings.html" %}
+{% if agent %}
+<section id="agent" class="tp-boundary">
+    <div class="tp-row">
+        <h2>{% translate 'Agent' %}</h2>
+        <a class="tp-action" href="{% url 'agents:profiles' %}">{% translate 'Profile definitions' %} ›</a>
+        <a class="tp-action" href="{% url 'agents:assigned-profiles-create' agent_id=agent.pk %}">+ {% translate 'Assign profile' %}</a>
+    </div>
+    <dl class="tp-protocols">
+        <dt>{% translate 'Agent name' %}</dt>
+        <dd>{{ agent.name }}</dd>
+        <dt>{% translate 'Agent ID' %}</dt>
+        <dd class="font-monospace">{{ agent.agent_id }}</dd>
+        <dt>{% translate 'Status' %}</dt>
+        <dd>{% if agent.is_active %}{% translate 'Active' %}{% else %}{% translate 'Inactive' %}{% endif %}</dd>
+        <dt>{% translate 'Last seen' %}</dt>
+        <dd>{% if agent.last_seen_at %}{{ agent.last_seen_at|local_datetime }}{% else %}{% translate 'Never' %}{% endif %}</dd>
+    </dl>
+    {% if agent_profiles %}
+        <div class="table-responsive">
+            <table class="table align-middle">
+                <thead>
+                    <tr>
+                        <th scope="col">{% translate 'Profile' %}</th>
+                        <th scope="col" class="text-nowrap">{% translate 'Renewal threshold' %}</th>
+                        <th scope="col" class="text-nowrap">{% translate 'Next update' %}</th>
+                        <th scope="col">{% translate 'Status' %}</th>
+                        <th scope="col" class="text-end">{% translate 'Actions' %}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for assignment in agent_profiles %}
+                        <tr>
+                            <td>
+                                <a href="{% url 'agents:profiles-config' pk=assignment.workflow_definition.pk %}">{{ assignment.workflow_definition.name }}</a>
+                            </td>
+                            <td class="text-nowrap">{{ assignment.renewal_threshold_days }} {% translate 'days' %}</td>
+                            <td class="text-nowrap">
+                                {% if assignment.next_certificate_update_scheduled %}
+                                    {{ assignment.next_certificate_update_scheduled|local_datetime }}
+                                {% else %}
+                                    {% translate 'Not scheduled' %}
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% if not assignment.workflow_definition.is_active %}
+                                    <span class="tp-warning">{% translate 'Profile inactive' %}</span>
+                                {% elif assignment.enabled %}
+                                    <span class="tp-valid">{% translate 'Active' %}</span>
+                                {% else %}
+                                    <span class="tp-relation">{% translate 'Disabled' %}</span>
+                                {% endif %}
+                            </td>
+                            <td class="text-end">
+                                <div class="tp-card-actions justify-content-end">
+                                    <a class="tp-action" href="{% url 'agents:assigned-profiles-edit' agent_id=agent.pk pk=assignment.pk %}">{% translate 'Configure' %}</a>
+                                    <form method="post" action="{% url 'agents:assigned-profiles-force-update' agent_id=agent.pk pk=assignment.pk %}">
+                                        {% csrf_token %}
+                                        <button type="submit" class="tp-action">{% translate 'Force update' %}</button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <p class="tp-relation">{% translate 'No profiles assigned to this agent.' %}</p>
+    {% endif %}
+</section>
+{% endif %}
 {% for mapping in deployments %}
     <p>{% translate 'Deployment' %} · {{ mapping.certificate_group_name }} {{ mapping.certificate_type_name }} · {{ mapping.get_deployment_status_display }}</p>
 {% endfor %}

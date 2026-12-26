@@ -162,7 +162,7 @@ _MANAGEMENT_SECTIONS: tuple[SectionSpec, ...] = (
 _TOP_LEVEL: dict[str, tuple[str, str, str]] = {
     'signer': ('Signer', 'signer:signer_list', 'signer_list'),
     'discovery': ('Discovery', 'discovery:device_list', 'device_list'),
-    'agents': ('Agent profiles', 'agents:profiles-list', 'profiles-list'),
+    'agents': ('Agent profiles', 'agents:profiles', 'profiles'),
     'users': ('Profile', 'users:profile', 'profile'),
 }
 

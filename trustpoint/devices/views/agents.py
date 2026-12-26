@@ -1,7 +1,7 @@
 # Copyright (c) 2026 The Trustpoint Project Authors
 # SPDX-License-Identifier: MIT
 
-"""Table View listing devices that are registered as automation agents (1-to-1)."""
+"""Views for 1-to-1 agent devices, listed inside the topology device inventory."""
 
 import uuid
 from datetime import timedelta
@@ -9,10 +9,10 @@ from typing import Any
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import QuerySet
 from django.http import HttpResponse
-from django.urls import reverse_lazy
+from django.urls import reverse, reverse_lazy
 from django.utils import timezone
+from django.views.generic import RedirectView
 from django.views.generic.edit import FormView
 
 from agents.models import (
@@ -26,7 +26,6 @@ from devices.forms import (
 from devices.models import (
     DeviceModel,
 )
-from devices.views.tables import AbstractDeviceTableView
 from management.models.audit_log import AuditLog
 from trustpoint.page_context import (
     DEVICES_PAGE_AGENTS_SUBCATEGORY,
@@ -69,53 +68,15 @@ def create_one_to_one_agent(form: AgentOnboardingCreateForm, actor: TrustpointUs
     return device
 
 
-class AgentTableView(AbstractDeviceTableView):
-    """Table View listing devices that are registered as automation agents (1-to-1)."""
+class AgentTableView(UserPermissionRequiredMixin, RedirectView):
+    """Redirect the legacy agent list to the filtered topology device inventory."""
 
-    template_name = 'devices/agents.html'
+    permission_required = AppPermissions.MANAGE_DEVICES
+    permanent = False
 
-    page_name = DEVICES_PAGE_AGENTS_SUBCATEGORY
-
-    @property
-    def device_revoke_url_name(self) -> str:
-        """Returns the URL name for the device revoke action, using the agents subcategory."""
-        return f'{DEVICES_PAGE_CATEGORY}:{DEVICES_PAGE_AGENTS_SUBCATEGORY}_device_revoke'
-
-    @property
-    def device_delete_url_name(self) -> str:
-        """Returns the URL name for the device delete action, using the agents subcategory."""
-        return f'{DEVICES_PAGE_CATEGORY}:{DEVICES_PAGE_AGENTS_SUBCATEGORY}_device_delete'
-
-    def get_queryset(self) -> QuerySet[DeviceModel]:
-        """Filter queryset to only include agent device types, filtered by UI filters."""
-        _agent_types = [DeviceModel.DeviceType.AGENT_ONE_TO_ONE]
-        base_qs = self.get_base_queryset().filter(device_type__in=_agent_types)
-        return self.apply_filters(base_qs)
-
-    def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
-        """Extends base context with agent-specific data (linked agents per device)."""
-        from agents.models import TrustpointAgent  # noqa: PLC0415
-
-        context = super().get_context_data(**kwargs)
-
-        context['page_name'] = DEVICES_PAGE_AGENTS_SUBCATEGORY
-
-        device_pks = [d.pk for d in context['devices']]
-
-        agents_qs = (
-            TrustpointAgent.objects.filter(device_id__in=device_pks)
-            .select_related('device')
-            .order_by('device_id', 'name')
-        )
-        agents_by_device: dict[int, list[TrustpointAgent]] = {}
-        for agent in agents_qs:
-            if agent.device_id is not None:
-                agents_by_device.setdefault(agent.device_id, []).append(agent)
-        for device in context['devices']:
-            device.agent_list = agents_by_device.get(device.pk, [])
-
-        context['create_url'] = f'{DEVICES_PAGE_CATEGORY}:{DEVICES_PAGE_AGENTS_SUBCATEGORY}_create_one_to_one'
-        return context
+    def get_redirect_url(self, *_args: Any, **_kwargs: Any) -> str:
+        """Open the integrated device inventory filtered to 1-to-1 agents."""
+        return f'{reverse("home:devices")}?type={DeviceModel.DeviceType.AGENT_ONE_TO_ONE.value}'
 
 
 class AgentCreateOneToOneOnboardingView(

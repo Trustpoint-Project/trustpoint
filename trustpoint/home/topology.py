@@ -509,6 +509,21 @@ def domain(request: HttpRequest, pk: int) -> HttpResponse:
     return render(request, 'home/topology/devices.html', context)
 
 
+def _device_agent_details(record: DeviceModel, clm: dict[str, Any]) -> tuple[TrustpointAgent | None, list[Any]]:
+    """Return the linked agent and its profile assignments for the device detail view."""
+    agent = clm.get('agent') or (
+        record.agents.first() if record.device_type == DeviceModel.DeviceType.AGENT_ONE_TO_ONE else None
+    )
+    if agent is None:
+        return None, []
+    profiles = list(
+        agent.assigned_profiles.select_related('workflow_definition')
+        .defer('workflow_definition__secrets')
+        .order_by('workflow_definition__name')
+    )
+    return agent, profiles
+
+
 @permission_required(Perm.MANAGE_DEVICES, raise_exception=True)
 @vary_on_headers('X-Topology-Check', 'X-Topology-Read')
 def device(request: HttpRequest, pk: int) -> HttpResponse:
@@ -561,6 +576,7 @@ def device(request: HttpRequest, pk: int) -> HttpResponse:
             clm['device_form'] = bound_form
     else:
         clm = {'device_form': None, 'can_change_secret': False, 'is_agent_device': False}
+    agent, agent_profiles = _device_agent_details(record, clm)
     context = {
         'device': record,
         'issue_application': reverse(issue, args=[pk]) if issue else '',
@@ -579,8 +595,9 @@ def device(request: HttpRequest, pk: int) -> HttpResponse:
         'device_form': clm['device_form'],
         'can_change_secret': clm['can_change_secret'],
         'is_agent_device': clm['is_agent_device'],
-        'agent': clm.get('agent')
-        or (record.agents.first() if record.device_type == DeviceModel.DeviceType.AGENT_ONE_TO_ONE else None),
+        'agent': agent,
+        'agent_profiles': agent_profiles,
+        'agent_device_type': DeviceModel.DeviceType.AGENT_ONE_TO_ONE.value,
         'agent_setup': clm.get('issue_domain_cred_agent_url'),
     }
     return render(request, 'home/topology/device.html', context)
