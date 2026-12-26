@@ -165,7 +165,7 @@ Use CSS Grid/Flexbox and content-driven sizing. No navigation sidebar at any wid
 
 ## 10. Theme and motion
 
-Proposed theme choices: system, light, dark. Same markup and behavior in both themes; override semantic tokens only. Respect system preference, avoid initial theme flash and keep assets local. Approved dark-background logo artwork is outstanding; use original logo on a suitable light backing until resolved.
+Proposed theme choices: system, light, dark. Same markup and behavior in both themes; override semantic tokens only. Respect system preference, avoid initial theme flash and keep assets local. Use the bundled white logo asset directly on the dark header surface; do not place the default logo on a light backing.
 
 Transitions: 100 ms button colors; 100–150 ms card hover; 150 ms menus; 150–200 ms dialogs. No sidebar transitions, decorative animation or animated table reordering. Security state changes appear immediately. Respect `prefers-reduced-motion`.
 
@@ -216,7 +216,7 @@ Target WCAG 2.2 AA: https://www.w3.org/TR/WCAG22/. Verify normal text contrast >
 
 ## 13. Open decisions and approval boundary
 
-Confirmed: sidebar-free, breadcrumb-based navigation. Shared brand: Open Sans and original artwork. Proposed: graphite palette, light theme, exact tokens, default system theme, density, icon library and responsive thresholds. Outstanding: dark logo variant, exact entity/status semantics, existing frontend architecture and action availability, large hierarchy behavior, accessibility validation and approval of the remaining design choices.
+Confirmed: sidebar-free, breadcrumb-based navigation. Shared brand: Open Sans and original artwork. Proposed: graphite palette, light theme, exact tokens, default system theme, density, icon library and responsive thresholds. Outstanding: formal approval of the dark logo asset, exact entity/status semantics, existing frontend architecture and action availability, large hierarchy behavior, accessibility validation and approval of the remaining design choices.
 
 An initial implementation based on this guide exists; see section 14 for what was implemented, verified and still unresolved. Proposed defaults remain proposals until approved, and this guide is not a claim of tested compliance.
 
@@ -229,7 +229,7 @@ The application now uses this guide as its single design specification. Status o
 - **Application shell:** `trustpoint/templates/trustpoint/base.html` renders the header utilities, skip link, workspace and breadcrumb region. There is no sidebar, rail or navigation drawer. Breadcrumbs are generated for all top-level pages by `shared/templatetags/breadcrumbs.py` (Overview root plus logical ancestors and an `aria-current="page"` label); detailed topology templates may override `{% block trail %}`.
 - **Typography:** Open Sans is hosted locally under `trustpoint/static/css/fonts/open-sans-*.woff2` with its OFL license. Quicksand was removed. Monospace remains for encoded/technical values; this is still a brand exception requiring approval.
 - **Theme:** the theme script runs synchronously in `<head>` before paint. Unauthenticated pages default to the system preference and allow light/dark toggling; authenticated users keep the persisted account theme (currently `light` or `dark` only — a `system` account preference is still unresolved).
-- **Logo:** the original logo is rendered on a light backing in dark mode until an approved dark-background variant exists.
+- **Logo:** the bundled white logo asset renders directly on the dark header surface; the default logo is used in light mode. The light-backing treatment was removed.
 - **Pages covered:** overview, PKI (CAs, domains, certificates, CRLs, truststores, certificate profiles, owner/zero-touch credentials), devices and credential lifecycle, agents, discovery, signer, workflows, notifications, management/settings, users/roles/service accounts, authentication, error pages and the setup wizard share the tokens and components. Legacy Bootstrap markup is restyled globally rather than rewritten page by page.
 - **Verification performed:** automated tests for shell/navigation, CSP, setup wizard and breadcrumb generation; Ruff/Mypy/Django checks; browser rendering checks in light and dark themes at 1440, 1024, 768 and 390 px for representative pages (overview, domains, devices, notifications, settings, login). Token foreground/background pairs for text, statuses, links, actions and control borders were contrast-checked. This is not a claim of full WCAG 2.2 AA compliance: screen-reader review, 200% zoom/text-resize, all long-value and large-inventory states, dialog focus restoration and every legacy page still require dedicated verification.
-- **Unresolved design decisions:** dark logo artwork, system theme for authenticated accounts, approval of proposed color/density/responsive defaults, exact status semantics for every domain object, large hierarchy behavior, monospace exception approval, and complete accessibility validation.
+- **Unresolved design decisions:** formal approval of the dark logo asset, system theme for authenticated accounts, approval of proposed color/density/responsive defaults, exact status semantics for every domain object, large hierarchy behavior, monospace exception approval, and complete accessibility validation.

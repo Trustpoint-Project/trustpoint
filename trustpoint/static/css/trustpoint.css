@@ -242,14 +242,9 @@ pre code {
     display: inline-flex;
     align-items: center;
     flex-shrink: 0;
-    padding: 0.125rem 0.375rem;
+    padding: 0;
     border-radius: var(--tp-radius-control);
-    background: var(--tp-surface);
-}
-
-[data-theme="dark"] .tp-brand,
-[data-bs-theme="dark"] .tp-brand {
-    background: #fff;
+    background: transparent;
 }
 
 .tp-brand img {
