@@ -62,7 +62,6 @@
                         <a class="tp-domain-link" {% if focus_record.pk == item.pk %}data-revealed{% endif %} href="{% url 'home:domain' item.pk %}{% if ca %}?via=issuer{% endif %}">
                             <strong>{{ item.unique_name }} ›</strong>
                             {% if perms.users.manage_devices %}<span>{% translate 'Devices' %} · {{ item.device_count }}</span>{% endif %}
-                            {% include "home/topology/domain_health.html" with summary=summaries|summary_for:item.pk %}
                             {% if not item.is_active %}<span>{% translate 'Inactive' %}</span>{% endif %}
                         </a>
                         {% include "home/topology/domain_gear.html" with domain=item %}
@@ -72,6 +71,7 @@
                             </button>
                         {% endif %}
                     </div>
+                    {% include "home/topology/domain_health.html" with summary=summaries|summary_for:item.pk %}
                     {% if perms.users.manage_devices %}
                         <div class="tp-preview" hidden id="devices-{{ item.pk }}">
                             <p role="status" hidden>{% translate 'Loading devices…' %}</p>

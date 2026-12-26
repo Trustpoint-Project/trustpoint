@@ -798,3 +798,48 @@ a.tp-node:hover {
         gap: 0;
     }
 }
+
+/* Domain health rows: keep source labels and counts distinct and wrappable. */
+.tp-domain-health {
+    display: flex;
+    flex-direction: column;
+    gap: var(--tp-space-1);
+    min-width: 0;
+    margin-top: var(--tp-space-2);
+}
+
+.tp-boundary > .tp-domain-health {
+    margin-top: var(--tp-space-3);
+    margin-bottom: var(--tp-space-4);
+}
+
+.tp-health-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--tp-space-1) var(--tp-space-2);
+    min-width: 0;
+}
+
+.tp-health-label {
+    min-width: 4rem;
+    color: var(--tp-text-muted);
+    font-size: var(--tp-text-meta);
+    font-weight: var(--tp-weight-semibold);
+    line-height: var(--tp-leading-meta);
+}
+
+.tp-health-status {
+    font-weight: var(--tp-weight-semibold);
+}
+
+.tp-health-detail {
+    color: var(--tp-text-muted);
+    font-size: var(--tp-text-meta);
+    line-height: var(--tp-leading-meta);
+}
+
+.tp-domain-health .tp-action {
+    min-height: 1.75rem;
+    padding: 0.125rem var(--tp-space-2);
+}

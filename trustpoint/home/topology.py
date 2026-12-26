@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from django.contrib import messages
@@ -33,9 +33,10 @@ from users.permissions import AppPermissions as Perm
 
 from .templatetags.topology_navigation import topology_navigation
 from .topology_health import DeviceState, attach_paths, credential_cards, device_state_conditions, with_device_state
-from .topology_summaries import authority_summaries, breakdown, domain_summaries
+from .topology_summaries import DomainSummary, authority_summaries, breakdown, domain_summaries
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from datetime import datetime
 
     from django.db.models import QuerySet
@@ -298,8 +299,9 @@ def _domain_collection(request: HttpRequest, records: QuerySet[DomainModel], now
         list_view='table' if request.GET.get('view') == 'table' else 'tiles',
     )
     _focus_result(request, records, matches, context)
-    shown = DomainModel.objects.filter(pk__in=[item.pk for item in context['records']])
-    context['summaries'] = domain_summaries(request, shown, now)
+    shown = list(DomainModel.objects.filter(pk__in=[item.pk for item in context['records']]))
+    summaries = domain_summaries(request, DomainModel.objects.filter(pk__in=[item.pk for item in shown]), now)
+    context['summaries'] = _with_domain_notification_links(request, shown, summaries)
     return context
 
 
@@ -321,6 +323,52 @@ def _health_notification_links(request: HttpRequest, ca: CaModel, state: DeviceS
     else:
         url = reverse('management:notifications', query={'issuing_ca': ca.pk})
     return {'health_notification_url': url, 'health_notification_count': count}
+
+
+def _with_domain_notification_links(
+    request: HttpRequest,
+    domains: Iterable[DomainModel],
+    summaries: dict[int, DomainSummary],
+) -> dict[int, DomainSummary]:
+    """Attach the issuer notification link for domains whose issuer needs attention."""
+    if not request.user.has_perm(Perm.MANAGE_NOTIFICATIONS):
+        return summaries
+    targets = {
+        domain.pk: domain.issuing_ca_id
+        for domain in domains
+        if domain.pk in summaries
+        and domain.issuing_ca_id
+        and summaries[domain.pk].issuer in (DeviceState.WARNING, DeviceState.CRITICAL)
+    }
+    if not targets:
+        return summaries
+    rows = (
+        NotificationModel.objects.filter(issuing_ca_id__in=set(targets.values()))
+        .exclude(statuses__status=NotificationStatus.StatusChoices.SOLVED)
+        .order_by('pk')
+        .values_list('issuing_ca_id', 'domain_id', 'pk')
+    )
+    by_ca_wide: dict[int, list[int]] = {}
+    by_domain: dict[tuple[int, int], list[int]] = {}
+    for ca_id, domain_id, notification_pk in rows:
+        if domain_id is None:
+            by_ca_wide.setdefault(ca_id, []).append(notification_pk)
+        else:
+            by_domain.setdefault((ca_id, domain_id), []).append(notification_pk)
+    next_url = request.get_full_path()
+    updated = dict(summaries)
+    for domain_pk, ca_id in targets.items():
+        pks = by_domain.get((ca_id, domain_pk)) or by_ca_wide.get(ca_id, [])
+        if len(pks) == 1:
+            url = reverse('management:notification_details', args=[pks[0]], query={'next': next_url})
+        else:
+            url = reverse('management:notifications', query={'issuing_ca': ca_id})
+        updated[domain_pk] = replace(
+            summaries[domain_pk],
+            issuer_notification_url=url,
+            issuer_notification_count=len(pks),
+        )
+    return updated
 
 
 @permission_required(Perm.MANAGE_DOMAINS, raise_exception=True)
@@ -446,7 +494,8 @@ def domain(request: HttpRequest, pk: int) -> HttpResponse:
     """Display one domain and, when permitted, the devices belonging to it."""
     record = get_object_or_404(DomainModel, pk=pk)
     now = timezone.now()
-    summary = domain_summaries(request, DomainModel.objects.filter(pk=pk), now)[pk]
+    summaries = domain_summaries(request, DomainModel.objects.filter(pk=pk), now)
+    summary = _with_domain_notification_links(request, [record], summaries)[pk]
     context: dict[str, Any] = {'domain': record, 'summary': summary}
     if request.user.has_perm(Perm.MANAGE_DEVICES):
         context.update(_devices(request, now, record))

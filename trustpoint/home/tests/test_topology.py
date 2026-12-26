@@ -3,6 +3,7 @@
 
 """Operational navigation and relationship regression tests."""
 
+import json
 from datetime import timedelta
 from http import HTTPStatus
 from typing import Any
@@ -661,6 +662,39 @@ def test_workflow_shortcut_create_scoped_definitions(admin_client: Client, devic
     )
     ca_definition = Workflow2Definition.objects.get(name__contains=f'[CA] {ca.unique_name}:')
     assert ca_definition.ir_json['trigger']['sources']['ca_ids'] == [ca.pk]
+
+
+def test_workflow_shortcut_offers_and_creates_webhooks(admin_client: Client, device_instance: dict[str, Any]) -> None:
+    """Device shortcuts expose the webhook tool and create a scoped webhook workflow."""
+    device = device_instance['device']
+    form_url = f'{reverse("home:new_workflow")}?scope=device&pk={device.pk}'
+    response = admin_client.get(form_url)
+    page = BeautifulSoup(response.content, 'html.parser')
+    script = page.select_one('script#workflow-trigger-options')
+    assert script
+    triggers = {item['key']: item for item in json.loads(script.string)}
+    for trigger_key in ('email_issued', 'email_revoked', 'email_expiring', 'onboarding_handover'):
+        tools = {tool['key']: tool for tool in triggers[trigger_key]['tools']}
+        assert 'webhook' in tools
+        assert tools['webhook']['requires_webhook_url'] is True
+
+    created = admin_client.post(
+        form_url,
+        {
+            'scope': 'device',
+            'pk': str(device.pk),
+            'trigger': 'email_issued',
+            'tool': 'webhook',
+            'webhook_url': 'http://10.0.0.5/hook',
+        },
+    )
+    assert created.status_code == HTTPStatus.FOUND
+    assert created.url == reverse('home:device', args=[device.pk])
+    definition = Workflow2Definition.objects.get(name__contains='Webhook on credential issued')
+    assert definition.enabled
+    assert definition.ir_json['trigger']['sources']['device_ids'] == [str(device.pk)]
+    assert definition.ir_json['workflow']['steps']['call']['type'] == 'webhook'
+    assert 'http://10.0.0.5/hook' in definition.yaml_text
 
 
 def test_workflows_require_manage_workflows(

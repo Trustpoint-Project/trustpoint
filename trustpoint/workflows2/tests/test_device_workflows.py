@@ -28,6 +28,7 @@ from workflows2.services.device_templates import (
     get_workflow_template,
     workflow_templates,
     workflow_templates_for,
+    workflow_trigger_options,
 )
 
 pytestmark = pytest.mark.django_db
@@ -38,13 +39,17 @@ def _scope(device: Any) -> WorkflowScope:
 
 
 def _create_from_template(
-    scope: WorkflowScope, key: str, recipient: str = 'ops@example.com'
+    scope: WorkflowScope, key: str, recipient: str = 'ops@example.com', webhook_url: str = ''
 ) -> list[Workflow2Definition]:
     template = get_workflow_template(key)
     assert template is not None
     service = WorkflowDefinitionService()
     created = []
-    for _name, yaml_text in template.builder(scope, recipient if template.requires_recipient else ''):
+    for _name, yaml_text in template.builder(
+        scope,
+        recipient if template.requires_recipient else '',
+        webhook_url if template.requires_webhook_url else '',
+    ):
         definition, result = service.create_definition(enabled=True, yaml_text=yaml_text)
         assert result.ok, result.error
         assert definition is not None
@@ -89,6 +94,35 @@ def test_workflow_templates_compile_and_scope(device_instance: dict[str, Any]) -
         Triggers.EST_SIMPLEENROLL,
         Triggers.REST_ENROLL,
     }
+
+
+def test_device_shortcut_offers_webhook_tools() -> None:
+    """Credential and onboarding triggers expose Mail and Webhook actions for device scope."""
+    triggers = {item['key']: item for item in workflow_trigger_options(workflow_templates_for('device'))}
+    for trigger_key in ('email_issued', 'email_revoked', 'email_expiring', 'onboarding_handover'):
+        tools = {tool['key']: tool for tool in triggers[trigger_key]['tools']}
+        assert 'webhook' in tools
+        assert tools['webhook']['requires_webhook_url'] is True
+        assert any(tool['key'] != 'webhook' for tool in tools.values())
+
+
+def test_device_webhook_templates_compile_and_target_scope(device_instance: dict[str, Any]) -> None:
+    """Each scoped webhook shortcut compiles and targets only its device."""
+    device = device_instance['device']
+    scope = _scope(device)
+    expected = {
+        'webhook_issued': Triggers.CERTIFICATE_ISSUED,
+        'webhook_revoked': Triggers.CERTIFICATE_REVOKED,
+        'webhook_expiring': Triggers.CERTIFICATE_EXPIRING,
+        'webhook_onboarding_handover': Triggers.CERTIFICATE_ISSUED,
+    }
+    for key, trigger_on in expected.items():
+        (definition,) = _create_from_template(scope, key, webhook_url='http://10.0.0.5/hook')
+        assert definition.enabled
+        assert definition.trigger_on == trigger_on
+        assert definition.ir_json['trigger']['sources']['device_ids'] == [str(device.pk)]
+        assert 'http://10.0.0.5/hook' in definition.yaml_text
+        assert definition.ir_json['workflow']['steps']['call']['type'] == 'webhook'
 
 
 @pytest.mark.parametrize('trigger', [Triggers.CMP_INITIALIZATION, Triggers.CMP_CERTIFICATION])

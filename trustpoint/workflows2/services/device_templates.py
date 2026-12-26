@@ -224,6 +224,60 @@ def _expiry_builder(scope: WorkflowScope, recipient: str, _webhook_url: str = ''
     return [(name, _yaml(definition))]
 
 
+_ONBOARDING_HANDOVER_APPLY: list[dict[str, Any]] = [
+    {
+        'compare': {
+            'left': '${event.certificate.issued_credential_type}',
+            'op': '==',
+            'right': 'domain_credential',
+        }
+    },
+    {
+        'compare': {
+            'left': '${event.certificate.first_domain_credential}',
+            'op': '==',
+            'right': True,
+        }
+    },
+]
+
+
+def _webhook_builder(
+    *,
+    label: str,
+    trigger_on: str,
+    apply: list[dict[str, Any]] | None = None,
+) -> Callable[[WorkflowScope, str, str], list[tuple[str, str]]]:
+    def build(scope: WorkflowScope, _recipient: str, webhook_url: str) -> list[tuple[str, str]]:
+        name = _workflow_name(scope, label)
+        definition: dict[str, Any] = {
+            'schema': 'trustpoint.workflow.v2',
+            'name': name,
+            'enabled': True,
+            'trigger': {'on': trigger_on, 'sources': _sources(scope)},
+            'workflow': {
+                'start': 'call',
+                'steps': {
+                    'call': {
+                        'type': 'webhook',
+                        'title': label,
+                        'method': 'POST',
+                        'url': webhook_url,
+                        'timeout_seconds': 10,
+                        'headers': {'Content-Type': 'application/json'},
+                        'body': '${json(event)}',
+                    }
+                },
+                'flow': [],
+            },
+        }
+        if apply:
+            definition['apply'] = [dict(item) for item in apply]
+        return [(name, _yaml(definition))]
+
+    return build
+
+
 WORKFLOW_TEMPLATES: tuple[WorkflowTemplate, ...] = (
     WorkflowTemplate(
         key='approval_enrollment',
@@ -308,27 +362,64 @@ WORKFLOW_TEMPLATES: tuple[WorkflowTemplate, ...] = (
                 'Valid until: ${event.certificate.not_valid_after}\n'
                 'Device serial number: ${event.device.serial_number}'
             ),
-            apply=[
-                {
-                    'compare': {
-                        'left': '${event.certificate.issued_credential_type}',
-                        'op': '==',
-                        'right': 'domain_credential',
-                    }
-                },
-                {
-                    'compare': {
-                        'left': '${event.certificate.first_domain_credential}',
-                        'op': '==',
-                        'right': True,
-                    }
-                },
-            ],
+            apply=_ONBOARDING_HANDOVER_APPLY,
         ),
         trigger_key='onboarding_handover',
         trigger_label=_('Onboarding completed'),
         tool_key='email',
         tool_label=_('Mail'),
+    ),
+    WorkflowTemplate(
+        key='webhook_issued',
+        title=_('Webhook on credential issued'),
+        description=_('Send credential details to a webhook whenever a credential is issued in this scope.'),
+        requires_recipient=False,
+        builder=_webhook_builder(label='Webhook on credential issued', trigger_on='certificate.issued'),
+        trigger_key='email_issued',
+        trigger_label=_('Credential issued'),
+        tool_key='webhook',
+        tool_label=_('Webhook'),
+        requires_webhook_url=True,
+    ),
+    WorkflowTemplate(
+        key='webhook_revoked',
+        title=_('Webhook on credential revoked'),
+        description=_('Send credential details to a webhook whenever a credential is revoked in this scope.'),
+        requires_recipient=False,
+        builder=_webhook_builder(label='Webhook on credential revoked', trigger_on='certificate.revoked'),
+        trigger_key='email_revoked',
+        trigger_label=_('Credential revoked'),
+        tool_key='webhook',
+        tool_label=_('Webhook'),
+        requires_webhook_url=True,
+    ),
+    WorkflowTemplate(
+        key='webhook_expiring',
+        title=_('Webhook on credential expiring'),
+        description=_('Send credential details to a webhook when a credential is expiring in this scope.'),
+        requires_recipient=False,
+        builder=_webhook_builder(label='Webhook on credential expiring', trigger_on='certificate.expiring'),
+        trigger_key='email_expiring',
+        trigger_label=_('Credential expiring'),
+        tool_key='webhook',
+        tool_label=_('Webhook'),
+        requires_webhook_url=True,
+    ),
+    WorkflowTemplate(
+        key='webhook_onboarding_handover',
+        title=_('Onboarding handover webhook'),
+        description=_('Send onboarding handover details to a webhook after the first domain credential is issued.'),
+        requires_recipient=False,
+        builder=_webhook_builder(
+            label='Onboarding handover webhook',
+            trigger_on='certificate.issued',
+            apply=_ONBOARDING_HANDOVER_APPLY,
+        ),
+        trigger_key='onboarding_handover',
+        trigger_label=_('Onboarding completed'),
+        tool_key='webhook',
+        tool_label=_('Webhook'),
+        requires_webhook_url=True,
     ),
 )
 

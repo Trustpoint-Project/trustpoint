@@ -49,6 +49,10 @@ class DomainSummary:
     state: State
     issuer: State | None
     devices: dict[State, int]
+    issuer_certificate: str | None = None
+    issuer_crl: str | None = None
+    issuer_notification_url: str | None = None
+    issuer_notification_count: int = 0
 
 
 def breakdown(states: Iterable[State]) -> dict[State, int]:
@@ -141,5 +145,11 @@ def domain_summaries(
         state = min(min(members, default=State.NEUTRAL), issuer.state if issuer else State.NEUTRAL)
         if not active and state == State.ACTIVE:
             state = State.NEUTRAL
-        summaries[pk] = DomainSummary(state, issuer.state if issuer else None, members)
+        summaries[pk] = DomainSummary(
+            state=state,
+            issuer=issuer.state if issuer else None,
+            devices=members,
+            issuer_certificate=issuer.certificate if issuer else None,
+            issuer_crl=issuer.crl if issuer else None,
+        )
     return summaries

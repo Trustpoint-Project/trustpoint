@@ -18,7 +18,7 @@ from home.tests.test_topology import sign_in
 from home.topology_health import DeviceState
 from home.topology_summaries import authority_summaries
 from management.models import NotificationModel, NotificationStatus, SecurityConfig
-from pki.models import CaModel, CertificateModel, DomainModel
+from pki.models import CaModel, CertificateModel, DomainModel, RevokedCertificateModel
 from pki.models.crl import CrlModel
 from pki.util.x509 import CertificateGenerator
 
@@ -381,3 +381,111 @@ def test_authority_notification_link_requires_permission(
     assert response.status_code == HTTPStatus.OK
     assert 'health_notification_url' not in response.context
     assert b'Notifications (1)' not in response.content
+
+
+def test_domain_issuer_links_to_its_notification(admin_client: Client, domain_instance: dict[str, Any]) -> None:
+    """A critical issuer on a domain page explains its source and links to the notification."""
+    ca = domain_instance['issuing_ca']
+    domain = domain_instance['domain']
+    now = timezone.now()
+    CaModel.objects.filter(pk=ca.pk).update(crl_cycle_enabled=True)
+    CrlModel.objects.filter(ca=ca).update(is_active=False)
+    CrlModel.objects.bulk_create(
+        [
+            CrlModel(
+                ca=ca,
+                this_update=now - timedelta(days=2),
+                next_update=now - timedelta(seconds=1),
+                crl_pem='test',
+            )
+        ]
+    )
+    notification = NotificationModel.objects.create(
+        notification_source=NotificationModel.NotificationSource.ISSUING_CA,
+        notification_type=NotificationModel.NotificationTypes.CRITICAL,
+        message_type=NotificationModel.NotificationMessageType.CRL_EXPIRED,
+        message_data={'ca_name': ca.unique_name, 'next_update': '2026-12-26 00:00:00'},
+        issuing_ca=ca,
+        domain=domain,
+    )
+    url = reverse('home:domain', args=[domain.pk])
+    response = admin_client.get(url)
+    summary = response.context['summary']
+    assert summary.issuer == DeviceState.CRITICAL
+    assert summary.state == DeviceState.CRITICAL
+    assert summary.issuer_crl == 'Expired'
+    detail = reverse('management:notification_details', args=[notification.pk], query={'next': url})
+    assert summary.issuer_notification_url == detail
+    page = BeautifulSoup(response.content, 'html.parser')
+    link = page.select_one(f'.tp-domain-health a.tp-action[href="{detail}"]')
+    assert link
+    assert 'Notifications (1)' in ' '.join(link.get_text(' ', strip=True).split())
+    health = ' '.join(page.select_one('.tp-domain-health').get_text(' ', strip=True).split())
+    assert 'Issuer Critical' in health
+    assert 'Certificate · Valid' in health
+    assert 'CRL · Expired' in health
+    assert 'Domain · Critical' not in page.get_text(' ', strip=True)
+
+
+def test_domain_issuer_multiple_notifications_link_to_filtered_list(
+    admin_client: Client, domain_instance: dict[str, Any]
+) -> None:
+    """Multiple open issuer notifications for a domain open the CA-filtered list."""
+    ca = domain_instance['issuing_ca']
+    domain = domain_instance['domain']
+    CrlModel.objects.filter(ca=ca).update(is_active=False)
+    CaModel.objects.filter(pk=ca.pk).update(crl_cycle_enabled=True)
+    for message_type in (
+        NotificationModel.NotificationMessageType.CRL_EXPIRING,
+        NotificationModel.NotificationMessageType.CRL_EXPIRED,
+    ):
+        NotificationModel.objects.create(
+            notification_source=NotificationModel.NotificationSource.ISSUING_CA,
+            notification_type=NotificationModel.NotificationTypes.WARNING,
+            message_type=message_type,
+            message_data={'ca_name': ca.unique_name, 'next_update': '2026-12-31 00:00:00'},
+            issuing_ca=ca,
+            domain=domain,
+        )
+    url = reverse('home:domain', args=[domain.pk])
+    summary = admin_client.get(url).context['summary']
+    assert summary.issuer == DeviceState.WARNING
+    assert summary.issuer_notification_count == len(NotificationModel.objects.filter(domain=domain))
+    assert summary.issuer_notification_url == reverse('management:notifications', query={'issuing_ca': ca.pk})
+    page = BeautifulSoup(admin_client.get(url).content, 'html.parser')
+    assert page.select_one(f'a.tp-action[href="{summary.issuer_notification_url}"]')
+    assert b'Notifications (2)' in admin_client.get(url).content
+
+
+def test_domain_notification_link_requires_permission(
+    client: Client, django_user_model: Any, domain_instance: dict[str, Any]
+) -> None:
+    """Domain and CA access alone do not expose notification destinations."""
+    ca = domain_instance['issuing_ca']
+    domain = domain_instance['domain']
+    CaModel.objects.filter(pk=ca.pk).update(crl_cycle_enabled=True)
+    CrlModel.objects.filter(ca=ca).update(is_active=False)
+    NotificationModel.objects.create(
+        notification_source=NotificationModel.NotificationSource.ISSUING_CA,
+        notification_type=NotificationModel.NotificationTypes.WARNING,
+        message_type=NotificationModel.NotificationMessageType.CRL_MISSING,
+        message_data={'ca_name': ca.unique_name},
+        issuing_ca=ca,
+        domain=domain,
+    )
+    sign_in(client, django_user_model, 'manage_domains', 'manage_cas')
+    response = client.get(reverse('home:domain', args=[domain.pk]))
+    assert response.status_code == HTTPStatus.OK
+    assert response.context['summary'].issuer_notification_url is None
+    assert b'Notifications (1)' not in response.content
+
+
+def test_revoked_credential_does_not_make_domain_critical(
+    admin_client: Client, tls_client_credential_instance: dict[str, Any]
+) -> None:
+    """A revoked device credential is lifecycle history, not a critical domain failure."""
+    data = tls_client_credential_instance
+    RevokedCertificateModel.objects.create(certificate=data['issued_credential'].credential.certificate)
+    response = admin_client.get(reverse('home:domain', args=[data['domain'].pk]))
+    summary = response.context['summary']
+    assert summary.devices.get(DeviceState.CRITICAL, 0) == 0
