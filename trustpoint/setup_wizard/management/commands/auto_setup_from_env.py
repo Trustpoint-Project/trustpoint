@@ -271,6 +271,10 @@ class Command(BaseCommand):
                 call_command('create_default_cert_profiles')
                 self.stdout.write(self.style.SUCCESS('Certificate profiles created'))
 
+                self.stdout.write('Creating default agent profile definitions...')
+                call_command('create_default_agent_profile_definitions')
+                self.stdout.write(self.style.SUCCESS('Agent profile definitions created'))
+
                 if inject_demo_data:
                     self.stdout.write('Injecting demo data...')
                     call_command('add_domains_and_devices')

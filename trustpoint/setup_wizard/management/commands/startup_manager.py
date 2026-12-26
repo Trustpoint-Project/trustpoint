@@ -43,6 +43,9 @@ class Command(BaseCommand):
         output.write('Loading default certificate profiles...')
         call_command('create_default_cert_profiles')
 
+        output.write('Loading default agent profile definitions...')
+        call_command('create_default_agent_profile_definitions')
+
         output.write('Applying security configuration from environment...')
         call_command('sync_security_config')
 
