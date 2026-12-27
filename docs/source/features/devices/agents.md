@@ -163,7 +163,16 @@ the job's `spiffe.credential_folder`):
 - `credential-bundle.private-key.x509.pem`
 - `<trust-domain>.spiffe-trust-bundle.x509.pem`
 
-The bundle is refreshed independently during polling. Optional
+The example agent writes the assignment ID to `.trustpoint-assignment` on delivery.
+During polling it refreshes folders immediately under the configured credential
+root and reports the sequence for each marked folder it refreshed. The optional
+`bundle_sequences` query parameter on `GET /api/agents/jobs/` is a JSON object
+keyed by assignment ID, for example `{"42":{"plant.example":3}}`. Omitted
+assignments and domains keep their last reported sequence. Existing folders
+receive a marker on their next renewal. Custom folders outside the credential
+root report their sequence through the renewal result.
+
+Optional
 `spiffe.reload_command` and `spiffe.verify_command` hooks run after delivery;
 the agent reports `reload_verified` only when `verify_command` is configured
 and succeeds. A `404` or `410` from the bundle endpoint overwrites the local

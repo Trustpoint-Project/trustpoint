@@ -5,16 +5,19 @@
 
 from __future__ import annotations
 
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 from django.conf import settings
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django_q.models import Schedule
 
 from trustpoint.logger import LoggerMixin
 from util.scheduling import upsert_schedule
+
+if TYPE_CHECKING:
+    from datetime import datetime
 
 
 class CaRolloverStrategyType(models.TextChoices):
@@ -122,6 +125,29 @@ class CaRolloverModel(LoggerMixin, models.Model):
     )
 
     notes = models.TextField(blank=True, default='', verbose_name=_('Notes'))
+    baseline_bundle_sequences = models.JSONField(
+        default=dict,
+        blank=True,
+        verbose_name=_('Baseline Bundle Sequences'),
+        help_text=_('Bundle sequence per trust domain when preparation started.'),
+    )
+    unmanaged_consumers_confirmed_at = models.DateTimeField(null=True, blank=True)
+    unmanaged_consumers_confirmed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='+',
+    )
+    emergency_removal_at = models.DateTimeField(null=True, blank=True)
+    emergency_removal_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='+',
+    )
+    emergency_removal_reason = models.TextField(blank=True, default='')
 
     class Meta:
         """Meta options for CaRolloverModel."""
@@ -161,6 +187,7 @@ class CaRolloverModel(LoggerMixin, models.Model):
             return False
         return timezone.now() >= self.transition_scheduled_at
 
+    @transaction.atomic
     def start(self) -> None:
         """Transition from PLANNED to PREPARATION.
 
@@ -174,7 +201,25 @@ class CaRolloverModel(LoggerMixin, models.Model):
             raise ValueError(msg)
         self.state = CaRolloverState.PREPARATION
         self.started_at = timezone.now()
-        self.save(update_fields=['state', 'started_at'])
+        from pki.services.trust_bundle import publish_bundle  # noqa: PLC0415
+
+        domains = list(self.old_issuing_ca.domains.select_for_update().order_by('pk'))
+        self.baseline_bundle_sequences = {domain.unique_name: domain.margo_bundle_sequence for domain in domains}
+        self.unmanaged_consumers_confirmed_at = None
+        self.unmanaged_consumers_confirmed_by = None
+        self.save(
+            update_fields=[
+                'state',
+                'started_at',
+                'baseline_bundle_sequences',
+                'unmanaged_consumers_confirmed_at',
+                'unmanaged_consumers_confirmed_by',
+            ]
+        )
+
+        for domain in domains:
+            if domain.bundle_available:
+                publish_bundle(domain, preparing=True)
 
     def require_usable_replacement(self) -> None:
         """Ensure the replacement can accept enrollment at cutover."""
@@ -247,7 +292,7 @@ class CaRolloverModel(LoggerMixin, models.Model):
         }
         return [device.common_name for device in devices if not deployed.get(device.pk, False)]
 
-    def schedule_transition_check(self) -> None:
+    def schedule_transition_check(self, *, retry_at: datetime | None = None) -> None:
         """Schedule the automatic transition when a transition time is configured."""
         if self.state != CaRolloverState.PREPARATION:
             self.logger.debug('Rollover %s is not in PREPARATION state, skipping scheduling', self.id)
@@ -265,9 +310,11 @@ class CaRolloverModel(LoggerMixin, models.Model):
             defaults={
                 'args': (self.id,),
                 'schedule_type': Schedule.ONCE,
-                'next_run': self.transition_scheduled_at,
+                'next_run': retry_at or self.transition_scheduled_at,
             },
         )
         self.logger.info(
-            'Scheduled automatic transition check for rollover %s at %s', self.id, self.transition_scheduled_at
+            'Scheduled automatic transition check for rollover %s at %s',
+            self.id,
+            retry_at or self.transition_scheduled_at,
         )

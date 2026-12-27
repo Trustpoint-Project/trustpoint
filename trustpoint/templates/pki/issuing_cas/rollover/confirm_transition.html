@@ -15,6 +15,44 @@
 {% endblock %}
 
 {% block rollover_details %}
+    {% if transition_gates.spiffe_managed %}
+        <div class="alert alert-info">
+            <div>
+                {% trans 'The new trust bundle must be published for at least three refresh hints before cutover.' %}
+                {% if transition_gates.ready_at %}
+                    {% trans 'Earliest switch time' %}: {{ transition_gates.ready_at|date:"Y-m-d H:i:s e" }}
+                {% else %}
+                    {% trans 'Waiting for publication of the prepared bundle in every affected domain.' %}
+                {% endif %}
+            </div>
+            {% if transition_gates.ready_at and not transition_gates.wait_ready %}
+                <div class="text-warning mt-1">{% trans 'The refresh wait has not finished yet.' %}</div>
+            {% endif %}
+            {% if transition_gates.missing_managed_consumers %}
+                <div class="text-warning mt-1">
+                    {% trans 'Waiting for managed SPIFFE consumers' %}: {{ transition_gates.missing_managed_consumers|join:", " }}
+                </div>
+            {% endif %}
+            {% if not transition_gates.unmanaged_confirmed %}
+                <div class="form-check mt-2">
+                    <input
+                        class="form-check-input"
+                        type="checkbox"
+                        id="id_confirm_unmanaged_consumers"
+                        name="confirm_unmanaged_consumers"
+                    >
+                    <label class="form-check-label" for="id_confirm_unmanaged_consumers">
+                        {% trans 'I reviewed and confirm all unmanaged trust consumers can trust the new bundle' %}
+                    </label>
+                </div>
+            {% else %}
+                <div class="small text-muted mt-1">
+                    {% trans 'Unmanaged consumers confirmed' %}
+                    {% if transition_gates.unmanaged_confirmed_at %}at {{ transition_gates.unmanaged_confirmed_at|date:"Y-m-d H:i:s e" }}{% endif %}
+                </div>
+            {% endif %}
+        </div>
+    {% endif %}
     {% include 'pki/issuing_cas/includes/rollover_details.html' with action='transition' %}
 {% endblock %}
 

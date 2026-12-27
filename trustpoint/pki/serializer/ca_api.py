@@ -9,9 +9,10 @@ from cryptography import x509
 from rest_framework import serializers
 
 from pki.models import CaModel, CertificateModel, CrlModel
-from pki.models.ca_rollover import CaRolloverModel
+from pki.models.ca_rollover import CaRolloverModel, CaRolloverState
 from pki.serializer.issuing_ca import IssuingCaSerializer
 from pki.serializer.owner_credential import CertificateIssuanceContentSerializer
+from pki.services.ca_rollover import CaRolloverService
 
 
 class CaSerializer(IssuingCaSerializer):
@@ -197,8 +198,22 @@ class CaCrlSettingsSerializer(serializers.Serializer[Any]):
     auto_crl_on_revocation_enabled = serializers.BooleanField(required=False)
 
 
+class CaRolloverCompletionSerializer(serializers.Serializer[Any]):
+    """Optional operator justification for early trust removal."""
+
+    emergency_reason = serializers.CharField(required=False, allow_blank=True, default='')
+
+
 class CaRolloverSerializer(serializers.ModelSerializer[CaRolloverModel]):
     """Rollover state and history."""
+
+    transition_gates = serializers.SerializerMethodField()
+
+    def get_transition_gates(self, obj: CaRolloverModel) -> dict[str, object] | None:
+        """Return outstanding preparation checks and the earliest cutover time."""
+        if obj.state != CaRolloverState.PREPARATION:
+            return None
+        return CaRolloverService.get_transition_gates(obj)
 
     class Meta:
         """State transitions are only available through dedicated actions."""
@@ -214,6 +229,13 @@ class CaRolloverSerializer(serializers.ModelSerializer[CaRolloverModel]):
             'started_at',
             'completed_at',
             'transition_scheduled_at',
+            'transition_gates',
+            'baseline_bundle_sequences',
+            'unmanaged_consumers_confirmed_at',
+            'unmanaged_consumers_confirmed_by',
+            'emergency_removal_at',
+            'emergency_removal_by',
+            'emergency_removal_reason',
             'initiated_by',
             'notes',
         )

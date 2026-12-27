@@ -21,6 +21,24 @@
             <div class="small mt-2">
                 {% trans 'Latest expiry' %}: {{ spiffe_dependencies.0.not_after|date:"Y-m-d H:i:s e" }}
             </div>
+            <div class="small mt-2">
+                {% trans 'Externally issued or otherwise untracked certificates are not included in this count.' %}
+            </div>
+            <div class="mt-3">
+                <label class="form-label" for="id_emergency_reason">
+                    {% trans 'Emergency removal reason (audited)' %}
+                </label>
+                <textarea
+                    class="form-control"
+                    id="id_emergency_reason"
+                    name="emergency_reason"
+                    rows="2"
+                    placeholder="{% trans 'Explain why these SVIDs may be invalidated early' %}"
+                ></textarea>
+                <div class="form-text">
+                    {% trans 'Required to complete early. Leave empty for an ordinary blocked retirement.' %}
+                </div>
+            </div>
         </div>
     {% endif %}
 {% endblock %}

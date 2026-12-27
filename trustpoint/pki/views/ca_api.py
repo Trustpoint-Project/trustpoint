@@ -53,6 +53,7 @@ from pki.serializer.ca_api import (
     CaGenerateSerializer,
     CaPkcs12Serializer,
     CaRemoteSerializer,
+    CaRolloverCompletionSerializer,
     CaRolloverPlanSerializer,
     CaRolloverSerializer,
     CaSerializer,
@@ -63,7 +64,7 @@ from pki.serializer.ca_api import (
     EncodingSerializer,
 )
 from pki.services.ca_enrollment import CmpCaEnrollmentService, EstCaEnrollmentService
-from pki.services.ca_rollover import CaRolloverError, CaRolloverService
+from pki.services.ca_rollover import CaRolloverError, CaRolloverService, RolloverBlockedError
 from pki.services.credential_upload import (
     CredentialFileKind,
     CredentialUploadError,
@@ -612,7 +613,7 @@ class CaRolloverViewSet(
         )
 
     @transaction.atomic
-    def _transition(self, operation: str) -> Response:
+    def _transition(self, operation: str, *, emergency_reason: str = '') -> Response:
         """Lock and validate a rollover before applying a state transition."""
         instance = self.get_object()
         rollover = CaRolloverModel.objects.select_for_update().get(pk=instance.pk)
@@ -620,12 +621,19 @@ class CaRolloverViewSet(
             if operation == 'start':
                 CaRolloverService.execute_rollover(rollover)
             elif operation == 'transition':
-                rollover.transition_to_transition()
+                CaRolloverService.transition_rollover(rollover)
             elif operation == 'complete':
-                CaRolloverService.finalize_rollover(rollover)
+                actor = self.request.user if self.request.user.is_authenticated else None
+                CaRolloverService.finalize_rollover(
+                    rollover,
+                    emergency_reason=emergency_reason,
+                    actor=actor,
+                )
             else:
                 CaRolloverService.cancel_rollover(rollover)
-        except ValueError as exc:
+        except RolloverBlockedError as exc:
+            raise Conflict(str(exc)) from exc
+        except (ValueError, CaRolloverError) as exc:
             msg = 'The CA rollover transition could not be completed in its current state.'
             raise Conflict(msg) from exc
         audit_operation = {
@@ -651,12 +659,27 @@ class CaRolloverViewSet(
         del request, pk
         return self._transition('transition')
 
-    @extend_schema(request=None, responses=CaRolloverSerializer)
+    @extend_schema(request=CaRolloverCompletionSerializer, responses=CaRolloverSerializer)
     @action(detail=True, methods=['post'])
     def complete(self, request: Request, pk: str | None = None) -> Response:
         """Finalize the rollover and apply its domain/activation changes."""
-        del request, pk
-        return self._transition('complete')
+        del pk
+        serializer = CaRolloverCompletionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return self._transition('complete', emergency_reason=serializer.validated_data['emergency_reason'])
+
+    @extend_schema(request=None, responses=CaRolloverSerializer)
+    @action(detail=True, methods=['post'], url_path='confirm-unmanaged-consumers')
+    def confirm_unmanaged_consumers(self, request: Request, pk: str | None = None) -> Response:
+        """Record operator confirmation of unmanaged trust consumers."""
+        del pk
+        rollover = self.get_object()
+        actor = request.user if request.user.is_authenticated else None
+        try:
+            CaRolloverService.confirm_unmanaged_consumers(rollover, actor=actor)
+        except CaRolloverError as exc:
+            raise Conflict(str(exc)) from exc
+        return Response(CaRolloverSerializer(rollover).data)
 
     @extend_schema(request=None, responses=CaRolloverSerializer)
     @action(detail=True, methods=['post'])

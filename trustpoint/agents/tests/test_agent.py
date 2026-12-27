@@ -43,6 +43,8 @@ from agent import (
     JobResult,
     LocalStorage,
     PollParams,
+    SpiffeConfig,
+    refresh_configured_spiffe_bundles,
     _backoff_delay,
     _commit_staged_credentials,
     _expect_non_empty_str,
@@ -1108,6 +1110,9 @@ class TestJobExecution:
                 '-----BEGIN CERTIFICATE-----'
             ) == 1
             assert result.trust_bundle_sequences == {'plant.example': 7}
+            params.spiffe = SpiffeConfig(trust_domain='plant.example')
+            (folder.parent / 'unassigned-2').mkdir()
+            assert refresh_configured_spiffe_bundles(params, Mock()) == {1: {'plant.example': 7}}
         else:
             assert not result.observed_certificate_sha256
         assert result.profile_id == 1

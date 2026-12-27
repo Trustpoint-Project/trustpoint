@@ -134,6 +134,11 @@ class AuditLog(models.Model):
         CA_ROLLOVER_TRANSITIONED = 'CA_ROLLOVER_TRANSITIONED', _('CA Rollover Transitioned')
         CA_ROLLOVER_COMPLETED = 'CA_ROLLOVER_COMPLETED', _('CA Rollover Completed')
         CA_ROLLOVER_CANCELLED = 'CA_ROLLOVER_CANCELLED', _('CA Rollover Cancelled')
+        CA_ROLLOVER_CONSUMERS_CONFIRMED = (
+            'CA_ROLLOVER_CONSUMERS_CONFIRMED',
+            _('CA Rollover Unmanaged Consumers Confirmed'),
+        )
+        CA_ROLLOVER_EMERGENCY_REMOVAL = 'CA_ROLLOVER_EMERGENCY_REMOVAL', _('CA Rollover Emergency Removal')
         DOMAIN_CREATED = 'DOMAIN_CREATED', _('Domain Created')
         DOMAIN_DELETED = 'DOMAIN_DELETED', _('Domain Deleted')
         TLS_CERTIFICATE_CHANGED = 'TLS_CERTIFICATE_CHANGED', _('TLS Certificate Changed')

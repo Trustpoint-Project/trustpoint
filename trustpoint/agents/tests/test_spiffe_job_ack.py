@@ -23,6 +23,7 @@ from devices.models import DeviceModel
 from management.models import SecurityConfig
 from onboarding.models import OnboardingProtocol
 from pki.models import CertificateProfileModel, SpiffeIdentityAssignmentModel
+from pki.services.ca_rollover import CaRolloverService
 from pki.tests.credential_helpers import issue_test_credential
 from pki.util.spiffe import make_spiffe_id
 
@@ -140,6 +141,7 @@ def test_other_device_assignment_does_not_require_spiffe_ack(
     assert response.status_code == 200
     assigned.refresh_from_db()
     assert assigned.last_certificate_update is not None
+    assert CaRolloverService.missing_managed_spiffe_consumer_acks([device.domain]) == []
 
 
 def test_custom_svid_still_requires_ack_after_assignment_removal(
@@ -277,3 +279,40 @@ def test_short_lived_renewal_has_jitter(
         result = next_update_after_success(assigned_profile, now)
     delay = result - now
     assert timedelta(hours=10, minutes=48) <= delay <= timedelta(hours=13, minutes=12)
+
+
+def test_poll_reports_installed_trust_bundle_sequence(
+    spiffe_agent: tuple[TrustpointAgent, AgentAssignedProfile, Any, SpiffeIdentityAssignmentModel],
+    api_client: APIClient,
+) -> None:
+    import json
+
+    agent, assigned, certificate, assignment = spiffe_agent
+    definition = AgentProfileDefinition.objects.create(
+        name='Other folder', profile=assigned.workflow_definition.profile
+    )
+    other = AgentAssignedProfile.objects.create(agent=agent, workflow_definition=definition)
+    with patch('agents.api_views.AgentCertificateAuthentication.authenticate', return_value=(agent, None)):
+        response = api_client.get(
+            '/api/agents/jobs/',
+            {'bundle_sequences': json.dumps({assigned.pk: {'plant.example': 4}})},
+        )
+    assert response.status_code == 200
+    assigned.refresh_from_db()
+    assert assigned.last_trust_bundle_sequences['plant.example'] == 4
+    other.refresh_from_db()
+    assert other.last_trust_bundle_sequences == {}
+    with (
+        patch.object(AgentAssignedProfile.objects, 'bulk_update') as writes,
+        patch('agents.api_views.AgentCertificateAuthentication.authenticate', return_value=(agent, None)),
+    ):
+        api_client.get('/api/agents/jobs/', {'bundle_sequences': json.dumps({assigned.pk: {'plant.example': 4}})})
+        writes.assert_not_called()
+    payload = _payload(assigned, certificate.sha256_fingerprint, assignment.spiffe_id, _claim(assigned))
+    del payload['trust_bundle_sequences']
+    with patch('agents.api_views.AgentCertificateAuthentication.authenticate', return_value=(agent, None)):
+        response = api_client.post('/api/agents/jobs/result/', payload, format='json')
+    assert response.status_code == 200
+    assigned.refresh_from_db()
+    assert assigned.failure_count == 0
+    assert assigned.last_trust_bundle_sequences == {'plant.example': 4}

@@ -98,9 +98,33 @@ Starting a planned rollover moves it to Preparation. The replacement CA is prepa
 
 The rollover moves from Preparation to Transition either through the configured schedule or through the manual transition action. The replacement CA is intended to issue new certificates while the old CA remains available for trust and cleanup purposes.
 
+When the issuing CAs share a root, consumers already trust the replacement chain.
+The SPIFFE distribution checks only apply when the root changes.
+
+For domains with SPIFFE issuance or bundle publication enabled, Preparation records
+the previous sequence and publishes the prepared bundle through each enabled endpoint.
+If publication is disabled, enable the endpoint and fetch the bundle to start the wait.
+Transition requires all three checks to pass.
+
+- Each affected domain must publish the prepared bundle for at least three refresh intervals.
+- Each active managed SPIFFE assignment must report the exact current sequence for its domain.
+- An operator must confirm that unmanaged consumers trust the replacement root.
+
+The Transition confirmation page and the API's `transition_gates` field show the
+earliest cutover time and outstanding acknowledgments. Use
+`POST /api/ca-rollovers/{id}/confirm-unmanaged-consumers/` to record confirmation.
+Scheduled transitions retry every five minutes while these checks are pending.
+
 ### Completed
 
 Completing the rollover reassigns associated domains to the replacement CA and deactivates the old CA. The active Issuing CA credential is not replaced before this lifecycle step.
+
+When the old and replacement CAs have different roots, completion is blocked while unexpired
+Trustpoint-issued SPIFFE SVIDs still chain only to the retiring root. The blocker shows their count,
+holders, and latest expiry. An audited emergency reason is required to remove the old root early;
+externally issued or otherwise untracked certificates are not included in the dependency count.
+For emergency removal, send a nonempty `emergency_reason` to
+`POST /api/ca-rollovers/{id}/complete/`. The audit records the operator, time and reason.
 
 ### Cancelled
 

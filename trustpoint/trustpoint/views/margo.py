@@ -5,31 +5,20 @@
 
 from __future__ import annotations
 
-import base64
 import hashlib
-import json
 import time
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from cryptography import x509
-from cryptography.exceptions import UnsupportedAlgorithm
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ec, mldsa, rsa
 from django.conf import settings
-from django.db import transaction
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils.cache import get_conditional_response
 from django.views.decorators.http import require_safe
-from jwt.algorithms import ECAlgorithm, RSAAlgorithm
-from jwt.exceptions import InvalidKeyError
-from trustpoint_core.oid import PublicKeyAlgorithmOid
 
 from pki.models.domain import DomainModel
-from pki.services.ca_chain import require_ca_signer, root_anchor
-from pki.services.ca_rollover import CaRolloverService
+from pki.services.trust_bundle import publish_bundle
 from util.client_address import client_address
 from util.rate_limit import increment_counter_below
 
@@ -53,40 +42,6 @@ def _published_domain(request: HttpRequest, slug: str, *, spiffe: bool = False) 
     )
 
 
-def _domain_anchors(domain: DomainModel) -> list[x509.Certificate]:
-    ca = domain.issuing_ca
-    if ca is None:
-        msg = 'The domain has no issuing CA.'
-        raise ValueError(msg)
-    rollover = CaRolloverService.get_rollovers_distributing_trust({ca.pk}).get(ca.pk)
-    anchors = [root_anchor(ca)]
-    if rollover is not None and rollover.new_issuing_ca is not None:
-        anchors.append(root_anchor(rollover.new_issuing_ca))
-    return list(dict.fromkeys(anchors))
-
-
-def _anchor_jwk(certificate: x509.Certificate) -> dict[str, object]:
-    require_ca_signer(certificate)
-    public_key = certificate.public_key()
-    jwk: dict[str, object]
-    if isinstance(public_key, rsa.RSAPublicKey):
-        jwk = RSAAlgorithm.to_jwk(public_key, as_dict=True)
-    elif isinstance(public_key, ec.EllipticCurvePublicKey):
-        jwk = ECAlgorithm.to_jwk(public_key, as_dict=True)
-    elif isinstance(public_key, (mldsa.MLDSA44PublicKey, mldsa.MLDSA65PublicKey, mldsa.MLDSA87PublicKey)):
-        jwk = {
-            'kty': 'AKP',
-            'alg': PublicKeyAlgorithmOid.from_public_key(public_key).verbose_name,
-            'pub': base64.urlsafe_b64encode(public_key.public_bytes_raw()).decode('ascii').rstrip('='),
-        }
-    else:
-        msg = 'Unsupported trust anchor key type.'
-        raise UnsupportedAlgorithm(msg)
-    jwk.pop('key_ops', None)
-    der = certificate.public_bytes(serialization.Encoding.DER)
-    return {**jwk, 'use': 'x509-svid', 'x5c': [base64.b64encode(der).decode('ascii')]}
-
-
 def _rate_limited(request: HttpRequest, endpoint: str) -> HttpResponse | None:
     """Apply the shared per-client fixed-window budget to a trust endpoint."""
     limit = int(getattr(settings, 'TRUSTPOINT_MARGO_RATE_PER_MINUTE', 60))
@@ -106,23 +61,6 @@ def _json_response(request: HttpRequest, payload: dict[str, object]) -> HttpResp
     response.headers['ETag'] = etag
     response.headers['Cache-Control'] = 'no-cache'
     return get_conditional_response(request, etag=etag, response=response) or response
-
-
-def _bundle_sequence(domain: DomainModel, digest: str) -> int:
-    with transaction.atomic():
-        row = (
-            DomainModel.objects.select_for_update()
-            .only('pk', 'margo_bundle_sequence', 'margo_bundle_digest')
-            .get(pk=domain.pk)
-        )
-        if row.margo_bundle_digest == digest:
-            return row.margo_bundle_sequence
-        sequence = row.margo_bundle_sequence + 1
-        DomainModel.objects.filter(pk=row.pk).update(
-            margo_bundle_sequence=sequence,
-            margo_bundle_digest=digest,
-        )
-        return sequence
 
 
 @require_safe
@@ -151,20 +89,7 @@ def bundle(request: HttpRequest, slug: str, *, spiffe: bool = False) -> HttpResp
         return limited
     domain = _published_domain(request, slug, spiffe=spiffe)
     try:
-        keys = [_anchor_jwk(certificate) for certificate in _domain_anchors(domain)]
-    except (
-        ValueError,
-        x509.ExtensionNotFound,
-        x509.DuplicateExtension,
-        InvalidKeyError,
-        UnsupportedAlgorithm,
-    ) as exc:
-        # A partial bundle would replace the client's complete set of anchors.
+        payload = publish_bundle(domain)
+    except ValueError as exc:
         raise Http404 from exc
-    bundle: dict[str, object] = {
-        'keys': keys,
-        'spiffe_refresh_hint': settings.TRUSTPOINT_MARGO_REFRESH_HINT,
-    }
-    canonical = json.dumps(bundle, sort_keys=True, separators=(',', ':')).encode()
-    sequence = _bundle_sequence(domain, hashlib.sha256(canonical).hexdigest())
-    return _json_response(request, {'spiffe_sequence': sequence, **bundle})
+    return _json_response(request, payload)

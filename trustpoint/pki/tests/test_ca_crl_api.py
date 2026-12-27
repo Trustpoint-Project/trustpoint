@@ -301,7 +301,9 @@ def test_rollover_transitions_and_audit(api, ca, lab_config):
     assert CaModel.objects.count() == count
     url = f'/api/ca-rollovers/{rollover.pk}/'
     assert api.post(url + 'transition/').status_code == 409
-    assert api.post(url + 'start/').status_code == 200
+    started = api.post(url + 'start/')
+    assert started.status_code == 200
+    assert started.json()['transition_gates']['ready'] is True
     assert api.post(url + 'start/').status_code == 409
     assert api.post(url + 'transition/').status_code == 200
     assert api.post(url + 'complete/').status_code == 200
@@ -309,6 +311,27 @@ def test_rollover_transitions_and_audit(api, ca, lab_config):
     assert rollover.state == CaRolloverState.COMPLETED
     assert AuditLog.objects.filter(operation_type=AuditLog.OperationType.CA_ROLLOVER_COMPLETED).exists()
     assert api.patch(url, {'state': 'planned'}, format='json').status_code == 405
+
+
+def test_rollover_api_reports_wait_and_confirmation(api, domain_instance, second_issuing_ca_model):
+    """Expose pending distribution checks and operator confirmation through the API."""
+    domain = domain_instance['domain']
+    domain.spiffe_bundle_enabled = True
+    domain.save()
+    rollover = CaRolloverModel.objects.create(
+        old_issuing_ca=domain.issuing_ca, new_issuing_ca=second_issuing_ca_model,
+        strategy_type=CaRolloverStrategyType.IMPORT_CA,
+    )
+    rollover.start()
+    url = f'/api/ca-rollovers/{rollover.pk}/'
+    response = api.post(url + 'transition/')
+    assert response.status_code == 409
+    assert 'three refresh hints' in response.json()['detail']
+    confirmed = api.post(url + 'confirm-unmanaged-consumers/')
+    assert confirmed.status_code == 200
+    gates = confirmed.json()['transition_gates']
+    assert gates['unmanaged_confirmed'] and gates['unmanaged_confirmed_by']
+    assert gates['ready_at'] and not gates['ready']
 
 
 def test_rollover_cancel(api, ca):
@@ -639,7 +662,7 @@ def test_ca_api_openapi_contract():
     assert 'patch' not in paths['/api/issuing-cas/{id}/']
     assert 'post' in paths['/api/crls/']
     assert 'get' in paths['/api/crls/{id}/download/']
-    assert 'post' in paths['/api/ca-rollovers/{id}/complete/']
+    assert 'requestBody' in paths['/api/ca-rollovers/{id}/complete/']['post']
 
 
 def test_public_crl_url_name_is_preserved():

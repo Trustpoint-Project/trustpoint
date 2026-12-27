@@ -6,15 +6,18 @@
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 from typing import TYPE_CHECKING, cast
 
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
+from management.models import AuditLog
 from pki.models import CaModel
 from pki.models.ca_rollover import CaRolloverModel, CaRolloverState, CaRolloverStrategyType
 from pki.rollover.registry import rollover_registry
@@ -24,16 +27,28 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from django import forms
+    from django.contrib.auth.models import AnonymousUser
     from django.db.models import QuerySet
 
+    from agents.models import AgentAssignedProfile
+    from pki.models.domain import DomainModel
     from pki.rollover.base import RolloverStrategy
     from users.models import TrustpointUser
 
 logger = logging.getLogger(__name__)
+_SPIFFE_PROFILE_NAMES = ('spiffe_x509_svid', 'margo_wfm', 'margo_wfm_client')
 
 
 class CaRolloverError(Exception):
     """Raised when a CA rollover operation fails."""
+
+
+class RolloverBlockedError(CaRolloverError):
+    """An actionable lifecycle blocker that may be displayed to operators."""
+
+
+class TransitionPendingError(RolloverBlockedError):
+    """The scheduled cutover must wait for a preparation check."""
 
 
 class CaRolloverService:
@@ -236,11 +251,175 @@ class CaRolloverService:
         logger.info('Rollover %s started.', rollover.pk)
 
     @staticmethod
+    def _spiffe_domains(rollover: CaRolloverModel) -> list[DomainModel]:
+        domains = list(
+            rollover.old_issuing_ca.domains.filter(Q(spiffe_enabled=True) | Q(spiffe_bundle_enabled=True)).order_by(
+                'unique_name'
+            )
+        )
+        if domains and rollover.new_issuing_ca is not None:
+            try:
+                if root_anchor(rollover.old_issuing_ca) == root_anchor(rollover.new_issuing_ca):
+                    return []
+            except ValueError as exc:
+                raise CaRolloverError(str(exc)) from exc
+        return domains
+
+    @staticmethod
+    def _managed_spiffe_consumer_assignments(domains: list[DomainModel]) -> list[AgentAssignedProfile]:
+        from agents.models import AgentAssignedProfile  # noqa: PLC0415
+        from pki.models import IssuedCredentialModel, SpiffeIdentityAssignmentModel  # noqa: PLC0415
+
+        enabled = SpiffeIdentityAssignmentModel.objects.filter(
+            enabled=True, device__domain__in=domains, trust_domain=F('device__domain__unique_name')
+        )
+        issued = IssuedCredentialModel.objects.filter(
+            domain__in=domains,
+            device__domain=F('domain'),
+            credential__certificate__not_valid_after__gt=timezone.now(),
+            credential__certificate__revoked_certificate__isnull=True,
+            credential__certificate__subject_alternative_name_extension__subject_alt_name__uniform_resource_identifiers__value__startswith='spiffe://',
+        )
+        consumers = {
+            (device_id, name)
+            for records in (enabled, issued)
+            for device_id, unique_name, display_name in records.values_list(
+                'device_id', 'certificate_profile__unique_name', 'certificate_profile__display_name'
+            )
+            for name in (unique_name, display_name)
+            if name
+        }
+        assignments = (
+            AgentAssignedProfile.objects.filter(
+                enabled=True,
+                agent__is_active=True,
+                workflow_definition__is_active=True,
+                agent__device__domain__in=domains,
+            )
+            .select_related('workflow_definition', 'agent__device__domain')
+            .defer('workflow_definition__secrets')
+            .order_by('agent__device__common_name', 'workflow_definition__name')
+        )
+        return [
+            assignment
+            for assignment in assignments
+            if (name := assignment.workflow_definition.certificate_profile_name()) in _SPIFFE_PROFILE_NAMES
+            or (assignment.agent.device_id, name) in consumers
+        ]
+
+    @staticmethod
+    def missing_managed_spiffe_consumer_acks(domains: list[DomainModel]) -> list[str]:
+        """Return managed assignments missing the exact published sequence."""
+        missing: list[str] = []
+        for assignment in CaRolloverService._managed_spiffe_consumer_assignments(domains):
+            device = assignment.agent.device
+            if device is None or device.domain is None:
+                continue
+            domain = device.domain
+            reported = assignment.last_trust_bundle_sequences.get(domain.unique_name)
+            if reported != domain.margo_bundle_sequence or isinstance(reported, bool):
+                missing.append(f'{device.common_name} ({assignment.workflow_definition.name})')
+        return missing
+
+    @staticmethod
+    def get_transition_gates(rollover: CaRolloverModel) -> dict[str, object]:
+        """Return the switch-stage checks visible to operators and the scheduler."""
+        domains = CaRolloverService._spiffe_domains(rollover)
+        wait = timedelta(seconds=3 * settings.TRUSTPOINT_MARGO_REFRESH_HINT)
+        published = [
+            domain.bundle_published_at
+            for domain in domains
+            if domain.bundle_available
+            and domain.bundle_published_at
+            and rollover.started_at
+            and domain.bundle_published_at >= rollover.started_at
+        ]
+        ready_at = max(published) + wait if published and len(published) == len(domains) else None
+        wait_ready = not domains or (ready_at is not None and timezone.now() >= ready_at)
+        missing = CaRolloverService.missing_managed_spiffe_consumer_acks(domains) if domains else []
+        unmanaged_confirmed = rollover.unmanaged_consumers_confirmed_at is not None
+        return {
+            'spiffe_managed': bool(domains),
+            'wait': wait,
+            'ready_at': ready_at,
+            'wait_ready': wait_ready,
+            'missing_managed_consumers': missing,
+            'unmanaged_confirmed': unmanaged_confirmed,
+            'unmanaged_confirmed_at': rollover.unmanaged_consumers_confirmed_at,
+            'unmanaged_confirmed_by': rollover.unmanaged_consumers_confirmed_by_id,
+            'ready': wait_ready and not missing and (unmanaged_confirmed or not domains),
+        }
+
+    @staticmethod
     @transaction.atomic
-    def finalize_rollover(rollover: CaRolloverModel) -> None:
+    def confirm_unmanaged_consumers(
+        rollover: CaRolloverModel,
+        *,
+        actor: TrustpointUser | AnonymousUser | None = None,
+    ) -> CaRolloverModel:
+        """Record that an operator reviewed and accepted unmanaged trust consumers."""
+        rollover.refresh_from_db(from_queryset=CaRolloverModel.objects.select_for_update())
+        if rollover.state != CaRolloverState.PREPARATION:
+            msg = f'Cannot confirm consumers for rollover in state {rollover.get_state_display()}.'
+            raise CaRolloverError(msg)
+        rollover.unmanaged_consumers_confirmed_at = timezone.now()
+        confirmed_by = (
+            cast('TrustpointUser | None', actor)
+            if actor is not None and getattr(actor, 'is_authenticated', False)
+            else None
+        )
+        rollover.unmanaged_consumers_confirmed_by = confirmed_by
+        rollover.save(update_fields=['unmanaged_consumers_confirmed_at', 'unmanaged_consumers_confirmed_by'])
+        AuditLog.create_entry(
+            operation_type=AuditLog.OperationType.CA_ROLLOVER_CONSUMERS_CONFIRMED,
+            target=rollover,
+            target_display=f'CA Rollover: {rollover.old_issuing_ca} → {rollover.new_issuing_ca}',
+            actor=confirmed_by,
+        )
+        return rollover
+
+    @staticmethod
+    @transaction.atomic
+    def transition_rollover(rollover: CaRolloverModel) -> None:
+        """Switch issuance after the SPIFFE preparation gates have passed."""
+        rollover.refresh_from_db(from_queryset=CaRolloverModel.objects.select_for_update())
+        gates = CaRolloverService.get_transition_gates(rollover)
+        if gates['spiffe_managed']:
+            if not gates['wait_ready']:
+                ready_at = gates['ready_at']
+                if ready_at is None:
+                    msg = 'Waiting for publication of the prepared SPIFFE trust bundle in every affected domain.'
+                    raise TransitionPendingError(msg)
+                msg = (
+                    'Cannot transition rollover until the new trust bundle has been published for at least '
+                    f'three refresh hints (ready at: {ready_at}).'
+                )
+                raise TransitionPendingError(msg)
+            missing = cast('list[str]', gates['missing_managed_consumers'])
+            if missing:
+                msg = (
+                    'Cannot transition rollover until every managed SPIFFE consumer acknowledges the new '
+                    f'trust bundle. Missing: {", ".join(missing)}.'
+                )
+                raise TransitionPendingError(msg)
+            if not gates['unmanaged_confirmed']:
+                msg = 'Cannot transition rollover until unmanaged trust consumers have been confirmed by an operator.'
+                raise TransitionPendingError(msg)
+        rollover.transition_to_transition()
+
+    @staticmethod
+    @transaction.atomic
+    def finalize_rollover(
+        rollover: CaRolloverModel,
+        *,
+        emergency_reason: str = '',
+        actor: TrustpointUser | AnonymousUser | None = None,
+    ) -> None:
         """Complete the rollover.
 
         :param rollover: The rollover to finalize.
+        :param emergency_reason: Audited reason allowing removal with unexpired SVID dependencies.
+        :param actor: User triggering the finalization, used for emergency audit.
         :raises CaRolloverError: If the rollover cannot be completed.
         """
         rollover.refresh_from_db(from_queryset=CaRolloverModel.objects.select_for_update())
@@ -266,13 +445,32 @@ class CaRolloverService:
 
         spiffe_dependencies = CaRolloverService.get_unexpired_spiffe_dependencies(rollover)
         if spiffe_dependencies:
-            latest = spiffe_dependencies[0]['not_after']
-            holders = ', '.join(sorted({str(item['holder']) for item in spiffe_dependencies}))
-            msg = (
-                f'Cannot finalize rollover while {len(spiffe_dependencies)} unexpired SPIFFE SVID(s) still '
-                f'chain only to the retiring root. Latest expiry: {latest}; holders: {holders}.'
+            reason = emergency_reason.strip()
+            if not reason:
+                latest = spiffe_dependencies[0]['not_after']
+                holders = ', '.join(sorted({str(item['holder']) for item in spiffe_dependencies}))
+                msg = (
+                    f'Cannot finalize rollover while {len(spiffe_dependencies)} unexpired SPIFFE SVID(s) still '
+                    f'chain only to the retiring root. Latest expiry: {latest}; holders: {holders}. '
+                    'Provide an audited emergency reason to remove the old root early.'
+                )
+                raise RolloverBlockedError(msg)
+            rollover.emergency_removal_at = timezone.now()
+            emergency_by = (
+                cast('TrustpointUser | None', actor)
+                if actor is not None and getattr(actor, 'is_authenticated', False)
+                else None
             )
-            raise CaRolloverError(msg)
+            rollover.emergency_removal_by = emergency_by
+            rollover.emergency_removal_reason = reason
+            rollover.save(update_fields=['emergency_removal_at', 'emergency_removal_by', 'emergency_removal_reason'])
+            AuditLog.create_entry(
+                operation_type=AuditLog.OperationType.CA_ROLLOVER_EMERGENCY_REMOVAL,
+                target=rollover,
+                target_display=f'CA Rollover: {rollover.old_issuing_ca} → {rollover.new_issuing_ca}',
+                actor=emergency_by,
+                details={'reason': reason, 'unexpired_spiffe_dependencies': len(spiffe_dependencies)},
+            )
 
         try:
             rollover.complete()

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import re
 import urllib.parse
 import uuid
@@ -20,7 +21,7 @@ from django.db.models.functions import Cast, Coalesce
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.extensions import OpenApiAuthenticationExtension
-from drf_spectacular.utils import OpenApiExample, OpenApiResponse, extend_schema
+from drf_spectacular.utils import OpenApiExample, OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.decorators import action
@@ -404,6 +405,57 @@ class AgentJobsResponseSerializer(serializers.Serializer):  # type: ignore[type-
     )
 
 
+def _validate_sequences(value: object) -> None:
+    if not isinstance(value, dict):
+        msg = 'Expected a mapping of trust domains to sequences.'
+        raise serializers.ValidationError(msg)
+    for domain, sequence in value.items():
+        try:
+            validate_trust_domain(domain)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+        if not isinstance(sequence, int) or isinstance(sequence, bool) or sequence < 0:
+            msg = 'Bundle sequences must be non-negative integers.'
+            raise serializers.ValidationError(msg)
+
+
+@transaction.atomic
+def _merge_bundle_sequences(agent: TrustpointAgent, reports: dict[int, dict[str, int]]) -> None:
+    """Merge reports under row locks, keeping other domains and avoiding unchanged writes."""
+    assignments = (
+        AgentAssignedProfile.objects.select_for_update()
+        .filter(agent=agent, pk__in=reports)
+        .only('last_trust_bundle_sequences')
+        .order_by('pk')
+    )
+    changed = []
+    for assignment in assignments:
+        merged = {**assignment.last_trust_bundle_sequences, **reports[assignment.pk]}
+        if merged != assignment.last_trust_bundle_sequences:
+            assignment.last_trust_bundle_sequences = merged
+            changed.append(assignment)
+    if changed:
+        AgentAssignedProfile.objects.bulk_update(changed, ['last_trust_bundle_sequences'])
+
+
+def _record_reported_bundle_sequences(request: Request, agent: TrustpointAgent) -> None:
+    """Only credit the assignments whose folders the agent actually refreshed."""
+    raw = getattr(request, 'query_params', {}).get('bundle_sequences')
+    if not raw:
+        return
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, TypeError) as exc:
+        msg = 'Invalid bundle_sequences JSON.'
+        raise serializers.ValidationError(msg) from exc
+    if not isinstance(parsed, dict) or any(not re.fullmatch(r'[1-9][0-9]{0,17}', key) for key in parsed):
+        msg = 'bundle_sequences must map assignment IDs to trust domain sequences.'
+        raise serializers.ValidationError(msg)
+    for sequences in parsed.values():
+        _validate_sequences(sequences)
+    _merge_bundle_sequences(agent, {int(key): value for key, value in parsed.items()})
+
+
 @extend_schema(tags=['Agents'])
 class AgentJobsView(LoggerMixin, APIView):
     """Return the list of pending renewal jobs for the authenticated agent."""
@@ -413,6 +465,12 @@ class AgentJobsView(LoggerMixin, APIView):
 
     @extend_schema(
         summary='Poll for pending certificate-renewal jobs',
+        parameters=[
+            OpenApiParameter(
+                'bundle_sequences',
+                description='Installed sequences by assignment ID as JSON, e.g. {"42":{"plant.example":3}}.',
+            )
+        ],
         description=(
             'Returns all enabled AgentAssignedProfile records that are due for renewal '
             '(next_certificate_update ≤ now).  The agent authenticates with its '
@@ -469,6 +527,7 @@ class AgentJobsView(LoggerMixin, APIView):
         agent: TrustpointAgent = request.user  # type: ignore[assignment]
 
         TrustpointAgent.objects.filter(pk=agent.pk).update(last_seen_at=timezone.now())
+        _record_reported_bundle_sequences(request, agent)
 
         now = timezone.now()
 
@@ -616,7 +675,7 @@ class AgentJobResultRequestSerializer(serializers.Serializer):  # type: ignore[t
     trust_bundle_sequences = serializers.DictField(
         required=False,
         default=dict,
-        child=serializers.IntegerField(min_value=0),
+        validators=[_validate_sequences],
         help_text='Installed trust bundle sequence per trust domain.',
     )
 
@@ -627,15 +686,6 @@ class AgentJobResultRequestSerializer(serializers.Serializer):  # type: ignore[t
             msg = 'observed_certificate_sha256 must be 64 hexadecimal characters.'
             raise serializers.ValidationError(msg)
         return normalized
-
-    def validate_trust_bundle_sequences(self, value: dict[str, int]) -> dict[str, int]:
-        """Ensure trust bundle sequence keys are valid SPIFFE trust domains."""
-        for trust_domain in value:
-            try:
-                validate_trust_domain(trust_domain)
-            except ValueError as exc:
-                raise serializers.ValidationError(str(exc)) from exc
-        return value
 
 
 class AgentJobResultResponseSerializer(serializers.Serializer):  # type: ignore[type-arg]
@@ -709,6 +759,7 @@ class AgentJobResultView(LoggerMixin, APIView):
             ),
         ],
     )
+    @transaction.atomic
     def post(self, request: Request) -> Response:  # noqa: PLR0911 - explicit HTTP error responses.
         """Process a job result posted by the authenticated agent."""
         if not AgentSecurity.is_agent_protocol_permitted():
@@ -784,7 +835,6 @@ class AgentJobResultView(LoggerMixin, APIView):
             profile.failure_count = 0
             profile.last_observed_certificate_fingerprint = observed_fingerprint
             profile.last_observed_spiffe_id = observed_spiffe_id
-            profile.last_trust_bundle_sequences = trust_bundle_sequences
             profile.last_reload_verified = reload_verified
             next_update = next_update_after_success(profile, now)
             profile.next_certificate_update_scheduled = next_update
@@ -802,7 +852,6 @@ class AgentJobResultView(LoggerMixin, APIView):
             failure_count=profile.failure_count,
             last_observed_certificate_fingerprint=profile.last_observed_certificate_fingerprint,
             last_observed_spiffe_id=profile.last_observed_spiffe_id,
-            last_trust_bundle_sequences=profile.last_trust_bundle_sequences,
             last_reload_verified=profile.last_reload_verified,
             next_certificate_update_scheduled=profile.next_certificate_update_scheduled,
             claimed_at=None,
@@ -815,6 +864,8 @@ class AgentJobResultView(LoggerMixin, APIView):
             )
 
         if success:
+            if trust_bundle_sequences:
+                _merge_bundle_sequences(agent, {profile.pk: trust_bundle_sequences})
             self.logger.info(
                 'Agent %s: profile %d (%s) completed successfully at %s, next update: %s',
                 agent.agent_id,

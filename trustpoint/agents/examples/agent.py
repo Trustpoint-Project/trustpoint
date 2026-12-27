@@ -880,7 +880,7 @@ def spiffe_credential_folder(
     return root / f'{safe_profile}-{profile_id}'
 
 
-def refresh_configured_spiffe_bundles(params: PollParams, session: Session) -> dict[str, int]:
+def refresh_configured_spiffe_bundles(params: PollParams, session: Session) -> dict[int, dict[str, int]]:
     """Refresh trust bundles for all deployed SPIFFE credential folders."""
     if params.spiffe is None or not params.spiffe.trust_domain:
         return {}
@@ -894,7 +894,15 @@ def refresh_configured_spiffe_bundles(params: PollParams, session: Session) -> d
     folders = [path for path in root.iterdir() if path.is_dir()]
     if not folders:
         return {}
-    return refresh_spiffe_trust_bundle(params, session, folders, params.spiffe.trust_domain)
+    sequences = refresh_spiffe_trust_bundle(params, session, folders, params.spiffe.trust_domain)
+    reports = {}
+    for folder in folders:
+        marker = folder / '.trustpoint-assignment'
+        if marker.is_file():
+            assignment = marker.read_text(encoding='ascii').strip()
+            if re.fullmatch(r'[1-9][0-9]{0,17}', assignment):
+                reports[int(assignment)] = sequences
+    return reports
 
 
 def enroll_initial(profile: AgentProfile, args: argparse.Namespace) -> ActiveCredential:
@@ -952,10 +960,19 @@ def cert_header_value(cert_path: Path) -> str:
     return urllib.parse.quote(cert_pem)
 
 
-def fetch_jobs(params: PollParams, session: Session, cert_pem_urlencoded: str) -> tuple[int, list[dict[str, Any]]]:
+def fetch_jobs(
+    params: PollParams,
+    session: Session,
+    cert_pem_urlencoded: str,
+    *,
+    bundle_sequences: dict[int, dict[str, int]] | None = None,
+) -> tuple[int, list[dict[str, Any]]]:
     """Fetch certificate renewal jobs from Trustpoint."""
     jobs_url = join_url(params.base_url, '/api/agents/jobs/')
     LOG.info('fetching jobs', extra={'url': jobs_url})
+    request_extra: dict[str, Any] = {}
+    if bundle_sequences:
+        request_extra['params'] = {'bundle_sequences': json.dumps(bundle_sequences, separators=(',', ':'))}
     response = request_with_retries(
         session,
         'GET',
@@ -964,6 +981,7 @@ def fetch_jobs(params: PollParams, session: Session, cert_pem_urlencoded: str) -
         max_retries=params.max_retries,
         initial_backoff=params.initial_backoff,
         max_backoff=params.max_backoff,
+        **request_extra,
     )
     require_success(response, 'job fetch')
     data = response_json_object(response, 'job fetch')
@@ -1044,6 +1062,7 @@ def _deliver_spiffe_result(  # noqa: PLR0913 - explicit delivery inputs for one 
         bundle_url if isinstance(bundle_url, str) else '',
     )
     write_spiffe_credential_bundle(folder, key_path, cert_path, enrollment)
+    atomic_write_text(folder / '.trustpoint-assignment', str(profile_id), 0o600)
     _run_service_hook(reload_command, 'reload command')
     _run_service_hook(verify_command, 'reload verification')
     return JobResult(
@@ -1312,12 +1331,18 @@ def poll_once(params: PollParams) -> int:
     # credential that authenticated the poll; the next cycle uses the new files.
     session = mtls_session(params)
     cert_pem_urlencoded = cert_header_value(params.active_credential.cert_path)
+    bundle_sequences: dict[int, dict[str, int]] = {}
     if params.spiffe is not None and params.spiffe.trust_domain:
         try:
-            refresh_configured_spiffe_bundles(params, session)
+            bundle_sequences = refresh_configured_spiffe_bundles(params, session)
         except Exception:
             LOG.exception('independent SPIFFE trust bundle refresh failed')
-    poll_interval, jobs = fetch_jobs(params, session, cert_pem_urlencoded)
+    poll_interval, jobs = fetch_jobs(
+        params,
+        session,
+        cert_pem_urlencoded,
+        bundle_sequences=bundle_sequences or None,
+    )
 
     for job in jobs:
         if _stop_requested:

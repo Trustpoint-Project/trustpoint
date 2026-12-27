@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import TYPE_CHECKING
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.db.models import Q
@@ -77,6 +78,7 @@ class DomainModel(models.Model):
         help_text=_('Publish this domain trust anchors for SPIFFE consumers.'),
     )
 
+    bundle_published_at = models.DateTimeField(null=True, editable=False)
     margo_bundle_sequence = models.PositiveBigIntegerField(default=0, editable=False)
     margo_bundle_digest = models.CharField(max_length=64, default='', editable=False)
 
@@ -104,11 +106,23 @@ class DomainModel(models.Model):
     def save(self, **kwargs: Any) -> None:
         """Save the Domain model and add default certificate profiles."""
         self.clean()
+        fields = kwargs.get('update_fields')
+        if (
+            fields is None or {'is_active', 'spiffe_bundle_enabled'}.intersection(fields)
+        ) and not self.bundle_available:
+            self.bundle_published_at = None
+            if fields is not None:
+                kwargs['update_fields'] = {*fields, 'bundle_published_at'}
         is_new_instance = not self.pk
         super().save(**kwargs)
         if is_new_instance:
             self._add_default_profiles()
         self._ensure_domain_credential_profile_allowed()
+
+    @property
+    def bundle_available(self) -> bool:
+        """Return whether this domain has an active public trust bundle endpoint."""
+        return self.is_active and (self.spiffe_bundle_enabled or self.unique_name in settings.TRUSTPOINT_MARGO_DOMAINS)
 
     def get_domain_credential_profile(self) -> CertificateProfileModel:
         """Get the certificate profile used for domain credentials."""
