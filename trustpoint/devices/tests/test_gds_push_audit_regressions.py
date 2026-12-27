@@ -317,6 +317,14 @@ def test_invalid_mapping_id_does_not_500(admin_client, gds_device):
     assert response.status_code == 302
 
 
+def test_delete_page_removes_device(admin_client, gds_device):
+    """PostgreSQL must accept the row lock although the domain join is an outer join."""
+    response = admin_client.post(reverse('devices:devices_device_delete'), {'pks': str(gds_device.pk)})
+
+    assert response.status_code == 302
+    assert not DeviceModel.objects.filter(pk=gds_device.pk).exists()
+
+
 def test_gds_failure_notification_reopens_after_recovery(gds_device):
     """A recovered device resolves the alert; a new failure reopens it."""
     config = gds_device.opc_ua_gds_push_config

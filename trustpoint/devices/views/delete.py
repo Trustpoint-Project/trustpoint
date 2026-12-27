@@ -137,7 +137,7 @@ class AbstractBulkDeleteView(
         deleted_count = 0
         try:
             with transaction.atomic():
-                devices_to_delete = list(self.queryset.select_for_update())
+                devices_to_delete = list(self.queryset.select_for_update(of=('self',)))
                 deleted_count = len(devices_to_delete)
                 TrustpointAgent.objects.filter(device__in=self.queryset).delete()
                 self.queryset.delete()
