@@ -305,7 +305,10 @@ class RolloverActionView(UserPermissionRequiredMixin, LoginRequiredMixin, View):
         _ensure_strategies_loaded()
         issuing_ca = get_object_or_404(CaModel, pk=pk)
         rollover = get_object_or_404(CaRolloverModel, pk=rollover_pk, old_issuing_ca_id=pk)
-        return render(request, self.template_name, {'issuing_ca': issuing_ca, 'rollover': rollover})
+        context: dict[str, object] = {'issuing_ca': issuing_ca, 'rollover': rollover}
+        if self.operation_type == AuditLog.OperationType.CA_ROLLOVER_COMPLETED:
+            context['spiffe_dependencies'] = CaRolloverService.get_unexpired_spiffe_dependencies(rollover)
+        return render(request, self.template_name, context)
 
     @transaction.atomic
     def post(self, request: HttpRequest, pk: int, rollover_pk: int) -> HttpResponse:

@@ -9,6 +9,20 @@
     <p>
         {% trans 'You are about to complete the CA rollover. The old CA will be deactivated and will no longer issue new certificates.' %}
     </p>
+    {% if spiffe_dependencies %}
+        <div class="alert alert-warning">
+            <strong>{% trans 'SPIFFE dependency warning' %}:</strong>
+            {% blocktranslate count counter=spiffe_dependencies|length %}
+                {{ counter }} unexpired SPIFFE SVID still chains only to the retiring root.
+            {% plural %}
+                {{ counter }} unexpired SPIFFE SVIDs still chain only to the retiring root.
+            {% endblocktranslate %}
+            {% trans 'Completing the rollover will be blocked until they renew or expire.' %}
+            <div class="small mt-2">
+                {% trans 'Latest expiry' %}: {{ spiffe_dependencies.0.not_after|date:"Y-m-d H:i:s e" }}
+            </div>
+        </div>
+    {% endif %}
 {% endblock %}
 
 {% block rollover_details %}

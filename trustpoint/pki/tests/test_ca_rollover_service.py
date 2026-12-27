@@ -5,14 +5,17 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.core.management import call_command
 from django.utils import timezone
 
-from pki.models import CaModel
+from pki.models import CaModel, CertificateModel, CertificateProfileModel, SpiffeIdentityAssignmentModel
 from pki.models.ca_rollover import CaRolloverModel, CaRolloverState, CaRolloverStrategyType
 from pki.services.ca_rollover import CaRolloverError, CaRolloverService
+from pki.tests.credential_helpers import issue_test_credential
 
 
 class TestCaRolloverServicePlan:
@@ -272,6 +275,52 @@ class TestCaRolloverServiceFinalize:
 
         domain.refresh_from_db()
         assert domain.issuing_ca == second_issuing_ca_model
+
+    def test_finalize_blocks_until_unexpired_spiffe_svid_expires(
+        self,
+        domain_instance: dict[str, object],
+        device_instance: dict[str, object],
+        second_issuing_ca_model: CaModel,
+    ) -> None:
+        """Completion is blocked while an unexpired SPIFFE SVID depends on the retiring root."""
+        import pki.rollover.import_ca  # noqa: F401
+
+        domain = domain_instance['domain']
+        device = device_instance['device']
+        old_ca = domain_instance['issuing_ca']
+        domain.spiffe_enabled = True
+        domain.save()
+        call_command('create_default_cert_profiles')
+        profile = CertificateProfileModel.objects.get(unique_name='spiffe_x509_svid')
+        assignment = SpiffeIdentityAssignmentModel.objects.create(
+            device=device,
+            trust_domain=domain.unique_name,
+            path='gateway/gateway-01',
+            certificate_profile=profile,
+        )
+        credential = issue_test_credential(device, 'spiffe_x509_svid')
+        rollover = CaRolloverModel.objects.create(
+            old_issuing_ca=old_ca,
+            new_issuing_ca=second_issuing_ca_model,
+            state=CaRolloverState.PLANNED,
+            strategy_type=CaRolloverStrategyType.IMPORT_CA,
+        )
+        rollover.start()
+        rollover.transition_to_transition()
+
+        with pytest.raises(CaRolloverError, match='unexpired SPIFFE'):
+            CaRolloverService.finalize_rollover(rollover)
+        dependencies = CaRolloverService.get_unexpired_spiffe_dependencies(rollover)
+        assert dependencies
+        assert dependencies[0]['spiffe_id'] == assignment.spiffe_id
+        assert dependencies[0]['holder'] == device.common_name
+
+        CertificateModel.objects.filter(pk=credential.credential.certificate.pk).update(
+            not_valid_after=timezone.now() - timedelta(seconds=1)
+        )
+        CaRolloverService.finalize_rollover(rollover)
+        rollover.refresh_from_db()
+        assert rollover.state == CaRolloverState.COMPLETED
 
     def test_finalize_wrong_state(self, issuing_ca_model, second_issuing_ca_model):
         """Test that finalizing from PLANNED raises an error."""
