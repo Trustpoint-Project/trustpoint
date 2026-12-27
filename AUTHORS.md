@@ -50,6 +50,7 @@ Full Name is required, all other fields are optional.
 * Ricardo Cristino
 * Rohit Bohara
 * Sven Bergmann <sven.bergmann A achelos.de> - achelos GmbH
+* Yash Verma (Paapiverma)
 
 [^1]: The license text is available under the [Creative Commons Attribution-ShareAlike 3.0 Unported license](https://creativecommons.org/licenses/by-sa/3.0/).
   It is adapted from the [Linux Kernel Developer Certificate Of Origin](https://elinux.org/Developer_Certificate_Of_Origin).
