@@ -66,7 +66,7 @@ def renew_credential(request: HttpRequest, device_id: int, pk: int) -> HttpRespo
         device_id=device_id,
     )
     mode = renewal_mode(credential.credential)
-    if mode is None or credential.credential.certificate is None:
+    if mode is None or credential.credential.certificate is None or credential.renewals.exists():
         raise Http404
     form = _renewal_form(mode, request)
     if request.method == 'POST' and form.is_valid():

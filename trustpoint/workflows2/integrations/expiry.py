@@ -21,7 +21,10 @@ from pki.models import CertificateModel, CrlModel
 from pki.models.truststore import ActiveTrustpointTlsServerCredentialModel
 from util.scheduling import upsert_schedule
 from workflows2.events.triggers import Triggers
-from workflows2.integrations.certificates import emit_certificate_expiring_for_certificate
+from workflows2.integrations.certificates import (
+    emit_certificate_expiring_for_certificate,
+    filter_unemitted_expiring,
+)
 from workflows2.integrations.management import emit_crl_expired, emit_tls_expired
 from workflows2.models import Workflow2Definition
 
@@ -92,7 +95,8 @@ def check_workflow_expiry() -> None:
     now = timezone.now()
     if Triggers.CERTIFICATE_EXPIRING in triggers:
         threshold = now + timedelta(days=config.cert_expiry_warning_days)
-        for cert in monitored_certificates().filter(not_valid_after__gt=now, not_valid_after__lte=threshold).iterator():
+        expiring = monitored_certificates().filter(not_valid_after__gt=now, not_valid_after__lte=threshold)
+        for cert in filter_unemitted_expiring(expiring):
             emit_certificate_expiring_for_certificate(cert)
     if Triggers.CA_CRL_EXPIRED in triggers:
         expired = CrlModel.objects.filter(is_active=True, ca__isnull=False, next_update__lte=now)

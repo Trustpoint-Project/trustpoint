@@ -76,4 +76,5 @@ def test_passwordless_oidc_user_is_sent_to_provider_reauthentication() -> None:
 
     assert response.status_code == 302
     assert 'renew=1' in response['Location']
+    assert not request.user.is_authenticated
     assert request.session[OIDC_REAUTHENTICATION_KEY] == [user.pk, user.oidc_issuer, user.oidc_subject]

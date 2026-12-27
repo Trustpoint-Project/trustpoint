@@ -22,7 +22,10 @@ from management.models import NotificationConfig, NotificationModel, Notificatio
 from management.notifications import create_open_notification
 from pki.models import CertificateModel, IssuedCredentialModel
 from workflows2.events.triggers import Triggers
-from workflows2.integrations.certificates import emit_certificate_expiring_for_certificate
+from workflows2.integrations.certificates import (
+    emit_certificate_expiring_for_certificate,
+    filter_unemitted_expiring,
+)
 from workflows2.integrations.expiry import monitored_certificates
 from workflows2.models import Workflow2Definition
 
@@ -61,12 +64,14 @@ class Command(BaseCommand):
 
         # Device certificates have their own revocation and CA/TLS checks.
         managed_device_certificates = monitored_certificates()
-        expiring_certificates = managed_device_certificates.filter(
-            not_valid_after__lte=expiring_threshold, not_valid_after__gt=current_time
+        expiring_certificates = list(
+            managed_device_certificates.filter(
+                not_valid_after__lte=expiring_threshold, not_valid_after__gt=current_time
+            ).select_related('user_client_certificate__user')
         )
-        expired_certificates = managed_device_certificates.filter(not_valid_after__lte=current_time)
-        expiring_certificates = expiring_certificates.select_related('user_client_certificate__user')
-        expired_certificates = expired_certificates.select_related('user_client_certificate__user')
+        expired_certificates = managed_device_certificates.filter(not_valid_after__lte=current_time).select_related(
+            'user_client_certificate__user'
+        )
 
         self._solve_revoked_certificate_alerts()
         new_status, _ = NotificationStatus.objects.get_or_create(status='NEW')
@@ -104,7 +109,8 @@ class Command(BaseCommand):
                 message_type=NotificationModel.NotificationMessageType.CERT_EXPIRING,
                 new_status=new_status,
             )
-            if emit_expiring_workflows:
+        if emit_expiring_workflows:
+            for cert in filter_unemitted_expiring(expiring_certificates):
                 emit_certificate_expiring_for_certificate(cert)
 
         # Handle expired certificates

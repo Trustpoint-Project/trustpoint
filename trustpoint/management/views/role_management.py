@@ -350,12 +350,13 @@ class RoleViewSet(viewsets.ModelViewSet[Group]):
         had_mcp_access = group_has_mcp_access(serializer.instance)
         with transaction.atomic():
             group = serializer.save()
+            after_snapshot = _role_snapshot(group)
             audit.record_role_definition_changed(
                 role=group,
                 action='updated',
                 actor=_audit_actor(self.request),
                 before=before_snapshot,
-                after=_role_snapshot(group),
+                after=after_snapshot,
             )
             record_mcp_access_permission_change(
                 actor=self.request.user,
@@ -364,7 +365,8 @@ class RoleViewSet(viewsets.ModelViewSet[Group]):
                 after=group_has_mcp_access(group),
                 action='updated',
             )
-            emit_role_event('updated', group, _audit_actor(self.request))
+            if before_snapshot != after_snapshot:
+                emit_role_event('updated', group, _audit_actor(self.request))
 
     def update(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         """Update the role, refusing changes to fixed built-in roles."""

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from django.apps import apps
 from django.conf import settings
 from django.contrib.auth.signals import user_logged_in, user_login_failed
+from django.db import DatabaseError
 from django.db.models.signals import post_save, pre_delete, pre_save
 from django.dispatch import receiver
 from django.utils import timezone
@@ -22,8 +23,10 @@ from management.models.organization import OrganizationModel
 from pki.models import CaModel, CredentialModel, CrlModel, DomainModel
 from pki.models.truststore import ActiveTrustpointTlsServerCredentialModel
 from users.models import TrustpointUser
+from util.client_address import client_address
 from workflows2.events.payloads import serialize_source
 from workflows2.events.triggers import Triggers
+from workflows2.models import Workflow2Definition
 from workflows2.services.dispatch import EventSource, WorkflowDispatchService
 
 if TYPE_CHECKING:
@@ -54,35 +57,19 @@ def _actor(user: Any | None) -> dict[str, Any] | None:
 
 
 def serialize_user(user: Any | None) -> dict[str, Any]:
-    """Return a safe user payload without credentials."""
+    """Return a safe user payload without credentials or profile details."""
     if user is None:
         return {
             'id': None,
             'username': '',
-            'email': '',
-            'first_name': '',
-            'last_name': '',
             'is_active': False,
             'is_admin': False,
-            'role_id': None,
-            'role_name': '',
-            'organization_id': None,
-            'organization_name': '',
         }
-    role = getattr(user, 'role', None)
-    organization = getattr(user, 'organization', None)
     return {
         'id': getattr(user, 'pk', None),
         'username': getattr(user, 'username', '') or '',
-        'email': getattr(user, 'email', '') or '',
-        'first_name': getattr(user, 'first_name', '') or '',
-        'last_name': getattr(user, 'last_name', '') or '',
         'is_active': bool(getattr(user, 'is_active', False)),
         'is_admin': bool(getattr(user, 'is_superuser', False) or getattr(user, 'is_staff', False)),
-        'role_id': getattr(role, 'pk', None) if role is not None else None,
-        'role_name': getattr(role, 'name', '') if role is not None else '',
-        'organization_id': getattr(organization, 'pk', None) if organization is not None else None,
-        'organization_name': str(organization) if organization is not None else '',
     }
 
 
@@ -286,6 +273,15 @@ def _emit_user_event(on: str, user: Any, actor: Any | None = None) -> None:
     _emit(on, {'user': serialize_user(user), 'actor': _actor(actor)}, source)
 
 
+def _trigger_enabled(on: str) -> bool:
+    """Return whether any enabled workflow listens for the trigger."""
+    try:
+        return Workflow2Definition.objects.filter(enabled=True, trigger_on=on).exists()
+    except DatabaseError:
+        logger.exception('Could not check Workflow 2 trigger %s', on)
+        return False
+
+
 def _request_auth_method(request: Any | None) -> str:
     path = getattr(request, 'path', '') if request is not None else ''
     if path.startswith('/api/token'):
@@ -299,6 +295,8 @@ def _request_auth_method(request: Any | None) -> str:
 
 def emit_login_succeeded(user: Any, *, request: Any | None = None, method: str | None = None) -> None:
     """Emit auth.login_succeeded for any human login or token issuance path."""
+    if not _trigger_enabled(Triggers.AUTH_LOGIN_SUCCEEDED):
+        return
     source = EventSource(trustpoint=False, user_id=getattr(user, 'pk', None))
     data = {
         'user': serialize_user(user),
@@ -306,7 +304,7 @@ def emit_login_succeeded(user: Any, *, request: Any | None = None, method: str |
             'username': getattr(user, 'username', '') or '',
             'success': True,
             'method': method or _request_auth_method(request),
-            'ip_address': request.META.get('REMOTE_ADDR', '') if request is not None else '',
+            'ip_address': client_address(request) if request is not None else '',
         },
         'actor': _actor(user),
     }
@@ -321,6 +319,8 @@ def emit_login_failed(
     method: str | None = None,
 ) -> None:
     """Emit auth.login_failed without leaking credentials."""
+    if not _trigger_enabled(Triggers.AUTH_LOGIN_FAILED):
+        return
     user_data = serialize_user(user)
     user_data['username'] = username or user_data['username']
     source = EventSource(trustpoint=user is None, user_id=getattr(user, 'pk', None))
@@ -330,7 +330,7 @@ def emit_login_failed(
             'username': username,
             'success': False,
             'method': method or _request_auth_method(request),
-            'ip_address': request.META.get('REMOTE_ADDR', '') if request is not None else '',
+            'ip_address': client_address(request) if request is not None else '',
         },
         'actor': _actor(user),
     }
@@ -533,6 +533,8 @@ def _on_user_logged_in(sender: Any, request: Any, user: Any, **_kwargs: Any) -> 
 
 @receiver(user_login_failed)
 def _on_user_login_failed(sender: Any, credentials: dict[str, Any], request: Any = None, **_kwargs: Any) -> None:  # noqa: ARG001
+    if not _trigger_enabled(Triggers.AUTH_LOGIN_FAILED):
+        return
     username = str(credentials.get('username') or '').strip()
     user = TrustpointUser.objects.filter(username=username).first() if username else None
     emit_login_failed(username=username, user=user, request=request)

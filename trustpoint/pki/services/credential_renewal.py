@@ -41,6 +41,7 @@ def credential_renewal_modes(credential_ids: list[int]) -> dict[int, RenewalMode
         certificate_id__isnull=False,
         managed_private_key_id__isnull=True,
         certificate__revoked_certificate__isnull=True,
+        issued_credential__renewals__isnull=True,
     )
     modes: dict[int, RenewalMode] = {}
     for pk in eligible.filter(private_key='').values_list('pk', flat=True):
@@ -143,6 +144,12 @@ def renew_issued_credential(
     A replacement issuance is created and linked through ``renewed_from``. The previous
     credential remains active so the operator can install the replacement before revoking it.
     """
+    locked = IssuedCredentialModel.objects.select_for_update().filter(pk=previous.pk).first()
+    if locked is None:
+        raise ValidationError(_('The credential to renew does not exist.'))
+    previous = locked
+    if previous.renewals.exists():
+        raise ValidationError(_('This credential already has a renewal. Renew the replacement instead.'))
     if previous.device_id is None or previous.domain is None:
         raise ValidationError(_('The credential has no device or domain.'))
     domain = previous.domain

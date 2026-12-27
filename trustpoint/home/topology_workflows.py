@@ -5,12 +5,12 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from django.contrib import messages
 from django.contrib.auth.decorators import permission_required
 from django.contrib.auth.models import Group
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
 from django.db.models import Q
@@ -22,6 +22,7 @@ from django.views.decorators.http import require_http_methods
 from django.views.decorators.vary import vary_on_headers
 
 from devices.models import DeviceModel
+from home.filters import parse_pk
 from management.models.organization import OrganizationModel
 from pki.models import CaModel, CredentialModel, DomainModel
 from users.models import TrustpointUser
@@ -43,13 +44,36 @@ if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
 
 
+_SCOPE_PERMISSIONS = {
+    'device': Perm.MANAGE_DEVICES,
+    'domain': Perm.MANAGE_DOMAINS,
+    'ca': Perm.MANAGE_CAS,
+    'user': Perm.MANAGE_USERS,
+    'role': Perm.MANAGE_ROLES,
+    'organization': Perm.MANAGE_ORGANIZATIONS,
+    'tls': Perm.MANAGE_TLS_WEBSERVER_CONFIGURATION,
+}
+
+
+def _ensure_scope_allowed(request: HttpRequest, scope: WorkflowScope | None) -> WorkflowScope | None:
+    """Reject scopes the user cannot manage in their own pages."""
+    if (
+        scope is not None
+        and scope.kind in _SCOPE_PERMISSIONS
+        and not request.user.has_perm(_SCOPE_PERMISSIONS[scope.kind])
+    ):
+        raise PermissionDenied
+    return scope
+
+
 def _resolve_scope_target(raw_target: str) -> WorkflowScope | None:
     if raw_target == 'trustpoint':
         return WorkflowScope(kind='trustpoint', pk=None, name='Trustpoint')
     kind, _sep, raw_pk = raw_target.partition(':')
-    if not raw_pk.isdecimal():
+    pk = parse_pk(raw_pk)
+    if pk is None:
         return None
-    return _resolve_scope_kind(kind, int(raw_pk))
+    return _resolve_scope_kind(kind, pk)
 
 
 def _resolve_scope_kind(kind: str, pk: int) -> WorkflowScope | None:
@@ -84,16 +108,17 @@ def _resolve_scope(request: HttpRequest) -> WorkflowScope | None:
     kind = request.GET.get('scope') or request.POST.get('scope') or ''
     if not kind:
         target = request.GET.get('target') or request.POST.get('target') or ''
-        return _resolve_scope_target(target) if target else None
+        return _ensure_scope_allowed(request, _resolve_scope_target(target) if target else None)
     if kind == 'trustpoint':
         return WorkflowScope(kind='trustpoint', pk=None, name='Trustpoint')
     raw_pk = request.GET.get('pk') or request.POST.get('pk') or ''
-    if not raw_pk.isdecimal():
+    pk = parse_pk(raw_pk)
+    if pk is None:
         raise Http404
-    scope = _resolve_scope_kind(kind, int(raw_pk))
+    scope = _resolve_scope_kind(kind, pk)
     if scope is None:
         raise Http404
-    return scope
+    return _ensure_scope_allowed(request, scope)
 
 
 def _return_url(scope: WorkflowScope) -> str:
@@ -115,27 +140,47 @@ def _return_url(scope: WorkflowScope) -> str:
 MAX_SCOPE_TARGETS_PER_KIND = 500
 
 
-def _scope_targets() -> tuple[list[dict[str, str]], bool]:
+def _scope_targets(user: Any) -> tuple[list[dict[str, str]], bool]:
     targets = [{'value': 'trustpoint', 'label': 'Trustpoint (global)'}]
     truncated = False
     limit = MAX_SCOPE_TARGETS_PER_KIND + 1
-    for kind, label, rows in (
-        ('device', 'Device', DeviceModel.objects.order_by('common_name').values_list('pk', 'common_name')[:limit]),
-        ('domain', 'Domain', DomainModel.objects.order_by('unique_name').values_list('pk', 'unique_name')[:limit]),
-        ('ca', 'CA', CaModel.objects.order_by('unique_name').values_list('pk', 'unique_name')[:limit]),
-        ('user', 'User', TrustpointUser.objects.order_by('username').values_list('pk', 'username')[:limit]),
-        ('role', 'Role', Group.objects.order_by('name').values_list('pk', 'name')[:limit]),
+    for kind, label, permission, rows in (
+        (
+            'device',
+            'Device',
+            Perm.MANAGE_DEVICES,
+            DeviceModel.objects.order_by('common_name').values_list('pk', 'common_name')[:limit],
+        ),
+        (
+            'domain',
+            'Domain',
+            Perm.MANAGE_DOMAINS,
+            DomainModel.objects.order_by('unique_name').values_list('pk', 'unique_name')[:limit],
+        ),
+        ('ca', 'CA', Perm.MANAGE_CAS, CaModel.objects.order_by('unique_name').values_list('pk', 'unique_name')[:limit]),
+        (
+            'user',
+            'User',
+            Perm.MANAGE_USERS,
+            TrustpointUser.objects.order_by('username').values_list('pk', 'username')[:limit],
+        ),
+        ('role', 'Role', Perm.MANAGE_ROLES, Group.objects.order_by('name').values_list('pk', 'name')[:limit]),
         (
             'organization',
             'Organization',
+            Perm.MANAGE_ORGANIZATIONS,
             OrganizationModel.objects.order_by('name').values_list('pk', 'name')[:limit],
         ),
     ):
+        if not user.has_perm(permission):
+            continue
         limited_rows = list(rows)
         if len(limited_rows) > MAX_SCOPE_TARGETS_PER_KIND:
             truncated = True
             limited_rows = limited_rows[:MAX_SCOPE_TARGETS_PER_KIND]
         targets.extend({'value': f'{kind}:{pk}', 'label': f'{label}: {name or f"#{pk}"}'} for pk, name in limited_rows)
+    if not user.has_perm(Perm.MANAGE_TLS_WEBSERVER_CONFIGURATION):
+        return targets, truncated
     credentials = list(
         CredentialModel.objects.select_related('certificate')
         .only('pk', 'certificate__common_name')
@@ -252,7 +297,7 @@ def create_workflow(request: HttpRequest) -> HttpResponse:
     group = request.GET.get('group', '')
     templates = workflow_templates_for(scope.kind, group) if scope is not None else workflow_templates()
     triggers = workflow_trigger_options(templates)
-    scope_targets, targets_truncated = _scope_targets() if scope is None else ([], False)
+    scope_targets, targets_truncated = _scope_targets(request.user) if scope is None else ([], False)
     return render(
         request,
         'home/topology/workflow_create.html',

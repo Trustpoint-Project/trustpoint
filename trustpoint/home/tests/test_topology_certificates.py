@@ -132,6 +132,19 @@ def test_chain_exception_separate_from_primary(admin_client: Client, paths: dict
     assert 'Primary · Valid' in card.get_text()
 
 
+def test_chain_member_uses_device_expiry_window(admin_client: Client, paths: dict[str, Any]) -> None:
+    """A chain member expiring in 20 days stays valid in the 7-day device window."""
+    now = timezone.now()
+    CertificateModel.objects.filter(pk=paths['shared'].pk).update(
+        not_valid_before=now - timedelta(days=1), not_valid_after=now + timedelta(days=20)
+    )
+    response = admin_client.get(reverse('home:device', args=[paths['device'].pk]))
+    page = BeautifulSoup(response.content, 'html.parser')
+    card = page.select_one(f'#issuance-{paths["issued_credential"].pk} .tp-domain-link')
+    assert 'Chain ·' not in card.get_text()
+    assert 'Primary · Valid' in card.get_text()
+
+
 def test_no_origin_inference(admin_client: Client, paths: dict[str, Any]) -> None:
     """A missing device, primary or chain member cannot widen to another recorded scope."""
     first, second, shared = paths['first'], paths['second'], paths['shared']

@@ -22,6 +22,7 @@ from django.views.decorators.vary import vary_on_headers
 
 from devices.forms import RevokeIssuedCredentialForm
 from devices.models import DeviceModel
+from home.filters import parse_pk
 from management.models import AuditLog
 from pki.models import CaModel, DomainModel, IssuedCredentialModel, RemoteIssuedCredentialModel
 from pki.models.credential import PrimaryCredentialCertificate
@@ -38,9 +39,9 @@ ScopeKind = Literal['device', 'domain', 'ca']
 def _resolve_scope(request: HttpRequest) -> tuple[ScopeKind, DeviceModel | DomainModel | CaModel]:
     kind = request.GET.get('scope') or request.POST.get('scope') or ''
     raw_pk = request.GET.get('pk') or request.POST.get('pk') or ''
-    if not raw_pk.isdecimal():
+    pk = parse_pk(raw_pk)
+    if pk is None:
         raise Http404
-    pk = int(raw_pk)
     if kind == 'device':
         return 'device', get_object_or_404(DeviceModel.objects.only('pk', 'common_name'), pk=pk)
     if kind == 'domain':

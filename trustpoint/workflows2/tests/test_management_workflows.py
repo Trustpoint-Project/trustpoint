@@ -140,6 +140,26 @@ def test_legacy_shortcut_without_key_still_blocks_duplicate(admin_client):
     assert Workflow2Definition.objects.count() == before
 
 
+def test_shortcut_scope_requires_related_permission(admin_client, client, django_user_model, device_instance):
+    """A workflow-only operator cannot list or target device scopes."""
+    role = Group.objects.create(name='Workflow only scope test')
+    role.permissions.add(Permission.objects.get(codename='manage_workflows'))
+    user = django_user_model.objects.create_user(username='workflow-scope-test', password='x')
+    user.role = role
+    user.save(update_fields=['role'])
+    client.force_login(user)
+
+    page = client.get(reverse('home:new_workflow'))
+    assert page.status_code == 200
+    assert f'device:{device_instance["device"].pk}' not in page.content.decode()
+
+    denied = client.post(
+        f'{reverse("home:new_workflow")}?scope=device&pk={device_instance["device"].pk}',
+        {'template': 'approval_enrollment'},
+    )
+    assert denied.status_code == 403
+
+
 def test_central_shortcut_lists_all_options(admin_client):
     """The centralized shortcut page lets the user pick scope and any template."""
     response = admin_client.get(reverse('home:new_workflow'))

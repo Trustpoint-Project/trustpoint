@@ -16,7 +16,3 @@ from django.core.asgi import get_asgi_application
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'trustpoint.settings')
 
 application = get_asgi_application()
-
-from workflows2.integrations.management import emit_system_started_once  # noqa: E402
-
-emit_system_started_once(process='asgi')

@@ -367,6 +367,7 @@ class UserProfileCertificateAuthenticationView(UserProfileMixin, LoggerMixin, Fo
             and not self._has_recent_oidc_reauth()
         ):
             if request.method == 'GET':
+                logout(request)
                 request.session[OIDC_REAUTHENTICATION_KEY] = [user.pk, user.oidc_issuer, user.oidc_subject]
                 return redirect_to_login(request.get_full_path(), f'{reverse("users:oidc_login")}?renew=1')
             return redirect('users:profile_certificate_authentication')

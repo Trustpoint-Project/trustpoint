@@ -97,6 +97,9 @@ def test_renew_generated_key_credential(
         admin_client.get(f'/home/topology/devices/{device.pk}/issuances/{replacement.pk}/').content, 'html.parser'
     )
     assert f'Renews credential · #{old.pk}' in issued_page.get_text(' ', strip=True)
+    repeated = admin_client.post(url, {'key_mode': key_mode})
+    assert repeated.status_code == HTTPStatus.NOT_FOUND
+    assert IssuedCredentialModel.objects.filter(renewed_from=old).count() == 1
 
 
 @pytest.mark.parametrize('change', ['alias', 'subject', 'san'])

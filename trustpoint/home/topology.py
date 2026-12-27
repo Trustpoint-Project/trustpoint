@@ -32,6 +32,7 @@ from pki.models import CaModel, DomainModel, IssuedCredentialModel
 from pki.services.credential_renewal import credential_renewal_modes
 from users.permissions import AppPermissions as Perm
 
+from .filters import parse_pk
 from .templatetags.topology_navigation import topology_navigation
 from .topology_health import DeviceState, attach_paths, credential_cards, device_state_conditions, with_device_state
 from .topology_summaries import DomainSummary, authority_summaries, breakdown, domain_summaries
@@ -273,10 +274,10 @@ def authority(request: HttpRequest, pk: int) -> HttpResponse:
 
 def _focus_result(request: HttpRequest, scope: QuerySet[Any], matches: QuerySet[Any], context: dict[str, Any]) -> None:
     """Resolve a creation result only inside its authorized parent, independently of filtering."""
-    key = request.GET.get('focus', '')
-    if not key.isascii() or not key.isdecimal() or len(key) > len(str(2**63 - 1)) or int(key) >= 2**63:
+    key = parse_pk(request.GET.get('focus', ''))
+    if key is None:
         return
-    selected = scope.filter(pk=int(key)).first()
+    selected = scope.filter(pk=key).first()
     if selected is None:
         return
     context['focus_record'] = selected

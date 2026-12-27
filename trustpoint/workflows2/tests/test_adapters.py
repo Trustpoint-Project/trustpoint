@@ -158,9 +158,11 @@ class RequestsWebhookAdapterTests(SimpleTestCase):
 
     def test_request_connects_to_the_validated_ip_instead_of_resolving_again(self) -> None:
         """A changing DNS answer cannot move a checked request to another address."""
+        hosts: list[str] = []
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:
+                hosts.append(str(self.headers.get('Host', '')))
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/json')
                 self.end_headers()
@@ -189,11 +191,13 @@ class RequestsWebhookAdapterTests(SimpleTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.body, {'ok': True})
+        self.assertEqual(hosts, [f'rebind.invalid:{port}'])
 
     def test_request_returns_non_200_and_preserves_status_code(self) -> None:
-        with patch('util.http.validate_webhook_url', return_value=('93.184.216.34',)), patch(
-            'util.http.requests.Session.request'
-        ) as request_mock:
+        with (
+            patch('util.http.validate_webhook_url', return_value=('93.184.216.34',)),
+            patch('util.http.requests.Session.request') as request_mock,
+        ):
             request_mock.return_value = _build_mock_response(
                 status_code=418,
                 headers={'X-Adapter-Test': '1'},
@@ -214,9 +218,10 @@ class RequestsWebhookAdapterTests(SimpleTestCase):
             request_mock.assert_called_once()
 
     def test_request_falls_back_to_text_when_response_is_not_json(self) -> None:
-        with patch('util.http.validate_webhook_url', return_value=('93.184.216.34',)), patch(
-            'util.http.requests.Session.request'
-        ) as request_mock:
+        with (
+            patch('util.http.validate_webhook_url', return_value=('93.184.216.34',)),
+            patch('util.http.requests.Session.request') as request_mock,
+        ):
             request_mock.return_value = _build_mock_response(
                 status_code=200,
                 headers={'X-Adapter-Test': '1'},

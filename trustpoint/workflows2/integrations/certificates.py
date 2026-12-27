@@ -13,9 +13,12 @@ from django.dispatch import receiver
 from pki.models import CredentialModel, IssuedCredentialModel, RemoteIssuedCredentialModel, RevokedCertificateModel
 from workflows2.events.payloads import build_certificate_snapshot, build_device_snapshot, serialize_source
 from workflows2.events.triggers import Triggers
+from workflows2.models import Workflow2Run
 from workflows2.services.dispatch import EventSource, WorkflowDispatchService
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from pki.models.certificate import CertificateModel
     from pki.models.domain import DomainModel
 
@@ -148,6 +151,26 @@ def emit_certificate_issued_for_record(
     )
 
 
+def _expiring_idempotency_key(certificate: CertificateModel) -> str:
+    """Return the stable key for one certificate validity period."""
+    return f'certificate.expiring:{certificate.pk}:{certificate.not_valid_after.isoformat()}'
+
+
+def filter_unemitted_expiring(certificates: Iterable[CertificateModel]) -> list[CertificateModel]:
+    """Return expiring certificates without an existing run for this period."""
+    items = list(certificates)
+    keys = {_expiring_idempotency_key(certificate): certificate for certificate in items}
+    if not keys:
+        return []
+    emitted = set(
+        Workflow2Run.objects.filter(
+            trigger_on=Triggers.CERTIFICATE_EXPIRING,
+            idempotency_key__in=keys,
+        ).values_list('idempotency_key', flat=True)
+    )
+    return [certificate for key, certificate in keys.items() if key not in emitted]
+
+
 def emit_certificate_expiring_for_certificate(certificate: CertificateModel) -> None:
     """Emit ``certificate.expiring`` once per certificate validity period."""
     record = _resolve_record_for_certificate(certificate)
@@ -158,7 +181,7 @@ def emit_certificate_expiring_for_certificate(certificate: CertificateModel) -> 
         event=event,
         source=source,
         initial_vars={},
-        idempotency_key=f'certificate.expiring:{certificate.pk}:{certificate.not_valid_after.isoformat()}',
+        idempotency_key=_expiring_idempotency_key(certificate),
     )
 
 

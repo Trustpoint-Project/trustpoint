@@ -404,14 +404,6 @@ USER_CONTEXT = ctx(
         title=_('Admin user'),
         group='event.user',
     ),
-    ContextVar('event.user.role_name', 'string', _('Role name of the user.'), title=_('Role'), group='event.user'),
-    ContextVar(
-        'event.user.organization_name',
-        'string',
-        _('Organization of the user.'),
-        title=_('Organization'),
-        group='event.user',
-    ),
 )
 
 ROLE_CONTEXT = ctx(

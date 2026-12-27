@@ -178,6 +178,7 @@ def path_members(
             not_valid_after=cert.not_valid_after,
             revoked=hasattr(cert, 'revoked_certificate'),
             as_of=as_of,
+            expiry_days=DEVICE_EXPIRY_DAYS,
         )
         rank, severity, label = presentation(health)
         paths.setdefault((entry.credential_id, entry.primary_certificate_id), []).append(

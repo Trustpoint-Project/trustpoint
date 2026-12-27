@@ -13,19 +13,41 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+from urllib3.exceptions import ConnectTimeoutError, NewConnectionError
 from urllib3.poolmanager import PoolManager
+from urllib3.util.connection import create_connection
 
 from util.validation import ValidationError as WebhookUrlError
 from util.validation import validate_webhook_url
 
+if TYPE_CHECKING:
+    import socket
+
 MAX_RESPONSE_BYTES = 1_000_000
 READ_CHUNK_BYTES = 65_536
+
+
+def _pinned_new_conn(connection: HTTPConnection, pinned_ip: str) -> socket.socket:
+    """Connect to the checked IP without replacing the connection's original host."""
+    try:
+        return create_connection(
+            (pinned_ip, connection.port),
+            connection.timeout,
+            source_address=connection.source_address,
+            socket_options=connection.socket_options,
+        )
+    except TimeoutError as exc:
+        msg = f'Connection to {connection.host} timed out. (connect timeout={connection.timeout})'
+        raise ConnectTimeoutError(connection, msg) from exc
+    except OSError as exc:
+        msg = f'Failed to establish a new connection: {exc}'
+        raise NewConnectionError(connection, msg) from exc
 
 
 class _PinnedHTTPConnection(HTTPConnection):
@@ -33,7 +55,11 @@ class _PinnedHTTPConnection(HTTPConnection):
 
     def __init__(self, host: str, port: int | None = None, *, pinned_ip: str, **kwargs: Any) -> None:
         super().__init__(host, port, **kwargs)
-        self._dns_host = pinned_ip
+        self._pinned_ip = pinned_ip
+
+    def _new_conn(self) -> socket.socket:
+        """Open the TCP socket to the validated address."""
+        return _pinned_new_conn(self, self._pinned_ip)
 
 
 class _PinnedHTTPSConnection(HTTPSConnection):
@@ -41,7 +67,11 @@ class _PinnedHTTPSConnection(HTTPSConnection):
 
     def __init__(self, host: str, port: int | None = None, *, pinned_ip: str, **kwargs: Any) -> None:
         super().__init__(host, port, **kwargs)
-        self._dns_host = pinned_ip
+        self._pinned_ip = pinned_ip
+
+    def _new_conn(self) -> socket.socket:
+        """Open the TCP socket to the validated address."""
+        return _pinned_new_conn(self, self._pinned_ip)
 
 
 class _PinnedHTTPConnectionPool(HTTPConnectionPool):
