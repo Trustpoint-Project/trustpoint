@@ -34,6 +34,7 @@ from agents.security import AgentSecurity
 from devices.models import DeviceModel
 from devices.views.device_api import CanManageDevices
 from management.models import AuditLog
+from pki.util.spiffe import validate_trust_domain
 from request.request_validator.http_req import TrustedProxyHeadersValidation
 from trustpoint.logger import LoggerMixin
 
@@ -67,6 +68,62 @@ class AgentCertificateAuthenticationScheme(OpenApiAuthenticationExtension):  # t
 
 _SECRET_PLACEHOLDER = re.compile(r'\{\{\s*secret:([A-Za-z0-9_.-]+)\s*\}\}')
 _PLACEHOLDER = re.compile(r'\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}')
+_FINGERPRINT_RE = re.compile(r'[0-9A-Fa-f]{64}')
+
+
+def _profile_requires_spiffe_ack(profile: AgentAssignedProfile) -> bool:
+    """Return whether this assignment uses an SPIFFE identity certificate profile."""
+    from pki.models import CertificateProfileModel  # noqa: PLC0415
+
+    profile_name = profile.workflow_definition.certificate_profile_name()
+    certificate_profile = CertificateProfileModel.objects.filter(
+        Q(unique_name=profile_name) | Q(display_name=profile_name)
+    ).first()
+    if certificate_profile is None:
+        return False
+    return (
+        certificate_profile.unique_name == 'spiffe_x509_svid'
+        or certificate_profile.spiffe_assignments.filter(enabled=True).exists()
+    )
+
+
+def _resolve_success(
+    profile: AgentAssignedProfile,
+    data: dict[str, Any],
+    *,
+    success: bool,
+    error_message: str,
+) -> tuple[bool, str]:
+    if not success:
+        return False, error_message
+    observed_error = _validate_observed_success(profile, data)
+    if observed_error is None:
+        return True, ''
+    return False, observed_error
+
+
+def _validate_observed_success(profile: AgentAssignedProfile, data: dict[str, Any]) -> str | None:
+    """Return an error when a reported success does not match the issued certificate."""
+    if data.get('reload_verified') is False:
+        return 'Job success cannot be recorded when reload verification failed.'
+    if not _profile_requires_spiffe_ack(profile):
+        return None
+    fingerprint = str(data.get('observed_certificate_sha256', '')).strip().upper()
+    observed_id = str(data.get('observed_spiffe_id', '')).strip()
+    if data.get('reload_verified') is not True or not fingerprint or not observed_id:
+        return 'SPIFFE job success requires reload_verified=true, observed_certificate_sha256 and observed_spiffe_id.'
+    certificate = profile.latest_issued_certificate()
+    if certificate is None or fingerprint != certificate.sha256_fingerprint.upper():
+        return 'Observed certificate fingerprint does not match the issued certificate.'
+    x509_certificate = certificate.get_certificate_serializer().as_crypto()
+    try:
+        san = x509_certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        uris = san.get_values_for_type(x509.UniformResourceIdentifier)
+    except x509.ExtensionNotFound:
+        uris = []
+    if len(uris) != 1 or observed_id != uris[0]:
+        return 'Observed SPIFFE ID does not match the issued certificate.'
+    return None
 
 
 def _parse_client_cert(request: Request) -> x509.Certificate | None:
@@ -512,6 +569,49 @@ class AgentJobResultRequestSerializer(serializers.Serializer):  # type: ignore[t
         allow_null=True,
         help_text='Claim token returned by the jobs endpoint. Required; the result is refused without it.',
     )
+    observed_certificate_sha256 = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default='',
+        max_length=64,
+        help_text='SHA-256 fingerprint of the certificate the service reported serving.',
+    )
+    observed_spiffe_id = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default='',
+        max_length=512,
+        help_text='SPIFFE ID the service reported serving.',
+    )
+    reload_verified = serializers.BooleanField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text='Whether the service reported serving the renewed certificate.',
+    )
+    trust_bundle_sequences = serializers.DictField(
+        required=False,
+        default=dict,
+        child=serializers.IntegerField(min_value=0),
+        help_text='Installed trust bundle sequence per trust domain.',
+    )
+
+    def validate_observed_certificate_sha256(self, value: str) -> str:
+        """Normalize and validate a SHA-256 fingerprint when supplied."""
+        normalized = value.strip().upper()
+        if normalized and not _FINGERPRINT_RE.fullmatch(normalized):
+            msg = 'observed_certificate_sha256 must be 64 hexadecimal characters.'
+            raise serializers.ValidationError(msg)
+        return normalized
+
+    def validate_trust_bundle_sequences(self, value: dict[str, int]) -> dict[str, int]:
+        """Ensure trust bundle sequence keys are valid SPIFFE trust domains."""
+        for trust_domain in value:
+            try:
+                validate_trust_domain(trust_domain)
+            except ValueError as exc:
+                raise serializers.ValidationError(str(exc)) from exc
+        return value
 
 
 class AgentJobResultResponseSerializer(serializers.Serializer):  # type: ignore[type-arg]
@@ -605,6 +705,10 @@ class AgentJobResultView(LoggerMixin, APIView):
         success: bool = serializer.validated_data['success']
         error_message: str = serializer.validated_data.get('error_message', '')
         job_token = serializer.validated_data.get('job_token')
+        observed_fingerprint: str = serializer.validated_data.get('observed_certificate_sha256', '')
+        observed_spiffe_id: str = serializer.validated_data.get('observed_spiffe_id', '')
+        reload_verified = serializer.validated_data.get('reload_verified')
+        trust_bundle_sequences: dict[str, int] = serializer.validated_data.get('trust_bundle_sequences', {})
 
         profile: AgentAssignedProfile | None = (
             AgentAssignedProfile.objects.filter(pk=profile_id)
@@ -642,12 +746,22 @@ class AgentJobResultView(LoggerMixin, APIView):
                 status=status.HTTP_409_CONFLICT,
             )
 
+        success, error_message = _resolve_success(
+            profile,
+            serializer.validated_data,
+            success=success,
+            error_message=error_message,
+        )
         now = timezone.now()
         if success:
             profile.last_certificate_update = now
             profile.last_attempt_at = now
             profile.last_error = ''
             profile.failure_count = 0
+            profile.last_observed_certificate_fingerprint = observed_fingerprint
+            profile.last_observed_spiffe_id = observed_spiffe_id
+            profile.last_trust_bundle_sequences = trust_bundle_sequences
+            profile.last_reload_verified = reload_verified
             next_update = next_update_after_success(profile, now)
             profile.next_certificate_update_scheduled = next_update
         else:
@@ -662,6 +776,10 @@ class AgentJobResultView(LoggerMixin, APIView):
             last_attempt_at=profile.last_attempt_at,
             last_error=profile.last_error,
             failure_count=profile.failure_count,
+            last_observed_certificate_fingerprint=profile.last_observed_certificate_fingerprint,
+            last_observed_spiffe_id=profile.last_observed_spiffe_id,
+            last_trust_bundle_sequences=profile.last_trust_bundle_sequences,
+            last_reload_verified=profile.last_reload_verified,
             next_certificate_update_scheduled=profile.next_certificate_update_scheduled,
             claimed_at=None,
             claim_token=None,
@@ -727,6 +845,10 @@ class AgentAssignedProfileSerializer(serializers.ModelSerializer[AgentAssignedPr
             'last_attempt_at',
             'last_error',
             'failure_count',
+            'last_observed_certificate_fingerprint',
+            'last_observed_spiffe_id',
+            'last_trust_bundle_sequences',
+            'last_reload_verified',
             'created_at',
             'updated_at',
         )

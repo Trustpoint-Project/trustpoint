@@ -131,9 +131,22 @@ Result request:
 {
   "profile_id": 42,
   "success": true,
-  "job_token": "6f3f1e0e-5b8a-4c1f-9f3a-3f1c2b7a9d10"
+  "job_token": "6f3f1e0e-5b8a-4c1f-9f3a-3f1c2b7a9d10",
+  "observed_certificate_sha256": "A1B2...64 lowercase or uppercase hex characters",
+  "observed_spiffe_id": "spiffe://plant.example/gateway/gateway-01",
+  "reload_verified": true,
+  "trust_bundle_sequences": {
+    "plant.example": 3
+  }
 }
 ```
+
+For SPIFFE certificate profiles, a successful result must include
+`reload_verified: true`, the SHA-256 fingerprint of the certificate the
+service reports serving, and the observed SPIFFE ID. Trustpoint compares them
+with the issued certificate and records a failed attempt when they do not
+match. `trust_bundle_sequences` records the installed bundle sequence for each
+trust domain when supplied.
 
 On failure, send `"success": false` and an optional `error_message`. The response
 returns `profile_id`, `last_certificate_update`, and `next_certificate_update`.

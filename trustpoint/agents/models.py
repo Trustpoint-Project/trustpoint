@@ -7,7 +7,10 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
+
+if TYPE_CHECKING:
+    from pki.models.certificate import CertificateModel
 
 import jsonschema
 from django.core.exceptions import ValidationError
@@ -408,6 +411,32 @@ class AgentAssignedProfile(models.Model):
         default=0,
         help_text=_('Consecutive failed attempts. Reset after a successful renewal.'),
     )
+    last_observed_certificate_fingerprint = models.CharField(
+        verbose_name=_('Last Observed Certificate Fingerprint'),
+        max_length=64,
+        blank=True,
+        default='',
+        help_text=_('SHA-256 fingerprint of the certificate the service reported serving.'),
+    )
+    last_observed_spiffe_id = models.CharField(
+        verbose_name=_('Last Observed SPIFFE ID'),
+        max_length=512,
+        blank=True,
+        default='',
+        help_text=_('SPIFFE ID the service reported serving.'),
+    )
+    last_trust_bundle_sequences = models.JSONField(
+        verbose_name=_('Last Trust Bundle Sequences'),
+        default=dict,
+        blank=True,
+        help_text=_('Installed trust bundle sequence per trust domain reported by the agent.'),
+    )
+    last_reload_verified = models.BooleanField(
+        verbose_name=_('Last Reload Verified'),
+        null=True,
+        blank=True,
+        help_text=_('Whether the service reported serving the renewed certificate.'),
+    )
     enabled = models.BooleanField(
         verbose_name=_('Enabled'),
         default=True,
@@ -436,8 +465,8 @@ class AgentAssignedProfile(models.Model):
             return self.last_certificate_update + timedelta(days=self.renewal_threshold_days)
         return timezone.now()
 
-    def certificate_not_after(self) -> datetime | None:
-        """Return the newest issued certificate expiry for this assignment's profile."""
+    def latest_issued_certificate(self) -> CertificateModel | None:
+        """Return the newest issued CertificateModel for this assignment's profile."""
         agent = self.agent
         device = agent.device
         if agent.device_id is None or device is None:
@@ -460,7 +489,12 @@ class AgentAssignedProfile(models.Model):
         )
         if credential is None or credential.credential.certificate is None:
             return None
-        return credential.credential.certificate.not_valid_after
+        return credential.credential.certificate
+
+    def certificate_not_after(self) -> datetime | None:
+        """Return the newest issued certificate expiry for this assignment's profile."""
+        certificate = self.latest_issued_certificate()
+        return certificate.not_valid_after if certificate is not None else None
 
     def next_update_from_certificate(self, now: datetime | None = None) -> datetime | None:
         """Return the expiry-based renewal date, or ``None`` when no certificate exists."""

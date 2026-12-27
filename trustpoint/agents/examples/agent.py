@@ -213,6 +213,10 @@ class JobResult:
     profile_id: int
     success: bool
     error_message: str = ''
+    observed_certificate_sha256: str = ''
+    observed_spiffe_id: str = ''
+    reload_verified: bool | None = None
+    trust_bundle_sequences: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -863,7 +867,22 @@ def execute_renewal_job(
             params.active_credential = ActiveCredential(cert_path=cert_path, key_path=key_path)
             LOG.info('domain credential rotated', extra={'profile_id': profile_id})
 
-        return JobResult(profile_id=profile_id, success=True)
+        observed_certificate = x509.load_pem_x509_certificate(cert_path.read_bytes())
+        observed_spiffe_id = ''
+        try:
+            san = observed_certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+            uris = san.get_values_for_type(x509.UniformResourceIdentifier)
+            if len(uris) == 1:
+                observed_spiffe_id = uris[0]
+        except x509.ExtensionNotFound:
+            pass
+        return JobResult(
+            profile_id=profile_id,
+            success=True,
+            observed_certificate_sha256=observed_certificate.fingerprint(hashes.SHA256()).hex().upper(),
+            observed_spiffe_id=observed_spiffe_id,
+            reload_verified=True,
+        )
 
     except Exception as exc:
         LOG.exception('renewal job failed', extra={'profile_id': profile_id})
@@ -974,6 +993,14 @@ def acknowledge_job(
     }
     if job_token:
         body['job_token'] = job_token
+    if result.observed_certificate_sha256:
+        body['observed_certificate_sha256'] = result.observed_certificate_sha256
+    if result.observed_spiffe_id:
+        body['observed_spiffe_id'] = result.observed_spiffe_id
+    if result.reload_verified is not None:
+        body['reload_verified'] = result.reload_verified
+    if result.trust_bundle_sequences:
+        body['trust_bundle_sequences'] = result.trust_bundle_sequences
     response = request_with_retries(
         session,
         'POST',

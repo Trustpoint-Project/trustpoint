@@ -142,6 +142,16 @@
                                             </div>
                                         {% endif %}
                                     {% endif %}
+                                    {% if assignment.last_observed_spiffe_id %}
+                                        <div class="small text-muted font-monospace">
+                                            {{ assignment.last_observed_spiffe_id }}
+                                        </div>
+                                    {% endif %}
+                                    {% if assignment.last_reload_verified %}
+                                        <span class="badge text-bg-success">
+                                            {% trans "Reload verified" %}
+                                        </span>
+                                    {% endif %}
                                 </td>
 
                                 <td>
