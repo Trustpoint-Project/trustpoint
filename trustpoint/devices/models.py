@@ -123,6 +123,22 @@ class DeviceModel(CustomDeleteActionModel):
         """Delete all issued credentials for this device before deleting the device itself."""
         self.issued_credentials.all().delete()
 
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        """Save the device and disable SPIFFE assignments when its domain changes."""
+        fields = kwargs.get('update_fields')
+        if self._state.adding or (fields is not None and {'domain', 'domain_id'}.isdisjoint(fields)):
+            super().save(*args, **kwargs)
+            return
+        with transaction.atomic():
+            previous_domain_id = (
+                DeviceModel.objects.select_for_update().values_list('domain_id', flat=True).get(pk=self.pk)
+            )
+            super().save(*args, **kwargs)
+            if previous_domain_id != self.domain_id:
+                for assignment in self.spiffe_assignments.select_for_update().filter(enabled=True):
+                    assignment.enabled = False
+                    assignment.save(update_fields=['enabled', 'updated_at'])
+
     @property
     def est_username(self) -> str:
         """Gets the EST username."""

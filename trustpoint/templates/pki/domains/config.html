@@ -58,6 +58,46 @@
                 </div>
 
                 <div class="mb-4">
+                    <div class="form-check mb-2">
+                        <input
+                            class="form-check-input"
+                            type="checkbox"
+                            id="id_spiffe_enabled"
+                            name="spiffe_enabled"
+                            {% if domain.spiffe_enabled %}checked{% endif %}
+                        >
+                        <label class="form-check-label" for="id_spiffe_enabled">
+                            {% trans 'Enable SPIFFE identity issuance' %}
+                        </label>
+                        <div class="form-text">
+                            {% trans 'When enabled, every SPIFFE identity requires an enabled assignment, including Margo identities. When disabled, only the built-in Margo profiles can issue their standard identities.' %}
+                        </div>
+                    </div>
+                    <div class="form-check">
+                        <input
+                            class="form-check-input"
+                            type="checkbox"
+                            id="id_spiffe_bundle_enabled"
+                            name="spiffe_bundle_enabled"
+                            {% if domain.spiffe_bundle_enabled %}checked{% endif %}
+                        >
+                        <label class="form-check-label" for="id_spiffe_bundle_enabled">
+                            {% trans 'Enable SPIFFE trust bundle publication' %}
+                        </label>
+                        <div class="form-text">
+                            {% url 'spiffe-bundle' slug=domain.unique_name as spiffe_bundle_url %}
+                            {% if spiffe_bundle_url %}
+                                {% trans 'Publish the trust bundle publicly over HTTPS at' %}
+                                <code>{{ spiffe_bundle_url }}</code>.
+                            {% else %}
+                                {% trans 'Publication requires a valid SPIFFE trust domain.' %}
+                            {% endif %}
+                            {% trans 'Margo publication is configured separately.' %}
+                        </div>
+                    </div>
+                </div>
+
+                <div class="mb-4">
                     <label for="id_organization" class="form-label">{% trans 'Organization' %}</label>
                     <select class="form-select" id="id_organization" name="organization">
                         <option value="">{% trans 'No organization' %}</option>

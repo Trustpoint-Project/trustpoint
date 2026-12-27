@@ -16,6 +16,7 @@ from django_stubs_ext.db.models import TypedModelMeta
 from trustpoint_core import oid
 
 from pki.util.signature_suite import format_signature_suite
+from pki.util.spiffe import validate_trust_domain
 from util.field import UniqueNameValidator
 
 if TYPE_CHECKING:
@@ -63,6 +64,17 @@ class DomainModel(models.Model):
     is_active = models.BooleanField(
         _('Active'),
         default=True,
+    )
+
+    spiffe_enabled = models.BooleanField(
+        _('SPIFFE issuance'),
+        default=False,
+        help_text=_('Allow assigned SPIFFE identities to be issued in this domain.'),
+    )
+    spiffe_bundle_enabled = models.BooleanField(
+        _('SPIFFE bundle publication'),
+        default=False,
+        help_text=_('Publish this domain trust anchors for SPIFFE consumers.'),
     )
 
     margo_bundle_sequence = models.PositiveBigIntegerField(default=0, editable=False)
@@ -175,6 +187,33 @@ class DomainModel(models.Model):
         ):
             exc_msg = 'The domain credential profile must be a domain credential profile.'
             raise ValidationError(exc_msg)
+        if self.spiffe_enabled or self.spiffe_bundle_enabled:
+            try:
+                validate_trust_domain(self.unique_name)
+            except ValueError as exc:
+                raise ValidationError({'unique_name': str(exc)}) from exc
+        if self.pk:
+            previous = (
+                DomainModel.objects.filter(pk=self.pk)
+                .values('unique_name', 'spiffe_enabled', 'spiffe_bundle_enabled')
+                .first()
+            )
+            if previous and previous['unique_name'] != self.unique_name:
+                from pki.models.spiffe import SpiffeIdentityAssignmentModel  # noqa: PLC0415
+
+                has_assignments = SpiffeIdentityAssignmentModel.objects.filter(
+                    trust_domain=previous['unique_name']
+                ).exists()
+                if (
+                    previous['spiffe_enabled']
+                    or previous['spiffe_bundle_enabled']
+                    or self.spiffe_enabled
+                    or self.spiffe_bundle_enabled
+                    or has_assignments
+                ):
+                    raise ValidationError(
+                        {'unique_name': 'Changing an active trust domain requires an explicit identity migration.'}
+                    )
 
     def get_issuing_ca_or_value_error(self) -> CaModel:
         """Gets the corresponding Issuing CA.

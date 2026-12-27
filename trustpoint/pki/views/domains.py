@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, cast
 
 from django.contrib import messages
-from django.core.exceptions import FieldError, PermissionDenied
+from django.core.exceptions import FieldError, PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Q
 from django.db.models.deletion import ProtectedError
@@ -282,6 +282,14 @@ class DomainConfigView(
         del kwargs
 
         domain: DomainModel = cast('DomainModel', self.get_object())
+
+        domain.spiffe_enabled = request.POST.get('spiffe_enabled') == 'on'
+        domain.spiffe_bundle_enabled = request.POST.get('spiffe_bundle_enabled') == 'on'
+        try:
+            domain.clean()
+        except ValidationError as exc:
+            messages.error(request, ' '.join(exc.messages))
+            return HttpResponseRedirect(reverse('pki:domains-config', kwargs={'pk': domain.pk}))
 
         allowed_profile_data = {
             profile_id: request.POST.get(f'cert_p_alias_{profile_id}', '').strip()

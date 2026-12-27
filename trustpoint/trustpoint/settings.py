@@ -102,6 +102,7 @@ PUBLIC_PATHS = [
     '/.well-known/est',
     '/.well-known/margo',
     '/.well-known/scep',
+    '/.well-known/spiffe/',
     '/rest',
     '/api',
     '/aoki',

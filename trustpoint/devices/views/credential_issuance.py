@@ -8,6 +8,7 @@ import asyncio
 import base64
 import uuid
 from collections.abc import Callable
+from functools import cached_property
 from typing import Any, cast
 
 from cryptography import x509
@@ -46,8 +47,10 @@ from pki.models import IssuedCredentialModel
 from pki.models.ca import CaModel
 from pki.models.cert_profile import CertificateProfileModel
 from pki.models.domain import DomainAllowedCertificateProfileModel
+from pki.models.spiffe import SpiffeIdentityAssignmentModel
 from pki.models.truststore import TruststoreModel, TruststoreOrderModel
 from pki.services.csr import csr_to_request
+from pki.services.spiffe import find_spiffe_assignment
 from request.authorization import ManualAuthorization
 from request.operation_processor.issue_cred import CredentialIssueProcessor
 from request.request_context import ManualCredentialRequestContext, ManualIssuanceMethod
@@ -906,6 +909,11 @@ class AbstractIssueProfileCredentialView(FormErrorMessageMixin, AbstractIssueCre
         """Resolve the profile selected in the issuance URL."""
         return get_object_or_404(CertificateProfileModel, pk=self.kwargs['profile_id'])
 
+    @cached_property
+    def spiffe_assignment(self) -> SpiffeIdentityAssignmentModel | None:
+        """Share the preview lookup within this request. Authorization checks the database again."""
+        return find_spiffe_assignment(self.object, self.profile, self.object.domain)
+
     def get_form_kwargs(self) -> dict[str, Any]:
         """Get form kwargs, including the profile and device/domain for template resolution."""
         kwargs = super().get_form_kwargs()
@@ -913,6 +921,7 @@ class AbstractIssueProfileCredentialView(FormErrorMessageMixin, AbstractIssueCre
         kwargs['profile'] = raw_profile
         kwargs['device'] = self.object
         kwargs['domain'] = self.object.domain
+        kwargs['spiffe_assignment'] = self.spiffe_assignment
         return kwargs
 
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:

@@ -13,6 +13,7 @@ from .models.ca_rollover import CaRolloverModel
 from .models.certificate import CertificateModel
 from .models.credential import CertificateChainOrderModel, CredentialModel
 from .models.devid_registration import DevIdRegistration
+from .models.spiffe import SpiffeIdentityAssignmentModel
 
 
 class IssuedCredentialModelAdmin(admin.ModelAdmin[IssuedCredentialModel]):
@@ -105,6 +106,7 @@ admin.site.register(CaModel, CaModelAdmin)
 admin.site.register(DevIdRegistration, DevIdRegistrationAdmin)
 admin.site.register(IssuedCredentialModel, IssuedCredentialModelAdmin)
 admin.site.register(RemoteIssuedCredentialModel, RemoteIssuedCredentialModelAdmin)
+admin.site.register(SpiffeIdentityAssignmentModel)
 
 
 @admin.register(CaRolloverModel)

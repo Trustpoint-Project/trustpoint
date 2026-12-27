@@ -43,6 +43,8 @@ class DomainSerializer(serializers.ModelSerializer[DomainModel]):
             'organization',
             'issuing_ca',
             'is_active',
+            'spiffe_enabled',
+            'spiffe_bundle_enabled',
             'domain_credential_profile',
         ]
         read_only_fields: ClassVar[list[str]] = ['id']
@@ -61,6 +63,8 @@ class DomainDetailSerializer(serializers.ModelSerializer[DomainModel]):
             'organization',
             'issuing_ca',
             'is_active',
+            'spiffe_enabled',
+            'spiffe_bundle_enabled',
             'domain_credential_profile',
             'created_at',
             'updated_at',

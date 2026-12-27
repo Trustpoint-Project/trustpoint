@@ -1,0 +1,23 @@
+{
+    "type": "cert_profile",
+    "display_name": "SPIFFE X.509 SVID",
+    "credential_type": "application",
+    "subj": {
+        "common_name": {"default": "SPIFFE X.509 SVID"}
+    },
+    "ext": {
+        "basic_constraints": {"ca": false, "critical": true},
+        "key_usage": {"digital_signature": true, "critical": true},
+        "extended_key_usage": {
+            "usages": {"value": ["server_auth", "client_auth"]}
+        },
+        "subject_alternative_name": {
+            "uris": {
+                "value": ["spiffe://{{ domain.unique_name }}/{{ assignment.path }}"],
+                "mutable": false
+            },
+            "critical": true
+        }
+    },
+    "validity": {"days": 1}
+}

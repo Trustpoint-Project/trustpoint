@@ -44,7 +44,13 @@ class Command(BaseCommand):
                 continue
 
             # Set is_default based on profile name
-            is_default = unique_name not in {'issuing_ca', 'user_client', 'margo_wfm', 'margo_wfm_client'}
+            is_default = unique_name not in {
+                'issuing_ca',
+                'user_client',
+                'margo_wfm',
+                'margo_wfm_client',
+                'spiffe_x509_svid',
+            }
 
             defaults = {
                 'profile_json': profile_json,

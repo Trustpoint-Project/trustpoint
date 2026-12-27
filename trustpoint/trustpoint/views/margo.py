@@ -38,14 +38,17 @@ if TYPE_CHECKING:
     from pki.models.ca import CaModel
 
 
-def _published_domain(request: HttpRequest, slug: str) -> DomainModel:
-    if slug not in settings.TRUSTPOINT_MARGO_DOMAINS or not request.is_secure():
+def _published_domain(request: HttpRequest, slug: str, *, spiffe: bool = False) -> DomainModel:
+    if not request.is_secure() or (not spiffe and slug not in settings.TRUSTPOINT_MARGO_DOMAINS):
         raise Http404
     expected_host = urlsplit(settings.TRUSTPOINT_PUBLIC_ORIGIN).netloc.lower().removesuffix(':443')
     if request.get_host().lower().removesuffix(':443') != expected_host:
         raise Http404
+    domains = DomainModel.objects.select_related('issuing_ca__credential')
+    if spiffe:
+        domains = domains.filter(spiffe_bundle_enabled=True)
     return get_object_or_404(
-        DomainModel.objects.select_related('issuing_ca__credential'),
+        domains,
         unique_name=slug,
         is_active=True,
     )
@@ -190,12 +193,12 @@ def discovery(request: HttpRequest, slug: str | None = None) -> HttpResponse:
 
 
 @require_safe
-def bundle(request: HttpRequest, slug: str) -> HttpResponse:
+def bundle(request: HttpRequest, slug: str, *, spiffe: bool = False) -> HttpResponse:
     """Return the public trust anchors from the domain's CA chains."""
     limited = _rate_limited(request, 'bundle')
     if limited is not None:
         return limited
-    domain = _published_domain(request, slug)
+    domain = _published_domain(request, slug, spiffe=spiffe)
     try:
         keys = [_anchor_jwk(certificate) for certificate in _domain_anchors(domain)]
     except (

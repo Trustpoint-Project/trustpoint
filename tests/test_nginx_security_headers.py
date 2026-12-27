@@ -52,7 +52,14 @@ def test_https_requires_browsers_to_stay_on_tls() -> None:
 
 @pytest.mark.parametrize(
     'location',
-    ['/crl/', '/.well-known/cmp/', '/.well-known/est/', '/.well-known/scep/', r'~ ^/\.well-known/margo(/|$)'],
+    [
+        '/crl/',
+        '/.well-known/cmp/',
+        '/.well-known/est/',
+        '/.well-known/spiffe/',
+        '/.well-known/scep/',
+        r'~ ^/\.well-known/margo(/|$)',
+    ],
 )
 def test_unauthenticated_pki_paths_are_rate_limited(location: str) -> None:
     """Public PKI paths use the per-client request limit."""

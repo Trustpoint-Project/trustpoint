@@ -565,6 +565,7 @@ class CertificateIssuanceForm(LoggerMixin, forms.Form):
         *args: Any,
         device: DeviceModel | None = None,
         domain: DomainModel | None = None,
+        spiffe_assignment: Any | None = None,
         **kwargs: Any,
     ) -> None:
         """Initialize the form with a profile.
@@ -575,16 +576,20 @@ class CertificateIssuanceForm(LoggerMixin, forms.Form):
             device: Optional device model for resolving template variables
                 in field initial values (e.g. ``{{ device.rfc_4122_uuid }}``).
             domain: Optional domain model for resolving template variables.
+            spiffe_assignment: Optional SPIFFE assignment for identity template fields.
             **kwargs: Additional keyword arguments passed to parent form
         """
         super().__init__(*args, **kwargs)
         self.profile = profile
+        self.spiffe_assignment = spiffe_assignment
         self.verifier = JSONProfileVerifier(profile)
         self.profile = self.verifier.get_profile()  # Normalize profile to ensure consistent field generation
         field_builder = ProfileBasedFormFieldBuilder(self.profile)
         self.fields = field_builder.build_all_fields()
 
-        template_vars = build_variable_map_from_models(device=device, domain=domain)
+        template_vars = build_variable_map_from_models(
+            device=device, domain=domain, spiffe_assignment=spiffe_assignment
+        )
         if template_vars:
             for field in self.fields.values():
                 if isinstance(field.initial, str):
@@ -622,6 +627,8 @@ class CertificateIssuanceForm(LoggerMixin, forms.Form):
         validated_request = self.verifier.apply_profile_to_request(cert_request)
 
         if request_context is not None:
+            if getattr(request_context, 'spiffe_assignment', None) is None and self.spiffe_assignment is not None:
+                request_context.spiffe_assignment = self.spiffe_assignment
             validated_request = resolve_template_variables(validated_request, request_context)
 
         return JSONCertRequestConverter.from_json(validated_request)
