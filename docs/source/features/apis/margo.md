@@ -18,10 +18,18 @@ the Margo URLs below available for domains on that list.
 
 **Enable SPIFFE identity issuance** requires an enabled assignment for each
 device and application profile, including Margo profiles. Allow the profile in
-the domain and create the assignment in Django admin. Use the domain name as
-the trust domain and a relative path such as `gateway/gateway-01`. The
-`spiffe_x509_svid` profile issues a one-day certificate for that identity.
-Moving a device to another domain disables its assignments.
+the domain and manage assignments on the domain configuration page or in
+Django admin. Use the domain name as the trust domain and a relative
+path such as `gateway/gateway-01`. The `spiffe_x509_svid` profile issues a
+one-day certificate for that identity. Moving a device to another domain
+disables its assignments.
+
+The domain detail page shows assignments and other holders, unexpired SPIFFE
+certificates, anchor fingerprints, the bundle URL and sequence, disabled
+assignments with still-valid certificates, and active rollover blockers.
+When the agent protocol is allowed, users with device management permission
+can also see renewal and installation status, last successful certificate
+observations, reported bundle sequences, and pending agent acknowledgments.
 
 With issuance disabled, only the standard identities of the two allowed Margo
 profiles described below remain available. Custom SPIFFE identities require

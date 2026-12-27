@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
 from typing import TYPE_CHECKING, Any, cast
 
 from django.contrib import messages
@@ -31,6 +30,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from trustpoint_core.oid import AlgorithmIdentifier
 
+from agents.security import AgentSecurity
 from management.models.organization import OrganizationModel
 from management.security_change_audit import audit_security_change, security_change
 from pki.filters import DomainFilter
@@ -47,7 +47,8 @@ from pki.models.domain import DomainAllowedCertificateProfileModel
 from pki.models.truststore import TruststoreModel
 from pki.serializer.devid_registration import DevIdRegistrationDetailSerializer, DevIdRegistrationSerializer
 from pki.serializer.domain import DomainDetailSerializer, DomainSerializer
-from pki.services.spiffe import create_spiffe_assignment, update_spiffe_assignment
+from pki.services.spiffe import assignments_with_holders, create_spiffe_assignment, update_spiffe_assignment
+from pki.services.spiffe_visibility import get_domain_spiffe_visibility
 from pki.views.certificates import CertificateViewPermissionMixin
 from shared.api import AuditedModelViewSet
 from shared.exports import ExportColumn, ExportConfig, ExportMixin
@@ -283,26 +284,9 @@ class DomainConfigView(
         context['domain_verbose_name'] = {}
         context['organizations'] = OrganizationModel.objects.order_by('name', 'organization', 'id')
 
-        assignments = list(
-            SpiffeIdentityAssignmentModel.objects.filter(trust_domain=domain.unique_name)
-            .select_related('device', 'certificate_profile')
-            .order_by('device__common_name', 'path')
-        )
-
-        by_path: dict[str, list[SpiffeIdentityAssignmentModel]] = defaultdict(list)
-        for assignment in assignments:
-            if assignment.enabled:
-                by_path[assignment.path].append(assignment)
-
-        def holders_for(assignment: SpiffeIdentityAssignmentModel) -> list[SpiffeIdentityAssignmentModel]:
-            return [other for other in by_path[assignment.path] if other.pk != assignment.pk]
-
-        context['spiffe_assignments'] = [
-            (assignment, holders_for(assignment)) for assignment in assignments if assignment.enabled
-        ]
-        context['disabled_spiffe_assignments'] = [
-            (assignment, holders_for(assignment)) for assignment in assignments if not assignment.enabled
-        ]
+        assignments = assignments_with_holders(domain)
+        context['spiffe_assignments'] = [entry for entry in assignments if entry[0].enabled]
+        context['disabled_spiffe_assignments'] = [entry for entry in assignments if not entry[0].enabled]
         context['spiffe_devices'] = domain.devices.order_by('common_name')
         context['spiffe_profiles'] = CertificateProfileModel.objects.filter(
             credential_type=CertificateProfileModel.ProfileCredentialType.APPLICATION
@@ -461,6 +445,15 @@ class DomainDetailView(
     def get_queryset_for_object(self) -> QuerySet[DomainModel]:
         """Return detail queryset with required relations for template rendering."""
         return DomainModel.objects.select_related('organization', 'issuing_ca__credential__certificate')
+
+    def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
+        """Add SPIFFE assignment, certificate, bundle, and rollover visibility."""
+        context = super().get_context_data(**kwargs)
+        can_view_agents = (
+            self.request.user.has_perm(AppPermissions.MANAGE_DEVICES) and AgentSecurity.is_agent_protocol_permitted()
+        )
+        context.update(get_domain_spiffe_visibility(cast('DomainModel', self.object), include_agents=can_view_agents))
+        return context
 
 
 class DomainCaBulkDeleteConfirmView(DomainContextMixin, AuditedBulkDeleteView):

@@ -266,7 +266,10 @@ class CaRolloverService:
         return domains
 
     @staticmethod
-    def _managed_spiffe_consumer_assignments(domains: list[DomainModel]) -> list[AgentAssignedProfile]:
+    def managed_spiffe_consumer_assignments(
+        domains: list[DomainModel], *, include_inactive: bool = False
+    ) -> list[AgentAssignedProfile]:
+        """Resolve SPIFFE workflows per device, optionally including inactive rows for display."""
         from agents.models import AgentAssignedProfile  # noqa: PLC0415
         from pki.models import IssuedCredentialModel, SpiffeIdentityAssignmentModel  # noqa: PLC0415
 
@@ -290,16 +293,13 @@ class CaRolloverService:
             if name
         }
         assignments = (
-            AgentAssignedProfile.objects.filter(
-                enabled=True,
-                agent__is_active=True,
-                workflow_definition__is_active=True,
-                agent__device__domain__in=domains,
-            )
+            AgentAssignedProfile.objects.filter(agent__device__domain__in=domains)
             .select_related('workflow_definition', 'agent__device__domain')
             .defer('workflow_definition__secrets')
             .order_by('agent__device__common_name', 'workflow_definition__name')
         )
+        if not include_inactive:
+            assignments = assignments.filter(enabled=True, agent__is_active=True, workflow_definition__is_active=True)
         return [
             assignment
             for assignment in assignments
@@ -311,7 +311,7 @@ class CaRolloverService:
     def missing_managed_spiffe_consumer_acks(domains: list[DomainModel]) -> list[str]:
         """Return managed assignments missing the exact published sequence."""
         missing: list[str] = []
-        for assignment in CaRolloverService._managed_spiffe_consumer_assignments(domains):
+        for assignment in CaRolloverService.managed_spiffe_consumer_assignments(domains):
             device = assignment.agent.device
             if device is None or device.domain is None:
                 continue
@@ -322,7 +322,7 @@ class CaRolloverService:
         return missing
 
     @staticmethod
-    def get_transition_gates(rollover: CaRolloverModel) -> dict[str, object]:
+    def get_transition_gates(rollover: CaRolloverModel, *, include_consumers: bool = True) -> dict[str, object]:
         """Return the switch-stage checks visible to operators and the scheduler."""
         domains = CaRolloverService._spiffe_domains(rollover)
         wait = timedelta(seconds=3 * settings.TRUSTPOINT_MARGO_REFRESH_HINT)
@@ -336,7 +336,9 @@ class CaRolloverService:
         ]
         ready_at = max(published) + wait if published and len(published) == len(domains) else None
         wait_ready = not domains or (ready_at is not None and timezone.now() >= ready_at)
-        missing = CaRolloverService.missing_managed_spiffe_consumer_acks(domains) if domains else []
+        missing: list[str] | None = []
+        if domains:
+            missing = CaRolloverService.missing_managed_spiffe_consumer_acks(domains) if include_consumers else None
         unmanaged_confirmed = rollover.unmanaged_consumers_confirmed_at is not None
         return {
             'spiffe_managed': bool(domains),
@@ -347,7 +349,7 @@ class CaRolloverService:
             'unmanaged_confirmed': unmanaged_confirmed,
             'unmanaged_confirmed_at': rollover.unmanaged_consumers_confirmed_at,
             'unmanaged_confirmed_by': rollover.unmanaged_consumers_confirmed_by_id,
-            'ready': wait_ready and not missing and (unmanaged_confirmed or not domains),
+            'ready': wait_ready and missing == [] and (unmanaged_confirmed or not domains),
         }
 
     @staticmethod

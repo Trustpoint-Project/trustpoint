@@ -8,29 +8,42 @@ from __future__ import annotations
 from datetime import timedelta
 from http import HTTPStatus
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
+from django.contrib.auth.models import Group, Permission
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 
+from agents.models import AgentAssignedProfile, AgentProfileDefinition, TrustpointAgent
 from devices.models import DeviceModel
 from management.i18n_context import reset_current_user, set_current_user
 from management.models import AuditLog, SecurityConfig
+from onboarding.models import OnboardingProtocol
 from pki.admin import SpiffeIdentityAssignmentAdminForm
 from pki.forms.cert_profiles import CertificateIssuanceForm
-from pki.models import CertificateProfileModel, DomainModel, SpiffeIdentityAssignmentModel
+from pki.models import (
+    CaModel,
+    CertificateProfileModel,
+    DomainModel,
+    SpiffeIdentityAssignmentModel,
+)
+from pki.models.ca_rollover import CaRolloverModel, CaRolloverState, CaRolloverStrategyType
 from pki.models.domain import DomainAllowedCertificateProfileModel
 from pki.models.issued_credential import IssuedCredentialModel
+from pki.services.ca_rollover import CaRolloverError, CaRolloverService
 from pki.services.spiffe import create_spiffe_assignment, enforce_spiffe_identity
+from pki.tests.credential_helpers import issue_test_credential
 from pki.util.spiffe import is_margo_identity_path, parse_spiffe_id
 from request.profile_validator import ProfileValidator
 from request.request_context import ManualCredentialRequestContext
+from users.models import TrustpointUser
 
 pytestmark = pytest.mark.django_db
 
@@ -387,6 +400,175 @@ def test_manual_svid_issuance(admin_client: Client, assignment: SpiffeIdentityAs
     # The shared converter backdates the start for clock skew. Expiry is relative to issuance.
     assert cert.not_valid_before_utc <= timezone.now()
     assert started <= cert.not_valid_after_utc - timedelta(days=1) <= timezone.now()
+
+
+@pytest.fixture
+def visibility_agent(
+    spiffe_domain: DomainModel, spiffe_device: DeviceModel, assignment: SpiffeIdentityAssignmentModel
+) -> AgentAssignedProfile:
+    """Create a failed renewal after a previously verified installation."""
+    SecurityConfig.objects.update_or_create(
+        pk=1, defaults={'permitted_onboarding_protocols': [OnboardingProtocol.AGENT.value]}
+    )
+    spiffe_domain.spiffe_bundle_enabled = True
+    spiffe_domain.save()
+    credential = issue_test_credential(spiffe_device, 'spiffe_x509_svid')
+    certificate = credential.credential.certificate
+    agent = TrustpointAgent.objects.create(agent_id='visibility-agent', device=spiffe_device, is_active=True)
+    definition = AgentProfileDefinition.objects.create(
+        name='Visibility SPIFFE',
+        profile={
+            'metadata': {'agent_type': '1-to-1', 'version': '1.0'},
+            'device': {'vendor': 'TestVendor'},
+            'certificate_request': {'certificate_profile': 'spiffe_x509_svid', 'path': '/enroll/'},
+            'steps': [],
+        },
+        is_active=True,
+    )
+    return AgentAssignedProfile.objects.create(
+        agent=agent,
+        workflow_definition=definition,
+        enabled=True,
+        failure_count=2,
+        last_error='reload verification failed',
+        last_observed_spiffe_id=assignment.spiffe_id,
+        last_observed_certificate_fingerprint=certificate.sha256_fingerprint,
+        last_trust_bundle_sequences={'items': 2},
+        last_certificate_update=timezone.now() - timedelta(hours=1),
+        last_reload_verified=True,
+    )
+
+
+@pytest.mark.parametrize('device_access', [False, True])
+def test_domain_agent_visibility_requires_permission_and_protocol(
+    client: Client,
+    spiffe_domain: DomainModel,
+    visibility_agent: AgentAssignedProfile,
+    second_issuing_ca_model: CaModel,
+    device_access: bool,
+) -> None:
+    role = Group.objects.create(name='Domain viewer')
+    role.permissions.add(Permission.objects.get(codename='manage_domains'))
+    if device_access:
+        role.permissions.add(Permission.objects.get(codename='manage_devices'))
+        SecurityConfig.objects.filter(pk=1).update(permitted_onboarding_protocols=[])
+    client.force_login(TrustpointUser.objects.create_user(username='domain-viewer', role=role))
+    rollover = CaRolloverModel.objects.create(
+        old_issuing_ca=spiffe_domain.issuing_ca,
+        new_issuing_ca=second_issuing_ca_model,
+        strategy_type=CaRolloverStrategyType.IMPORT_CA,
+    )
+    rollover.start()
+    with patch.object(CaRolloverService, 'managed_spiffe_consumer_assignments') as load_agents:
+        page = client.get(reverse('pki:domains-detail', args=[spiffe_domain.pk]))
+        load_agents.assert_not_called()
+    assert page.status_code == HTTPStatus.OK
+    assert b'Earliest switch time' in page.content
+    assert visibility_agent.workflow_definition.name.encode() not in page.content
+    assert visibility_agent.last_error.encode() not in page.content
+    assert b'Agent Renewal and Installation Status' not in page.content
+
+
+def test_visibility_agent_states(
+    admin_client: Client, spiffe_domain: DomainModel, visibility_agent: AgentAssignedProfile
+) -> None:
+    assigned = visibility_agent
+    url = reverse('pki:domains-detail', args=[spiffe_domain.pk])
+    assigned.failure_count = 0
+    assigned.last_error = ''
+    assigned.save()
+    success = admin_client.get(url)
+    assert b'>Verified<' in success.content
+    assert b'>Successful<' in success.content
+    assigned.enabled = False
+    assigned.save()
+    inactive = admin_client.get(url)
+    assert b'>Verified<' not in inactive.content
+    assert not inactive.context['spiffe_agent_assignments'][0]['active']
+
+    assigned.enabled = True
+    assigned.last_certificate_update = None
+    assigned.last_reload_verified = None
+    assigned.save()
+    assert b'>Pending<' in admin_client.get(url).content
+    assigned.agent.is_active = False
+    assigned.agent.save()
+    assert b'>Inactive<' in admin_client.get(url).content
+
+
+def test_cross_profile_holders_and_unrelated_workflows(
+    admin_client: Client,
+    spiffe_domain: DomainModel,
+    assignment: SpiffeIdentityAssignmentModel,
+    visibility_agent: AgentAssignedProfile,
+) -> None:
+    other = DeviceModel.objects.create(
+        common_name='replica', domain=spiffe_domain, no_onboarding_config=assignment.device.no_onboarding_config
+    )
+    profile = CertificateProfileModel.objects.get(unique_name='tls_client')
+    create_spiffe_assignment(device=other, certificate_profile=profile, path=assignment.path, confirm_shared=True)
+    workflow = visibility_agent.workflow_definition
+    workflow.profile['certificate_request']['certificate_profile'] = profile.unique_name
+    workflow.save()
+    page = admin_client.get(reverse('pki:domains-detail', args=[spiffe_domain.pk]))
+    assert len(page.context['spiffe_assignments']) == 2
+    assert b'Only this device' not in page.content
+    assert page.context['spiffe_agent_assignments'] == []
+
+
+def test_domain_detail_shows_spiffe_operator_visibility(
+    admin_client: Client,
+    spiffe_domain: DomainModel,
+    spiffe_device: DeviceModel,
+    assignment: SpiffeIdentityAssignmentModel,
+    second_issuing_ca_model: CaModel,
+    visibility_agent: AgentAssignedProfile,
+) -> None:
+    """The domain detail page shows certs, renewals, failures, anchors, bundles, and rollover blockers."""
+    rollover = CaRolloverModel.objects.create(
+        old_issuing_ca=spiffe_domain.issuing_ca,
+        new_issuing_ca=second_issuing_ca_model,
+        state=CaRolloverState.PLANNED,
+        strategy_type=CaRolloverStrategyType.IMPORT_CA,
+    )
+    url = reverse('pki:domains-detail', args=[spiffe_domain.pk])
+    planned = admin_client.get(url)
+    assert len(planned.context['spiffe_anchors']) == 1
+    rollover.start()
+
+    page = admin_client.get(url)
+    assert page.status_code == HTTPStatus.OK
+    content = page.content.decode()
+    assert assignment.spiffe_id in content
+    assert visibility_agent.last_observed_certificate_fingerprint in content
+    assert spiffe_device.common_name in content
+    assert '/.well-known/spiffe/plant.example/bundle.json' in content
+    assert 'reload verification failed' in content
+    assert 'items: 2' in content
+    assert '>Verified<' not in content
+    assert 'Earliest switch time' in content
+    assert 'Waiting for operator confirmation' in content
+    assert 'Awaiting managed consumer acknowledgment' in content
+    assert len(page.context['spiffe_anchors']) == 2
+    assert 'Rollover Blockers' in content
+    assert 'still chain only to the retiring root' in content
+    assert 'Trust anchors' in content
+
+    with (
+        patch.object(CaRolloverService, 'get_transition_gates', side_effect=CaRolloverError),
+        patch.object(CaRolloverService, 'get_unexpired_spiffe_dependencies', side_effect=CaRolloverError),
+    ):
+        unavailable = admin_client.get(url)
+        assert b'Could not check rollover readiness' in unavailable.content
+        assert b'Could not check which certificates' in unavailable.content
+
+    assignment.enabled = False
+    assignment.save()
+    disabled_page = admin_client.get(url)
+    assert disabled_page.status_code == HTTPStatus.OK
+    disabled_content = disabled_page.content.decode()
+    assert 'Disabled Assignments with Valid Certificates' in disabled_content
+    assert assignment.spiffe_id in disabled_content
 
 
 def test_margo_exception_is_limited_to_shipped_identity(

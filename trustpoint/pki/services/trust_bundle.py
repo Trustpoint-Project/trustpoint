@@ -24,7 +24,8 @@ from pki.models.domain import DomainModel
 from pki.services.ca_chain import require_ca_signer, root_anchor
 
 
-def _domain_anchors(domain: DomainModel) -> list[x509.Certificate]:
+def domain_anchors(domain: DomainModel) -> list[x509.Certificate]:
+    """Return distinct roots for the current trust distribution phase."""
     from pki.services.ca_rollover import CaRolloverService  # noqa: PLC0415
 
     ca = domain.issuing_ca
@@ -68,7 +69,7 @@ def publish_bundle(domain: DomainModel, *, preparing: bool = False) -> dict[str,
         msg = 'Trust bundle publication is disabled.'
         raise ValueError(msg)
     try:
-        keys = [_anchor_jwk(certificate) for certificate in _domain_anchors(row)]
+        keys = [_anchor_jwk(certificate) for certificate in domain_anchors(row)]
     except (x509.ExtensionNotFound, x509.DuplicateExtension, InvalidKeyError, UnsupportedAlgorithm) as exc:
         msg = 'Cannot publish a complete trust bundle.'
         raise ValueError(msg) from exc

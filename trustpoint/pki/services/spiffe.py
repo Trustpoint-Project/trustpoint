@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
@@ -17,6 +18,28 @@ if TYPE_CHECKING:
     from devices.models import DeviceModel
     from pki.models import CertificateProfileModel
     from request.request_context import BaseCertificateRequestContext
+
+
+def assignments_with_holders(
+    domain: DomainModel,
+) -> list[tuple[SpiffeIdentityAssignmentModel, list[SpiffeIdentityAssignmentModel]]]:
+    """Group enabled holders by identity across all profiles in the trust domain."""
+    assignments = list(
+        SpiffeIdentityAssignmentModel.objects.filter(trust_domain=domain.unique_name)
+        .select_related('device', 'certificate_profile')
+        .order_by('device__common_name', 'path')
+    )
+    by_path: dict[str, dict[int, SpiffeIdentityAssignmentModel]] = defaultdict(dict)
+    for assignment in assignments:
+        if assignment.enabled:
+            by_path[assignment.path][assignment.device_id] = assignment
+    return [
+        (
+            assignment,
+            [other for device_id, other in by_path[assignment.path].items() if device_id != assignment.device_id],
+        )
+        for assignment in assignments
+    ]
 
 
 def find_spiffe_assignment(

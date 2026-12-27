@@ -1,5 +1,5 @@
 {% extends 'trustpoint/base.html' %}
-{% load i18n %}
+{% load i18n internationalization_tags %}
 {% load crispy_forms_filters %}
 
 {% block content %}
@@ -106,6 +106,301 @@
                 {% else %}
                     <div class="text-muted">
                         {% trans 'No Issuing CA is configured for this domain.' %}
+                    </div>
+                {% endif %}
+            </section>
+
+
+            {# ======================================================== #}
+            {# SPIFFE                                                  #}
+            {# ======================================================== #}
+            <section class="mb-5">
+                <div class="mb-3">
+                    <h2 class="h4 mb-1">
+                        {% trans 'SPIFFE' %}
+                    </h2>
+                    <p class="mb-0 text-muted">
+                        {% trans 'SPIFFE issuance status, trust bundle publication, assignments, active certificates, agent renewals and rollover blockers.' %}
+                    </p>
+                </div>
+
+                <hr class="mb-4">
+
+                <div class="tp-kvp-list mb-4">
+                    <div>
+                        <div>{% trans 'Issuance' %}</div>
+                        <div>
+                            {% if domain.spiffe_enabled %}
+                                <span class="badge bg-success">{% trans 'Enabled' %}</span>
+                            {% else %}
+                                <span class="badge bg-secondary">{% trans 'Disabled' %}</span>
+                            {% endif %}
+                        </div>
+                    </div>
+                    <div>
+                        <div>{% trans 'Bundle publication' %}</div>
+                        <div>
+                            {% if domain.spiffe_bundle_enabled and domain.is_active %}
+                                <span class="badge bg-success">{% trans 'Enabled' %}</span>
+                                <code>{{ spiffe_bundle_url }}</code>
+                            {% else %}
+                                <span class="badge bg-secondary">{% trans 'Disabled' %}</span>
+                            {% endif %}
+                        </div>
+                    </div>
+                    <div>
+                        <div>{% trans 'Bundle sequence' %}</div>
+                        <div>{{ spiffe_bundle_sequence }}</div>
+                    </div>
+                    <div>
+                        <div>{% trans 'Trust anchors' %}</div>
+                        <div>
+                            {% for anchor in spiffe_anchors %}
+                                <div class="mb-1">
+                                    <span class="badge bg-info">{{ anchor.label }}</span>
+                                    {% if anchor.common_name %}CN: {{ anchor.common_name }}{% endif %}
+                                    <div class="font-monospace small text-break">{{ anchor.fingerprint }}</div>
+                                </div>
+                            {% empty %}
+                                {% if spiffe_anchors_unavailable %}
+                                    <span class="text-warning">{% trans 'Could not resolve the trust anchors.' %}</span>
+                                {% else %}
+                                    <span class="text-muted">{% trans 'No trust anchors available.' %}</span>
+                                {% endif %}
+                            {% endfor %}
+                        </div>
+                    </div>
+                </div>
+
+                <h3 class="h5">{% trans 'SPIFFE Assignments' %}</h3>
+                <div class="table-responsive mb-4">
+                    <table class="table table-sm align-middle">
+                        <thead>
+                            <tr>
+                                <th>{% trans 'SPIFFE ID' %}</th>
+                                <th>{% trans 'Device' %}</th>
+                                <th>{% trans 'Profile' %}</th>
+                                <th>{% trans 'Other holders' %}</th>
+                                <th>{% trans 'Active certificates' %}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for entry in spiffe_assignments %}
+                                <tr>
+                                    <td class="font-monospace">{{ entry.assignment.spiffe_id }}</td>
+                                    <td>{{ entry.assignment.device.common_name }}</td>
+                                    <td>{{ entry.assignment.certificate_profile.display_name|default:entry.assignment.certificate_profile.unique_name }}</td>
+                                    <td>
+                                        {% for holder in entry.holders %}
+                                            {{ holder.device.common_name }}{% if not forloop.last %}, {% endif %}
+                                        {% empty %}
+                                            <span class="text-muted">{% trans 'Only this device' %}</span>
+                                        {% endfor %}
+                                    </td>
+                                    <td>
+                                        {% for cert in entry.active_certificates %}
+                                            <div>
+                                                <a href="{% url 'pki:certificate-detail' pk=cert.certificate_id %}">{{ cert.holder }}</a>
+                                                <span class="small text-muted">{% trans 'expires' %} {{ cert.not_after|local_datetime }}</span>
+                                            </div>
+                                        {% empty %}
+                                            <span class="text-muted">{% trans 'No active certificate' %}</span>
+                                        {% endfor %}
+                                    </td>
+                                </tr>
+                            {% empty %}
+                                <tr><td colspan="5" class="text-muted">{% trans 'No enabled SPIFFE assignments.' %}</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+
+                <h3 class="h5">{% trans 'Active SPIFFE Certificates' %}</h3>
+                <div class="table-responsive mb-4">
+                    <table class="table table-sm align-middle">
+                        <thead>
+                            <tr>
+                                <th>{% trans 'SPIFFE ID' %}</th>
+                                <th>{% trans 'Holder' %}</th>
+                                <th>{% trans 'Profile' %}</th>
+                                <th>{% trans 'Expiry' %}</th>
+                                <th>{% trans 'SHA-256' %}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for cert in spiffe_active_certificates %}
+                                <tr>
+                                    <td class="font-monospace">{{ cert.spiffe_id }}</td>
+                                    <td>{{ cert.holder }}</td>
+                                    <td>{{ cert.profile }}</td>
+                                    <td>{{ cert.not_after|local_datetime }}</td>
+                                    <td class="font-monospace small text-break">
+                                        <a href="{% url 'pki:certificate-detail' pk=cert.certificate_id %}">{{ cert.sha256_fingerprint }}</a>
+                                    </td>
+                                </tr>
+                            {% empty %}
+                                <tr><td colspan="5" class="text-muted">{% trans 'No unexpired SPIFFE certificates.' %}</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+
+                {% if spiffe_show_agents %}
+                    <h3 class="h5">{% trans 'Agent Renewal and Installation Status' %}</h3>
+                    <div class="table-responsive mb-4">
+                        <table class="table table-sm align-middle">
+                            <thead>
+                                <tr>
+                                    <th>{% trans 'Device / Workflow' %}</th>
+                                    <th>{% trans 'Next renewal' %}</th>
+                                    <th>{% trans 'Last successful certificate observation' %}</th>
+                                    <th>{% trans 'Trust bundles' %}</th>
+                                    <th>{% trans 'Reload' %}</th>
+                                    <th>{% trans 'Status' %}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for row in spiffe_agent_assignments %}
+                                    <tr>
+                                        <td>{{ row.device }} / {{ row.workflow }}</td>
+                                        <td>
+                                            {% if row.next_renewal %}
+                                                {{ row.next_renewal|local_datetime }}
+                                            {% else %}
+                                                <span class="text-muted">{% trans 'Not scheduled' %}</span>
+                                            {% endif %}
+                                        </td>
+                                        <td>
+                                            {% if row.observed_spiffe_id %}
+                                                <div class="font-monospace small">{{ row.observed_spiffe_id }}</div>
+                                            {% endif %}
+                                            {% if row.observed_fingerprint %}
+                                                <div class="font-monospace small text-muted">{{ row.observed_fingerprint }}</div>
+                                            {% else %}
+                                                <span class="text-muted">{% trans 'Not reported' %}</span>
+                                            {% endif %}
+                                        </td>
+                                        <td>
+                                            {% for domain_name, sequence in row.bundle_sequences %}
+                                                <div class="font-monospace small">{{ domain_name }}: {{ sequence }}</div>
+                                            {% empty %}
+                                                <span class="text-muted">{% trans 'Not reported' %}</span>
+                                            {% endfor %}
+                                        </td>
+                                        <td>
+                                            {% if not row.active or row.failed or not row.last_update %}
+                                                <span class="text-muted">—</span>
+                                            {% elif row.reload_verified %}
+                                                <span class="badge bg-success">{% trans 'Verified' %}</span>
+                                            {% else %}
+                                                <span class="badge text-bg-secondary">{% trans 'Not checked' %}</span>
+                                            {% endif %}
+                                        </td>
+                                        <td>
+                                            {% if not row.enabled %}
+                                                <span class="badge text-bg-secondary">{% trans 'Disabled' %}</span>
+                                            {% elif not row.active %}
+                                                <span class="badge text-bg-secondary">{% trans 'Inactive' %}</span>
+                                            {% elif row.failed %}
+                                                <span class="badge text-bg-danger">{% trans 'Failed' %}{% if row.failure_count %} ({{ row.failure_count }}){% endif %}</span>
+                                            {% elif not row.last_update %}
+                                                <span class="badge text-bg-secondary">{% trans 'Pending' %}</span>
+                                            {% else %}
+                                                <span class="badge text-bg-success">{% trans 'Successful' %}</span>
+                                            {% endif %}
+                                            {% if row.last_error %}
+                                                <div class="small text-danger text-break">{{ row.last_error }}</div>
+                                            {% endif %}
+                                        </td>
+                                    </tr>
+                                {% empty %}
+                                    <tr><td colspan="6" class="text-muted">{% trans 'No SPIFFE agent assignments in this domain.' %}</td></tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                {% endif %}
+
+                {% if disabled_spiffe_assignments %}
+                    <h3 class="h5">{% trans 'Disabled Assignments with Valid Certificates' %}</h3>
+                    <div class="table-responsive mb-4">
+                        <table class="table table-sm align-middle">
+                            <thead>
+                                <tr>
+                                    <th>{% trans 'SPIFFE ID' %}</th>
+                                    <th>{% trans 'Device' %}</th>
+                                    <th>{% trans 'Profile' %}</th>
+                                    <th>{% trans 'Still-valid certificates' %}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for entry in disabled_spiffe_assignments %}
+                                    <tr>
+                                        <td class="font-monospace">{{ entry.assignment.spiffe_id }}</td>
+                                        <td>{{ entry.assignment.device.common_name }}</td>
+                                        <td>{{ entry.assignment.certificate_profile.display_name|default:entry.assignment.certificate_profile.unique_name }}</td>
+                                        <td>
+                                            {% for cert in entry.active_certificates %}
+                                                <div>
+                                                    {{ cert.holder }} — {% trans 'expires' %} {{ cert.not_after|local_datetime }}
+                                                </div>
+                                            {% empty %}
+                                                <span class="text-muted">{% trans 'None' %}</span>
+                                            {% endfor %}
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                {% endif %}
+
+                {% if spiffe_active_rollover %}
+                    <h3 class="h5">{% trans 'Rollover Blockers' %}</h3>
+                    <div class="alert alert-warning">
+                        <div>
+                            {% trans 'Active rollover' %}: {{ spiffe_active_rollover.get_state_display }}
+                            ({{ spiffe_active_rollover.old_issuing_ca.unique_name }} →
+                            {{ spiffe_active_rollover.new_issuing_ca.unique_name }})
+                        </div>
+                        {% if spiffe_dependencies_unavailable %}
+                            <div>{% trans 'Could not check which certificates depend on the retiring root.' %}</div>
+                        {% elif spiffe_rollover_dependencies %}
+                            <div class="mt-2">
+                                {{ spiffe_rollover_dependencies|length }} {% trans 'unexpired SPIFFE SVID(s) still chain only to the retiring root.' %}
+                                {% trans 'Latest expiry' %}: {{ spiffe_rollover_dependencies.0.not_after|local_datetime }}
+                                <div class="small">
+                                    {% trans 'Holders' %}:
+                                    {% for dependency in spiffe_rollover_dependencies %}
+                                        {{ dependency.holder }}{% if not forloop.last %}, {% endif %}
+                                    {% endfor %}
+                                </div>
+                            </div>
+                        {% endif %}
+                        {% if spiffe_gates_unavailable %}
+                            <div>{% trans 'Could not check rollover readiness.' %}</div>
+                        {% elif spiffe_transition_gates.spiffe_managed %}
+                            {% with gates=spiffe_transition_gates %}
+                                {% if not gates.ready_at %}
+                                    <div>{% trans 'Waiting for publication of the prepared bundle in every affected domain.' %}</div>
+                                {% elif not gates.wait_ready %}
+                                    <div>{% trans 'Earliest switch time' %}: {{ gates.ready_at|local_datetime }}</div>
+                                {% endif %}
+                                {% if not gates.unmanaged_confirmed %}
+                                    <div>{% trans 'Waiting for operator confirmation of unmanaged consumers.' %}</div>
+                                {% endif %}
+                                {% if gates.missing_managed_consumers %}
+                                    <div>
+                                        {% trans 'Awaiting managed consumer acknowledgment' %}:
+                                        {{ gates.missing_managed_consumers|join:", " }}
+                                    </div>
+                                {% elif not spiffe_show_agents %}
+                                    <div>{% trans 'Managed consumer status is unavailable.' %}</div>
+                                {% elif gates.ready %}
+                                    <div>{% trans 'All SPIFFE transition checks passed.' %}</div>
+                                {% endif %}
+                            {% endwith %}
+                        {% endif %}
                     </div>
                 {% endif %}
             </section>
