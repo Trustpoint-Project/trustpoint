@@ -1,0 +1,83 @@
+{% extends "trustpoint/base.html" %}
+{% load i18n %}
+{% block title %}{% translate 'Overview' %} · Trustpoint{% endblock %}
+{% block content %}
+    {% include "home/topology/refresh.html" %}
+    <section class="tp-boundary">
+        <div class="tp-row">
+            <h1>{% translate 'Records managed by this instance' %}</h1>
+            {% if perms.users.manage_cas or perms.users.manage_domains or perms.users.manage_devices %}
+                <div class="dropdown">
+                    <button class="btn btn-body dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+                        <i class="bi bi-plus-lg" aria-hidden="true"></i> {% translate 'Add' %}
+                    </button>
+                    <div class="dropdown-menu dropdown-menu-end">
+                        {% if perms.users.manage_devices %}<a class="dropdown-item" href="{% url 'devices:devices_create' %}">{% translate 'Device' %}</a><a class="dropdown-item" href="{% url 'devices:agents_create_one_to_one' %}">{% translate 'Agent' %}</a>{% endif %}
+                        {% if perms.users.manage_cas %}<a class="dropdown-item" href="{% url 'pki:issuing_cas-add-role_select' %}">{% translate 'Certificate authority' %}</a>{% endif %}
+                        {% if perms.users.manage_domains %}<a class="dropdown-item" href="{% url 'pki:domains-add' %}">{% translate 'Domain' %}</a>{% endif %}
+                    </div>
+                </div>
+            {% endif %}
+        </div>
+        {% if nav.inventory %}
+        {% url 'home:authorities' 'all' as authorities_url %}
+        {% url 'home:domains' as domains_url %}
+        {% url 'home:devices' as devices_url %}
+        <div class="tp-grid tp-groups">
+            {% if perms.users.manage_cas %}
+            <div class="tp-node tp-summary">
+                <a class="tp-group" href="{% url 'home:authorities' 'issuing' %}">{% translate 'Certificate authorities' %} ›<strong>{{ authorities }}</strong></a>
+                {% include "home/topology/counts.html" with counts=authority_states counts_url=authorities_url %}
+                <div class="tp-summary-links">
+                    <a class="tp-action" href="{% url 'home:authorities' 'issuing' %}">{% translate 'Issuing CAs' %} · {{ issuing }} ›</a>
+                    <a class="tp-action" href="{% url 'home:authorities' 'management' %}">{% translate 'Management CAs' %} · {{ management }} ›</a>
+                    <a class="tp-action" href="{% url 'home:authorities' 'external' %}">{% translate 'External keyless CAs' %} ›</a>
+                </div>
+            </div>
+            {% endif %}
+            {% if perms.users.manage_domains %}
+            <div class="tp-node tp-summary">
+                <a class="tp-group" href="{% url 'home:domains' %}">{% translate 'Domains' %} ›<strong>{{ domains }}</strong></a>
+                {% include "home/topology/counts.html" with counts=domain_states counts_url=domains_url %}
+            </div>
+            {% endif %}
+            {% if perms.users.manage_devices %}
+            <div class="tp-node tp-summary">
+                <a class="tp-group" href="{% url 'home:devices' %}">{% translate 'Devices' %} ›<strong>{{ devices }}</strong></a>
+                {% include "home/topology/counts.html" with counts=device_states counts_url=devices_url %}
+            </div>
+            {% endif %}
+        </div>
+        {% endif %}
+        {% if nav.catalogs %}
+            <h2>{% translate 'Catalogs' %}</h2>
+            <div class="tp-grid">{% include "home/topology/links.html" with links=nav.catalogs %}</div>
+        {% endif %}
+        <h2>{% translate 'Operations' %}</h2>
+        <div class="tp-grid tp-operations">
+            {% if nav.system or nav.access or nav.monitoring %}
+                <a class="tp-tile" href="{% url 'home:management' %}">{% translate 'Management' %} ›</a>
+            {% endif %}
+            {% if nav.workflows %}
+                <div class="tp-tile">
+                    {% if perms.users.manage_workflows %}<a href="{% url 'home:workflows' %}">{% translate 'Workflows' %} ›</a>{% endif %}
+                    <a href="{% url 'workflows2:waiting-list' %}" class="{% if workflow_waiting_error_count %}tp-critical{% elif workflow_waiting_approval_count %}tp-warning{% endif %}">
+                        {% if workflow_waiting_error_count %}×{% elif workflow_waiting_approval_count %}!{% endif %}
+                        {% translate 'Waiting' %} · {{ workflow_waiting_total|default:0 }}
+                    </a>
+                    {% if perms.users.manage_workflows %}<a class="tp-action" href="{% url 'workflows2:definitions_new' %}" aria-label="{% translate 'Add workflow definition' %}"><i class="bi bi-plus-lg"></i></a>{% endif %}
+                </div>
+            {% endif %}
+            {% include "home/topology/links.html" with links=nav.tools %}
+            {% if perms.users.manage_system_configuration %}
+                <a class="tp-tile" href="{% url 'management:settings' %}?tab=mcp">MCP ›</a>
+                <a class="tp-tile" href="{% url 'management:settings' %}?tab=metrics">Prometheus ›</a>
+            {% endif %}
+            {% if request.user.view_mode == 'simplified' and perms.users.manage_domains and perms.users.manage_devices %}
+                <a class="tp-tile" href="{% url 'home:simplified_overview' %}">{% translate 'Simplified view' %} ›</a>
+            {% endif %}
+            <a class="tp-tile" href="{% url 'home:dashboard' %}">{% translate 'Dashboard' %} ›</a>
+        </div>
+    </section>
+    {% include "home/topology/legend.html" %}
+{% endblock %}

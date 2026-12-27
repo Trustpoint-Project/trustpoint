@@ -683,6 +683,16 @@ msgstr "Domain {unique_name} ist keiner Issuing CA zugewiesen"
 msgid "The domain {unique_name} currently has no Issuing CA assigned."
 msgstr "Die Domain {unique_name} ist momentan keiner Issuing CA zugewiesen."
 
+#: trustpoint/management/models/notifications.py:416
+#, python-brace-format
+msgid "CRL for CA {ca_name} is missing"
+msgstr "CRL für CA {ca_name} fehlt"
+
+#: trustpoint/management/models/notifications.py:418
+#, python-brace-format
+msgid "No active CRL exists for CA {ca_name} while periodic CRL generation is enabled. Generate a CRL or check the CRL cycle."
+msgstr "Für CA {ca_name} existiert keine aktive CRL, obwohl die periodische CRL-Erzeugung aktiviert ist. Erzeugen Sie eine CRL oder prüfen Sie den CRL-Zyklus."
+
 #: trustpoint/management/models/notifications.py:261
 #, python-brace-format
 msgid "Device {device} is not onboarded in {domain}"
@@ -5408,7 +5418,1356 @@ msgstr ""
 msgid "You cannot %(a)a a request which is already in state \"%(s)s\"."
 msgstr ""
 
+msgid "+ Application credential"
+msgstr "+ Anwendungs-Credential"
+
+msgid "Manual Issuance"
+msgstr "Manuelle Ausstellung"
+
+msgid "Choose how to issue an application credential for this device."
+msgstr "Wählen Sie, wie das Anwendungs-Credential für dieses Gerät ausgestellt werden soll."
+
+msgid "Choose an application certificate profile, then generate a key pair in Trustpoint or submit an existing certificate signing request."
+msgstr "Wählen Sie ein Profil für das Anwendungszertifikat. Erzeugen Sie anschließend ein Schlüsselpaar in Trustpoint oder reichen Sie einen vorhandenen Zertifikatsantrag ein."
+
+msgid "Issue Credential"
+msgstr "Credential ausstellen"
+
+msgid "Application Credential Selection"
+msgstr "Profil für das Anwendungs-Credential"
+
+msgid "Choose the certificate profile for the new application credential."
+msgstr "Wählen Sie das Zertifikatsprofil für das neue Anwendungs-Credential."
+
+msgid "Choose Issuance Method"
+msgstr "Ausstellungsmethode wählen"
+
+msgid "Choose how Trustpoint should issue the credential."
+msgstr "Wählen Sie, wie Trustpoint das Credential ausstellen soll."
+
+msgid "Credential Issuance"
+msgstr "Credential ausstellen"
+
+msgid "Choose whether Trustpoint should generate the keypair or issue a certificate for an existing Certificate Signing Request."
+msgstr "Wählen Sie, ob Trustpoint das Schlüsselpaar erzeugen oder ein Zertifikat für einen vorhandenen Zertifikatsantrag ausstellen soll."
+
+msgid "Generate Credential in Trustpoint"
+msgstr "Credential in Trustpoint erzeugen"
+
+msgid "Trustpoint generates and securely stores the private key and issues the certificate."
+msgstr "Trustpoint erzeugt den privaten Schlüssel, speichert ihn sicher und stellt das Zertifikat aus."
+
+msgid "Generate Credential"
+msgstr "Credential erzeugen"
+
+msgid "Sign Existing CSR"
+msgstr "Vorhandenen CSR signieren"
+
+msgid "Use an externally generated Certificate Signing Request. The private key remains outside Trustpoint."
+msgstr "Verwenden Sie einen extern erstellten Zertifikatsantrag. Der private Schlüssel verbleibt außerhalb von Trustpoint."
+
+msgid "Certificate Issuance"
+msgstr "Zertifikat ausstellen"
+
+msgid "Issue Certificate"
+msgstr "Zertifikat ausstellen"
+
+msgid "Import child issuing CA"
+msgstr "Untergeordnete ausstellende CA importieren"
+
+msgid "Child issuing CA"
+msgstr "Untergeordnete ausstellende CA"
+
+msgid "Parent"
+msgstr "Übergeordnete CA"
+
+msgid "Upload a PKCS#12 bundle containing the child key, its certificate and the issuer chain starting with this parent."
+msgstr "Laden Sie eine PKCS#12-Datei mit Schlüssel und Zertifikat der untergeordneten CA sowie der Zertifikatskette hoch. Die Kette muss mit dieser übergeordneten CA beginnen."
+
+msgid "Include the selected parent as the first issuer in the certificate chain."
+msgstr "Die ausgewählte übergeordnete CA muss der erste Aussteller in der Zertifikatskette sein."
+
+msgid "The selected parent did not directly issue this certificate."
+msgstr "Die ausgewählte übergeordnete CA hat dieses Zertifikat nicht direkt ausgestellt."
+
+msgid "Create"
+msgstr "Erstellen"
+
+msgid "Status legend"
+msgstr "Statuslegende"
+
+msgid "Valid / Active"
+msgstr "Gültig / Aktiv"
+
+msgid "Unknown / Inactive"
+msgstr "Unbekannt / Inaktiv"
+
+msgid "Revoked, expired or failed record, or an issuer in that state."
+msgstr "Widerrufener, abgelaufener oder fehlgeschlagener Eintrag oder ein Aussteller in diesem Zustand."
+
+msgid "Expiring, not yet valid or pending or unverified deployment, or an issuer in that state."
+msgstr "Ablaufender, noch nicht gültiger oder ausstehender bzw. ungeprüfter Bereitstellung oder ein Aussteller in diesem Zustand."
+
+msgid "Current evidence for the displayed object."
+msgstr "Aktueller Nachweis für das angezeigte Objekt."
+
+msgid "No comparable state is recorded or the object is inactive."
+msgstr "Es ist kein vergleichbarer Zustand erfasst oder das Objekt ist inaktiv."
+
+msgid "Credential"
+msgstr "Anmeldedaten"
+
+msgid "Domain credential"
+msgstr "Domain-Credential"
+
+msgid "Application credential"
+msgstr "Anwendungs-Credential"
+
+msgid "+ Domain credential"
+msgstr "+ Domain-Credential"
+
 #, python-format
+msgid "Device health"
+msgstr "Gerätezustand"
+
+msgid "All keyless CAs"
+msgstr "Alle Keyless-CAs"
+
+msgid "External parent"
+msgstr "Externe übergeordnete CA"
+
+msgid "External authorities"
+msgstr "Externe CAs"
+
+msgid "Records managed by this instance"
+msgstr "Von dieser Instanz verwaltete Datensätze"
+
+msgid "No matching authorities"
+msgstr "Keine passenden CAs"
+
+msgid "Show fewer"
+msgstr "Weniger anzeigen"
+
+msgid "Show all"
+msgstr "Alle anzeigen"
+
+msgid "Organization"
+msgstr "Organisation"
+
+msgid "No organization"
+msgstr "Keine Organisation"
+
+msgid "Domain credential profile"
+msgstr "Domain-Credential-Profil"
+
+msgid "Default"
+msgstr "Standard"
+
+msgid "Allowed certificate profiles"
+msgstr "Zulässige Zertifikatsprofile"
+
+msgid "No certificate profiles are configured."
+msgstr "Es sind keine Zertifikatsprofile konfiguriert."
+
+msgid "Breadcrumb"
+msgstr "Navigationspfad"
+
+msgid "Overview"
+msgstr "Übersicht"
+
+msgid "CRL generation"
+msgstr "CRL-Erzeugung"
+
+msgid "All devices"
+msgstr "Alle Geräte"
+
+msgid "Full details"
+msgstr "Vollständige Details"
+
+msgid "No domain assigned"
+msgstr "Keine Domain zugewiesen"
+
+msgid "No matching devices"
+msgstr "Keine passenden Geräte"
+
+msgid "No devices"
+msgstr "Keine Geräte"
+
+msgid "Updates available"
+msgstr "Aktualisierungen verfügbar"
+
+msgid "Unable to refresh. Showing the last successful view."
+msgstr "Aktualisierung fehlgeschlagen. Die zuletzt erfolgreiche Ansicht wird angezeigt."
+
+msgid "Retry"
+msgstr "Erneut versuchen"
+
+msgid "Refresh"
+msgstr "Aktualisieren"
+
+msgid "Outside the current filter"
+msgstr "Außerhalb des aktuellen Filters"
+
+msgid "Clear filter and reveal"
+msgstr "Filter löschen und anzeigen"
+
+msgid "Reveal in this list"
+msgstr "In dieser Liste anzeigen"
+
+msgid "Open lifecycle management"
+msgstr "Lebenszyklusverwaltung öffnen"
+
+msgid "Collapse all"
+msgstr "Alle einklappen"
+
+msgid "Device preview"
+msgstr "Gerätevorschau"
+
+msgid "Loading devices…"
+msgstr "Geräte werden geladen…"
+
+msgid "Device preview unavailable."
+msgstr "Gerätevorschau nicht verfügbar."
+
+msgid "No matching domains"
+msgstr "Keine passenden Domains"
+
+msgid "Download certificate"
+msgstr "Zertifikat herunterladen"
+
+msgid "Serial number"
+msgstr "Seriennummer"
+
+msgid "Viewed in"
+msgstr "Angezeigt in"
+
+msgid "Primary certificate"
+msgstr "Primärzertifikat"
+
+msgid "No chain recorded"
+msgstr "Keine Kette erfasst"
+
+msgid "Other recorded chain uses"
+msgstr "Andere erfasste Kettenverwendungen"
+
+msgid "Recorded chain uses"
+msgstr "Erfasste Kettenverwendungen"
+
+msgid "Chain position"
+msgstr "Kettenposition"
+
+msgid "Current"
+msgstr "Aktuell"
+
+msgid "Within 30 days"
+msgstr "Innerhalb von 30 Tagen"
+
+msgid "Add"
+msgstr "Hinzufügen"
+
+msgid "Certificate authority"
+msgstr "Zertifizierungsstelle"
+
+msgid "External keyless CAs"
+msgstr "Externe Keyless-CAs"
+
+msgid "Management CAs"
+msgstr "Verwaltungs-CAs"
+
+msgid "Management certificates"
+msgstr "Verwaltungszertifikate"
+
+msgid "Catalogs"
+msgstr "Kataloge"
+
+msgid "Operations"
+msgstr "Betrieb"
+
+msgid "Waiting"
+msgstr "Wartend"
+
+msgid "Add workflow definition"
+msgstr "Workflow-Definition hinzufügen"
+
+msgid "Simplified view"
+msgstr "Vereinfachte Ansicht"
+
+msgid "Add device with onboarding"
+msgstr "Gerät mit Onboarding hinzufügen"
+
+msgid "With onboarding"
+msgstr "Mit Onboarding"
+
+msgid "Add device without onboarding"
+msgstr "Gerät ohne Onboarding hinzufügen"
+
+msgid "Without onboarding"
+msgstr "Ohne Onboarding"
+
+msgid "Add OPC UA GDS Push device"
+msgstr "OPC-UA-GDS-Push-Gerät hinzufügen"
+
+msgid "Definition"
+msgstr "Definition"
+
+msgid "Pending approvals"
+msgstr "Ausstehende Genehmigungen"
+
+msgid "Paused"
+msgstr "Pausiert"
+
+msgid "Errors"
+msgstr "Fehler"
+
+msgid "Loading form…"
+msgstr "Formular wird geladen…"
+
+msgid "Form unavailable. Check your access and try again."
+msgstr "Formular nicht verfügbar. Prüfen Sie Ihre Berechtigungen und versuchen Sie es erneut."
+
+msgid "Full configuration"
+msgstr "Vollständige Konfiguration"
+
+msgid "Discard unsaved changes?"
+msgstr "Ungespeicherte Änderungen verwerfen?"
+
+msgid "Keep editing"
+msgstr "Weiter bearbeiten"
+
+msgid "Discard changes"
+msgstr "Änderungen verwerfen"
+
+msgid "Keyless CAs"
+msgstr "Keyless-CAs"
+
+msgid "External authority"
+msgstr "Externe CA"
+
+msgid "Managed parent"
+msgstr "Verwaltete übergeordnete CA"
+
+msgid "Add domain"
+msgstr "Domain hinzufügen"
+
+msgid "Child authorities"
+msgstr "Untergeordnete CAs"
+
+msgid "Domains served"
+msgstr "Bediente Domains"
+
+msgid "External child authorities"
+msgstr "Externe untergeordnete CAs"
+
+msgid "Lifecycle management"
+msgstr "Lebenszyklusverwaltung"
+
+msgid "Deployment"
+msgstr "Bereitstellung"
+
+msgid "Zero-Touch Onboarding"
+msgstr "Zero-Touch-Onboarding"
+
+msgid "Issued credentials"
+msgstr "Ausgestellte Credentials"
+
+msgid "Primary"
+msgstr "Primär"
+
+msgid "Chain"
+msgstr "Kette"
+
+msgid "Profile and certificates"
+msgstr "Profil und Zertifikate"
+
+msgid "No issued credentials"
+msgstr "Keine ausgestellten Credentials"
+
+msgid "Find by name"
+msgstr "Nach Name suchen"
+
+msgid "Device type"
+msgstr "Gerätetyp"
+
+msgid "All types"
+msgstr "Alle Typen"
+
+msgid "Device state"
+msgstr "Gerätezustand"
+
+msgid "All states"
+msgstr "Alle Zustände"
+
+msgid "Sort devices"
+msgstr "Geräte sortieren"
+
+msgid "Severity first"
+msgstr "Schweregrad zuerst"
+
+msgid "Alphabetical"
+msgstr "Alphabetisch"
+
+msgid "Unassigned"
+msgstr "Nicht zugewiesen"
+
+msgid "Search"
+msgstr "Suchen"
+
+msgid "Clear"
+msgstr "Zurücksetzen"
+
+msgid "Matches"
+msgstr "Treffer"
+
+msgid "Within 7 days"
+msgstr "Innerhalb von 7 Tagen"
+
+msgid "Certificate chain"
+msgstr "Zertifikatskette"
+
+msgid "No primary certificate recorded"
+msgstr "Kein Primärzertifikat erfasst"
+
+msgid "Trustpoint overview"
+msgstr "Trustpoint-Übersicht"
+
+msgid "The MCP server is enabled and can expose read-only PKI metadata to connected clients."
+msgstr "Der MCP-Server ist aktiviert und kann schreibgeschützte PKI-Metadaten für verbundene Clients bereitstellen."
+
+msgid "MCP enabled"
+msgstr "MCP aktiviert"
+
+msgid "Alerts"
+msgstr "Warnmeldungen"
+
+msgid "Global tables"
+msgstr "Globale Tabellen"
+
+msgid "Tables"
+msgstr "Tabellen"
+
+msgid "Choose table"
+msgstr "Tabelle auswählen"
+
+msgid "Related tables"
+msgstr "Zugehörige Tabellen"
+
+msgid "Help"
+msgstr "Hilfe"
+
+msgid "Account"
+msgstr "Konto"
+
+msgid "Onboarding"
+msgstr "Onboarding"
+
+msgid "No onboarding"
+msgstr "Kein Onboarding"
+
+msgid "Unconfigured"
+msgstr "Nicht konfiguriert"
+
+msgid "Add device"
+msgstr "Gerät hinzufügen"
+
+msgid "Added device %(name)s"
+msgstr "Gerät %(name)s hinzugefügt"
+
+msgid "Missing active CRL"
+msgstr "Aktive CRL fehlt"
+
+msgid "No active CRL"
+msgstr "Keine aktive CRL"
+
+msgid "Future dated"
+msgstr "Zukünftiges Datum"
+
+msgid "Next update unknown"
+msgstr "Nächstes Aktualisierungsdatum unbekannt"
+
+msgid "Access"
+msgstr "Zugriff"
+
+msgid "Monitoring"
+msgstr "Überwachung"
+
+msgid "Domain credentials"
+msgstr "Domain-Credentials"
+
+msgid "Application credentials"
+msgstr "Anwendungs-Credentials"
+
+msgid "Neutral"
+msgstr "Neutral"
+
+msgid "Expiring"
+msgstr "Läuft ab"
+
+msgid "Not yet valid"
+msgstr "Noch nicht gültig"
+
+msgid "Unknown"
+msgstr "Unbekannt"
+
+msgid "Certificate profiles"
+msgstr "Zertifikatsprofile"
+
+msgid "Definitions"
+msgstr "Definitionen"
+
+msgid "Runs"
+msgstr "Läufe"
+
+msgid "Discovery"
+msgstr "Discovery"
+
+msgid "Agents"
+msgstr "Agenten"
+
+msgid "Backend configuration"
+msgstr "Backend-Konfiguration"
+
+msgid "TLS server credential"
+msgstr "TLS-Server-Credential"
+
+msgid "Traceability credentials"
+msgstr "Traceability-Credentials"
+
+msgid "Users"
+msgstr "Benutzer"
+
+msgid "Roles"
+msgstr "Rollen"
+
+msgid "Service accounts"
+msgstr "Dienstkonten"
+
+msgid "User authentication"
+msgstr "Benutzerauthentifizierung"
+
+msgid "Audit log"
+msgstr "Audit-Protokoll"
+
+msgid "No application certificates issued."
+msgstr "Keine Anwendungszertifikate ausgestellt."
+
+msgid "No domain credential issued."
+msgstr "Kein Domain-Credential ausgestellt."
+
+msgid "Next expiry"
+msgstr "Nächster Ablauf"
+
+msgid "Latest expiry"
+msgstr "Letzter Ablauf"
+
+msgid "Enrollment"
+msgstr "Enrollment"
+
+msgid "Define the certificate content for profile \"%(profile_name)s\"."
+msgstr "Legen Sie den Zertifikatsinhalt für das Profil \"%(profile_name)s\" fest."
+
+msgid "Define the distinguished name information included in the certificate subject."
+msgstr "Legen Sie die Distinguished-Name-Angaben für das Zertifikatssubjekt fest."
+
+msgid "Subject Alternative Name (SAN)"
+msgstr "Subject Alternative Name (SAN)"
+
+msgid "Define additional identities such as DNS names, IP addresses, email addresses or URIs."
+msgstr "Legen Sie zusätzliche Identitäten wie DNS-Namen, IP-Adressen, E-Mail-Adressen oder URIs fest."
+
+msgid "CRL Distribution Points"
+msgstr "CRL-Verteilungspunkte"
+
+msgid "Define the URLs clients use to retrieve the certificate revocation list."
+msgstr "Legen Sie die URLs fest, über die Clients die Zertifikatsperrliste abrufen."
+
+msgid "Define the validity period for the certificate."
+msgstr "Legen Sie die Gültigkeitsdauer des Zertifikats fest."
+
+msgid "No fields are available for this certificate profile."
+msgstr "Für dieses Zertifikatsprofil sind keine Felder verfügbar."
+
+msgid "Organization (O)"
+msgstr "Organisation (O)"
+
+msgid "Organizational Unit (OU)"
+msgstr "Organisationseinheit (OU)"
+
+msgid "Country (C)"
+msgstr "Land (C)"
+
+msgid "State or Province (ST)"
+msgstr "Bundesland oder Provinz (ST)"
+
+msgid "Locality (L)"
+msgstr "Ort (L)"
+
+msgid "Email Address"
+msgstr "E-Mail-Adresse"
+
+msgid "Email Addresses (comma separated)"
+msgstr "E-Mail-Adressen (durch Komma getrennt)"
+
+msgid "DNS Names (comma separated)"
+msgstr "DNS-Namen (durch Komma getrennt)"
+
+msgid "IP Addresses (comma separated)"
+msgstr "IP-Adressen (durch Komma getrennt)"
+
+msgid "URIs (comma separated)"
+msgstr "URIs (durch Komma getrennt)"
+
+msgid "Not Before"
+msgstr "Gültig ab"
+
+msgid "Not After"
+msgstr "Gültig bis"
+
+msgid "Days"
+msgstr "Tage"
+
+msgid "Hours"
+msgstr "Stunden"
+
+msgid "Minutes"
+msgstr "Minuten"
+
+msgid "Seconds"
+msgstr "Sekunden"
+
+msgid "Required"
+msgstr "Erforderlich"
+
+msgid "Context"
+msgstr "Kontext"
+
+msgid "External"
+msgstr "Extern"
+
+msgid "Primary certificate · %(name)s · %(status)s"
+msgstr "Primärzertifikat · %(name)s · %(status)s"
+
+msgid "Onboarding · %(protocol)s · %(status)s"
+msgstr "Onboarding · %(protocol)s · %(status)s"
+
+msgid "Deployment · %(group)s %(type)s · %(status)s"
+msgstr "Bereitstellung · %(group)s %(type)s · %(status)s"
+
+msgid "Show devices"
+msgstr "Geräte anzeigen"
+
+msgid "Management CA"
+msgstr "Verwaltungs-CA"
+
+msgid "Issued by"
+msgstr "Ausgestellt von"
+
+msgid "Associate an Issuing CA Chain trust store to establish the RA certificate."
+msgstr "Verknüpfen Sie einen Issuing-CA-Chain-Truststore, um das RA-Zertifikat zu begründen."
+
+msgid "Cannot generate CRL for Issuing CA %s: CA is deactivated."
+msgstr "CRL für Issuing CA %s kann nicht erzeugt werden: Die CA ist deaktiviert."
+
+msgid "Cannot update settings for Issuing CA %s: CA is deactivated."
+msgstr "Einstellungen für Issuing CA %s können nicht aktualisiert werden: Die CA ist deaktiviert."
+
+msgid "Certificate content defined. Please download the CSR and upload the issued certificate."
+msgstr "Zertifikatsinhalt festgelegt. Bitte laden Sie die CSR herunter und laden Sie das ausgestellte Zertifikat hoch."
+
+msgid "For this CA configuration, only these truststore usages are allowed: {usages}."
+msgstr "Für diese CA-Konfiguration sind nur folgende Truststore-Verwendungen zulässig: {usages}."
+
+msgid "No certificate profiles found. Please create one first."
+msgstr "Keine Zertifikatsprofile gefunden. Bitte erst ein Profil erstellen."
+
+msgid "Successfully associated the CA chain. You can now optionally associate a TLS trust store."
+msgstr "Die CA-Kette wurde erfolgreich verknüpft. Sie können nun optional einen TLS-Truststore verknüpfen."
+
+msgid "Successfully associated the TLS trust store."
+msgstr "Der TLS-Truststore wurde erfolgreich verknüpft."
+
+msgid "Successfully created self-signed CA {name}."
+msgstr "Selbstsignierte CA {name} erfolgreich erstellt."
+
+msgid "Successfully uploaded the externally issued Issuing CA certificate."
+msgstr "Das extern ausgestellte Issuing-CA-Zertifikat wurde erfolgreich hochgeladen."
+
+msgid "The Issuing CA already has a certificate. Use a CA rollover to replace it."
+msgstr "Die Issuing CA besitzt bereits ein Zertifikat. Verwenden Sie einen CA-Rollover, um es zu ersetzen."
+
+msgid "The Issuing CA credential is missing."
+msgstr "Die Issuing-CA-Credential fehlt."
+
+msgid "The self-signed CA could not be created."
+msgstr "Die selbstsignierte CA konnte nicht erstellt werden."
+
+msgid "Unable to generate CSR: {error}"
+msgstr "CSR konnte nicht erzeugt werden: {error}"
+
+msgid "CRL cycle settings updated successfully."
+msgstr "CRL-Zykluseinstellungen erfolgreich aktualisiert."
+
+msgid "CRL for Issuing CA %s has been generated."
+msgstr "CRL für Issuing CA %s wurde erzeugt."
+
+msgid "Failed to convert CRL to DER for CA %s: %s"
+msgstr "CRL für CA %s konnte nicht nach DER konvertiert werden: %s"
+
+msgid "Failed to generate CRL for Issuing CA %s."
+msgstr "CRL für Issuing CA %s konnte nicht erzeugt werden."
+
+msgid "No CRL available for CA %s."
+msgstr "Keine CRL für CA %s verfügbar."
+
+msgid "No Issuing CAs selected for deletion."
+msgstr "Keine Issuing CAs zum Löschen ausgewählt."
+
+msgid "Revoked"
+msgstr "Widerrufen"
+
+msgid "Successfully added Issuing CA {name}."
+msgstr "Issuing CA {name} erfolgreich hinzugefügt."
+
+msgid "Successfully associated truststore with Issuing CA {name}."
+msgstr "Truststore erfolgreich mit Issuing CA {name} verknüpft."
+
+msgid "Successfully configured CMP RA {name}. Please associate a trust store."
+msgstr "CMP-RA {name} erfolgreich konfiguriert. Bitte verknüpfen Sie einen Truststore."
+
+msgid "Successfully created Issuing CA {name}. Please associate a trust store."
+msgstr "Issuing CA {name} erfolgreich erstellt. Bitte verknüpfen Sie einen Truststore."
+
+msgid "Successfully deleted {count} Issuing CA(s)."
+msgstr "{count} Issuing CA(s) erfolgreich gelöscht."
+
+msgid "Successfully imported truststore {name}."
+msgstr "Truststore {name} erfolgreich importiert."
+
+msgid "Certificate authorities"
+msgstr "Zertifizierungsstellen"
+
+msgid "Device settings and details"
+msgstr "Geräteeinstellungen und Details"
+
+msgid "Device settings updated."
+msgstr "Geräteeinstellungen aktualisiert."
+
+msgid "Last Seen"
+msgstr "Zuletzt gesehen"
+
+msgid "Never"
+msgstr "Nie"
+
+msgid "Device UUID"
+msgstr "Geräte-UUID"
+
+msgid "Change device secret"
+msgstr "Gerätegeheimnis ändern"
+
+msgid "Show records"
+msgstr "Datensätze anzeigen"
+
+msgid "Chain origin"
+msgstr "Kettenursprung"
+
+msgid "Issued credential"
+msgstr "Ausgestelltes Credential"
+
+msgid "Open device"
+msgstr "Gerät öffnen"
+
+msgid "1-to-1 Agent"
+msgstr "1-zu-1-Agent"
+
+msgid "Add 1-to-1 agent"
+msgstr "1-zu-1-Agent hinzufügen"
+
+msgid "Agent OS Path"
+msgstr "Agent-OS-Pfad"
+
+msgid "The path where the agent will store certificates and keys (e.g., /etc/trustpoint or C:\\trustpoint)"
+msgstr "Der Pfad, unter dem der Agent Zertifikate und Schlüssel speichert (z. B. /etc/trustpoint oder C:\\trustpoint)"
+
+msgid "Onboarding protocol: REST - Username & Password (fixed). PKI protocol: REST (fixed)."
+msgstr "Onboarding-Protokoll: REST – Benutzername & Passwort (fest). PKI-Protokoll: REST (fest)."
+
+msgid "Filtered by issuing CA"
+msgstr "Gefiltert nach ausstellender CA"
+
+msgid "List view"
+msgstr "Listenansicht"
+
+msgid "Credentials"
+msgstr "Credentials"
+
+msgid "CA Certificate"
+msgstr "CA-Zertifikat"
+
+msgid "CRL Actions"
+msgstr "CRL-Aktionen"
+
+msgid "Certificate Revocation List"
+msgstr "Zertifikatswiderrufsliste"
+
+msgid "General information about this Certificate Authority."
+msgstr "Allgemeine Informationen zu dieser Zertifizierungsstelle."
+
+msgid "Review the Keyless CA configuration, certificate information and CRL status."
+msgstr "Prüfen Sie die Konfiguration der schlüssellosen CA, die Zertifikatsinformationen und den CRL-Status."
+
+msgid "Review the certificate associated with this Keyless CA."
+msgstr "Prüfen Sie das dieser schlüssellosen CA zugeordnete Zertifikat."
+
+msgid "Review the latest imported CRL or import a new Certificate Revocation List."
+msgstr "Prüfen Sie die zuletzt importierte CRL oder importieren Sie eine neue Zertifikatswiderrufsliste."
+
+msgid "This Keyless CA uses a self-signed Root CA certificate."
+msgstr "Diese schlüssellose CA verwendet ein selbstsigniertes Root-CA-Zertifikat."
+
+msgid "Certificate expiring"
+msgstr "Zertifikat läuft bald ab"
+
+msgid "A managed certificate enters the configured expiry warning window."
+msgstr "Ein verwaltetes Zertifikat erreicht das konfigurierte Ablauf-Warnfenster."
+
+msgid "First domain credential"
+msgstr "Erste Domain-Berechtigung"
+
+msgid "Whether this issuance is the device first domain credential."
+msgstr "Gibt an, ob diese Ausstellung die erste Domain-Berechtigung des Geräts ist."
+
+msgid "Approval before enrollment"
+msgstr "Genehmigung vor der Registrierung"
+
+msgid "Require approval before CMP, EST, or REST enrollment in this scope."
+msgstr "Genehmigung vor der CMP-, EST- oder REST-Registrierung in diesem Bereich erforderlich."
+
+msgid "Email on credential issued"
+msgstr "E-Mail bei ausgestellter Berechtigung"
+
+msgid "Email certificate details whenever a credential is issued in this scope."
+msgstr "Zertifikatsdetails per E-Mail senden, wenn in diesem Bereich eine Berechtigung ausgestellt wird."
+
+msgid "Email on credential revoked"
+msgstr "E-Mail bei widerrufener Berechtigung"
+
+msgid "Email certificate details whenever a credential is revoked in this scope."
+msgstr "Zertifikatsdetails per E-Mail senden, wenn in diesem Bereich eine Berechtigung widerrufen wird."
+
+msgid "Credential expiry reminder"
+msgstr "Erinnerung an ablaufende Berechtigung"
+
+msgid "Email a reminder and create a warning notification when a credential is expiring."
+msgstr "Erinnerung per E-Mail senden und eine Warnbenachrichtigung erstellen, wenn eine Berechtigung bald abläuft."
+
+msgid "Onboarding handover email"
+msgstr "Onboarding-Übergabe-E-Mail"
+
+msgid "Email onboarding handover details after the first domain credential is issued in this scope."
+msgstr "Details zur Onboarding-Übergabe per E-Mail nach Ausstellung der ersten Domain-Berechtigung in diesem Bereich senden."
+
+msgid "All workflows"
+msgstr "Alle Workflows"
+
+msgid "Create a workflow scoped to this device from a template."
+msgstr "Einen auf dieses Gerät beschränkten Workflow aus einer Vorlage erstellen."
+
+msgid "Workflow template"
+msgstr "Workflow-Vorlage"
+
+msgid "Recipient email for mail workflows"
+msgstr "Empfänger-E-Mail für E-Mail-Workflows"
+
+msgid "Recipient email"
+msgstr "Empfänger-E-Mail"
+
+msgid "Create workflow"
+msgstr "Workflow erstellen"
+
+msgid "Create a scoped workflow from a template."
+msgstr "Einen bereichsbezogenen Workflow aus einer Vorlage erstellen."
+
+msgid "Active certificates"
+msgstr "Aktive Zertifikate"
+
+msgid "Active credentials"
+msgstr "Aktive Berechtigungen"
+
+msgid "Review the scope before revoking its active certificates."
+msgstr "Prüfen Sie den Bereich, bevor Sie seine aktiven Zertifikate widerrufen."
+
+msgid "Revoke all"
+msgstr "Alle widerrufen"
+
+msgid "Revocation is permanent. This action cannot be undone."
+msgstr "Der Widerruf ist dauerhaft. Diese Aktion kann nicht rückgängig gemacht werden."
+
+msgid "One remote RA credential is managed by its remote CA and will not be revoked."
+msgstr "Eine Remote-RA-Berechtigung wird von ihrer Remote-CA verwaltet und nicht widerrufen."
+
+#, python-format
+msgid "%(count)d remote RA credentials are managed by their remote CA and will not be revoked."
+msgstr "%(count)d Remote-RA-Berechtigungen werden von ihrer Remote-CA verwaltet und nicht widerrufen."
+
+msgid "No credentials were revoked."
+msgstr "Es wurden keine Berechtigungen widerrufen."
+
+msgid "Successfully revoked one active certificate."
+msgstr "Ein aktives Zertifikat erfolgreich widerrufen."
+
+#, python-format
+msgid "Successfully revoked %(count)d active certificates."
+msgstr "%(count)d aktive Zertifikate erfolgreich widerrufen."
+
+msgid "Successfully revoked one active credential."
+msgstr "Eine aktive Berechtigung erfolgreich widerrufen."
+
+#, python-format
+msgid "Successfully revoked %(count)d active credentials."
+msgstr "%(count)d aktive Berechtigungen erfolgreich widerrufen."
+
+msgid "Notification filters"
+msgstr "Benachrichtigungsfilter"
+
+msgid "Only unread"
+msgstr "Nur ungelesene"
+
+msgid "Add CA"
+msgstr "CA hinzufügen"
+
+msgid "Add new CA"
+msgstr "Neue CA hinzufügen"
+
+msgid "Add new Management CA"
+msgstr "Neue Management-CA hinzufügen"
+
+msgid "Choose the role of the new CA. The role is fixed for the lifetime of the CA."
+msgstr "Wählen Sie die Rolle der neuen CA. Die Rolle ist für die gesamte Lebensdauer der CA festgelegt."
+
+msgid "Issues certificates for endpoints such as domains, devices, and agents."
+msgstr "Stellt Zertifikate für Endpunkte wie Domains, Geräte und Agenten aus."
+
+msgid "Issues certificates for Trustpoint itself, such as TLS server and user authentication certificates."
+msgstr "Stellt Zertifikate für Trustpoint selbst aus, z. B. TLS-Server- und Benutzerauthentifizierungszertifikate."
+
+msgid "Create Management CA"
+msgstr "Management-CA erstellen"
+
+msgid "Choose how the new CA should be created or connected."
+msgstr "Wählen Sie, wie die neue CA erstellt oder verbunden werden soll."
+
+msgid "Import existing Issuing CA"
+msgstr "Bestehende ausstellende CA importieren"
+
+msgid "Import an existing private key and CA certificate into Trustpoint."
+msgstr "Importiert einen vorhandenen privaten Schlüssel und ein CA-Zertifikat in Trustpoint."
+
+msgid "Import the private key and CA certificate from a single PKCS#12 container."
+msgstr "Importiert privaten Schlüssel und CA-Zertifikat aus einem einzelnen PKCS#12-Container."
+
+msgid "Import the private key and CA certificate from separate files."
+msgstr "Importiert privaten Schlüssel und CA-Zertifikat aus separaten Dateien."
+
+msgid "Generate keypair and request certificate"
+msgstr "Schlüsselpaar erzeugen und Zertifikat anfordern"
+
+msgid "Generate and securely store the CA keypair in Trustpoint and request the certificate from an external PKI."
+msgstr "Erzeugt und speichert das CA-Schlüsselpaar sicher in Trustpoint und fordert das Zertifikat bei einer externen PKI an."
+
+msgid "Automatically request the Issuing CA certificate using Enrollment over Secure Transport."
+msgstr "Fordert das Zertifikat der ausstellenden CA automatisch per Enrollment over Secure Transport an."
+
+msgid "Automatically request the Issuing CA certificate using the Certificate Management Protocol."
+msgstr "Fordert das Zertifikat der ausstellenden CA automatisch per Certificate Management Protocol an."
+
+msgid "Generate CSR"
+msgstr "CSR erzeugen"
+
+msgid "Generate a CSR in Trustpoint, have it signed by an external PKI and upload the issued certificate."
+msgstr "Erzeugt eine CSR in Trustpoint, lässt sie von einer externen PKI signieren und lädt das ausgestellte Zertifikat hoch."
+
+msgid "Configure Remote Issuing CA"
+msgstr "Remote ausstellende CA konfigurieren"
+
+msgid "Connect Trustpoint to an existing remote CA and use Trustpoint as a Registration Authority."
+msgstr "Verbindet Trustpoint mit einer vorhandenen Remote-CA und verwendet Trustpoint als Registration Authority."
+
+msgid "Remote CA using EST"
+msgstr "Remote-CA per EST"
+
+msgid "Configure an external CA using EST and operate Trustpoint as a Registration Authority."
+msgstr "Konfiguriert eine externe CA per EST und betreibt Trustpoint als Registration Authority."
+
+msgid "Remote CA using CMP"
+msgstr "Remote-CA per CMP"
+
+msgid "Configure an external CA using CMP and operate Trustpoint as a Registration Authority."
+msgstr "Konfiguriert eine externe CA per CMP und betreibt Trustpoint als Registration Authority."
+
+msgid "Self-signed Issuing CA"
+msgstr "Selbstsignierte ausstellende CA"
+
+msgid "Self-signed Management CA"
+msgstr "Selbstsignierte Management-CA"
+
+msgid "Choose a unique name and any key type supported by the active crypto backend to create a self-signed CA using the default issuing CA profile."
+msgstr "Wählen Sie einen eindeutigen Namen und einen vom aktiven Krypto-Backend unterstützten Schlüsseltyp, um eine selbstsignierte CA mit dem Standardprofil für ausstellende CAs zu erstellen."
+
+msgid "Self-signed CA creation is disabled in the Security Settings."
+msgstr "Die Erstellung selbstsignierter CAs ist in den Sicherheitseinstellungen deaktiviert."
+
+msgid "Security Settings"
+msgstr "Sicherheitseinstellungen"
+
+msgid "Create Self-Signed CA"
+msgstr "Selbstsignierte CA erstellen"
+
+msgid "Create Self-Signed Management CA"
+msgstr "Selbstsignierte Management-CA erstellen"
+
+msgid "Create Self-Signed Issuing CA"
+msgstr "Selbstsignierte ausstellende CA erstellen"
+
+msgid "Generate the CA key in the active crypto backend and sign its certificate with the default issuing CA profile."
+msgstr "Erzeugt den CA-Schlüssel im aktiven Krypto-Backend und signiert das Zertifikat mit dem Standardprofil für ausstellende CAs."
+
+msgid "CA Details"
+msgstr "CA-Details"
+
+msgid "Choose a unique name and a key type supported by the active crypto backend."
+msgstr "Wählen Sie einen eindeutigen Namen und einen vom aktiven Krypto-Backend unterstützten Schlüsseltyp."
+
+msgid "Create CA"
+msgstr "CA erstellen"
+
+msgid "Choose a workflow template."
+msgstr "Wählen Sie eine Workflow-Vorlage."
+
+msgid "Enter a recipient email address for this workflow template."
+msgstr "Geben Sie eine Empfänger-E-Mail-Adresse für diese Workflow-Vorlage ein."
+
+msgid "Enter a valid recipient email address."
+msgstr "Geben Sie eine gültige Empfänger-E-Mail-Adresse ein."
+
+msgid "The workflow could not be compiled."
+msgstr "Der Workflow konnte nicht kompiliert werden."
+
+#, python-format
+msgid "A workflow with this template already exists for this scope: %(names)s."
+msgstr "Ein Workflow mit dieser Vorlage existiert bereits für diesen Bereich: %(names)s."
+
+#, python-format
+msgid "Created %(count)d workflow(s) from %(template)s for %(scope)s."
+msgstr "%(count)d Workflow(s) aus %(template)s für %(scope)s erstellt."
+
+msgid "Tiles"
+msgstr "Kacheln"
+
+msgid "Table"
+msgstr "Tabelle"
+
+msgid "Current CA warning"
+msgstr "Aktuelle CA-Warnung"
+
+msgid "This warning is derived from current CA health and may not have a stored notification yet."
+msgstr "Diese Warnung basiert auf dem aktuellen CA-Zustand und hat möglicherweise noch keine gespeicherte Benachrichtigung."
+
+msgid "Clear filter"
+msgstr "Filter löschen"
+
+msgid "Key and certificate record"
+msgstr "Schlüssel- und Zertifikatsdatensatz"
+
+msgid "Device assignment and certificate profile"
+msgstr "Gerätezuordnung und Zertifikatsprofil"
+
+msgid "Stored certificate, chain and key reference"
+msgstr "Gespeichertes Zertifikat, Kette und Schlüsselreferenz"
+
+msgid "Renewed from"
+msgstr "Erneuert aus"
+
+msgid "Previous credential explicitly replaced by this renewal."
+msgstr "Vorherige Berechtigung, die durch diese Erneuerung ausdrücklich ersetzt wird."
+
+msgid "Private key"
+msgstr "Privater Schlüssel"
+
+msgid "Generate a new private key"
+msgstr "Neuen privaten Schlüssel erzeugen"
+
+msgid "Reuse the existing private key"
+msgstr "Vorhandenen privaten Schlüssel wiederverwenden"
+
+msgid "Reusing the key keeps the existing device key; generating a new key requires installing the replacement key and certificate."
+msgstr "Die Wiederverwendung behält den vorhandenen Geräteschlüssel; ein neuer Schlüssel erfordert die Installation des Ersatzschlüssels und -zertifikats."
+
+msgid "Credential renewed as issuance #%(id)s. The previous credential remains active until revoked."
+msgstr "Berechtigung wurde als Ausstellung #%(id)s erneuert. Die vorherige Berechtigung bleibt bis zum Widerruf aktiv."
+
+msgid "The renewal CSR subject must match the existing certificate."
+msgstr "Der Betreff der Erneuerungs-CSR muss mit dem vorhandenen Zertifikat übereinstimmen."
+
+msgid "The renewal CSR subject alternative name must match the existing certificate."
+msgstr "Der Subject Alternative Name der Erneuerungs-CSR muss mit dem vorhandenen Zertifikat übereinstimmen."
+
+msgid "The credential has no device or domain."
+msgstr "Die Berechtigung hat kein Gerät und keine Domain."
+
+msgid "The domain is inactive."
+msgstr "Die Domain ist inaktiv."
+
+msgid "The existing credential has no primary certificate."
+msgstr "Die vorhandene Berechtigung hat kein Primärzertifikat."
+
+msgid "Manual renewal is not available for this credential."
+msgstr "Die manuelle Erneuerung ist für diese Berechtigung nicht verfügbar."
+
+msgid "Revoked credentials cannot be renewed."
+msgstr "Widerrufene Berechtigungen können nicht erneuert werden."
+
+msgid "The existing certificate profile is no longer allowed for this domain."
+msgstr "Das vorhandene Zertifikatsprofil ist für diese Domain nicht mehr zulässig."
+
+msgid "Upload a CSR to renew this keyless credential."
+msgstr "Laden Sie eine CSR hoch, um diese schlüssellose Berechtigung zu erneuern."
+
+msgid "Choose whether to reuse or regenerate the private key."
+msgstr "Wählen Sie, ob der private Schlüssel wiederverwendet oder neu erzeugt werden soll."
+
+msgid "The existing private key cannot be reused."
+msgstr "Der vorhandene private Schlüssel kann nicht wiederverwendet werden."
+
+msgid "Credential renewal did not produce a replacement."
+msgstr "Die Erneuerung der Berechtigung hat keinen Ersatz erzeugt."
+
+msgid "Renew"
+msgstr "Erneuern"
+
+msgid "Renew credential"
+msgstr "Berechtigung erneuern"
+
+#, python-format
+msgid "Renews %(name)s · #%(id)s. The previous credential stays active until you revoke it."
+msgstr "Erneuert %(name)s · #%(id)s. Die vorherige Berechtigung bleibt aktiv, bis Sie sie widerrufen."
+
+msgid "Common name"
+msgstr "Common Name"
+
+msgid "Stored by Trustpoint"
+msgstr "Von Trustpoint gespeichert"
+
+msgid "Not stored by Trustpoint (CSR renewal)"
+msgstr "Nicht von Trustpoint gespeichert (CSR-Erneuerung)"
+
+msgid "Renews credential"
+msgstr "Erneuert Berechtigung"
+
+#, python-format
+msgid "Review the Certificate Revocation List associated with CA \"%(ca_name)s\"."
+msgstr "Überprüfen Sie die Zertifikatsperrliste der CA \"%(ca_name)s\"."
+
+msgid "Review Certificate Revocation List information, revoked certificates and extensions."
+msgstr "Überprüfen Sie die Informationen zur Zertifikatsperrliste, widerrufene Zertifikate und Erweiterungen."
+
+msgid "Review issuer, validity, status and lifecycle information for this CRL."
+msgstr "Überprüfen Sie Aussteller, Gültigkeit, Status und Lebenszyklusinformationen dieser CRL."
+
+msgid "Certificates and serial numbers contained in this Certificate Revocation List."
+msgstr "Zertifikate und Seriennummern in dieser Zertifikatsperrliste."
+
+msgid "Review the X.509 extensions contained in this CRL."
+msgstr "Überprüfen Sie die in dieser CRL enthaltenen X.509-Erweiterungen."
+
+msgid "No extensions are present in this CRL."
+msgstr "In dieser CRL sind keine Erweiterungen vorhanden."
+
+msgid "PEM-encoded representation of this Certificate Revocation List."
+msgstr "PEM-kodierte Darstellung dieser Zertifikatsperrliste."
+
+msgid "Copy to clipboard"
+msgstr "In die Zwischenablage kopieren"
+
+msgid "Certificate topology"
+msgstr "Zertifikat-Topologie"
+
+msgid "PEM-encoded representation of this certificate."
+msgstr "PEM-kodierte Darstellung dieses Zertifikats."
+
+msgid "Review certificate identity, validity, cryptographic properties, extensions and hierarchy."
+msgstr "Überprüfen Sie Identität, Gültigkeit, kryptografische Eigenschaften, Erweiterungen und Hierarchie des Zertifikats."
+
+#, python-format
+msgid "Review certificate information for \"%(common_name)s\"."
+msgstr "Überprüfen Sie die Zertifikatsinformationen für \"%(common_name)s\"."
+
+msgid "Bits"
+msgstr "Bits"
+
+msgid "Extended Key Usage Extension"
+msgstr "Erweiterte-Schlüsselverwendung-Erweiterung"
+
+msgid "Mark as Read"
+msgstr "Als gelesen markieren"
+
+msgid "Mark as Unread"
+msgstr "Als ungelesen markieren"
+
+msgid "Review the notification message and its related records."
+msgstr "Überprüfen Sie die Benachrichtigungsnachricht und zugehörige Datensätze."
+
+msgid "Read"
+msgstr "Gelesen"
+
+msgid "Read Status:"
+msgstr "Lesestatus:"
+
+msgid "Unread"
+msgstr "Ungelesen"
+
+msgid "Shortcut"
+msgstr "Verknüpfung"
+
+msgid "Workflow shortcuts"
+msgstr "Workflow-Verknüpfungen"
+
+msgid "Create a workflow from any available shortcut template."
+msgstr "Einen Workflow aus einer beliebigen verfügbaren Vorlage erstellen."
+
+msgid "Workflow scope"
+msgstr "Workflow-Bereich"
+
+msgid "Choose scope"
+msgstr "Bereich wählen"
+
+msgid "Webhook URL"
+msgstr "Webhook-URL"
+
+msgid "Webhook URL for webhook workflows"
+msgstr "Webhook-URL für Webhook-Workflows"
+
+msgid "Showing the first 500 objects per type. Open an object page for a specific shortcut."
+msgstr "Die ersten 500 Objekte pro Typ werden angezeigt. Öffnen Sie eine Objektseite für eine bestimmte Verknüpfung."
+
+msgid "Trigger"
+msgstr "Auslöser"
+
+msgid "Tool"
+msgstr "Werkzeug"
+
+msgid "Mail"
+msgstr "E-Mail"
+
+msgid "Notification"
+msgstr "Benachrichtigung"
+
+msgid "Webhook"
+msgstr "Webhook"
+
+msgid "Approval"
+msgstr "Freigabe"
+
+msgid "Enrollment requested"
+msgstr "Registrierung angefordert"
+
+msgid "Credential issued"
+msgstr "Berechtigung ausgestellt"
+
+msgid "Credential revoked"
+msgstr "Berechtigung widerrufen"
+
+msgid "Credential expiring"
+msgstr "Berechtigung läuft ab"
+
+msgid "Mail + notification"
+msgstr "E-Mail + Benachrichtigung"
+
+msgid "Onboarding completed"
+msgstr "Onboarding abgeschlossen"
+
+msgid "Choose a trigger and tool."
+msgstr "Wählen Sie einen Auslöser und ein Werkzeug."
+
+msgid "Choose a trigger and tool that matches the selected scope."
+msgstr "Wählen Sie einen Auslöser und ein Werkzeug, das zum ausgewählten Bereich passt."
+
+msgid "Certificate Profile JSON"
+msgstr "Zertifikatsprofil-JSON"
+
+msgid "Configure the profile identifier, default availability, and certificate rules."
+msgstr "Profilkennung, Standardverfügbarkeit und Zertifikatsregeln konfigurieren."
+
+msgid "Default in new domains"
+msgstr "Standard in neuen Domains"
+
+msgid "Edit the JSON rules that define certificate content and validation."
+msgstr "Bearbeiten Sie die JSON-Regeln, die Zertifikatsinhalt und -validierung definieren."
+
+msgid "Identify the profile and choose whether it is selected by default for new domains."
+msgstr "Identifizieren Sie das Profil und legen Sie fest, ob es für neue Domains standardmäßig ausgewählt wird."
+
+msgid "Open profile builder"
+msgstr "Profil-Builder öffnen"
+
+msgid "Press <kbd>Ctrl+K</kbd> to toggle the profile builder."
+msgstr "Drücken Sie <kbd>Ctrl+K</kbd>, um den Profil-Builder umzuschalten."
+
+msgid "Save Changes"
+msgstr "Änderungen speichern"
+
+msgid "Blank profile"
+msgstr "Leeres Profil"
+
+msgid "Checking profile…"
+msgstr "Profil wird geprüft…"
+
+msgid "Could not validate the profile."
+msgstr "Das Profil konnte nicht validiert werden."
+
+msgid "Credential Type"
+msgstr "Berechtigungstyp"
+
+msgid "Duplicate"
+msgstr "Duplizieren"
+
+msgid "Manage certificate profiles and review where they are available."
+msgstr "Zertifikatsprofile verwalten und prüfen, wo sie verfügbar sind."
+
+msgid "No certificate profiles have been added yet."
+msgstr "Es wurden noch keine Zertifikatsprofile hinzugefügt."
+
+msgid "Profile Preview"
+msgstr "Profilvorschau"
+
+msgid "Profile is invalid."
+msgstr "Das Profil ist ungültig."
+
+msgid "Profile is valid."
+msgstr "Das Profil ist gültig."
+
+msgid "Select all certificate profiles"
+msgstr "Alle Zertifikatsprofile auswählen"
+
+msgid "Start from template"
+msgstr "Aus Vorlage starten"
+
+msgid "Template profiles provide a starting point for common certificate use cases."
+msgstr "Vorlagenprofile bieten einen Ausgangspunkt für häufige Zertifikatsanwendungsfälle."
+
+msgid "Referenced by issued credentials"
+msgstr "Von ausgestellten Berechtigungen referenziert"
+
+msgid "Domains using as domain credential"
+msgstr "Domains, die es als Domain-Berechtigung verwenden"
+
+msgid "Domains allowing this profile"
+msgstr "Domains, die dieses Profil erlauben"
+
+msgid "Certificate authentication references"
+msgstr "Verweise auf die Zertifikatsauthentifizierung"
+
+msgid "GDS Push profile references"
+msgstr "Verweise auf das GDS-Push-Profil"
+
 #~ msgid "Must be at least %d characters long."
 #~ msgstr "Muss mindestens %d Zeichen lang sein."
 
@@ -5503,9 +6862,6 @@ msgstr ""
 #~ msgid "OpcUa-Server"
 #~ msgstr "OpcUa-Server"
 
-#~ msgid "Credential Type"
-#~ msgstr "Art des Credentials"
-
 #~ msgid "Credential Purpose"
 #~ msgstr "Zweck des Credentials"
 
@@ -5521,17 +6877,12 @@ msgstr ""
 #~ msgid "Manage"
 #~ msgstr "Verwalten"
 
-#~ msgid "Revoked"
-#~ msgstr "Widerrufen"
 
 #~ msgid "Unknown file format."
 #~ msgstr "Unbekanntes Dateiformat."
 
 #~ msgid "The provided password is not valid."
 #~ msgstr "Das angegebene Passwort ist ungültig."
-
-#~ msgid "No credentials were revoked."
-#~ msgstr "Es wurden keine Credentials widerrufen."
 
 #~ msgid "Import a new truststore prior to configuring a new pattern"
 #~ msgstr "Vor dem Anlegen eines Musters einen neuen Truststore importieren"
@@ -5796,17 +7147,8 @@ msgstr ""
 #~ "Die ausgewählten Issuing CA(s) konnten nicht entfernt werden, da sie noch "
 #~ "von anderen Objekten referenziert werden."
 
-#, python-brace-format
-#~ msgid "Successfully deleted {count} Issuing CA(s)."
-#~ msgstr "{count} Issuing CA(s) wurden erfolgreich entfernt."
 
-#, python-format
-#~ msgid "CRL for Issuing CA %s has been generated."
-#~ msgstr "Eine Sperrliste für die Issuing CA %s wurde erzeugt."
 
-#, python-format
-#~ msgid "Failed to generate CRL for Issuing CA %s."
-#~ msgstr "Die Sperrliste für Issuing CA %s konnte nicht erzeugt werden."
 
 #~ msgid ""
 #~ "Cannot delete the selected Truststore(s) because they are referenced by "
@@ -5958,9 +7300,6 @@ msgstr ""
 #~ msgid "TLS-Server Certificate Request"
 #~ msgstr "TLS-Server-Zertifikatsanfrage"
 
-#~ msgid "Subject Alternative Name (SAN)"
-#~ msgstr "Subject Alternative Name (SAN)"
-
 #~ msgid ""
 #~ "Add as many SAN entries as desired, separated by whitespace. At least one "
 #~ "must be given. The default is to make the SAN extension critical. To make "
@@ -6085,9 +7424,6 @@ msgstr ""
 #~ msgstr[1] ""
 #~ "\n"
 #~ "Widerruf von %(counter)s Credentials"
-
-#~ msgid "Common name"
-#~ msgstr "Common Name"
 
 #~ msgid "Credential purpose"
 #~ msgstr "Zweck des Credentials"

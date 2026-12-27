@@ -1,5 +1,7 @@
 {% extends 'shared/partials/filter_dropdown_base.html' %}
 
+{% block reset_url %}{% if view.kwargs.record %}{% url 'pki:certificate-record' view.kwargs.record %}{% else %}{{ block.super }}{% endif %}{% endblock %}
+
 {% block filter_fields %}
 <div class="mb-3">
     <label

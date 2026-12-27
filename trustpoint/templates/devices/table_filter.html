@@ -63,6 +63,10 @@
 
                     {{ filter.form.domain }}
                 </div>
+                <div class="mb-3">
+                    <label class="form-label" for="{{ filter.form.unassigned.id_for_label }}">{% translate 'Unassigned' %}</label>
+                    {{ filter.form.unassigned }}
+                </div>
 
                 <div class="mb-3">
                     <label
@@ -123,7 +127,7 @@
 
                 <div class="d-flex justify-content-between gap-2">
                     <a
-                        href="{% url table_url %}"
+                        href="{% url table_url %}{% if request.GET.domain %}?domain={{ request.GET.domain|urlencode }}{% elif request.GET.unassigned %}?unassigned={{ request.GET.unassigned|urlencode }}{% endif %}"
                         class="btn btn-sm btn-outline-secondary"
                     >
                         {% trans 'Reset' %}

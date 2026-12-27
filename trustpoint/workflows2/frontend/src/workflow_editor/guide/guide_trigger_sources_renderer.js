@@ -68,6 +68,36 @@ function buildEntryMeta(entry, sourceKind) {
     return parts.join(' · ');
   }
 
+  if (sourceKind === 'user_ids') {
+    const parts = [`ID ${entry.id}`];
+    if (entry.role_title) parts.push(`Role ${entry.role_title}`);
+    if (entry.organization_title) parts.push(entry.organization_title);
+    if (entry.is_admin) parts.push('admin');
+    if (entry.active === false) parts.push('inactive');
+    return parts.join(' · ');
+  }
+
+  if (sourceKind === 'role_ids') {
+    const parts = [`ID ${entry.id}`];
+    if (entry.grants_staff) parts.push('staff');
+    if (entry.grants_superuser) parts.push('superuser');
+    return parts.join(' · ');
+  }
+
+  if (sourceKind === 'organization_ids') {
+    const parts = [`ID ${entry.id}`];
+    if (entry.organization) parts.push(entry.organization);
+    if (entry.country) parts.push(entry.country);
+    return parts.join(' · ');
+  }
+
+  if (sourceKind === 'tls_ids') {
+    const parts = [`ID ${entry.id}`];
+    if (entry.not_valid_after) parts.push(`until ${entry.not_valid_after}`);
+    if (entry.active) parts.push('active');
+    return parts.join(' · ');
+  }
+
   const parts = [`ID ${entry.id}`];
   if (entry.domain_title) {
     parts.push(`Domain ${entry.domain_title}`);
@@ -143,6 +173,10 @@ function renderSourceGroupSection({
     ca_ids: 'ca_ids',
     domain_ids: 'domain_ids',
     device_ids: 'device_ids',
+    user_ids: 'user_ids',
+    role_ids: 'role_ids',
+    organization_ids: 'organization_ids',
+    tls_ids: 'tls_ids',
   };
 
   return renderGuideSection({
@@ -171,12 +205,20 @@ export function renderTriggerSourcesGuide(context, catalog) {
     caIds: [],
     domainIds: [],
     deviceIds: [],
+    userIds: [],
+    roleIds: [],
+    organizationIds: [],
+    tlsIds: [],
   };
 
   const triggerSources = catalog?.trigger_sources || {
     cas: [],
     domains: [],
     devices: [],
+    users: [],
+    roles: [],
+    organizations: [],
+    tls_credentials: [],
   };
 
   const isTrustpointWide = Boolean(currentSources.trustpoint);
@@ -184,7 +226,7 @@ export function renderTriggerSourcesGuide(context, catalog) {
   return `
     ${renderGuideSection({
       title: 'Source scope',
-      description: 'Use trustpoint-wide mode for every source, or turn it off and target specific CA, domain, or device ids.',
+      description: 'Use trustpoint-wide mode for every source, or turn it off and target specific Trustpoint objects.',
       tone: isTrustpointWide ? 'accent' : 'default',
       body:
         renderGuideMeta([
@@ -192,6 +234,10 @@ export function renderTriggerSourcesGuide(context, catalog) {
           { label: 'CA filters', value: String((currentSources.caIds || []).length) },
           { label: 'Domain filters', value: String((currentSources.domainIds || []).length) },
           { label: 'Device filters', value: String((currentSources.deviceIds || []).length) },
+          { label: 'User filters', value: String((currentSources.userIds || []).length) },
+          { label: 'Role filters', value: String((currentSources.roleIds || []).length) },
+          { label: 'Organization filters', value: String((currentSources.organizationIds || []).length) },
+          { label: 'TLS filters', value: String((currentSources.tlsIds || []).length) },
         ]) +
         renderGuideButtonRow(
           [
@@ -210,7 +256,7 @@ export function renderTriggerSourcesGuide(context, catalog) {
         renderGuideNote(
           isTrustpointWide
             ? 'Filters below stay visible, but they do not affect dispatch while trustpoint-wide is enabled.'
-            : 'When trustpoint-wide is off, at least one CA, domain, or device id must be present.',
+            : 'When trustpoint-wide is off, at least one object id must be present.',
           isTrustpointWide ? 'info' : 'muted',
         ),
     })}
@@ -239,6 +285,42 @@ export function renderTriggerSourcesGuide(context, catalog) {
       sourceKind: 'device_ids',
       selectedValues: currentSources.deviceIds || [],
       entries: triggerSources.devices || [],
+      currentFieldKey: context?.triggerSourceFieldKey || null,
+    })}
+
+    ${renderSourceGroupSection({
+      title: 'Users',
+      description: 'Insert user ids into trigger.sources.user_ids.',
+      sourceKind: 'user_ids',
+      selectedValues: currentSources.userIds || [],
+      entries: triggerSources.users || [],
+      currentFieldKey: context?.triggerSourceFieldKey || null,
+    })}
+
+    ${renderSourceGroupSection({
+      title: 'Roles',
+      description: 'Insert role ids into trigger.sources.role_ids.',
+      sourceKind: 'role_ids',
+      selectedValues: currentSources.roleIds || [],
+      entries: triggerSources.roles || [],
+      currentFieldKey: context?.triggerSourceFieldKey || null,
+    })}
+
+    ${renderSourceGroupSection({
+      title: 'Organizations',
+      description: 'Insert organization ids into trigger.sources.organization_ids.',
+      sourceKind: 'organization_ids',
+      selectedValues: currentSources.organizationIds || [],
+      entries: triggerSources.organizations || [],
+      currentFieldKey: context?.triggerSourceFieldKey || null,
+    })}
+
+    ${renderSourceGroupSection({
+      title: 'TLS credentials',
+      description: 'Insert TLS credential ids into trigger.sources.tls_ids.',
+      sourceKind: 'tls_ids',
+      selectedValues: currentSources.tlsIds || [],
+      entries: triggerSources.tls_credentials || [],
       currentFieldKey: context?.triggerSourceFieldKey || null,
     })}
   `;

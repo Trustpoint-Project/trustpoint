@@ -18,6 +18,7 @@ from django.core.exceptions import FieldError, ImproperlyConfigured, PermissionD
 from django.db import models
 from django.http import Http404, HttpResponse, HttpResponseBase, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext_lazy as _
 from django.views.generic.base import RedirectView
 from django.views.generic.edit import FormMixin
@@ -30,6 +31,18 @@ if TYPE_CHECKING:
 
     from django.http import HttpRequest
     from django_stubs_ext import StrPromise
+
+
+def safe_next_url(request: HttpRequest, default: str = '', *, param: str = 'next') -> str:
+    """Return a validated same-origin return URL from ``param``, otherwise ``default``."""
+    target = request.POST.get(param) or request.GET.get(param) or ''
+    if not target.startswith('/') or target.startswith('//') or '\\' in target:
+        return default
+    if not url_has_allowed_host_and_scheme(
+        target, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        return default
+    return target
 
 
 class SuperuserRequiredMixin:
@@ -98,7 +111,7 @@ class IndexView(RedirectView):
     """View that redirects to the index home page."""
 
     permanent: bool = False
-    pattern_name: str = 'home:dashboard'
+    pattern_name: str = 'home:overview'
 
 
 class ListInDetailView(ListView[Any]):

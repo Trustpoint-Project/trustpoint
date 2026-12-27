@@ -175,3 +175,23 @@ def test_authorized_browser_grant_cancellation_invalidates_download(
     response = Client().get(download_url)
     assert response.status_code == 302
     assert response.url == reverse('devices:browser_login')
+
+
+def test_browser_login_is_rate_limited(
+    monkeypatch: pytest.MonkeyPatch,
+    remote_device_credential_download_instance: dict[str, Any],
+) -> None:
+    """The public OTP endpoint must stop a client before it can guess repeatedly."""
+    grant = remote_device_credential_download_instance['remote_credential']
+    monkeypatch.setattr(
+        'devices.views.browser_onboarding.BROWSER_LOGIN_RATE_PER_MINUTE',
+        1,
+    )
+    remote_client = Client()
+
+    first = remote_client.post(reverse('devices:browser_login'), {'otp': 'invalid'})
+    second = remote_client.post(reverse('devices:browser_login'), {'otp': grant.get_otp_display()})
+
+    assert first.status_code == 200  # noqa: PLR2004
+    assert second.status_code == 429  # noqa: PLR2004
+    assert second['Retry-After'] == '60'

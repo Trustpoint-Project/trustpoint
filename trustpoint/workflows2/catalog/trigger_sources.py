@@ -7,15 +7,20 @@ from __future__ import annotations
 
 from typing import Any
 
+from django.contrib.auth.models import Group
+
 from devices.models import DeviceModel
-from pki.models import CaModel, DomainModel
+from management.models.organization import OrganizationModel
+from pki.models import CaModel, CredentialModel, DomainModel
+from pki.models.truststore import ActiveTrustpointTlsServerCredentialModel
+from users.models import TrustpointUser
 
 # shortcut: catalog is capped per source; add a search-backed picker when sites outgrow the editor.
 MAX_TRIGGER_SOURCE_ITEMS = 500
 
 
 def build_trigger_source_catalog() -> dict[str, Any]:
-    """Return human-readable CA, domain, and device choices for trigger filters."""
+    """Return human-readable choices for every trigger source filter."""
     cas = [
         {
             'id': ca.id,
@@ -58,8 +63,78 @@ def build_trigger_source_catalog() -> dict[str, Any]:
         )
     ]
 
+    users = [
+        {
+            'id': user.id,
+            'title': user.username,
+            'active': bool(user.is_active),
+            'is_admin': bool(user.is_superuser or user.is_staff),
+            'role_title': user.role.name if user.role_id else '',
+            'organization_title': str(user.organization) if user.organization_id else '',
+        }
+        for user in (
+            TrustpointUser.objects.select_related('role', 'organization')
+            .only('id', 'username', 'is_active', 'is_staff', 'is_superuser', 'role__name', 'organization__name')
+            .order_by('username')[:MAX_TRIGGER_SOURCE_ITEMS]
+        )
+    ]
+
+    roles = [
+        {
+            'id': role.id,
+            'title': role.name,
+            'active': True,
+            'grants_staff': bool(getattr(getattr(role, 'profile', None), 'grants_staff', False)),
+            'grants_superuser': bool(getattr(getattr(role, 'profile', None), 'grants_superuser', False)),
+        }
+        for role in (
+            Group.objects.select_related('profile')
+            .only('id', 'name', 'profile__grants_staff', 'profile__grants_superuser')
+            .order_by('name')[:MAX_TRIGGER_SOURCE_ITEMS]
+        )
+    ]
+
+    organizations = [
+        {
+            'id': organization.id,
+            'title': organization.name or f'#{organization.id}',
+            'organization': organization.organization or '',
+            'country': organization.country or '',
+        }
+        for organization in OrganizationModel.objects.only('id', 'name', 'organization', 'country').order_by('name')[
+            :MAX_TRIGGER_SOURCE_ITEMS
+        ]
+    ]
+
+    active_tls_id = (
+        ActiveTrustpointTlsServerCredentialModel.objects.filter(id=1).values_list('credential_id', flat=True).first()
+    )
+    tls_credentials = [
+        {
+            'id': credential.id,
+            'title': (credential.certificate.common_name if credential.certificate else '') or f'#{credential.id}',
+            'certificate_id': credential.certificate_id,
+            'not_valid_after': (
+                credential.certificate.not_valid_after.isoformat()
+                if credential.certificate and credential.certificate.not_valid_after
+                else ''
+            ),
+            'active': credential.id == active_tls_id,
+        }
+        for credential in (
+            CredentialModel.objects.select_related('certificate')
+            .filter(credential_type=CredentialModel.CredentialTypeChoice.TRUSTPOINT_TLS_SERVER)
+            .only('id', 'certificate__common_name', 'certificate__not_valid_after', 'certificate_id')
+            .order_by('id')[:MAX_TRIGGER_SOURCE_ITEMS]
+        )
+    ]
+
     return {
         'cas': cas,
         'domains': domains,
         'devices': devices,
+        'users': users,
+        'roles': roles,
+        'organizations': organizations,
+        'tls_credentials': tls_credentials,
     }

@@ -1,0 +1,53 @@
+{% extends "home/topology/base.html" %}
+{% load i18n %}
+{% block trail %}
+    <a href="{% url 'home:authorities' group %}">{% if external %}{% translate 'Keyless CAs' %}{% elif ca.is_management_ca %}{% translate 'Management CAs' %}{% else %}{% translate 'Issuing CAs' %}{% endif %}</a><span aria-current="page">{{ ca.unique_name }}</span>
+{% endblock %}
+{% block canvas %}
+{% if external_parent %}
+    <a class="tp-context" href="{% url 'home:authority' ca.parent_ca_id %}">{% translate 'Parent' %} · {{ ca.parent_ca.unique_name }}</a>
+{% endif %}
+<section class="{% if not external %}tp-boundary{% endif %}">
+    <div class="tp-row">
+        <h1>{{ ca.unique_name }}</h1>
+        {% if records != None and ca.is_active %}
+            {% url 'home:create_domain' ca.pk as add_domain %}
+            <a class="tp-action" id="add-domain-{{ ca.pk }}" href="{{ add_domain }}" data-panel="{{ add_domain }}" data-create aria-label="{% translate 'Add domain' %} · {{ ca.unique_name }}">+ {% translate 'Domain' %}</a>
+        {% endif %}
+        {% if perms.users.manage_workflows %}
+            <a class="tp-action tp-subtle" href="{% url 'home:new_workflow' %}?scope=ca&amp;pk={{ ca.pk }}">{% translate 'Workflows' %}</a>
+        {% endif %}
+        {% if perms.users.revoke_certificates %}
+            <a class="tp-action tp-subtle tp-critical" href="{% url 'home:revoke_scope' %}?scope=ca&amp;pk={{ ca.pk }}">{% translate 'Revoke all' %}</a>
+        {% endif %}
+        {% include "home/topology/ca_gear.html" %}
+    </div>
+    <h2>{% if external %}{% translate 'External authority' %}{% else %}{% translate 'Records managed by this instance' %}{% endif %}</h2>
+    {% if ca.parent_ca_id and not external_parent %}
+        <a class="tp-context" href="{% url 'home:authority' ca.parent_ca_id %}">{% translate 'Managed parent' %} · {{ ca.parent_ca.unique_name }}</a>
+    {% endif %}
+    <div class="tp-node">
+        <span>{{ ca.get_ca_type_display }}{% if not ca.is_active %} · {% translate 'Inactive' %}{% endif %}</span>
+        {% include "home/topology/ca_health.html" %}
+        <a href="{% url 'pki:crls' %}?ca={{ ca.pk }}">{% translate 'CRLs' %} ›</a>
+    </div>
+    {% if external and managed_children %}<section class="tp-boundary"><h2>{% translate 'Records managed by this instance' %}</h2>{% endif %}
+    {% if managed_children %}
+        <h2>{% translate 'Child authorities' %}</h2>
+        <div class="tp-grid">
+            {% for child in managed_children %}<a class="tp-tile" {% if request.GET.child == child.pk|stringformat:"s" %}data-revealed{% endif %} href="{% url 'home:authority' child.pk %}">{{ child.unique_name }} ›</a>{% endfor %}
+        </div>
+    {% endif %}
+    {% if external and managed_children %}</section>{% endif %}
+    {% if records != None %}
+        <h2>{% translate 'Domains served' %}</h2>
+        {% include "home/topology/domain_list.html" %}
+    {% endif %}
+</section>
+{% if external_children %}
+    <h2>{% translate 'External child authorities' %}</h2>
+    <div class="tp-grid">
+        {% for child in external_children %}<a class="tp-tile" {% if request.GET.child == child.pk|stringformat:"s" %}data-revealed{% endif %} href="{% url 'home:authority' child.pk %}">{{ child.unique_name }} ›</a>{% endfor %}
+    </div>
+{% endif %}
+{% endblock %}

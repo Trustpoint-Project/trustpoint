@@ -1,10 +1,10 @@
-{% extends 'trustpoint/base.html' %}
+{% extends "management/base.html" %}
 {% load i18n %}
 
-{% block content %}
+{% block canvas %}
 <div class="tp-full-height-card card" >
     <div class="card-header">
-        <h1>{% trans 'User Authentication' %}</h1>
+        <div class="tp-row"><h1>{% trans 'User Authentication' %}</h1><a class="tp-action" href="{% url 'home:new_workflow' %}?scope=trustpoint&group=user-authentication">{% trans 'Workflows' %} ›</a></div>
     </div>
 
     <div class="tp-scroll-body card-body text-start" >

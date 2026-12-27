@@ -11,7 +11,8 @@ from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect
-from django.urls import reverse_lazy
+from django.urls import reverse, reverse_lazy
+from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
@@ -21,17 +22,19 @@ from django.views.generic.list import ListView
 from django_q.tasks import async_task
 
 from crypto.models import CryptoProviderProfileModel
-from home.filters import NotificationFilter
+from home.filters import NotificationFilter, parse_pk
+from home.topology_health import DeviceState
+from home.topology_summaries import authority_summaries
 from management.context_processors import reset_notification_badge_cache
 from management.i18n import format_datetime
 from management.i18n_context import get_current_user
 from management.models import NotificationModel, NotificationStatus
 from management.notifications import resolve_notification
-from pki.models import IssuedCredentialModel
+from pki.models import CaModel, IssuedCredentialModel
 from trustpoint.logger import LoggerMixin
 from trustpoint.page_context import PageContextMixin
 from trustpoint.settings import UIConfig
-from trustpoint.views.base import SortableTableMixin, UserPermissionRequiredMixin
+from trustpoint.views.base import SortableTableMixin, UserPermissionRequiredMixin, safe_next_url
 from users.permissions import AppPermissions
 
 if TYPE_CHECKING:
@@ -59,10 +62,28 @@ class NotificationsListView(
     page_category = 'management'
     page_name = 'notifications'
 
+    @staticmethod
+    def _multi_values(params: Any, key: str) -> list[str]:
+        """Normalize repeated or comma-separated filter values."""
+        values: list[str] = []
+        for raw in params.getlist(key):
+            for part in str(raw).split(','):
+                value = part.strip()
+                if value and value not in values:
+                    values.append(value)
+        return values
+
     def get_queryset(self) -> Any:
         """Returns a queryset of NotificationModel instances."""
-        all_notifications = NotificationModel.objects.all()
-        notification_filter = NotificationFilter(self.request.GET, queryset=all_notifications)
+        all_notifications = NotificationModel.objects.select_related('domain', 'issuing_ca')
+        params = self.request.GET.copy()
+        for key in ('notification_type', 'notification_source'):
+            values = self._multi_values(self.request.GET, key)
+            if values:
+                params[key] = ','.join(values)
+            else:
+                params.pop(key, None)
+        notification_filter = NotificationFilter(params, queryset=all_notifications)
         qs = notification_filter.qs
 
         show_unread = self.request.GET.get('unread_only', '') == '1'
@@ -103,7 +124,7 @@ class NotificationsListView(
             else:
                 messages.info(request, _('No unread notifications.'))
 
-        return redirect('management:notifications')
+        return redirect(safe_next_url(request) or reverse('management:notifications'))
 
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         """Fetch context data including rendered badges for each notification."""
@@ -114,6 +135,32 @@ class NotificationsListView(
             notification.created = self._render_created_at(notification)
 
         context['unread_only'] = self.request.GET.get('unread_only', '') == '1'
+        context['list_view'] = 'tiles' if self.request.GET.get('view') == 'tiles' else 'table'
+        context['selected_notification_types'] = set(self._multi_values(self.request.GET, 'notification_type'))
+        context['selected_notification_sources'] = set(self._multi_values(self.request.GET, 'notification_source'))
+        context['severity_choices'] = (
+            ('CRI', _('Critical')),
+            ('WAR', _('Warning')),
+            ('INF', _('Info')),
+            ('SET', _('Setup')),
+        )
+        context['source_choices'] = (
+            ('S', _('System')),
+            ('D', _('Domain')),
+            ('E', _('Device')),
+            ('I', _('Issuing CA')),
+            ('C', _('Certificate')),
+        )
+        issuing_ca = parse_pk(self.request.GET.get('issuing_ca', ''))
+        issuing_ca_filter = CaModel.objects.filter(pk=issuing_ca).first() if issuing_ca is not None else None
+        context['issuing_ca_filter'] = issuing_ca_filter
+        context['issuing_ca_health'] = None
+        if issuing_ca_filter is not None:
+            summary = authority_summaries(CaModel.objects.filter(pk=issuing_ca_filter.pk), timezone.now()).get(
+                issuing_ca_filter.pk
+            )
+            if summary is not None and summary.state in (DeviceState.WARNING, DeviceState.CRITICAL):
+                context['issuing_ca_health'] = summary
 
         return context
 
@@ -178,6 +225,10 @@ class NotificationDetailsView(
         context['is_read'] = new_status not in self.object.statuses.all()
         context['is_solved'] = solved_status in self.object.statuses.all()
         context['notification_statuses'] = self.object.statuses.values_list('status', flat=True)
+        fallback = str(reverse_lazy('management:notifications'))
+        next_url = safe_next_url(self.request) if getattr(self, 'request', None) else ''
+        context['next_url'] = next_url
+        context['back_url'] = next_url or fallback
 
         if self.object.device is None and self.object.certificate is not None:
             issued_credential = (
@@ -199,12 +250,14 @@ class NotificationMarkSolvedView(UserPermissionRequiredMixin, LoggerMixin, Templ
     http_method_names = ('post',)
     permission_required = AppPermissions.MANAGE_NOTIFICATIONS
 
-    def post(self, _request: HttpRequest, *_args: Any, **kwargs: Any) -> HttpResponseRedirect:
+    def post(self, request: HttpRequest, *_args: Any, **kwargs: Any) -> HttpResponseRedirect:
         """Save the solved status and return to notification details."""
         notification = get_object_or_404(NotificationModel, pk=kwargs['pk'])
         resolve_notification(notification)
         reset_notification_badge_cache()
-        return redirect('management:notification_details', pk=notification.pk)
+        return redirect(
+            safe_next_url(request) or reverse('management:notification_details', kwargs={'pk': notification.pk})
+        )
 
 
 class NotificationToggleReadView(UserPermissionRequiredMixin, LoggerMixin, TemplateView):
@@ -219,9 +272,10 @@ class NotificationToggleReadView(UserPermissionRequiredMixin, LoggerMixin, Templ
 
         pk = kwargs['pk']
         notification = get_object_or_404(NotificationModel, pk=pk)
+        next_url = safe_next_url(request) or reverse('management:notification_details', kwargs={'pk': notification.pk})
         if notification.statuses.filter(status=NotificationStatus.StatusChoices.SOLVED).exists():
             resolve_notification(notification)
-            return redirect('management:notification_details', pk=pk)
+            return redirect(next_url)
         new_status, _created = NotificationStatus.objects.get_or_create(status='NEW')
 
         if new_status in notification.statuses.all():
@@ -232,7 +286,7 @@ class NotificationToggleReadView(UserPermissionRequiredMixin, LoggerMixin, Templ
             messages.success(request, _('Notification marked as unread.'))
         reset_notification_badge_cache()
 
-        return redirect('management:notification_details', pk=pk)
+        return redirect(next_url)
 
 
 class RefreshNotificationsView(UserPermissionRequiredMixin, LoggerMixin, TemplateView):
@@ -254,7 +308,7 @@ class RefreshNotificationsView(UserPermissionRequiredMixin, LoggerMixin, Templat
         else:
             messages.success(request, _('Notification checks queued.'))
 
-        return redirect('management:notifications')
+        return redirect(safe_next_url(request) or reverse('management:notifications'))
 
 
 @method_decorator(transaction.atomic, name='dispatch')

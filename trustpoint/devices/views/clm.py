@@ -31,7 +31,13 @@ from devices.forms import (
 from devices.models import (
     DeviceModel,
 )
-from devices.presentation import credential_expiry_display, pki_protocols_display
+from devices.presentation import (
+    application_credential_route,
+    can_view_secret_help,
+    credential_expiry_display,
+    domain_credential_route,
+    pki_protocols_display,
+)
 from devices.utils import format_opc_server_url
 from onboarding.models import (
     NoOnboardingPkiProtocol,
@@ -211,35 +217,6 @@ class AbstractCertificateLifecycleManagementSummaryView(
             cred.expiration_date = cast('dt.datetime', cred.credential.certificate_or_error.not_valid_after)
             cred.revoke = self._get_revoke_button_html(cred) if not is_ra else ''
 
-    def _get_issue_domain_cred_onboarding_url(self) -> str:
-        """Resolve the domain credential issuance URL for the device's onboarding protocol."""
-        if not self.object.onboarding_config:
-            return ''
-        protocol = self.object.onboarding_config.onboarding_protocol
-        url_suffix = {
-            OnboardingProtocol.CMP_SHARED_SECRET.value: (
-                '_certificate_lifecycle_management_issue_domain_credential_cmp_shared_secret'
-            ),
-            OnboardingProtocol.EST_USERNAME_PASSWORD.value: (
-                '_certificate_lifecycle_management_issue_domain_credential_est_username_password'
-            ),
-            OnboardingProtocol.REST_USERNAME_PASSWORD.value: (
-                '_certificate_lifecycle_management_issue_domain_credential_rest_username_password'
-            ),
-            OnboardingProtocol.OPC_GDS_PUSH.value: '_onboarding_clm_issue_domain_credential',
-        }.get(protocol)
-        kwargs: dict[str, Any] = {'pk': self.object.pk}
-        if url_suffix is None and protocol == OnboardingProtocol.MANUAL and self.object.domain:
-            try:
-                profile = self.object.domain.get_domain_credential_profile()
-            except ValueError:
-                return ''
-            url_suffix = '_certificate_lifecycle_management_choose_domain_credential_issuance_method'
-            kwargs['profile_id'] = profile.pk
-        if not url_suffix:
-            return ''
-        return reverse(f'{self.page_category}:{self.page_name}{url_suffix}', kwargs=kwargs)
-
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         """Adds the paginator and credential details to the context."""
         self.issued_creds_qs = self.get_issued_creds_qs()
@@ -257,30 +234,10 @@ class AbstractCertificateLifecycleManagementSummaryView(
 
         self._add_credential_pages_to_context(context)
 
-        context['issue_app_cred_no_onboarding_url'] = ''
-        if (
-            self.object.domain
-            and self.object.no_onboarding_config
-            and self.object.no_onboarding_config.get_pki_protocols()
-            and self.object.device_type != DeviceModel.DeviceType.AGENT_ONE_TO_ONE
-        ):
-            context['issue_app_cred_no_onboarding_url'] = (
-                f'{self.page_category}:{self.page_name}_no_onboarding_clm_issue_application_credential'
-            )
-        issue_domain_cred_onboarding_url = self._get_issue_domain_cred_onboarding_url()
-
-        context['issue_app_cred_onboarding_url'] = ''
-        if (
-            self.object.domain
-            and self.object.onboarding_config
-            and self.object.onboarding_config.get_pki_protocols()
-            and self.object.device_type != DeviceModel.DeviceType.AGENT_ONE_TO_ONE
-        ):
-            context['issue_app_cred_onboarding_url'] = (
-                f'{self.page_category}:{self.page_name}_onboarding_clm_issue_application_credential'
-            )
-
-        context['issue_domain_cred_onboarding_url'] = issue_domain_cred_onboarding_url
+        issue = application_credential_route(self.request, self.object)
+        context['issue_app_cred_no_onboarding_url'] = issue if self.object.no_onboarding_config else ''
+        context['issue_app_cred_onboarding_url'] = issue if self.object.onboarding_config else ''
+        context['issue_domain_cred_onboarding_url'] = domain_credential_route(self.request, self.object)
 
         context['download_url'] = f'{self.page_category}:{self.page_name}_download'
 
@@ -300,7 +257,9 @@ class AbstractCertificateLifecycleManagementSummaryView(
         is_agent_device = self.object.device_type in _agent_device_types
         context['is_agent_device'] = is_agent_device
         context['issue_domain_cred_agent_url'] = (
-            f'{self.page_category}:{self.page_name}_agent_setup_profile_help' if is_agent_device else ''
+            f'{self.page_category}:{self.page_name}_agent_setup_profile_help'
+            if is_agent_device and can_view_secret_help(self.request)
+            else ''
         )
 
         # Add agent information if this is an agent device
@@ -458,21 +417,8 @@ class AbstractCertificateLifecycleManagementSummaryView(
         """Return the device's enabled PKI protocol labels."""
         return pki_protocols_display(record)
 
-    def post(self, request: HttpRequest, *_args: Any, **kwargs: Any) -> HttpResponse:
-        """Handles the POST request used for device form submission.
-
-        Args:
-            request: The django request object.
-            _args: Positional arguments are discarded.
-            kwargs: Keyword arguments are passed to get_context_data.
-
-        Returns:
-            The HttpResponse.
-        """
-        if not request.user.has_perm(AppPermissions.MANAGE_DEVICES):
-            raise PermissionDenied
-        self.object = self.get_object()
-
+    def _save_device_form(self, request: HttpRequest) -> forms.Form:
+        """Validate and save the submitted device settings form."""
         _agent_device_types = (DeviceModel.DeviceType.AGENT_ONE_TO_ONE,)
 
         form: ClmDeviceModelOnboardingForm | ClmDeviceModelNoOnboardingForm | ClmAgentDeviceForm
@@ -507,7 +453,55 @@ class AbstractCertificateLifecycleManagementSummaryView(
                     form.save()
                 except ValidationError as exc:
                     form.add_error(None, exc)
+        return form
 
+    @classmethod
+    def context_for(cls, request: HttpRequest, device: DeviceModel) -> dict[str, Any]:
+        """Build only the device settings context needed by an embedded device page."""
+        from agents.models import TrustpointAgent  # noqa: PLC0415
+
+        view = cls()
+        view.setup(request)
+        view.object = device
+        is_agent_device = device.device_type == DeviceModel.DeviceType.AGENT_ONE_TO_ONE
+        agent = TrustpointAgent.objects.filter(device=device).first() if is_agent_device else None
+        return {
+            'device_form': view.get_device_form(),
+            'can_change_secret': (
+                request.user.has_perm(AppPermissions.MANAGE_DEVICES) and ChangeDeviceSecretForm(device=device).available
+            ),
+            'is_agent_device': is_agent_device,
+            'agent': agent,
+            'issue_domain_cred_agent_url': (
+                f'{view.page_category}:{view.page_name}_agent_setup_profile_help'
+                if is_agent_device and can_view_secret_help(request)
+                else ''
+            ),
+        }
+
+    @classmethod
+    def save_form_for(cls, request: HttpRequest, device: DeviceModel) -> forms.Form:
+        """Submit device settings through the existing CLM form rules."""
+        view = cls()
+        view.setup(request)
+        view.object = device
+        return view._save_device_form(request)
+
+    def post(self, request: HttpRequest, *_args: Any, **kwargs: Any) -> HttpResponse:
+        """Handles the POST request used for device form submission.
+
+        Args:
+            request: The django request object.
+            _args: Positional arguments are discarded.
+            kwargs: Keyword arguments are passed to get_context_data.
+
+        Returns:
+            The HttpResponse.
+        """
+        if not request.user.has_perm(AppPermissions.MANAGE_DEVICES):
+            raise PermissionDenied
+        self.object = self.get_object()
+        form = self._save_device_form(request)
         context = self.get_context_data(object=self.object, **kwargs)
         context['device_form'] = form
         return self.render_to_response(context)
@@ -552,17 +546,6 @@ class OpcUaGdsPushCertificateLifecycleManagementSummaryView(AbstractCertificateL
     permission_required = AppPermissions.MANAGE_DEVICES
     page_name = DEVICES_PAGE_DEVICES_SUBCATEGORY
 
-    def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
-        """Add OPC UA GDS Push specific context.
-
-        Args:
-            **kwargs: Keyword arguments passed to super().get_context_data(**kwargs).
-
-        Returns:
-            The context data for the view.
-        """
-        return super().get_context_data(**kwargs)
-
     def get_onboarding_initial(self) -> dict[str, Any]:
         """Gets the initial values for onboarding for GDS Push.
 
@@ -596,28 +579,28 @@ class OpcUaGdsPushCertificateLifecycleManagementSummaryView(AbstractCertificateL
         """
         return ClmDeviceModelOpcUaGdsPushOnboardingForm(initial=self.get_onboarding_initial(), instance=self.object)
 
-    def post(self, request: HttpRequest, *_args: Any, **kwargs: Any) -> HttpResponse:
-        """Handles the POST request used for device form submission.
-
-        Args:
-            request: The django request object.
-            _args: Positional arguments are discarded.
-            kwargs: Keyword arguments are passed to get_context_data.
-
-        Returns:
-            The HttpResponse.
-        """
-        if not request.user.has_perm(AppPermissions.MANAGE_DEVICES):
-            raise PermissionDenied
-        self.object = self.get_object()
-
+    def _save_device_form(self, request: HttpRequest) -> forms.Form:
+        """Validate and save the GDS Push device settings form."""
         if self.object.onboarding_config:
             form = ClmDeviceModelOpcUaGdsPushOnboardingForm(request.POST, instance=self.object)
             if form.is_valid():
                 form.save()
-        else:
-            # This shouldn't happen for GDS Push
-            pass
+            return form
+        return self.get_device_form()
 
-        context = self.get_context_data(object=self.object, **kwargs)
-        return self.render_to_response(context)
+
+def _clm_view_class(device: DeviceModel) -> type[AbstractCertificateLifecycleManagementSummaryView]:
+    """Choose the CLM summary view matching the device type."""
+    if device.device_type == DeviceModel.DeviceType.OPC_UA_GDS_PUSH:
+        return OpcUaGdsPushCertificateLifecycleManagementSummaryView
+    return DeviceCertificateLifecycleManagementSummaryView
+
+
+def clm_device_context(request: HttpRequest, device: DeviceModel) -> dict[str, Any]:
+    """Build the existing CLM context for an embedded topology device page."""
+    return _clm_view_class(device).context_for(request, device)
+
+
+def save_clm_device_form(request: HttpRequest, device: DeviceModel) -> forms.Form:
+    """Save submitted CLM device settings through the existing form rules."""
+    return _clm_view_class(device).save_form_for(request, device)

@@ -16,7 +16,7 @@ from django.views.generic.edit import FormView
 from devices.forms import ChangeDeviceSecretForm
 from devices.models import DeviceModel
 from trustpoint.page_context import DEVICES_PAGE_CATEGORY, DEVICES_PAGE_DEVICES_SUBCATEGORY, PageContextMixin
-from trustpoint.views.base import UserPermissionRequiredMixin
+from trustpoint.views.base import UserPermissionRequiredMixin, safe_next_url
 from users.permissions import AppPermissions
 
 
@@ -39,12 +39,13 @@ class DeviceSecretChangeView(UserPermissionRequiredMixin, PageContextMixin, Form
         """Include the device and return link."""
         context = super().get_context_data(**kwargs)
         context['device'] = context['form'].device
-        context['clm_url'] = self.get_success_url()
+        context['next_url'] = safe_next_url(self.request)
+        context['back_url'] = context['next_url'] or self.get_success_url()
         return context
 
     def get_success_url(self) -> str:
-        """Return to the device's certificate lifecycle management page."""
-        return reverse('devices:devices_certificate_lifecycle_management', kwargs={'pk': self.kwargs['pk']})
+        """Return to the device's topology page."""
+        return safe_next_url(self.request) or reverse('home:device', kwargs={'pk': self.kwargs['pk']})
 
     def form_valid(self, form: ChangeDeviceSecretForm) -> HttpResponse:
         """Replace the secret, keeping lifecycle errors on this page."""

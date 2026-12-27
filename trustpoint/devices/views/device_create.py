@@ -193,11 +193,7 @@ class DeviceCreateView(UserPermissionRequiredMixin, PageContextMixin, FormView[f
         Returns:
             The success url to redirect to after successful processing of the POST data following a form submit.
         """
-        return str(
-            reverse_lazy(
-                f'{self.page_category}:{self.page_name}_certificate_lifecycle_management', kwargs={'pk': self.object.id}
-            )
-        )
+        return str(reverse_lazy('home:device', kwargs={'pk': self.object.id}))
 
 
 class AbstractCreateNoOnboardingView(DeviceCreateView):

@@ -1,9 +1,9 @@
-{% extends 'trustpoint/base.html' %}
+{% extends "management/base.html" %}
 {% load i18n crispy_forms_filters %}
 
 {% block title %}{{ form_title }}{% endblock %}
 
-{% block content %}
+{% block canvas %}
 <div class="card">
     <div class="card-header">
         <h1 class="mb-1">{{ form_title }}</h1>
@@ -34,4 +34,4 @@
         <button class="btn btn-primary" type="submit" form="traceability-credential-form">{{ submit_label }}</button>
     </div>
 </div>
-{% endblock content %}
+{% endblock canvas %}

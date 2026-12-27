@@ -171,17 +171,16 @@
                     </td>
 
                     <td data-col="name">
-                        {{ device.common_name }}
+                        <a href="{% url 'home:device' device.pk %}">{{ device.common_name }}</a>
                     </td>
 
                     <td data-col="domain">
                         {% if device.domain %}
-                            <a
-                                href="{% url 'pki:domains-detail' device.domain.pk %}"
-                                class="text-decoration-none"
-                            >
+                            {% if perms.users.manage_domains %}
+                                <a href="{% url 'home:domain' device.domain.pk %}">{{ device.domain }}</a>
+                            {% else %}
                                 {{ device.domain }}
-                            </a>
+                            {% endif %}
                         {% else %}
                             <span class="text-muted">
                                 {% trans 'No domain' %}

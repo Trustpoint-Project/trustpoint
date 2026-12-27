@@ -21,7 +21,7 @@
             href="{% url 'devices:agents' %}"
             class="btn btn-sm btn-outline-secondary flex-shrink-0"
         >
-            {% trans "Back to Agents" %}
+            {% trans "Back to agent devices" %}
         </a>
     </div>
 
@@ -141,6 +141,20 @@
                                                 {{ assignment.last_error }}
                                             </div>
                                         {% endif %}
+                                    {% endif %}
+                                    {% if assignment.last_observed_spiffe_id %}
+                                        <div class="small text-muted font-monospace">
+                                            {{ assignment.last_observed_spiffe_id }}
+                                        </div>
+                                    {% endif %}
+                                    {% if not assignment.failure_count and assignment.last_reload_verified %}
+                                        <span class="badge text-bg-success">
+                                            {% trans "Reload verified" %}
+                                        </span>
+                                    {% elif not assignment.failure_count and assignment.last_observed_spiffe_id and assignment.last_reload_verified is None %}
+                                        <span class="badge text-bg-secondary">
+                                            {% trans "Reload not checked" %}
+                                        </span>
                                     {% endif %}
                                 </td>
 

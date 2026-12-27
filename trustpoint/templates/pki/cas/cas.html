@@ -3,6 +3,11 @@
 {% load internationalization_tags %}
 
 {% block content %}
+{% if request.GET.record %}
+    <a class="tp-action" href="{% url 'home:authority' request.GET.record %}">← {% translate 'Authority topology' %}</a>
+{% elif request.GET.scope %}
+    <a class="tp-action" href="{% url 'home:authorities' request.GET.scope %}">← {% translate 'Authority group' %}</a>
+{% endif %}
 <div class="card">
     <div class="card-header d-flex flex-column flex-md-row justify-content-between align-items-md-start gap-3">
         <div>
@@ -80,7 +85,9 @@
                                 </td>
 
                                 <td>
-                                    {% if ca.get_hierarchy_depth > 0 %}
+                                    {% if ca.parent_ca_id and ca.display_indentation == '0px' %}
+                                        <span class="text-body-secondary">{% translate 'Parent' %} · {{ ca.parent_ca.unique_name }} ›</span>
+                                    {% elif ca.parent_ca_id %}
                                         <span
                                             class="d-inline-block"
                                             data-tp-indent="{{ ca.display_indentation }}"
@@ -88,11 +95,9 @@
                                             <span class="text-muted" aria-hidden="true">
                                                 └─
                                             </span>
-                                            {{ ca.unique_name }}
                                         </span>
-                                    {% else %}
-                                        {{ ca.unique_name }}
                                     {% endif %}
+                                    <a href="{% url 'home:authority' ca.id %}">{{ ca.unique_name }}</a>
                                 </td>
 
                                 <td>

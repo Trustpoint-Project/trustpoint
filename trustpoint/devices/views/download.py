@@ -6,6 +6,7 @@
 import io
 import logging
 from typing import Any, cast
+from urllib.parse import urlencode
 
 from cryptography import x509
 from django.contrib import messages
@@ -39,7 +40,7 @@ from trustpoint.page_context import (
     DEVICES_PAGE_DEVICES_SUBCATEGORY,
     PageContextMixin,
 )
-from trustpoint.views.base import UserPermissionRequiredMixin
+from trustpoint.views.base import UserPermissionRequiredMixin, safe_next_url
 from users.permissions import AppPermissions
 
 logger = logging.getLogger(__name__)
@@ -214,7 +215,10 @@ class AbstractDeviceBaseCredentialDownloadView(PageContextMixin, DetailView[Issu
             context['form'] = kwargs['form']
 
         context['browser_otp_url'] = f'devices:{self.page_name}_browser_otp_view'
-        context['clm_url'] = f'devices:{self.page_name}_certificate_lifecycle_management'
+        next_url = safe_next_url(self.request)
+        if not next_url and issued_credential.device_id:
+            next_url = reverse('home:device', kwargs={'pk': issued_credential.device_id})
+        context['back_url'] = next_url or reverse('devices:devices')
 
         return context
 
@@ -456,9 +460,11 @@ class AbstractDownloadPageDispatcherView(PageContextMixin, RedirectView):
             return reverse(f'devices:{self.page_name}_certificate_lifecycle_management', kwargs={'pk': pk})
 
         if issued_credential.credential.private_key:
-            return reverse(f'devices:{self.page_name}_credential-download', kwargs={'pk': pk})
-
-        return reverse(f'devices:{self.page_name}_certificate-download', kwargs={'pk': pk})
+            url = reverse(f'devices:{self.page_name}_credential-download', kwargs={'pk': pk})
+        else:
+            url = reverse(f'devices:{self.page_name}_certificate-download', kwargs={'pk': pk})
+        next_url = safe_next_url(self.request)
+        return f'{url}?{urlencode({"next": next_url})}' if next_url else url
 
 
 class DeviceDownloadPageDispatcherView(AbstractDownloadPageDispatcherView):
@@ -494,7 +500,10 @@ class AbstractCertificateDownloadView(
             The context data for the view.
         """
         context = super().get_context_data(**kwargs)
-        context['clm_url'] = f'{self.page_category}:{self.page_name}_certificate_lifecycle_management'
+        next_url = safe_next_url(self.request)
+        if not next_url and self.object.device_id:
+            next_url = reverse('home:device', kwargs={'pk': self.object.device_id})
+        context['back_url'] = next_url or reverse('devices:devices')
         return context
 
 

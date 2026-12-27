@@ -16,12 +16,18 @@ from datetime import timedelta
 from typing import Any
 
 from django.core.management.base import BaseCommand
-from django.db.models import Q
 from django.utils import timezone
 
 from management.models import NotificationConfig, NotificationModel, NotificationStatus
 from management.notifications import create_open_notification
 from pki.models import CertificateModel, IssuedCredentialModel
+from workflows2.events.triggers import Triggers
+from workflows2.integrations.certificates import (
+    emit_certificate_expiring_for_certificate,
+    filter_unemitted_expiring,
+)
+from workflows2.integrations.expiry import monitored_certificates
+from workflows2.models import Workflow2Definition
 
 
 class Command(BaseCommand):
@@ -57,16 +63,15 @@ class Command(BaseCommand):
         expiring_threshold = current_time + timedelta(days=config.cert_expiry_warning_days)
 
         # Device certificates have their own revocation and CA/TLS checks.
-        managed_device_certificates = CertificateModel.objects.filter(revoked_certificate__isnull=True).exclude(
-            Q(credential__issuing_ca__isnull=False)
-            | Q(credential__activetrustpointtlsservercredentialmodel__isnull=False)
+        managed_device_certificates = monitored_certificates()
+        expiring_certificates = list(
+            managed_device_certificates.filter(
+                not_valid_after__lte=expiring_threshold, not_valid_after__gt=current_time
+            ).select_related('user_client_certificate__user')
         )
-        expiring_certificates = managed_device_certificates.filter(
-            not_valid_after__lte=expiring_threshold, not_valid_after__gt=current_time
+        expired_certificates = managed_device_certificates.filter(not_valid_after__lte=current_time).select_related(
+            'user_client_certificate__user'
         )
-        expired_certificates = managed_device_certificates.filter(not_valid_after__lte=current_time)
-        expiring_certificates = expiring_certificates.select_related('user_client_certificate__user')
-        expired_certificates = expired_certificates.select_related('user_client_certificate__user')
 
         self._solve_revoked_certificate_alerts()
         new_status, _ = NotificationStatus.objects.get_or_create(status='NEW')
@@ -91,6 +96,10 @@ class Command(BaseCommand):
             ).values_list('credential__certificate_id', 'domain_id')
         )
 
+        emit_expiring_workflows = Workflow2Definition.objects.filter(
+            enabled=True, trigger_on=Triggers.CERTIFICATE_EXPIRING
+        ).exists()
+
         # Handle expiring certificates
         for cert in expiring_certificates:
             self._create_notification(
@@ -100,6 +109,9 @@ class Command(BaseCommand):
                 message_type=NotificationModel.NotificationMessageType.CERT_EXPIRING,
                 new_status=new_status,
             )
+        if emit_expiring_workflows:
+            for cert in filter_unemitted_expiring(expiring_certificates):
+                emit_certificate_expiring_for_certificate(cert)
 
         # Handle expired certificates
         for cert in expired_certificates:

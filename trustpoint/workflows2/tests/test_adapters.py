@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 import socket
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
 from unittest.mock import patch
 from urllib.error import URLError
 from urllib.request import urlopen
@@ -85,7 +87,7 @@ class RequestsWebhookAdapterTests(SimpleTestCase):
                 'util.validation.socket.getaddrinfo',
                 return_value=[(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, '', ('93.184.216.34', 0))],
             ),
-            patch('requests.request') as request_mock,
+            patch('util.http.requests.Session.request') as request_mock,
         ):
             request_mock.return_value = _build_mock_response(
                 status_code=200,
@@ -129,7 +131,7 @@ class RequestsWebhookAdapterTests(SimpleTestCase):
         """An administrator-configured endpoint such as an internal SIEM collector is permitted."""
         adapter = RequestsWebhookAdapter(verify_tls=True, enforce_ssrf_policy=False)
 
-        with patch('requests.request') as request_mock:
+        with patch('util.http.requests.Session.request') as request_mock:
             request_mock.return_value = _build_mock_response(status_code=204, headers={}, text_body='')
             resp = adapter.request(
                 method='POST',
@@ -154,8 +156,48 @@ class RequestsWebhookAdapterTests(SimpleTestCase):
                 timeout_seconds=5,
             )
 
+    def test_request_connects_to_the_validated_ip_instead_of_resolving_again(self) -> None:
+        """A changing DNS answer cannot move a checked request to another address."""
+        hosts: list[str] = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                hosts.append(str(self.headers.get('Host', '')))
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.end_headers()
+                self.wfile.write(b'{"ok": true}')
+
+            def log_message(self, *_args: object) -> None:
+                pass
+
+        server = HTTPServer(('127.0.0.1', 0), Handler)
+        port = server.server_address[1]
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with patch('util.http.validate_webhook_url', return_value=('127.0.0.1',)):
+                response = RequestsWebhookAdapter(verify_tls=True).request(
+                    method='GET',
+                    url=f'http://rebind.invalid:{port}/hook',
+                    headers={},
+                    body=None,
+                    timeout_seconds=5,
+                )
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.body, {'ok': True})
+        self.assertEqual(hosts, [f'rebind.invalid:{port}'])
+
     def test_request_returns_non_200_and_preserves_status_code(self) -> None:
-        with patch('util.http.validate_webhook_url'), patch('requests.request') as request_mock:
+        with (
+            patch('util.http.validate_webhook_url', return_value=('93.184.216.34',)),
+            patch('util.http.requests.Session.request') as request_mock,
+        ):
             request_mock.return_value = _build_mock_response(
                 status_code=418,
                 headers={'X-Adapter-Test': '1'},
@@ -176,7 +218,10 @@ class RequestsWebhookAdapterTests(SimpleTestCase):
             request_mock.assert_called_once()
 
     def test_request_falls_back_to_text_when_response_is_not_json(self) -> None:
-        with patch('util.http.validate_webhook_url'), patch('requests.request') as request_mock:
+        with (
+            patch('util.http.validate_webhook_url', return_value=('93.184.216.34',)),
+            patch('util.http.requests.Session.request') as request_mock,
+        ):
             request_mock.return_value = _build_mock_response(
                 status_code=200,
                 headers={'X-Adapter-Test': '1'},

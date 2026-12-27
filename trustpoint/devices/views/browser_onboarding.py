@@ -3,12 +3,13 @@
 
 """Views for browser-based device onboarding workflows."""
 
+import time
 from typing import Any, cast
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_not_required
 from django.db import transaction
-from django.http import Http404, HttpResponse, HttpResponseRedirect
+from django.http import Http404, HttpResponse, HttpResponseBase, HttpResponseRedirect
 from django.http.request import HttpRequest
 from django.urls import reverse, reverse_lazy
 from django.utils.decorators import method_decorator
@@ -32,6 +33,10 @@ from trustpoint.page_context import (
 )
 from trustpoint.views.base import UserPermissionRequiredMixin
 from users.permissions import AppPermissions
+from util.client_address import client_address
+from util.rate_limit import increment_counter_below
+
+BROWSER_LOGIN_RATE_PER_MINUTE = 10
 
 DeviceWithoutDomainErrorMsg = gettext_lazy('Device does not have an associated domain.')
 NamedCurveMissingForEccErrorMsg = gettext_lazy('Failed to retrieve named curve for ECC algorithm.')
@@ -161,6 +166,17 @@ class DeviceOnboardingBrowserLoginView(FormView[BrowserLoginForm]):
     form_class = BrowserLoginForm
 
     cleaned_data: dict[str, Any]
+
+    def dispatch(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
+        """Throttle the public OTP login before parsing or checking a code."""
+        minute = int(time.time()) // 60
+        key = f'browser-login:{client_address(request)}:{minute}'
+        if not increment_counter_below(key, BROWSER_LOGIN_RATE_PER_MINUTE):
+            response = HttpResponse(gettext_lazy('Too many sign-in attempts. Try again later.'), status=429)
+            response['Retry-After'] = '60'
+            response['Cache-Control'] = 'no-store'
+            return response
+        return super().dispatch(request, *args, **kwargs)
 
     def get_success_url(self) -> str:
         """Gets the success url to redirect to after successful processing of the POST data following a form submit.

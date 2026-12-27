@@ -1,75 +1,38 @@
-/* Error page styles */
-body {
-    font-family: Arial, sans-serif;
-    background-color: #f8f9fa;
-    color: #333;
-    margin: 0;
-    padding: 0;
-}
+/* Copyright (c) 2026 The Trustpoint Project Authors. SPDX-License-Identifier: MIT */
+/* Error pages reuse shell tokens and components. */
 
-div.tp-content-wrapper {
-    min-height: 100vh;
+.tp-error-shell {
     display: flex;
     flex-direction: column;
+    min-height: 100vh;
 }
 
-.tp-page-header {
-    background-color: #fff;
-    border-bottom: 1px solid #dee2e6;
-    padding: 0.5rem 1rem;
+.tp-error-shell main {
     display: flex;
-    align-items: center;
-    justify-content: center;
-}
-
-.tp-primary {
-    color: #014BAD !important;
-    text-decoration: none;
-    font-weight: bold;
-    font-size: 1.5rem;
-}
-
-#tp-logo {
-    height: 40px;
-    width: auto;
-}
-
-main {
     flex: 1;
-    padding: 2rem;
-    display: flex;
-    justify-content: center;
     align-items: center;
+    justify-content: center;
+    padding: var(--tp-gutter);
 }
 
-div.alert {
-    background-color: #e9ecef;
-    border: 1px solid #ced4da;
-    color: #495057;
-    padding: 1rem;
-    border-radius: 0.375rem;
-    max-width: 600px;
+.tp-error-shell .alert {
+    width: min(32rem, 100%);
+    margin: 0;
+    padding: var(--tp-space-6);
+    border: 1px solid var(--tp-border);
+    border-radius: var(--tp-radius-card);
+    background: var(--tp-surface);
+    color: var(--tp-text);
     text-align: center;
 }
 
-.alert-heading {
-    font-size: 1.25rem;
-    font-weight: bold;
-    margin-bottom: 0.5rem;
+.tp-error-shell .alert-heading {
+    margin-bottom: var(--tp-space-2);
+    font-size: var(--tp-text-section);
+    font-weight: var(--tp-weight-semibold);
 }
 
-.btn {
-    display: inline-block;
-    padding: 0.5rem 1rem;
-    background-color: #014BAD;
-    color: white;
-    text-decoration: none;
-    border-radius: 0.375rem;
-    border: none;
-    cursor: pointer;
-    margin-top: 1rem;
-}
-
-.btn:hover {
-    background-color: #013a8a;
+.tp-error-shell .alert p {
+    margin-bottom: var(--tp-space-4);
+    color: var(--tp-text-muted);
 }

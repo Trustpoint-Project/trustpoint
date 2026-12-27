@@ -115,11 +115,9 @@
                     </td>
 
                     <td>
-                        {% if certificate.common_name %}
-                            {{ certificate.common_name }}
-                        {% else %}
-                            <span class="text-muted">—</span>
-                        {% endif %}
+                        <a href="{% url 'home:certificate' certificate.id %}">
+                            {% if certificate.common_name %}{{ certificate.common_name }}{% else %}#{{ certificate.id }}{% endif %}
+                        </a>
                     </td>
 
                     <td class="text-nowrap">

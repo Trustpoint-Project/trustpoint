@@ -25,7 +25,7 @@
                 }
                 .issuer-table td:nth-child(2) {
                     min-width: 115px;
-                    color: #b0b0b0;
+                    color: var(--bs-secondary-color);
                 }
                 .issuer-table td:last-child {
                     min-width: 100px;
@@ -43,9 +43,9 @@
                       {% endif %}
                       <td>
                         {% if forloop.first and not cert.is_self_signed and cert.issuer_id %}
-                          <a href="{% url 'pki:certificate-detail' pk=cert.issuer_id.id %}" class="btn-primary">{{ entry.value }}</a>
+                          <a href="{% url 'pki:certificate-detail' pk=cert.issuer_id.id %}" >{{ entry.value }}</a>
                         {% else %}
-                          <span class="btn-primary">{{ entry.value }}</span>
+                          <span>{{ entry.value }}</span>
                         {% endif %}
                       </td>
                   </tr>

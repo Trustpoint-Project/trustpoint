@@ -7,10 +7,18 @@ from __future__ import annotations
 
 from typing import Any
 
-from django.db.models.signals import post_save
+from django.db.models.signals import post_save, pre_delete
 from django.dispatch import receiver
 
-from pki.models import CaModel, CrlModel, RevokedCertificateModel
+from management.i18n_context import get_current_user
+from management.security_change_audit import audit_security_change
+from pki.models import CaModel, CrlModel, RevokedCertificateModel, SpiffeIdentityAssignmentModel
+
+
+@receiver(pre_delete, sender=SpiffeIdentityAssignmentModel)
+def audit_assignment_deletion(instance: SpiffeIdentityAssignmentModel, **_kwargs: Any) -> None:
+    """Capture direct, bulk and cascading deletes while the assignment still exists."""
+    audit_security_change(target=instance, actor=get_current_user(), before=None, action='deleted')
 
 
 @receiver(post_save, sender=CrlModel)

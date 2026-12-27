@@ -1,58 +1,73 @@
-// based on theme.js from Django admin, no need to reinvent the wheel
-// Copyright (c) Django Software Foundation and individual contributors.
-// Licensed under the BSD 3-clause License
-
+// Based on theme.js from Django admin (BSD 3-clause).
+// Loaded synchronously in <head> so the resolved theme is applied before first paint.
 {
-    function setTheme(mode) {
-        if (mode !== "light" && mode !== "dark") {
-            const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-            mode = prefersDark ? "dark" : "light";
+    const root = document.documentElement;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+
+    function resolveTheme(mode) {
+        if (mode === 'light' || mode === 'dark') {
+            return mode;
         }
-        document.documentElement.dataset.theme = mode;
-        document.documentElement.dataset.bsTheme = mode;
-        localStorage.setItem("theme", mode);
+        return media.matches ? 'dark' : 'light';
+    }
+
+    function applyTheme(mode, persist) {
+        const resolved = resolveTheme(mode);
+        root.dataset.theme = resolved;
+        root.dataset.bsTheme = resolved;
+        root.dataset.themeMode = mode === 'light' || mode === 'dark' ? mode : 'system';
+        if (persist) {
+            if (mode === 'light' || mode === 'dark') {
+                localStorage.setItem('theme', mode);
+            } else {
+                localStorage.removeItem('theme');
+            }
+        }
+    }
+
+    function preferredMode() {
+        const serverTheme = root.dataset.userTheme;
+        if (serverTheme === 'light' || serverTheme === 'dark') {
+            return serverTheme;
+        }
+        const stored = localStorage.getItem('theme');
+        return stored === 'light' || stored === 'dark' ? stored : 'system';
+    }
+
+    function setTheme(mode, persist = true) {
+        applyTheme(mode, persist);
     }
 
     function cycleTheme() {
-        const currentTheme = localStorage.getItem("theme") || "light";
-        
-        if (currentTheme === "light") {
-            setTheme("dark");
-        } else {
-            setTheme("light");
-        }
-    }
-
-    function initTheme() {
-        // Authenticated users get the server-persisted preference on every page load.
-        const serverTheme = document.documentElement.dataset.userTheme;
-        if (serverTheme === "light" || serverTheme === "dark") {
-            setTheme(serverTheme);
-            return;
-        }
-
-        // Anonymous pages use the browser preference when no local choice exists.
-        const currentTheme = localStorage.getItem("theme");
-        currentTheme ? setTheme(currentTheme) : setTheme("auto");
+        const current = root.dataset.theme || resolveTheme(preferredMode());
+        setTheme(current === 'light' ? 'dark' : 'light');
     }
 
     function setupTheme() {
-        // Attach event handlers for toggling themes
-        const buttons = document.getElementsByClassName("theme-toggle");
-        Array.from(buttons).forEach((btn) => {
-            btn.addEventListener("click", cycleTheme);
+        document.querySelectorAll('.theme-toggle').forEach((button) => {
+            button.addEventListener('click', cycleTheme);
         });
-
-        const selectors = document.querySelectorAll("[data-theme-selector]");
-        selectors.forEach((selector) => {
-            selector.addEventListener("change", (event) => {
+        document.querySelectorAll('[data-theme-selector]').forEach((selector) => {
+            selector.addEventListener('change', (event) => {
                 setTheme(event.target.value);
             });
         });
     }
 
-    window.addEventListener('DOMContentLoaded', function() {
-        initTheme();
-        setupTheme();
+    // Apply immediately; this runs before the stylesheets and body are painted.
+    applyTheme(preferredMode(), false);
+
+    media.addEventListener('change', () => {
+        if (preferredMode() === 'system') {
+            applyTheme('system', false);
+        }
     });
+
+    if (document.readyState === 'loading') {
+        window.addEventListener('DOMContentLoaded', setupTheme, { once: true });
+    } else {
+        setupTheme();
+    }
+
+    window.tpSetTheme = setTheme;
 }

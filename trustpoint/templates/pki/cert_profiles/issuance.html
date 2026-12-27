@@ -4,12 +4,13 @@
 {% block content %}
 <div class="card">
     <div class="card-header">
+        {% include "devices/credentials/issuance_device.html" %}
         <h1 class="mb-1">
             {% trans 'Certificate Issuance' %}
         </h1>
 
         <p class="mb-0 text-muted">
-            {% blocktranslate with profile_name=profile.display_name|default:profile.unique_name %}
+            {% blocktranslate trimmed with profile_name=profile.display_name|default:profile.unique_name %}
                 Define the certificate content for profile "{{ profile_name }}".
             {% endblocktranslate %}
         </p>
@@ -23,6 +24,7 @@
                 autocomplete="off"
             >
                 {% csrf_token %}
+                {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
 
                 {% if form.non_field_errors %}
                     <div class="alert alert-danger mb-4" role="alert">

@@ -1,271 +1,175 @@
-{% extends 'trustpoint/base.html' %}
+{% extends "home/topology/base.html" %}
 {% load i18n %}
 {% load static %}
+
+{% block title %}
+    {% if cert.common_name %}{{ cert.common_name }}{% else %}{% trans "Certificate Details" %}{% endif %} · Trustpoint
+{% endblock %}
 
 {% block head %}
     <script src="{% static 'js/copy_clipboard.js' %}"></script>
 
-    <style nonce="{{ csp_nonce }}">
-        .tp-certificate-tabs {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 1.5rem;
-            border-bottom: 1px solid var(--bs-border-color);
-        }
-
-        .tp-certificate-tabs .nav-item {
-            flex: 0 0 auto;
-        }
-
-        .tp-certificate-tabs .nav-link {
-            width: auto !important;
-            min-width: 0 !important;
-            flex: 0 0 auto !important;
-
-            padding: 0.75rem 0.25rem;
-            margin: 0;
-
-            border: 0 !important;
-            border-bottom: 2px solid transparent !important;
-            border-radius: 0 !important;
-
-            background: transparent !important;
-            color: var(--bs-secondary-color);
-
-            font-weight: 500;
-            box-shadow: none !important;
-        }
-
-        .tp-certificate-tabs .nav-link:hover,
-        .tp-certificate-tabs .nav-link:focus {
-            color: var(--bs-body-color);
-            background: transparent !important;
-            border-bottom-color: var(--bs-border-color) !important;
-        }
-
-        .tp-certificate-tabs .nav-link.active {
-            color: var(--bs-primary);
-            background: transparent !important;
-            border-bottom-color: var(--bs-primary) !important;
-            font-weight: 600;
-        }
-
-        .tp-pem-content {
-            max-height: 60vh;
-            white-space: pre;
-        }
-    </style>
 {% endblock head %}
 
+{% block trail %}
+    <a href="{% url 'pki:certificates' %}">{% translate 'Certificates' %}</a>
+    <span aria-current="page">{% if cert.common_name %}{{ cert.common_name }}{% else %}{{ cert.serial_number }}{% endif %}</span>
+{% endblock %}
 
-{% block content %}
-<div class="card">
-    <div class="card-header">
-        <h1 class="mb-1">
-            {% trans "Certificate Details" %}
-        </h1>
+{% block canvas %}
+{% url 'home:path_certificate' request.GET.credential request.GET.primary cert.pk as origin_url %}
+{% url 'home:certificate' cert.pk as certificate_url %}
+<div class="tp-row">
+    <h1>{% trans "Certificate Details" %}</h1>
+    <a class="tp-action" href="{{ origin_url|default:certificate_url }}">← {% translate 'Certificate topology' %}</a>
+</div>
 
-        <p class="mb-0 text-muted">
-            {% if cert.common_name %}
-                {% blocktranslate with common_name=cert.common_name %}
-                    Review certificate information for "{{ common_name }}".
-                {% endblocktranslate %}
-            {% else %}
-                {% trans "Review certificate identity, validity, cryptographic properties, extensions and hierarchy." %}
-            {% endif %}
-        </p>
+<p class="tp-relation">
+    {% if cert.common_name %}
+        {% blocktranslate with common_name=cert.common_name %}
+            Review certificate information for "{{ common_name }}".
+        {% endblocktranslate %}
+    {% else %}
+        {% trans "Review certificate identity, validity, cryptographic properties, extensions and hierarchy." %}
+    {% endif %}
+</p>
+
+<div class="tp-row mb-3">
+    <div class="d-flex flex-wrap gap-2">
+        <button type="button" class="btn btn-outline-secondary" data-tp-action="back">
+            {% trans 'Back' %}
+        </button>
+        <a href="{% url 'pki:certificates' %}" class="tp-action">{% trans 'Certificates' %} ›</a>
     </div>
-
-
-    <div class="card-body text-start">
-
-        {# ======================================================== #}
-        {# Navigation                                               #}
-        {# ======================================================== #}
-        <ul
-            class="nav tp-certificate-tabs mb-4"
-            id="certificate-detail-tabs"
-            role="tablist"
+    <div class="d-flex flex-wrap gap-2">
+        <button
+            type="button"
+            class="btn btn-outline-secondary"
+            data-bs-toggle="modal"
+            data-bs-target="#pemModal"
         >
-            <li class="nav-item" role="presentation">
-                <button
-                    class="nav-link active"
-                    id="profile-tab"
-                    data-bs-toggle="tab"
-                    data-bs-target="#profile-panel"
-                    type="button"
-                    role="tab"
-                    aria-controls="profile-panel"
-                    aria-selected="true"
-                >
-                    {% trans "Profile" %}
-                </button>
-            </li>
-
-            <li class="nav-item" role="presentation">
-                <button
-                    class="nav-link"
-                    id="key-signature-tab"
-                    data-bs-toggle="tab"
-                    data-bs-target="#key-signature-panel"
-                    type="button"
-                    role="tab"
-                    aria-controls="key-signature-panel"
-                    aria-selected="false"
-                >
-                    {% trans "Key & Signature" %}
-                </button>
-            </li>
-
-            <li class="nav-item" role="presentation">
-                <button
-                    class="nav-link"
-                    id="extensions-tab"
-                    data-bs-toggle="tab"
-                    data-bs-target="#extensions-panel"
-                    type="button"
-                    role="tab"
-                    aria-controls="extensions-panel"
-                    aria-selected="false"
-                >
-                    {% trans "Extensions" %}
-                </button>
-            </li>
-
-            <li class="nav-item" role="presentation">
-                <button
-                    class="nav-link"
-                    id="hierarchy-tab"
-                    data-bs-toggle="tab"
-                    data-bs-target="#hierarchy-panel"
-                    type="button"
-                    role="tab"
-                    aria-controls="hierarchy-panel"
-                    aria-selected="false"
-                >
-                    {% trans "Hierarchy & Additional" %}
-                </button>
-            </li>
-        </ul>
-
-
-        {# ======================================================== #}
-        {# Tab Content                                              #}
-        {# ======================================================== #}
-        <div class="tab-content">
-
-            {# Profile #}
-            <div
-                class="tab-pane fade show active"
-                id="profile-panel"
-                role="tabpanel"
-                aria-labelledby="profile-tab"
-                tabindex="0"
-            >
-                <div class="tp-card-centered-content">
-                    {% include 'pki/certificates/components/subject_and_names.html' %}
-                    {% include 'pki/certificates/components/general.html' %}
-                    {% include 'pki/certificates/components/validity.html' %}
-                </div>
-            </div>
-
-
-            {# Key & Signature #}
-            <div
-                class="tab-pane fade"
-                id="key-signature-panel"
-                role="tabpanel"
-                aria-labelledby="key-signature-tab"
-                tabindex="0"
-            >
-                <div class="tp-card-centered-content">
-                    {% include 'pki/certificates/components/subject_public_key_info.html' %}
-                    {% include 'pki/certificates/components/signature.html' %}
-                </div>
-            </div>
-
-
-            {# Extensions #}
-            <div
-                class="tab-pane fade"
-                id="extensions-panel"
-                role="tabpanel"
-                aria-labelledby="extensions-tab"
-                tabindex="0"
-            >
-                <div class="tp-card-centered-content">
-                    {% include 'pki/certificates/components/extensions/key_usage_extension.html' %}
-                    {% include 'pki/certificates/components/extensions/extended_key_usage_extension.html' %}
-                    {% include 'pki/certificates/components/extensions/issuer_alternative_name_extension.html' %}
-                    {% include 'pki/certificates/components/extensions/subject_alternative_name_extension.html' %}
-                    {% include 'pki/certificates/components/extensions/basic_constraints_extension.html' %}
-                </div>
-            </div>
-
-
-            {# Hierarchy & Additional #}
-            <div
-                class="tab-pane fade"
-                id="hierarchy-panel"
-                role="tabpanel"
-                aria-labelledby="hierarchy-tab"
-                tabindex="0"
-            >
-                <div class="tp-card-centered-content">
-                    {% include 'pki/certificates/components/hierarchy.html' %}
-
-                    {% if cert.credential_set.first.issued_credential %}
-                        {% include 'pki/certificates/components/additional.html' %}
-                    {% endif %}
-                </div>
-            </div>
-
-        </div>
-    </div>
-
-
-    <div class="card-footer d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2">
-        <div class="d-flex flex-wrap gap-2">
-            <button
-                type="button"
-                class="btn btn-secondary"
-                data-tp-action="back"
-            >
-                {% trans 'Back' %}
-            </button>
-
-            <a
-                href="{% url 'pki:certificates' %}"
-                class="btn btn-outline-secondary"
-            >
-                {% trans 'Certificates' %}
-            </a>
-        </div>
-
-        <div class="d-flex flex-wrap gap-2">
-            <button
-                type="button"
-                class="btn btn-outline-secondary"
-                data-bs-toggle="modal"
-                data-bs-target="#pemModal"
-            >
-                {% trans 'Show PEM' %}
-            </button>
-
-            <a
-                href="{% url 'pki:certificate-download' pk=cert.id %}"
-                class="btn btn-primary"
-            >
-                {% trans 'Download Certificate' %}
-            </a>
-        </div>
+            {% trans 'Show PEM' %}
+        </button>
+        <a href="{% url 'pki:certificate-download' pk=cert.id %}" class="btn btn-primary">
+            {% trans 'Download Certificate' %}
+        </a>
     </div>
 </div>
 
+<section class="tp-boundary">
+    <ul class="nav tp-certificate-tabs mb-4" id="certificate-detail-tabs" role="tablist">
+        <li class="nav-item" role="presentation">
+            <button
+                class="nav-link active"
+                id="profile-tab"
+                data-bs-toggle="tab"
+                data-bs-target="#profile-panel"
+                type="button"
+                role="tab"
+                aria-controls="profile-panel"
+                aria-selected="true"
+            >
+                {% trans "Profile" %}
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button
+                class="nav-link"
+                id="key-signature-tab"
+                data-bs-toggle="tab"
+                data-bs-target="#key-signature-panel"
+                type="button"
+                role="tab"
+                aria-controls="key-signature-panel"
+                aria-selected="false"
+            >
+                {% trans "Key & Signature" %}
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button
+                class="nav-link"
+                id="extensions-tab"
+                data-bs-toggle="tab"
+                data-bs-target="#extensions-panel"
+                type="button"
+                role="tab"
+                aria-controls="extensions-panel"
+                aria-selected="false"
+            >
+                {% trans "Extensions" %}
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button
+                class="nav-link"
+                id="hierarchy-tab"
+                data-bs-toggle="tab"
+                data-bs-target="#hierarchy-panel"
+                type="button"
+                role="tab"
+                aria-controls="hierarchy-panel"
+                aria-selected="false"
+            >
+                {% trans "Hierarchy & Additional" %}
+            </button>
+        </li>
+    </ul>
 
-{# ============================================================ #}
-{# PEM Modal                                                    #}
-{# ============================================================ #}
+    <div class="tab-content">
+        <div
+            class="tab-pane fade show active"
+            id="profile-panel"
+            role="tabpanel"
+            aria-labelledby="profile-tab"
+            tabindex="0"
+        >
+            {% include 'pki/certificates/components/subject_and_names.html' %}
+            {% include 'pki/certificates/components/general.html' %}
+            {% include 'pki/certificates/components/validity.html' %}
+        </div>
+
+        <div
+            class="tab-pane fade"
+            id="key-signature-panel"
+            role="tabpanel"
+            aria-labelledby="key-signature-tab"
+            tabindex="0"
+        >
+            {% include 'pki/certificates/components/subject_public_key_info.html' %}
+            {% include 'pki/certificates/components/signature.html' %}
+        </div>
+
+        <div
+            class="tab-pane fade"
+            id="extensions-panel"
+            role="tabpanel"
+            aria-labelledby="extensions-tab"
+            tabindex="0"
+        >
+            {% include 'pki/certificates/components/extensions/key_usage_extension.html' %}
+            {% include 'pki/certificates/components/extensions/extended_key_usage_extension.html' %}
+            {% include 'pki/certificates/components/extensions/issuer_alternative_name_extension.html' %}
+            {% include 'pki/certificates/components/extensions/subject_alternative_name_extension.html' %}
+            {% include 'pki/certificates/components/extensions/basic_constraints_extension.html' %}
+        </div>
+
+        <div
+            class="tab-pane fade"
+            id="hierarchy-panel"
+            role="tabpanel"
+            aria-labelledby="hierarchy-tab"
+            tabindex="0"
+        >
+            {% include 'pki/certificates/components/hierarchy.html' %}
+
+            {% if cert.credential_set.first.issued_credential %}
+                {% include 'pki/certificates/components/additional.html' %}
+            {% endif %}
+        </div>
+    </div>
+</section>
+
 <div
     class="modal fade"
     id="pemModal"
@@ -275,21 +179,15 @@
 >
     <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
         <div class="modal-content">
-
             <div class="modal-header">
                 <div>
-                    <h2
-                        class="modal-title h5 mb-1"
-                        id="pemModalLabel"
-                    >
+                    <h3 class="modal-title fs-5 mb-1" id="pemModalLabel">
                         {% trans "Certificate PEM" %}
-                    </h2>
-
-                    <p class="mb-0 text-muted small">
+                    </h3>
+                    <p class="tp-relation small mb-0">
                         {% trans "PEM-encoded representation of this certificate." %}
                     </p>
                 </div>
-
                 <button
                     type="button"
                     class="btn-close"
@@ -297,13 +195,11 @@
                     aria-label="{% trans 'Close' %}"
                 ></button>
             </div>
-
             <div class="modal-body">
                 <div class="copy-container position-relative">
                     <pre
                         class="command-text tp-pem-content bg-body-tertiary border rounded p-3 mb-0 overflow-auto font-monospace"
                     ><code>{{ cert.cert_pem }}</code></pre>
-
                     <button
                         type="button"
                         class="copy-button position-absolute top-0 end-0 m-2"
@@ -322,8 +218,7 @@
                     </button>
                 </div>
             </div>
-
         </div>
     </div>
 </div>
-{% endblock content %}
+{% endblock canvas %}

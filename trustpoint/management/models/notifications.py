@@ -194,6 +194,7 @@ class NotificationModel(models.Model):
         WEAK_ECC_CURVE = 'WEAK_ECC_CURVE'
         CRL_EXPIRING = 'CRL_EXPIRING'
         CRL_EXPIRED = 'CRL_EXPIRED'
+        CRL_MISSING = 'CRL_MISSING'
         GDS_PUSH_FAILED = 'GDS_PUSH_FAIL'
         GDS_PUSH_DOMAIN_CREDENTIAL_RENEWAL_FAILED = 'GDS_DOMCRED_FAIL'
         SIGNER_KEY_EXPIRING = 'SIGN_KEY_EXP'
@@ -415,6 +416,13 @@ class NotificationModel(models.Model):
                     _(
                         'The CRL for CA {ca_name} expired on {next_update}. '
                         'Devices may no longer be able to verify revocation status.'
+                    ),
+                ),
+                self.CRL_MISSING: NotificationMessage(
+                    _('CRL for CA {ca_name} is missing'),
+                    _(
+                        'No active CRL exists for CA {ca_name} while periodic CRL generation is enabled. '
+                        'Generate a CRL or check the CRL cycle.'
                     ),
                 ),
                 self.GDS_PUSH_FAILED: NotificationMessage(

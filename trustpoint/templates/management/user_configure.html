@@ -1,10 +1,10 @@
-{% extends 'trustpoint/base.html' %}
+{% extends "management/base.html" %}
 {% load i18n %}
 
-{% block content %}
+{% block canvas %}
 <div class="tp-full-height-card card" >
     <div class="card-header">
-        <h1>{% blocktranslate with username=object.username %}Configure User: {{ username }}{% endblocktranslate %}</h1>
+        <div class="tp-row"><h1>{% blocktranslate with username=object.username %}Configure User: {{ username }}{% endblocktranslate %}</h1><a class="tp-action tp-subtle" href="{% url 'home:new_workflow' %}?scope=user&pk={{ object.pk }}&group=users">{% trans 'Workflows' %}</a></div>
     </div>
 
     <div class="tp-scroll-body card-body text-start" >

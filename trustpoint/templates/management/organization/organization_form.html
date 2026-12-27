@@ -1,7 +1,7 @@
-{% extends 'trustpoint/base.html' %}
+{% extends "management/base.html" %}
 {% load crispy_forms_tags i18n %}
 
-{% block content %}
+{% block canvas %}
 <div class="card">
     <div class="card-header">
         <h1 class="mb-1">
@@ -15,6 +15,9 @@
         </h1>
 
         <p class="mb-0 text-muted">
+            {% if object %}
+                <a class="tp-action tp-subtle" href="{% url 'home:new_workflow' %}?scope=organization&pk={{ object.pk }}&group=organizations">{% trans 'Workflows' %}</a>
+            {% endif %}
             {% if object %}
                 {% trans 'Review and update the organization configuration in Trustpoint.' %}
             {% else %}

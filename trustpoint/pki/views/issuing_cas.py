@@ -87,6 +87,7 @@ from trustpoint.views.base import (
     ContextDataMixin,
     SortableTableMixin,
     UserPermissionRequiredMixin,
+    safe_next_url,
     safe_sort_param,
 )
 from users.permissions import AppPermissions
@@ -133,6 +134,11 @@ class CaAddRoleSelectView(IssuingCaContextMixin, FormView[CaAddRoleSelectForm]):
         """Only CA managers may start the add wizard."""
         if not request.user.has_perm(AppPermissions.MANAGE_CAS):
             raise PermissionDenied
+        if request.method == 'GET' and request.GET.get('role') in {'issuing', 'management'}:
+            request.session[CA_ROLE_SESSION_KEY] = (
+                CaModel.CaRole.MANAGEMENT if request.GET['role'] == 'management' else CaModel.CaRole.ISSUING
+            )
+            return redirect('pki:issuing_cas-add-method_select')
         return cast('HttpResponse', super().dispatch(request, *args, **kwargs))
 
     def form_valid(self, form: CaAddRoleSelectForm) -> HttpResponse:
@@ -1145,10 +1151,11 @@ class KeylessCaConfigView(UserPermissionRequiredMixin, LoggerMixin, KeylessCaCon
         return super().get_queryset().filter(ca_type=CaModel.CaTypeChoice.KEYLESS)
 
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
-        """Add active CRL information to the context."""
+        """Add active CRL information and a safe return destination."""
         context = super().get_context_data(**kwargs)
         ca = context['keyless_ca']
         context['active_crl'] = ca.get_active_crl()
+        context['back_url'] = safe_next_url(self.request, reverse('pki:cas'), param='back')
         return context
 
 

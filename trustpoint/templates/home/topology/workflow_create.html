@@ -1,0 +1,170 @@
+{% extends "home/topology/base.html" %}
+{% load i18n %}
+{% block trail %}
+    <a href="{% url 'home:workflows' %}">{% translate 'Workflows' %}</a>
+    <span aria-current="page">{% translate 'Shortcut' %}</span>
+{% endblock %}
+{% block canvas %}
+<div class="tp-row">
+    <h1>{% translate 'Workflows' %}{% if scope %} · {{ scope.name }}{% endif %}</h1>
+    {% if scope %}
+        <a class="tp-action" href="{% if scope.kind == 'device' %}{% url 'home:device' scope.pk %}{% elif scope.kind == 'domain' %}{% url 'home:domain' scope.pk %}{% elif scope.kind == 'ca' %}{% url 'home:authority' scope.pk %}{% elif scope.kind == 'user' %}{% url 'management:configure_user' scope.pk %}{% elif scope.kind == 'role' %}{% url 'management:role_management' %}{% elif scope.kind == 'organization' %}{% url 'management:organization' %}{% elif scope.kind == 'tls' %}{% url 'management:tls' %}{% else %}{% url 'home:workflows' %}{% endif %}">← {% translate 'Back' %}</a>
+    {% endif %}
+</div>
+<p class="tp-relation">
+    {% if scope %}{% translate 'Create a scoped workflow from a template.' %}{% else %}{% translate 'Create a workflow from any available shortcut template.' %}{% endif %}
+</p>
+<section class="tp-boundary">
+    <form class="tp-workflow-form" method="post" data-scope-kind="{% if scope %}{{ scope.kind }}{% endif %}">
+        {% csrf_token %}
+        {% if scope %}
+            <input type="hidden" name="scope" value="{{ scope.kind }}">
+            {% if scope.pk is not None %}<input type="hidden" name="pk" value="{{ scope.pk }}">{% endif %}
+        {% else %}
+            <div class="tp-workflow-field">
+                <label class="form-label" for="workflow-scope-target">{% translate 'Workflow scope' %}</label>
+                <select id="workflow-scope-target" class="form-select" name="target" required aria-label="{% translate 'Workflow scope' %}">
+                    <option value="">{% translate 'Choose scope' %}</option>
+                    {% for target in workflow_scope_targets %}
+                        <option value="{{ target.value }}"{% if workflow_selected_target == target.value %} selected{% endif %}>{{ target.label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            {% if workflow_scope_targets_truncated %}
+                <p class="tp-relation mb-0 w-100">{% translate 'Showing the first 500 objects per type. Open an object page for a specific shortcut.' %}</p>
+            {% endif %}
+        {% endif %}
+        <div class="tp-workflow-field">
+            <label class="form-label" for="workflow-trigger-select">{% translate 'Trigger' %}</label>
+            <select id="workflow-trigger-select" class="form-select" name="trigger" required aria-label="{% translate 'Trigger' %}">
+                {% for trigger in workflow_triggers %}
+                    <option value="{{ trigger.key }}">{{ trigger.label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="tp-workflow-field">
+            <label class="form-label" for="workflow-tool-select">{% translate 'Tool' %}</label>
+            <select id="workflow-tool-select" class="form-select" name="tool" required aria-label="{% translate 'Tool' %}">
+                {% for tool in workflow_initial_tools %}
+                    <option
+                        value="{{ tool.key }}"
+                        data-requires-recipient="{% if tool.requires_recipient %}true{% else %}false{% endif %}"
+                        data-requires-webhook="{% if tool.requires_webhook_url %}true{% else %}false{% endif %}"
+                    >{{ tool.label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="tp-workflow-field" data-template-field="recipient" hidden>
+            <label class="form-label" for="workflow-recipient">{% translate 'Recipient email' %}</label>
+            <input
+                id="workflow-recipient"
+                type="email"
+                class="form-control"
+                name="recipient"
+                value="{{ workflow_recipient_default }}"
+                placeholder="{% translate 'Recipient email for mail workflows' %}"
+                aria-label="{% translate 'Recipient email' %}"
+            >
+        </div>
+        <div class="tp-workflow-field" data-template-field="webhook_url" hidden>
+            <label class="form-label" for="workflow-webhook-url">{% translate 'Webhook URL' %}</label>
+            <input
+                id="workflow-webhook-url"
+                type="url"
+                class="form-control"
+                name="webhook_url"
+                placeholder="{% translate 'Webhook URL for webhook workflows' %}"
+                aria-label="{% translate 'Webhook URL' %}"
+            >
+        </div>
+        <button class="btn btn-primary" type="submit">{% translate 'Create workflow' %}</button>
+    </form>
+</section>
+{{ workflow_triggers|json_script:"workflow-trigger-options" }}
+<script nonce="{{ csp_nonce }}">
+(function () {
+    var triggerSelect = document.getElementById('workflow-trigger-select');
+    var toolSelect = document.getElementById('workflow-tool-select');
+    var triggerDataElement = document.getElementById('workflow-trigger-options');
+    if (!triggerSelect || !toolSelect || !triggerDataElement) return;
+    var triggers = JSON.parse(triggerDataElement.textContent);
+    var triggersByKey = {};
+    var targetSelect = document.getElementById('workflow-scope-target');
+    var form = triggerSelect.form;
+    var fields = {
+        recipient: document.querySelector('[data-template-field="recipient"]'),
+        webhook_url: document.querySelector('[data-template-field="webhook_url"]'),
+    };
+
+    function scopeKind() {
+        if (targetSelect) {
+            var value = targetSelect.value || '';
+            return value ? value.split(':')[0] : '';
+        }
+        return form && form.dataset.scopeKind ? form.dataset.scopeKind : '';
+    }
+
+    function allowedTools(toolList, kind) {
+        return (toolList || []).filter(function (tool) {
+            var kinds = tool.scope_kinds || [];
+            return !kind || kinds.indexOf(kind) !== -1;
+        });
+    }
+
+    function rebuildTriggers(selectedKey) {
+        var kind = scopeKind();
+        triggersByKey = {};
+        triggerSelect.replaceChildren();
+        var firstKey = '';
+        triggers.forEach(function (trigger) {
+            var tools = allowedTools(trigger.tools, kind);
+            if (!tools.length) return;
+            triggersByKey[trigger.key] = {key: trigger.key, label: trigger.label, tools: tools};
+            if (!firstKey) firstKey = trigger.key;
+            var option = document.createElement('option');
+            option.value = trigger.key;
+            option.textContent = trigger.label;
+            triggerSelect.appendChild(option);
+        });
+        if (selectedKey && triggersByKey[selectedKey]) triggerSelect.value = selectedKey;
+        else if (firstKey) triggerSelect.value = firstKey;
+        syncTools();
+    }
+
+    function syncFields() {
+        var option = toolSelect.options[toolSelect.selectedIndex];
+        var needsRecipient = option && option.dataset.requiresRecipient === 'true';
+        var needsWebhook = option && option.dataset.requiresWebhook === 'true';
+        Object.keys(fields).forEach(function (key) {
+            var field = fields[key];
+            var input = field && field.querySelector('input');
+            var visible = key === 'recipient' ? needsRecipient : needsWebhook;
+            if (!field || !input) return;
+            field.hidden = !visible;
+            input.disabled = !visible;
+            input.required = visible;
+        });
+    }
+
+    function syncTools() {
+        var trigger = triggersByKey[triggerSelect.value];
+        var tools = trigger ? trigger.tools : [];
+        toolSelect.replaceChildren();
+        tools.forEach(function (tool) {
+            var option = document.createElement('option');
+            option.value = tool.key;
+            option.textContent = tool.label;
+            option.dataset.requiresRecipient = tool.requires_recipient ? 'true' : 'false';
+            option.dataset.requiresWebhook = tool.requires_webhook_url ? 'true' : 'false';
+            toolSelect.appendChild(option);
+        });
+        syncFields();
+    }
+
+    triggerSelect.addEventListener('change', syncTools);
+    toolSelect.addEventListener('change', syncFields);
+    if (targetSelect) targetSelect.addEventListener('change', function () { rebuildTriggers(''); });
+    rebuildTriggers(triggerSelect.value);
+})();
+</script>
+{% endblock %}

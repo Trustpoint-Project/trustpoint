@@ -32,17 +32,17 @@ class IndexViewTests(TestCase):
         self.factory = RequestFactory()
         self.user = User.objects.create_user(username='viewuser', password='testpass123')
 
-    def test_index_redirects_to_dashboard(self) -> None:
-        """Test that IndexView redirects to dashboard in standard mode."""
+    def test_index_redirects_to_overview(self) -> None:
+        """Test that IndexView redirects to the overview in standard mode."""
         view = IndexView()
         view.request = self.factory.get(reverse('home:index'))
         view.request.user = self.user
         redirect_url = view.get_redirect_url()
-        assert redirect_url == reverse('home:dashboard')
+        assert redirect_url == reverse('home:overview')
         assert view.permanent is False
 
-    def test_index_redirects_to_simplified_overview(self) -> None:
-        """Test that IndexView redirects to simplified overview in simplified mode."""
+    def test_index_redirects_to_overview_in_simplified_mode(self) -> None:
+        """Test that IndexView redirects to the topology overview in simplified mode."""
         self.user.view_mode = User.ViewModeChoices.SIMPLIFIED
         self.user.save(update_fields=['view_mode'])
         self.user.user_permissions.set(
@@ -56,7 +56,7 @@ class IndexViewTests(TestCase):
         view.request = self.factory.get(reverse('home:index'))
         view.request.user = self.user
         redirect_url = view.get_redirect_url()
-        assert redirect_url == reverse('home:simplified_overview')
+        assert redirect_url == reverse('home:overview')
         assert view.permanent is False
 
 

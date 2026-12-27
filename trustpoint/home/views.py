@@ -14,7 +14,6 @@ from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.cache import cache
 from django.db.models import Case, CharField, Count, F, Q, QuerySet, Value, When
 from django.http import HttpRequest, JsonResponse
-from django.urls import reverse
 from django.utils import dateparse, timezone
 from django.views.generic import TemplateView, View
 from django.views.generic.base import RedirectView
@@ -46,7 +45,6 @@ from pki.models import CaModel, CertificateModel, CertificateProfileModel, Issue
 from pki.models.truststore import ActiveTrustpointTlsServerCredentialModel
 from pki.services.certificate_health import certificate_health_conditions, classify_certificate
 from trustpoint.logger import LoggerMixin
-from users.permissions import AppPermissions
 
 from .metrics import SUPPORTED_EXPIRY_DAYS, certificate_health_counts
 from .notifications import get_notification_payload
@@ -56,18 +54,10 @@ ERROR = 40
 
 
 class IndexView(RedirectView):
-    """Redirects authenticated users to the dashboard or simplified view based on UI config."""
+    """Enter the topology overview for every operational user."""
 
     permanent = False
-
-    def get_redirect_url(self, *args: Any, **kwargs: Any) -> str | None:
-        """Get the redirect URL based on UI configuration."""
-        del args, kwargs
-        if getattr(self.request.user, 'view_mode', 'standard') == 'simplified' and self.request.user.has_perms(
-            (AppPermissions.MANAGE_DOMAINS, AppPermissions.MANAGE_DEVICES)
-        ):
-            return reverse('home:simplified_overview')
-        return reverse('home:dashboard')
+    pattern_name = 'home:overview'
 
 
 class DashboardView(LoginRequiredMixin, TemplateView):

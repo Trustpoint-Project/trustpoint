@@ -1,6 +1,10 @@
 {% extends 'shared/partials/filter_dropdown_base.html' %}
 
+{% block reset_url %}{% url 'pki:cas' %}{% if request.GET.scope or request.GET.record %}?{% if request.GET.scope %}scope={{ request.GET.scope|urlencode }}{% if request.GET.record %}&amp;{% endif %}{% endif %}{% if request.GET.record %}record={{ request.GET.record|urlencode }}{% endif %}{% endif %}{% endblock %}
+
 {% block filter_fields %}
+{% if request.GET.scope %}<input type="hidden" name="scope" value="{{ request.GET.scope }}">{% endif %}
+{% if request.GET.record %}<input type="hidden" name="record" value="{{ request.GET.record }}">{% endif %}
 <div class="mb-3">
     <label
         for="{{ filter.form.unique_name.id_for_label }}"

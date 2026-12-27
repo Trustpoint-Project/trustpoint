@@ -6,6 +6,35 @@ selected domains through the read-only
 endpoints. Publication is off by default. SVID issuance and client bootstrap
 trust are configured separately.
 
+## SPIFFE settings in domain configuration
+
+**Enable SPIFFE trust bundle publication** makes the active domain's public
+trust anchors available at
+`https://<public-host>/.well-known/spiffe/<domain>/bundle.json`. Use the host
+configured in `TRUSTPOINT_PUBLIC_ORIGIN`. This endpoint shares the Margo
+bundle format, sequence, refresh hint and rate limit. The setting is off by
+default and independent of `TRUSTPOINT_MARGO_DOMAINS`. Turning it off leaves
+the Margo URLs below available for domains on that list.
+
+**Enable SPIFFE identity issuance** requires an enabled assignment for each
+device and application profile, including Margo profiles. Allow the profile in
+the domain and manage assignments on the domain configuration page or in
+Django admin. Use the domain name as the trust domain and a relative
+path such as `gateway/gateway-01`. The `spiffe_x509_svid` profile issues a
+one-day certificate for that identity. Moving a device to another domain
+disables its assignments.
+
+The domain detail page shows assignments and other holders, unexpired SPIFFE
+certificates, anchor fingerprints, the bundle URL and sequence, disabled
+assignments with still-valid certificates, and active rollover blockers.
+When the agent protocol is allowed, users with device management permission
+can also see renewal and installation status, last successful certificate
+observations, reported bundle sequences, and pending agent acknowledgments.
+
+With issuance disabled, only the standard identities of the two allowed Margo
+profiles described below remain available. Custom SPIFFE identities require
+issuance to be enabled.
+
 ## Deployment configuration
 
 1. Use an active Trustpoint domain whose CA chain terminates in a self-signed

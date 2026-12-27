@@ -3,6 +3,9 @@
 {% load internationalization_tags %}
 
 {% block content %}
+{% if filter.form.cleaned_data.ca and perms.users.manage_cas %}
+    <a class="tp-action" href="{% url 'home:authority' filter.form.cleaned_data.ca.pk %}">← {{ filter.form.cleaned_data.ca.unique_name }}</a>
+{% endif %}
 <div class="card">
     <div class="card-header">
         <h1 class="mb-1">
@@ -85,18 +88,12 @@
                                 </td>
 
                                 <td>
-                                    {% if crl.ca.is_issuing_ca %}
-                                        <a href="{% url 'pki:issuing_cas-config' crl.ca.id %}">
+                                    {% if crl.ca %}
+                                        <a href="{% url 'home:authority' crl.ca.id %}">
                                             {{ crl.ca.unique_name }}
                                         </a>
-
-                                    {% elif crl.ca.is_keyless_ca %}
-                                        <a href="{% url 'pki:keyless_cas-config' crl.ca.id %}">
-                                            {{ crl.ca.unique_name }}
-                                        </a>
-
                                     {% else %}
-                                        {{ crl.ca.unique_name }}
+                                        <span class="text-muted">—</span>
                                     {% endif %}
                                 </td>
 

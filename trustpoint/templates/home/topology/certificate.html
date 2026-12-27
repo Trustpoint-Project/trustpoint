@@ -1,0 +1,54 @@
+{% extends "home/topology/base.html" %}
+{% load i18n %}
+{% block trail %}
+    {% if device_id %}
+        {% include "home/topology/device_trail.html" with device=origin_device %}
+        <a href="{% url 'home:device' device_id %}{% querystring issuance=issuance_id show=None %}#issuance-{{ issuance_id }}">{{ device_name }}</a>
+        <a href="{% url 'home:issuance' device_id issuance_id %}{% querystring show=None %}">{% translate 'Issued credential' %} · #{{ issuance_id }}</a>
+    {% else %}
+        <a href="{% url 'pki:certificates' %}">{% translate 'Certificates' %}</a>
+    {% endif %}
+    <span aria-current="page">{{ cert.common_name }} #{{ cert.pk }}</span>
+{% endblock %}
+{% block canvas %}
+<div class="tp-row">
+    <h1>{{ cert.common_name }} #{{ cert.pk }} · <span class="tp-{{ severity }}">{{ status }}</span></h1>
+    <a class="tp-action" href="{% url 'pki:certificate-detail' cert.pk %}{% if credential %}?credential={{ credential }}&amp;primary={{ primary }}{% endif %}">{% translate 'Full details' %} ›</a>
+    <a class="tp-action" href="{% url 'pki:certificate-download' cert.pk %}">{% translate 'Download certificate' %} ›</a>
+</div>
+{% if credential %}
+<section class="tp-boundary">
+    <h2>{% translate 'Chain origin' %}</h2>
+    {% if device_id %}
+        <a class="tp-action" href="{% url 'home:issuance' device_id issuance_id %}{% querystring show=None %}">{% translate 'Issued credential' %} · #{{ issuance_id }} ›</a>
+    {% else %}
+        {% translate 'Key and certificate record' %} · #{{ credential }}
+    {% endif %}
+    {% if cert.pk == primary %}
+        <strong>{% translate 'Primary certificate' %} · #{{ primary }}</strong>
+    {% else %}
+        <a class="tp-action" href="{% url 'home:path_certificate' credential primary primary %}{% querystring show=None %}">{% translate 'Primary certificate' %} · #{{ primary }} ›</a>
+    {% endif %}
+    {% if members %}{% include "home/topology/chain.html" %}{% else %}<p>{% translate 'No chain recorded' %}</p>{% endif %}
+</section>
+{% endif %}
+{% if matches %}
+    <details class="tp-uses" {% if request.GET.show %}open{% endif %}>
+        <summary>{% if credential %}{% translate 'Other recorded chain uses' %}{% else %}{% translate 'Recorded chain uses' %}{% endif %} ({{ matches }})</summary>
+        {% for owner, leaf, positions, total in uses %}
+            <div class="tp-row">
+                <a class="tp-action" href="{% url 'home:path_certificate' owner leaf cert.pk %}">{% translate 'Key and certificate record' %} · #{{ owner }} ›</a>
+                <a class="tp-action" href="{% url 'home:path_certificate' owner leaf leaf %}">{% translate 'Primary certificate' %} · #{{ leaf }} ›</a>
+                <span>{% translate 'Chain position' %} {{ positions|join:", " }} / {{ total }}</span>
+            </div>
+        {% endfor %}
+        {% if dense %}
+            {% if expanded %}
+                <a data-disclosure class="tp-action" href="{% querystring show='fewer' %}">{% translate 'Show fewer' %}</a>
+            {% else %}
+                <a data-disclosure class="tp-action" href="{% querystring show='all' %}">{% translate 'Show all' %} ({{ matches }})</a>
+            {% endif %}
+        {% endif %}
+    </details>
+{% endif %}
+{% endblock %}

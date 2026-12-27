@@ -32,7 +32,7 @@
 
                 <div class="d-flex justify-content-between gap-2">
                     <a
-                        href="{% url table_url %}"
+                        href="{% block reset_url %}{% url table_url %}{% endblock %}"
                         class="btn btn-sm btn-outline-secondary"
                     >
                         {% trans 'Reset' %}

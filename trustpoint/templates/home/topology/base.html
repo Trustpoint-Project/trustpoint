@@ -1,0 +1,11 @@
+{% extends "trustpoint/base.html" %}
+{% load i18n static %}
+{% block content %}
+    {% block topology_refresh %}{% include "home/topology/refresh.html" %}{% endblock %}
+    {% block canvas %}{% endblock %}
+    {% block legend %}{% include "home/topology/legend.html" %}{% endblock %}
+    {% if ca or group or summaries or domain %}
+        {% include "home/topology/panel.html" %}
+        <script defer src="{% static 'js/topology-panel.js' %}"></script>
+    {% endif %}
+{% endblock %}

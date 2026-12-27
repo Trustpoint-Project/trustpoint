@@ -57,6 +57,10 @@ class EventSource:
     ca_id: int | None = None
     domain_id: int | None = None
     device_id: int | None = None
+    user_id: int | None = None
+    role_id: int | None = None
+    organization_id: int | None = None
+    tls_id: int | None = None
 
 
 class WorkflowDispatchService:
@@ -255,6 +259,8 @@ class WorkflowDispatchService:
     ) -> tuple[Workflow2Run | None, list[Workflow2Instance]]:
         """Dispatch an event and return the exact run plus any created workflow instances."""
         normalized_idempotency_key = idempotency_key or ''
+        if not Workflow2Definition.objects.filter(enabled=True, trigger_on=on).exists():
+            return None, []
         run = self.get_or_create_run(
             on=on,
             event=event,
@@ -513,7 +519,17 @@ class WorkflowDispatchService:
             return True
         if source.domain_id is not None and source.domain_id in domain_ids:
             return True
-        return source.device_id is not None and str(source.device_id) in device_ids
+        if source.device_id is not None and str(source.device_id) in device_ids:
+            return True
+        for key, value in (
+            ('user_ids', source.user_id),
+            ('role_ids', source.role_id),
+            ('organization_ids', source.organization_id),
+            ('tls_ids', source.tls_id),
+        ):
+            if value is not None and value in (ir_sources.get(key) or []):
+                return True
+        return False
 
     @transaction.atomic
     def _create_instance(

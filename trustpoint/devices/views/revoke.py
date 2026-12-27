@@ -36,7 +36,7 @@ from trustpoint.page_context import (
     DEVICES_PAGE_DEVICES_SUBCATEGORY,
     PageContextMixin,
 )
-from trustpoint.views.base import UserPermissionRequiredMixin
+from trustpoint.views.base import UserPermissionRequiredMixin, safe_next_url
 from users.permissions import AppPermissions
 
 DeviceWithoutDomainErrorMsg = gettext_lazy('Device does not have an associated domain.')
@@ -81,6 +81,11 @@ class AbstractIssuedCredentialRevocationView(
         context['cred_revoke_url'] = f'{self.page_category}:{self.page_name}_credential_revoke'
 
         device = self.object.device
+        next_url = safe_next_url(self.request)
+        context['next_url'] = next_url
+        context['back_url'] = next_url or (
+            reverse('home:device', kwargs={'pk': device.pk}) if device else reverse('devices:devices')
+        )
         if device and device.no_onboarding_config:
             if device.no_onboarding_config.has_pki_protocol(NoOnboardingPkiProtocol.CMP_SHARED_SECRET):
                 context['cmp_revoke_help_url'] = f'{self.page_category}:{self.page_name}_device_revoke_cmp_help'
@@ -111,10 +116,7 @@ class AbstractIssuedCredentialRevocationView(
         if device is None:
             raise Http404
 
-        reverse_path = reverse(
-            f'{self.page_category}:{self.page_name}_certificate_lifecycle_management',
-            kwargs={'pk': device.pk},
-        )
+        reverse_path = reverse('home:device', kwargs={'pk': device.pk})
 
         revoke_form = self.form_class(self.request.POST)
         if revoke_form.is_valid():
@@ -138,7 +140,7 @@ class AbstractIssuedCredentialRevocationView(
             else:
                 messages.error(self.request, reason)
 
-        return redirect(reverse_path)
+        return redirect(safe_next_url(self.request) or reverse_path)
 
 
 class DeviceIssuedCredentialRevocationView(AbstractIssuedCredentialRevocationView):

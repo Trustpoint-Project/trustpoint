@@ -319,7 +319,10 @@ class Workflow2InlineDrainMiddleware(MiddlewareMixin):
     MAX_JOBS_PER_REQUEST = 1
 
     def process_request(self, request: HttpRequest) -> None:
-        """Drain backlog opportunistically, at most once per interval for signed-in users."""
+        """Emit the process start event, then drain backlog opportunistically."""
+        from workflows2.integrations.management import emit_system_started_once  # noqa: PLC0415
+
+        emit_system_started_once(process='web')
         if not request.user.is_authenticated:
             return
         now = time.monotonic()

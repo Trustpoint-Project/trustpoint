@@ -1,0 +1,8 @@
+{% load i18n %}
+<div class="tp-row tp-view-switch">
+    <span class="tp-relation">{% translate 'List view' %}</span>
+    <div class="btn-group btn-group-sm" role="group" aria-label="{% translate 'List view' %}">
+        <a class="btn {% if list_view == 'tiles' %}btn-body{% else %}btn-outline-secondary{% endif %}" data-device-view href="{{ request.path }}{% querystring view=None %}" {% if list_view == 'tiles' %}aria-current="true"{% endif %}>{% translate 'Tiles' %}</a>
+        <a class="btn {% if list_view == 'table' %}btn-body{% else %}btn-outline-secondary{% endif %}" data-device-view href="{{ request.path }}{% querystring view='table' %}" {% if list_view == 'table' %}aria-current="true"{% endif %}>{% translate 'Table' %}</a>
+    </div>
+</div>

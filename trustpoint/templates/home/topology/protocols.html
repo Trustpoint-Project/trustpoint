@@ -1,0 +1,7 @@
+{% load i18n %}
+<dl class="tp-protocols">
+    <dt>{% translate 'Onboarding' %}</dt>
+    <dd>{% if device.onboarding_config %}{{ device.onboarding_config.get_onboarding_protocol_display }} · {{ device.onboarding_config.get_onboarding_status_display }}{% elif device.no_onboarding_config %}{% translate 'No onboarding' %}{% else %}{% translate 'Unconfigured' %}{% endif %}</dd>
+    <dt>{% translate 'PKI' %}</dt>
+    <dd>{% with config=device.onboarding_config|default:device.no_onboarding_config %}{% for protocol in config.get_pki_protocols %}{{ protocol.label }}{% if not forloop.last %} · {% endif %}{% empty %}—{% endfor %}{% endwith %}</dd>
+</dl>

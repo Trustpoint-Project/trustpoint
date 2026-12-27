@@ -85,6 +85,27 @@ uv run trustpoint/manage.py makemigrations --check --dry-run
   `docs/source/development/architecture/generated/` are refreshed from models,
   URLs, and app configs by CI. Edit the sources, not the generated files.
 
+## Frontend design
+
+- `docs/source/development/STYLE_GUIDE.md` is the authoritative UI design
+  specification. `docs/source/development/DESIGN_TEMPLATE.md` is the template for
+  updating that guide; do not create a competing design guide.
+  `docs/source/development/trustpoint_view_design_guidelines.md` is superseded.
+- Design tokens live only in `trustpoint/static/css/tokens.css`; shared
+  components and layout rules live in `trustpoint/static/css/trustpoint.css`
+  and `topology.css`. Reuse semantic tokens/components instead of hardcoded
+  colors, sizes or duplicate styles.
+- The shell is sidebar-free with breadcrumb-based hierarchy
+  (`trustpoint/templates/trustpoint/base.html`,
+  `shared/templatetags/breadcrumbs.py`). Preserve overview entry points,
+  contextual links, existing URLs and permission checks.
+- Keep assets local for isolated deployments (Open Sans is bundled, no external
+  CDNs). Preserve both light and dark themes, focus states, reduced motion,
+  responsive behavior and CSRF/escaping/validation behavior.
+- When changing shared tokens or components, verify affected pages in both
+  themes at desktop, tablet and mobile widths where browser tooling is
+  available, and document new reusable tokens/components in `STYLE_GUIDE.md`.
+
 ## Repo conventions
 
 - Prefer minimal patches and symbol-level exploration over repo-wide analysis.

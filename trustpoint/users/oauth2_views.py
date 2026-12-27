@@ -27,6 +27,7 @@ from rest_framework_simplejwt.utils import datetime_from_epoch
 from rest_framework_simplejwt.views import TokenObtainPairView
 
 from management.models import PasswordPolicy
+from workflows2.integrations.management import emit_login_failed, emit_login_succeeded
 
 from . import oidc
 from .api_auth import parse_basic_credentials, rest_token_version_matches
@@ -108,6 +109,13 @@ class HumanUserTokenObtainPairSerializer(TokenObtainSerializer):
                 device = UserOTPDevice.objects.select_for_update().filter(user=self.user, confirmed=True).first()
                 verified = device is not None and bool(otp) and device.verify_token(otp)
             # Raise after committing so invalid codes cannot roll back throttling.
+            if not verified:
+                emit_login_failed(
+                    username=self.user.get_username(),
+                    user=self.user,
+                    request=self.context.get('request'),
+                    method='api_token',
+                )
             if device is None:
                 msg = 'Set up OTP in the web interface before requesting API tokens.'
                 raise AuthenticationFailed(msg, code='otp_not_configured')
@@ -119,6 +127,8 @@ class HumanUserTokenObtainPairSerializer(TokenObtainSerializer):
         refresh['tp_api_token_version'] = self.user.api_token_version
         if api_settings.UPDATE_LAST_LOGIN:
             update_last_login(TrustpointUser, self.user)
+
+        emit_login_succeeded(self.user, request=self.context.get('request'), method='api_token')
         return {'refresh': str(refresh), 'access': str(refresh.access_token)}
 
 

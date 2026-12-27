@@ -1,0 +1,32 @@
+{% load i18n %}
+{% if summary %}
+    <div class="tp-domain-health">
+        {% if summary.issuer != None %}
+            <div class="tp-health-row">
+                <span class="tp-health-label">{% translate 'Issuer' %}</span>
+                <strong class="tp-health-status tp-state-{{ summary.issuer.value }}">{{ summary.issuer.label }}</strong>
+                {% if summary.issuer.value < 2 %}
+                    {% if summary.issuer_certificate %}<span class="tp-health-detail">{% translate 'Certificate' %} · {{ summary.issuer_certificate }}</span>{% endif %}
+                    {% if summary.issuer_crl %}<span class="tp-health-detail">{% translate 'CRL' %} · {{ summary.issuer_crl }}</span>{% endif %}
+                {% endif %}
+                {% if summary.issuer_notification_url %}
+                    <a class="tp-action" href="{{ summary.issuer_notification_url }}">{% translate 'Notifications' %}{% if summary.issuer_notification_count %} ({{ summary.issuer_notification_count }}){% endif %} ›</a>
+                {% endif %}
+            </div>
+        {% endif %}
+        {% if summary.devices %}
+            <div class="tp-health-row">
+                <span class="tp-health-label">{% translate 'Devices' %}</span>
+                <span class="tp-counts">
+                    {% for state, count in summary.devices.items %}
+                        {% if domain %}
+                            <a class="tp-state-{{ state.value }}" href="{% url 'home:domain' domain.pk %}?state={{ state.value }}{% if via == 'issuer' %}&amp;via=issuer{% endif %}" aria-label="{% translate 'Show devices' %} · {{ count }} {{ state.label }}">{{ count }} {{ state.label }}</a>
+                        {% else %}
+                            <span class="tp-state-{{ state.value }}">{{ count }} {{ state.label }}</span>
+                        {% endif %}
+                    {% endfor %}
+                </span>
+            </div>
+        {% endif %}
+    </div>
+{% endif %}

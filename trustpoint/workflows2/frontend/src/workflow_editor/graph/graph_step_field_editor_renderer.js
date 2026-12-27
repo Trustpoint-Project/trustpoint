@@ -656,6 +656,30 @@ function sourceEntryMeta(entry, sourceKind) {
       .join(' · ');
   }
 
+  if (sourceKind === 'user_ids') {
+    return ['ID ' + entry.id, entry.role_title ? `Role ${entry.role_title}` : '', entry.is_admin ? 'admin' : '']
+      .filter(Boolean)
+      .join(' · ');
+  }
+
+  if (sourceKind === 'role_ids') {
+    return ['ID ' + entry.id, entry.grants_staff ? 'staff' : '', entry.grants_superuser ? 'superuser' : '']
+      .filter(Boolean)
+      .join(' · ');
+  }
+
+  if (sourceKind === 'organization_ids') {
+    return ['ID ' + entry.id, entry.organization || '', entry.country || '']
+      .filter(Boolean)
+      .join(' · ');
+  }
+
+  if (sourceKind === 'tls_ids') {
+    return ['ID ' + entry.id, entry.not_valid_after ? `until ${entry.not_valid_after}` : '', entry.active ? 'active' : '']
+      .filter(Boolean)
+      .join(' · ');
+  }
+
   return ['ID ' + entry.id, entry.domain_title ? `Domain ${entry.domain_title}` : '', entry.serial_number ? `SN ${entry.serial_number}` : '']
     .filter(Boolean)
     .join(' · ');
@@ -810,7 +834,7 @@ function renderTriggerNodeOverlay({ layout, viewport, catalog, node }) {
               </button>
             </div>
             <div class="small text-muted mt-2">
-              ${sources.trustpoint ? 'Saved filters stay visible, but dispatch currently uses all sources.' : 'Only explicit CA, domain, or device filters are considered.'}
+              ${sources.trustpoint ? 'Saved filters stay visible, but dispatch currently uses all sources.' : 'Only explicit object filters are considered.'}
             </div>
           `,
           'Use scoped sources when only selected Trustpoint objects should emit this workflow.',
@@ -836,6 +860,30 @@ function renderTriggerNodeOverlay({ layout, viewport, catalog, node }) {
               sourceKind: 'device_ids',
               entries: sourceCatalog.devices || [],
               selectedValues: sources.device_ids || [],
+            })}
+            ${renderSourcePicker({
+              title: 'Users',
+              sourceKind: 'user_ids',
+              entries: sourceCatalog.users || [],
+              selectedValues: sources.user_ids || [],
+            })}
+            ${renderSourcePicker({
+              title: 'Roles',
+              sourceKind: 'role_ids',
+              entries: sourceCatalog.roles || [],
+              selectedValues: sources.role_ids || [],
+            })}
+            ${renderSourcePicker({
+              title: 'Organizations',
+              sourceKind: 'organization_ids',
+              entries: sourceCatalog.organizations || [],
+              selectedValues: sources.organization_ids || [],
+            })}
+            ${renderSourcePicker({
+              title: 'TLS credentials',
+              sourceKind: 'tls_ids',
+              entries: sourceCatalog.tls_credentials || [],
+              selectedValues: sources.tls_ids || [],
             })}
           `,
           'These controls edit trigger.sources in YAML.',

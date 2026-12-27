@@ -305,7 +305,15 @@ class RolloverActionView(UserPermissionRequiredMixin, LoginRequiredMixin, View):
         _ensure_strategies_loaded()
         issuing_ca = get_object_or_404(CaModel, pk=pk)
         rollover = get_object_or_404(CaRolloverModel, pk=rollover_pk, old_issuing_ca_id=pk)
-        return render(request, self.template_name, {'issuing_ca': issuing_ca, 'rollover': rollover})
+        context: dict[str, object] = {'issuing_ca': issuing_ca, 'rollover': rollover}
+        if self.operation_type == AuditLog.OperationType.CA_ROLLOVER_COMPLETED:
+            try:
+                context['spiffe_dependencies'] = CaRolloverService.get_unexpired_spiffe_dependencies(rollover)
+            except CaRolloverError as exc:
+                messages.error(request, str(exc))
+        elif self.operation_type == AuditLog.OperationType.CA_ROLLOVER_TRANSITIONED:
+            context['transition_gates'] = CaRolloverService.get_transition_gates(rollover)
+        return render(request, self.template_name, context)
 
     @transaction.atomic
     def post(self, request: HttpRequest, pk: int, rollover_pk: int) -> HttpResponse:
@@ -318,7 +326,9 @@ class RolloverActionView(UserPermissionRequiredMixin, LoginRequiredMixin, View):
             pk=rollover_pk,
             old_issuing_ca_id=pk,
         )
+        self._action_request = request
         try:
+            self.prepare_action(request, rollover)
             self.perform_action(rollover)
             messages.success(request, self.success_message)
             actor = request.user if request.user.is_authenticated else None
@@ -331,6 +341,10 @@ class RolloverActionView(UserPermissionRequiredMixin, LoginRequiredMixin, View):
         except self.handled_errors as exc:
             messages.error(request, str(exc))
         return redirect('pki:issuing_cas-config', pk=pk)
+
+    def prepare_action(self, request: HttpRequest, rollover: CaRolloverModel) -> None:
+        """Optional hook for actions needing extra operator confirmation."""
+        del request, rollover
 
     def perform_action(self, rollover: CaRolloverModel) -> None:
         """Execute the state change defined by the concrete action view."""
@@ -357,11 +371,17 @@ class TransitionRolloverView(RolloverActionView):
     success_message = gettext_lazy(
         'Rollover transitioned. New CA is now issuing certificates, old CA remains in truststore.'
     )
-    handled_errors = (ValueError,)
+    handled_errors = (CaRolloverError, ValueError)
+
+    def prepare_action(self, request: HttpRequest, rollover: CaRolloverModel) -> None:
+        """Record explicit operator confirmation of unmanaged consumers."""
+        if request.POST.get('confirm_unmanaged_consumers') and rollover.unmanaged_consumers_confirmed_at is None:
+            actor = request.user if request.user.is_authenticated else None
+            CaRolloverService.confirm_unmanaged_consumers(rollover, actor=actor)
 
     def perform_action(self, rollover: CaRolloverModel) -> None:
-        """Apply the transition action."""
-        rollover.transition_to_transition()
+        """Apply the gated transition."""
+        CaRolloverService.transition_rollover(rollover)
 
 
 class CompleteRolloverView(RolloverActionView):
@@ -372,8 +392,11 @@ class CompleteRolloverView(RolloverActionView):
     success_message = gettext_lazy('Rollover completed successfully.')
 
     def perform_action(self, rollover: CaRolloverModel) -> None:
-        """Apply the complete action."""
-        CaRolloverService.finalize_rollover(rollover)
+        """Apply the complete action, optionally with an audited emergency reason."""
+        request = getattr(self, '_action_request', None)
+        emergency_reason = request.POST.get('emergency_reason', '') if request is not None else ''
+        actor = request.user if request is not None and request.user.is_authenticated else None
+        CaRolloverService.finalize_rollover(rollover, emergency_reason=emergency_reason, actor=actor)
 
 
 class CancelRolloverView(RolloverActionView):

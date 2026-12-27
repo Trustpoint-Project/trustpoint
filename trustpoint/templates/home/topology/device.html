@@ -1,0 +1,205 @@
+{% extends "home/topology/base.html" %}
+{% load i18n internationalization_tags %}
+{% block trail %}
+    {% include "home/topology/device_trail.html" %}
+    <span aria-current="page">{{ device.common_name }}</span>
+{% endblock %}
+{% block canvas %}
+<div class="tp-row">
+    <h1>{{ device.common_name }}</h1>
+    {% if agent_setup %}
+        <a class="tp-action" href="{% url agent_setup pk=device.pk %}">{% translate 'Setup Agent' %}</a>
+    {% endif %}
+    {% if issue_domain and issue_application %}
+        <div class="dropdown">
+            <button class="btn btn-body dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">+ {% translate 'Credential' %}</button>
+            <div class="dropdown-menu dropdown-menu-end">
+                <a class="dropdown-item" href="{{ issue_domain }}?next={{ request.get_full_path|urlencode }}">{% translate 'Domain credential' %}</a>
+                <a class="dropdown-item" href="{{ issue_application }}?next={{ request.get_full_path|urlencode }}">{% translate 'Application credential' %}</a>
+            </div>
+        </div>
+    {% elif issue_application %}
+        <a class="tp-action" href="{{ issue_application }}?next={{ request.get_full_path|urlencode }}">{% translate '+ Application credential' %}</a>
+    {% elif issue_domain %}
+        <a class="tp-action" href="{{ issue_domain }}?next={{ request.get_full_path|urlencode }}">{% translate '+ Domain credential' %}</a>
+    {% endif %}
+    {% if perms.users.manage_workflows %}
+        <a class="tp-action tp-subtle" href="{% url 'home:new_workflow' %}?scope=device&amp;pk={{ device.pk }}">{% translate 'Workflows' %}</a>
+    {% endif %}
+    {% if perms.users.revoke_certificates %}
+        <a class="tp-action tp-subtle tp-critical" href="{% url 'home:revoke_scope' %}?scope=device&amp;pk={{ device.pk }}">{% translate 'Revoke all' %}</a>
+    {% endif %}
+</div>
+<p>{{ device.get_device_type_display }} · {{ device.serial_number|default:"—" }}</p>
+<p class="tp-device-state">
+    <strong class="tp-state-{{ device_state.value }}">{{ device_state.label }}</strong>
+    {% for reason in state_reasons %}
+        <span class="tp-{{ reason.severity }}">{{ reason.text }}</span>
+    {% endfor %}
+</p>
+<p class="tp-device-links">
+    {% if device.domain_id and perms.users.manage_domains %}<a href="{% url 'home:domain' device.domain_id %}">{% translate 'Domain' %} · {{ device.domain.unique_name }} ›</a>{% endif %}
+    {% if device.domain_id and device.domain.issuing_ca_id and perms.users.manage_cas %}<a href="{% url 'home:authority' device.domain.issuing_ca_id %}">{% translate 'Issuing CA' %} · {{ device.domain.issuing_ca.unique_name }} ›</a>{% endif %}
+    {% if agent %}
+        <a href="#agent">{% translate 'Agent profiles' %} ›</a>
+        <a href="{% url 'devices:agents' %}">{% translate 'Agent devices' %} ›</a>
+    {% endif %}
+</p>
+{% include "home/topology/protocols.html" %}
+{% include "home/topology/device_settings.html" %}
+{% if agent %}
+<section id="agent" class="tp-boundary">
+    <div class="tp-row">
+        <h2>{% translate 'Agent' %}</h2>
+        <a class="tp-action" href="{% url 'agents:profiles' %}">{% translate 'Profile definitions' %} ›</a>
+        <a class="tp-action" href="{% url 'agents:assigned-profiles-create' agent_id=agent.pk %}">+ {% translate 'Assign profile' %}</a>
+    </div>
+    <dl class="tp-protocols">
+        <dt>{% translate 'Agent name' %}</dt>
+        <dd>{{ agent.name }}</dd>
+        <dt>{% translate 'Agent ID' %}</dt>
+        <dd class="font-monospace">{{ agent.agent_id }}</dd>
+        <dt>{% translate 'Status' %}</dt>
+        <dd>{% if agent.is_active %}{% translate 'Active' %}{% else %}{% translate 'Inactive' %}{% endif %}</dd>
+        <dt>{% translate 'Last seen' %}</dt>
+        <dd>{% if agent.last_seen_at %}{{ agent.last_seen_at|local_datetime }}{% else %}{% translate 'Never' %}{% endif %}</dd>
+    </dl>
+    {% if agent_profiles %}
+        <div class="table-responsive">
+            <table class="table align-middle">
+                <thead>
+                    <tr>
+                        <th scope="col">{% translate 'Profile' %}</th>
+                        <th scope="col" class="text-nowrap">{% translate 'Renewal threshold' %}</th>
+                        <th scope="col" class="text-nowrap">{% translate 'Next update' %}</th>
+                        <th scope="col">{% translate 'Status' %}</th>
+                        <th scope="col" class="text-end">{% translate 'Actions' %}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for assignment in agent_profiles %}
+                        <tr>
+                            <td>
+                                <a href="{% url 'agents:profiles-config' pk=assignment.workflow_definition.pk %}">{{ assignment.workflow_definition.name }}</a>
+                            </td>
+                            <td class="text-nowrap">{{ assignment.renewal_threshold_days }} {% translate 'days' %}</td>
+                            <td class="text-nowrap">
+                                {% if assignment.next_certificate_update_scheduled %}
+                                    {{ assignment.next_certificate_update_scheduled|local_datetime }}
+                                {% else %}
+                                    {% translate 'Not scheduled' %}
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% if not assignment.workflow_definition.is_active %}
+                                    <span class="tp-warning">{% translate 'Profile inactive' %}</span>
+                                {% elif assignment.enabled %}
+                                    <span class="tp-valid">{% translate 'Active' %}</span>
+                                {% else %}
+                                    <span class="tp-relation">{% translate 'Disabled' %}</span>
+                                {% endif %}
+                            </td>
+                            <td class="text-end">
+                                <div class="tp-card-actions justify-content-end">
+                                    <a class="tp-action" href="{% url 'agents:assigned-profiles-edit' agent_id=agent.pk pk=assignment.pk %}">{% translate 'Configure' %}</a>
+                                    <form method="post" action="{% url 'agents:assigned-profiles-force-update' agent_id=agent.pk pk=assignment.pk %}">
+                                        {% csrf_token %}
+                                        <button type="submit" class="tp-action">{% translate 'Force update' %}</button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <p class="tp-relation">{% translate 'No profiles assigned to this agent.' %}</p>
+    {% endif %}
+</section>
+{% endif %}
+{% for mapping in deployments %}
+    <p>{% translate 'Deployment' %} · {{ mapping.certificate_group_name }} {{ mapping.certificate_type_name }} · {{ mapping.get_deployment_status_display }}</p>
+{% endfor %}
+{% if zero_touch %}<a class="tp-action" href="{% url 'devices:zero_touch_credentials' %}">{% translate 'Zero-Touch Onboarding' %} ›</a>{% endif %}
+<section id="credentials">
+<h2>{% translate 'Issued credentials' %} · {{ matches }}</h2>
+{% include "home/topology/view_switch.html" %}
+{% for name, items in groups.items %}
+    <h3>{{ name }}</h3>
+    {% if list_view == 'table' %}
+        <div class="tp-list-table tp-credential-table">
+            <div class="table-responsive">
+                <table class="table table-hover align-middle">
+                    <thead>
+                        <tr>
+                            <th scope="col">{% translate 'Credential' %}</th>
+                            <th scope="col">{% translate 'Profile' %}</th>
+                            <th scope="col">{% translate 'Status' %}</th>
+                            <th scope="col">{% translate 'Certificates' %}</th>
+                            <th scope="col" class="text-end">{% translate 'Actions' %}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for card in items %}
+                            <tr id="issuance-{{ card.pk }}"{% if card.selected %} class="table-active"{% endif %}>
+                                <td>
+                                    <a href="{% url 'home:issuance' device.pk card.pk %}{% querystring issuance=None show=None %}"><strong>{{ card.common_name }} · #{{ card.pk }} ›</strong></a>
+                                    {% if card.renewed_from_id %}
+                                        <span class="tp-relation">{% translate 'Renewed from' %} · #{{ card.renewed_from_id }}</span>
+                                    {% endif %}
+                                </td>
+                                <td>{{ card.certificate_profile__display_name|default:card.certificate_profile__unique_name|default:"—" }}</td>
+                                <td>
+                                    <span class="tp-{{ card.severity }}">{% translate 'Primary' %} · {{ card.status }}</span>
+                                    {% if card.exception %}
+                                        <span class="tp-{{ card.exception.severity }}">{% translate 'Chain' %} · {{ card.exception.count }} {{ card.exception.status }}</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    <details {% if card.selected %}open{% endif %}>
+                                        <summary>{% translate 'Profile and certificates' %}</summary>
+                                        {% include "home/topology/credential_path.html" with card_view=True %}
+                                    </details>
+                                </td>
+                                <td class="text-end">
+                                    <div class="tp-card-actions justify-content-end">
+                                        {% include "home/topology/credential_actions.html" %}
+                                    </div>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    {% else %}
+        <div class="tp-grid tp-groups">
+            {% for card in items %}
+                <article id="issuance-{{ card.pk }}" class="tp-node">
+                    <a class="tp-domain-link" href="{% url 'home:issuance' device.pk card.pk %}{% querystring issuance=None show=None %}">
+                        <strong>{{ card.common_name }} · #{{ card.pk }} ›</strong>
+                        <span class="tp-relation">{% translate 'Profile' %} · {{ card.certificate_profile__display_name|default:card.certificate_profile__unique_name|default:"—" }}</span>
+                        <span class="tp-{{ card.severity }}">{% translate 'Primary' %} · {{ card.status }}</span>
+                        {% if card.renewed_from_id %}
+                            <span class="tp-relation">{% translate 'Renewed from' %} · #{{ card.renewed_from_id }}</span>
+                        {% endif %}
+                        {% if card.exception %}
+                            <span class="tp-{{ card.exception.severity }}">{% translate 'Chain' %} · {{ card.exception.count }} {{ card.exception.status }}</span>
+                        {% endif %}
+                    </a>
+                    <details {% if card.selected %}open{% endif %}>
+                        <summary>{% translate 'Profile and certificates' %}</summary>
+                        {% include "home/topology/credential_path.html" with card_view=True %}
+                    </details>
+                    <div class="tp-card-actions">
+                        {% include "home/topology/credential_actions.html" %}
+                    </div>
+                </article>
+            {% endfor %}
+        </div>
+    {% endif %}
+{% empty %}<p>{% translate 'No issued credentials' %}</p>{% endfor %}
+{% include "home/topology/disclosure.html" %}
+</section>
+{% endblock %}

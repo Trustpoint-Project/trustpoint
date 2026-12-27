@@ -23,6 +23,7 @@ from pki.models import (
 from pki.util.idevid import IDevIDAuthenticationError, IDevIDAuthenticator
 from request.request_context import BaseCertificateRequestContext, BaseRequestContext, HttpBaseRequestContext
 from trustpoint.logger import LoggerMixin
+from util.client_address import client_address
 
 logger = logging.getLogger(__name__)
 
@@ -299,56 +300,23 @@ class IDevIDAuthentication(AuthenticationComponent, LoggerMixin):
 
 
 def resolve_request_ip(context: BaseRequestContext) -> str | None:
-    """Resolve the client IP address from an HTTP-based request context."""
+    """Resolve the client IP address from a trusted proxy or the direct peer."""
     if not isinstance(context, HttpBaseRequestContext) or not context.raw_message:
         logger.debug('IP resolution skipped: context is not HttpBaseRequestContext or missing raw_message')
         return None
 
-    meta = getattr(context.raw_message, 'META', None)
-    if not isinstance(meta, dict):
-        logger.debug('IP resolution skipped: META is not a dict')
+    candidate = client_address(context.raw_message)
+    try:
+        resolved_ip = str(ipaddress.ip_address(candidate))
+    except ValueError:
+        logger.warning('Invalid client IP address in request headers', extra={'candidate': candidate})
         return None
-
-    # Prefer the address the TLS proxy asserts for the direct peer. The
-    # left-most X-Forwarded-For entry is client-supplied and spoofable.
-    real_ip = meta.get('HTTP_X_REAL_IP')
-    forwarded_for = meta.get('HTTP_X_FORWARDED_FOR')
-    remote_addr = meta.get('REMOTE_ADDR')
-    logger.debug(
-        'IP resolution: checking headers for client IP address',
-        extra={
-            'has_x_real_ip': real_ip is not None,
-            'x_real_ip': real_ip,
-            'has_x_forwarded_for': forwarded_for is not None,
-            'x_forwarded_for': forwarded_for,
-            'remote_addr': remote_addr,
-        },
+    logger.info(
+        'Resolved client IP address from request headers: %s',
+        resolved_ip,
+        extra={'ip_address': resolved_ip},
     )
-
-    candidates: list[str] = []
-    if isinstance(real_ip, str) and real_ip.strip():
-        candidates.append(real_ip.strip())
-    if isinstance(forwarded_for, str) and forwarded_for.strip():
-        # nginx appends the real peer, so only the last hop is trustworthy.
-        candidates.append(forwarded_for.rsplit(',', 1)[-1].strip())
-    if isinstance(remote_addr, str) and remote_addr.strip():
-        candidates.append(remote_addr.strip())
-
-    for candidate in candidates:
-        try:
-            resolved_ip = str(ipaddress.ip_address(candidate))
-        except ValueError:
-            logger.warning('Invalid client IP address in request headers', extra={'candidate': candidate})
-            continue
-        logger.info(
-            'Resolved client IP address from request headers: %s',
-            resolved_ip,
-            extra={'ip_address': resolved_ip},
-        )
-        return resolved_ip
-
-    logger.warning('No valid IP address found in request headers')
-    return None
+    return resolved_ip
 
 
 def update_device_ip_from_request(context: BaseRequestContext) -> None:

@@ -35,6 +35,7 @@ from users import audit
 from users.form import GroupPermissionForm
 from users.models import TrustpointUser
 from users.permissions import AppPermissions
+from workflows2.integrations.management import emit_role_event, serialize_role
 
 
 def _audit_actor(request: HttpRequest) -> TrustpointUser | None:
@@ -139,6 +140,8 @@ class RoleCreateView(
                     after=group_has_mcp_access(self.object),
                     action='created',
                 )
+                if self.object is not None:
+                    emit_role_event('created', self.object, actor)
         messages.success(
             self.request,
             _('Role "%(name)s" created successfully.') % {'name': name},
@@ -224,6 +227,8 @@ class RoleEditView(
                 after=group_has_mcp_access(self.object),
                 action='updated',
             )
+            if self.object is not None and form.changed_data:
+                emit_role_event('updated', self.object, actor)
         messages.success(
             self.request,
             _('Role "%(name)s" updated successfully.') % {'name': self.object.name},
@@ -287,6 +292,7 @@ class RoleDeleteView(
         deleted_role = type(self.object).objects.get(pk=self.object.pk)
         actor = _audit_actor(self.request)
         with transaction.atomic():
+            snapshot = serialize_role(deleted_role)
             response = super().form_valid(form)
             audit.record_role_definition_changed(
                 role=deleted_role,
@@ -302,6 +308,7 @@ class RoleDeleteView(
                 after=False,
                 action='deleted',
             )
+            emit_role_event('deleted', deleted_role, actor, snapshot=snapshot)
         messages.success(
             self.request,
             _('Role "%(name)s" deleted successfully.') % {'name': self.object.name},
@@ -335,6 +342,7 @@ class RoleViewSet(viewsets.ModelViewSet[Group]):
                 after=group_has_mcp_access(group),
                 action='created',
             )
+            emit_role_event('created', group, _audit_actor(self.request))
 
     def perform_update(self, serializer: Any) -> None:
         """Update the role and audit the definition and any MCP access change."""
@@ -342,12 +350,13 @@ class RoleViewSet(viewsets.ModelViewSet[Group]):
         had_mcp_access = group_has_mcp_access(serializer.instance)
         with transaction.atomic():
             group = serializer.save()
+            after_snapshot = _role_snapshot(group)
             audit.record_role_definition_changed(
                 role=group,
                 action='updated',
                 actor=_audit_actor(self.request),
                 before=before_snapshot,
-                after=_role_snapshot(group),
+                after=after_snapshot,
             )
             record_mcp_access_permission_change(
                 actor=self.request.user,
@@ -356,6 +365,8 @@ class RoleViewSet(viewsets.ModelViewSet[Group]):
                 after=group_has_mcp_access(group),
                 action='updated',
             )
+            if before_snapshot != after_snapshot:
+                emit_role_event('updated', group, _audit_actor(self.request))
 
     def update(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         """Update the role, refusing changes to fixed built-in roles."""
@@ -388,6 +399,7 @@ class RoleViewSet(viewsets.ModelViewSet[Group]):
         before_snapshot = _role_snapshot(instance)
         deleted_role = Group.objects.get(pk=instance.pk)
         with transaction.atomic():
+            snapshot = serialize_role(deleted_role)
             response = super().destroy(request, *args, **kwargs)
             audit.record_role_definition_changed(
                 role=deleted_role,
@@ -403,6 +415,7 @@ class RoleViewSet(viewsets.ModelViewSet[Group]):
                 after=False,
                 action='deleted',
             )
+            emit_role_event('deleted', deleted_role, _audit_actor(request), snapshot=snapshot)
         return response
 
     @action(detail=False, methods=['get'], url_path='available-permissions')

@@ -3304,6 +3304,30 @@ class AgentDomainCredentialHelpView(BaseHelpView):
         return context
 
 
+def _apply_setup_connection(
+    profile: dict[str, Any],
+    *,
+    device_domain: object,
+    host_base: str,
+    enroll_path: str,
+    os_path: str,
+) -> None:
+    cert_profile = str(profile['certificate_request']['certificate_profile'])
+    domain_name = str(getattr(device_domain, 'unique_name', ''))
+    profile['certificate_request']['url'] = host_base
+    profile['certificate_request']['path'] = enroll_path
+    profile['certificate_request']['certificate_profile'] = cert_profile
+    bundle_url = ''
+    if getattr(device_domain, 'spiffe_bundle_enabled', False) is True:
+        public_origin = str(getattr(settings, 'TRUSTPOINT_PUBLIC_ORIGIN', '') or host_base).rstrip('/')
+        bundle_url = f'{public_origin}/.well-known/spiffe/{domain_name}/bundle.json'
+    profile['spiffe'] = {
+        'trust_domain': domain_name,
+        'bundle_url': bundle_url,
+        'credential_root': f'{os_path}/spiffe',
+    }
+
+
 class AgentSetupProfileDownloadView(UserPermissionRequiredMixin, PageContextMixin, DetailView[DeviceModel]):
     """Generate and serve a pre-filled agent_setup.json for an agent device."""
 
@@ -3368,9 +3392,13 @@ class AgentSetupProfileDownloadView(UserPermissionRequiredMixin, PageContextMixi
         profile['onboarding']['secret'] = est_password
         profile['onboarding']['tls_cert_pem'] = tls_cert_pem
 
-        profile['certificate_request']['url'] = host_base
-        profile['certificate_request']['path'] = enroll_path
-        profile['certificate_request']['certificate_profile'] = cert_profile
+        _apply_setup_connection(
+            profile,
+            device_domain=device.domain,
+            host_base=host_base,
+            enroll_path=enroll_path,
+            os_path=os_path,
+        )
 
         cert_req = profile['certificate_request']
         for optional_field in ('subject', 'subject_alt_name', 'public_key_algorithm_oid', 'key_parameter'):

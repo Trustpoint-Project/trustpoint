@@ -317,7 +317,12 @@ def test_application_profiles_only_and_explicit_invalid_rejected(wizard, pki_cha
 
 
 @pytest.mark.parametrize('encoding', [Encoding.PEM, Encoding.DER])
-def test_finalizes_same_key_chain_inactive_and_visible(wizard, pki_chain, encoding):
+def test_finalizes_same_key_chain_inactive_and_visible(wizard, pki_chain, encoding, monkeypatch):
+    from workflows2.integrations import management
+    from workflows2.events.triggers import Triggers
+
+    events = Mock()
+    monkeypatch.setattr(management, '_emit', events)
     root, issuer, issuer_key, truststore = pki_chain
     wizard.user = get_user_model().objects.create_superuser(username='tls-auditor')
     credential = wizard.start()
@@ -331,6 +336,8 @@ def test_finalizes_same_key_chain_inactive_and_visible(wizard, pki_chain, encodi
     assert response.status_code == 302, response.context_data['form'].errors if response.status_code != 302 else ''
     assert response.url == reverse('management:tls')
     credential.refresh_from_db()
+    changed = [call.args[1]['tls'] for call in events.call_args_list if call.args[0] == Triggers.TLS_CHANGED]
+    assert [value['certificate_id'] for value in changed if value['certificate_id']] == [credential.certificate_id]
     assert credential.managed_private_key_id == original_key_id
     assert credential.private_key == ''
     assert PrimaryCredentialCertificate.objects.get(credential=credential).certificate_id == credential.certificate_id

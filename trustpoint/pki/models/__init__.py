@@ -25,6 +25,7 @@ from .crl import CrlModel
 from .ca import CaModel
 from .credential import CredentialAlreadyExistsError, CredentialModel, CertificateChainOrderModel
 from .domain import DomainModel, DomainAllowedCertificateProfileModel
+from .spiffe import SpiffeIdentityAssignmentModel
 from .devid_registration import DevIdRegistration
 from .cert_profile import CertificateProfileModel
 from .truststore import TruststoreModel, TruststoreOrderModel
@@ -56,6 +57,7 @@ __all__ = [
     'IssuedCredentialModel',
     'RemoteIssuedCredentialModel',
     'RevokedCertificateModel',
+    'SpiffeIdentityAssignmentModel',
     'TruststoreModel',
     'TruststoreOrderModel',
     'get_credential_for_certificate',

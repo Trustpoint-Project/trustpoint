@@ -88,6 +88,7 @@ urlpatterns += [
     path('crl/<int:pk>.crl', CrlDownloadView.as_view(), name='crl-download-file'),
     path('.well-known/cmp/', include('cmp.urls')),
     path('.well-known/est/', include('est.urls')),
+    path('.well-known/spiffe/<str:slug>/bundle.json', margo.bundle, {'spiffe': True}, name='spiffe-bundle'),
     path('.well-known/margo', margo.discovery, name='margo-discovery-default'),
     path('.well-known/margo/<str:slug>', margo.discovery, name='margo-discovery'),
     path('.well-known/margo/<str:slug>/bundle.json', margo.bundle, name='margo-bundle'),

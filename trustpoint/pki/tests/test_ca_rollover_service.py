@@ -5,14 +5,19 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.core.management import call_command
 from django.utils import timezone
 
-from pki.models import CaModel
+from agents.models import AgentAssignedProfile, AgentProfileDefinition, TrustpointAgent
+from management.models import AuditLog
+from pki.models import CaModel, CertificateModel, CertificateProfileModel, SpiffeIdentityAssignmentModel
 from pki.models.ca_rollover import CaRolloverModel, CaRolloverState, CaRolloverStrategyType
 from pki.services.ca_rollover import CaRolloverError, CaRolloverService
+from pki.tests.credential_helpers import issue_test_credential
 
 
 class TestCaRolloverServicePlan:
@@ -272,6 +277,236 @@ class TestCaRolloverServiceFinalize:
 
         domain.refresh_from_db()
         assert domain.issuing_ca == second_issuing_ca_model
+
+    def test_finalize_blocks_until_unexpired_spiffe_svid_expires(
+        self,
+        domain_instance: dict[str, object],
+        device_instance: dict[str, object],
+        second_issuing_ca_model: CaModel,
+    ) -> None:
+        """Completion is blocked while an unexpired SPIFFE SVID depends on the retiring root."""
+        import pki.rollover.import_ca  # noqa: F401
+
+        domain = domain_instance['domain']
+        device = device_instance['device']
+        old_ca = domain_instance['issuing_ca']
+        domain.spiffe_enabled = True
+        domain.save()
+        call_command('create_default_cert_profiles')
+        profile = CertificateProfileModel.objects.get(unique_name='spiffe_x509_svid')
+        assignment = SpiffeIdentityAssignmentModel.objects.create(
+            device=device,
+            trust_domain=domain.unique_name,
+            path='gateway/gateway-01',
+            certificate_profile=profile,
+        )
+        credential = issue_test_credential(device, 'spiffe_x509_svid')
+        rollover = CaRolloverModel.objects.create(
+            old_issuing_ca=old_ca,
+            new_issuing_ca=second_issuing_ca_model,
+            state=CaRolloverState.PLANNED,
+            strategy_type=CaRolloverStrategyType.IMPORT_CA,
+        )
+        rollover.start()
+        rollover.transition_to_transition()
+
+        renewed = issue_test_credential(device, 'spiffe_x509_svid')
+        renewed.credential.get_certificate().verify_directly_issued_by(second_issuing_ca_model.get_certificate())
+        with (
+            patch('pki.services.ca_rollover.root_anchor', side_effect=ValueError('ambiguous chain')),
+            pytest.raises(CaRolloverError, match='ambiguous chain'),
+        ):
+            CaRolloverService.finalize_rollover(rollover)
+        with pytest.raises(CaRolloverError, match='unexpired SPIFFE'):
+            CaRolloverService.finalize_rollover(rollover)
+        dependencies = CaRolloverService.get_unexpired_spiffe_dependencies(rollover)
+        assert len(dependencies) == 1
+        assert dependencies[0]['spiffe_id'] == assignment.spiffe_id
+        assert dependencies[0]['holder'] == device.common_name
+
+        CertificateModel.objects.filter(pk=credential.credential.certificate.pk).update(
+            not_valid_after=timezone.now() - timedelta(seconds=1)
+        )
+        CaRolloverService.finalize_rollover(rollover)
+        rollover.refresh_from_db()
+        assert rollover.state == CaRolloverState.COMPLETED
+
+    def test_shared_root_needs_no_new_sequence(self, domain_instance, second_issuing_ca_model):
+        """An unchanged trust anchor does not need distribution."""
+        from pki.services.trust_bundle import publish_bundle
+
+        domain = domain_instance['domain']
+        domain.spiffe_bundle_enabled = True
+        domain.save()
+        prior = publish_bundle(domain)
+        rollover = CaRolloverModel.objects.create(
+            old_issuing_ca=domain.issuing_ca,
+            new_issuing_ca=second_issuing_ca_model,
+            strategy_type=CaRolloverStrategyType.IMPORT_CA,
+        )
+        root = domain.issuing_ca.get_certificate()
+        with (
+            patch('pki.services.trust_bundle.root_anchor', return_value=root),
+            patch('pki.services.ca_rollover.root_anchor', return_value=root),
+        ):
+            rollover.start()
+            assert publish_bundle(domain)['spiffe_sequence'] == prior['spiffe_sequence']
+            CaRolloverService.transition_rollover(rollover)
+        assert rollover.state == CaRolloverState.TRANSITION
+
+    def test_late_publication_starts_a_fresh_wait(self, domain_instance, second_issuing_ca_model):
+        """Time before the prepared bundle is available cannot count towards cutover."""
+        from pki.services.trust_bundle import publish_bundle
+
+        domain = domain_instance['domain']
+        domain.spiffe_enabled = True
+        domain.save()
+        rollover = CaRolloverModel.objects.create(
+            old_issuing_ca=domain.issuing_ca,
+            new_issuing_ca=second_issuing_ca_model,
+            strategy_type=CaRolloverStrategyType.IMPORT_CA,
+        )
+        rollover.start()
+        rollover.started_at = timezone.now() - timedelta(days=1)
+        rollover.save(update_fields=['started_at'])
+        with pytest.raises(CaRolloverError, match='Waiting for publication'):
+            CaRolloverService.transition_rollover(rollover)
+        domain.spiffe_bundle_enabled = True
+        domain.save(update_fields=['spiffe_bundle_enabled'])
+        publish_bundle(domain)
+        gates = CaRolloverService.get_transition_gates(rollover)
+        assert not gates['wait_ready']
+        assert gates['ready_at'] > timezone.now()
+
+    def test_transition_gates_wait_acknowledgements_and_unmanaged_confirmation(
+        self,
+        domain_instance: dict[str, object],
+        device_instance: dict[str, object],
+        second_issuing_ca_model: CaModel,
+    ) -> None:
+        """SPIFFE rollovers wait for the refresh window, managed acks, and operator confirmation."""
+        import pki.rollover.import_ca  # noqa: F401
+
+        domain = domain_instance['domain']
+        device = device_instance['device']
+        old_ca = domain_instance['issuing_ca']
+        domain.spiffe_enabled = True
+        domain.spiffe_bundle_enabled = True
+        domain.save()
+        call_command('create_default_cert_profiles')
+        profile = CertificateProfileModel.objects.get(unique_name='spiffe_x509_svid')
+        SpiffeIdentityAssignmentModel.objects.create(
+            device=device,
+            trust_domain=domain.unique_name,
+            path='gateway/gateway-01',
+            certificate_profile=profile,
+        )
+        agent = TrustpointAgent.objects.create(agent_id='rollover-agent', device=device, is_active=True)
+        definition = AgentProfileDefinition.objects.create(
+            name='Rollover SPIFFE',
+            profile={
+                'metadata': {'agent_type': '1-to-1', 'version': '1.0'},
+                'device': {'vendor': 'TestVendor'},
+                'certificate_request': {'certificate_profile': 'spiffe_x509_svid', 'path': '/enroll/'},
+                'steps': [],
+            },
+            is_active=True,
+        )
+        assignment = AgentAssignedProfile.objects.create(
+            agent=agent,
+            workflow_definition=definition,
+            enabled=True,
+        )
+        rollover = CaRolloverModel.objects.create(
+            old_issuing_ca=old_ca,
+            new_issuing_ca=second_issuing_ca_model,
+            state=CaRolloverState.PLANNED,
+            strategy_type=CaRolloverStrategyType.IMPORT_CA,
+        )
+        rollover.start()
+        assert rollover.baseline_bundle_sequences == {domain.unique_name: 0}
+        assert not CaRolloverService.get_transition_gates(rollover)['wait_ready']
+
+        with pytest.raises(CaRolloverError, match='three refresh hints'):
+            CaRolloverService.transition_rollover(rollover)
+        CaRolloverModel.objects.filter(pk=rollover.pk).update(
+            started_at=timezone.now() - timedelta(hours=4),
+        )
+        rollover.refresh_from_db()
+        domain.refresh_from_db()
+        assert domain.margo_bundle_sequence == 1
+        assert domain.bundle_published_at >= rollover.started_at
+        assert not CaRolloverService.get_transition_gates(rollover)['wait_ready']
+        type(domain).objects.filter(pk=domain.pk).update(bundle_published_at=rollover.started_at)
+        with pytest.raises(CaRolloverError, match='managed SPIFFE consumer'):
+            CaRolloverService.transition_rollover(rollover)
+
+        assignment.last_trust_bundle_sequences = {domain.unique_name: 50}
+        assignment.save(update_fields=['last_trust_bundle_sequences'])
+        with pytest.raises(CaRolloverError, match='managed SPIFFE consumer'):
+            CaRolloverService.transition_rollover(rollover)
+        assignment.last_trust_bundle_sequences = {domain.unique_name: 1}
+        assignment.save(update_fields=['last_trust_bundle_sequences'])
+        with pytest.raises(CaRolloverError, match='unmanaged trust consumers'):
+            CaRolloverService.transition_rollover(rollover)
+
+        from django_q.models import Schedule
+        from pki.tasks import check_rollover_transition
+
+        rollover.transition_scheduled_at = timezone.now() - timedelta(minutes=1)
+        rollover.save(update_fields=['transition_scheduled_at'])
+        check_rollover_transition(rollover.pk)
+        assert Schedule.objects.get(name=f'rollover_transition_check_{rollover.pk}').next_run > timezone.now()
+        CaRolloverService.confirm_unmanaged_consumers(rollover)
+        CaRolloverService.transition_rollover(rollover)
+        rollover.refresh_from_db()
+        assert rollover.state == CaRolloverState.TRANSITION
+        assert AuditLog.objects.filter(
+            operation_type=AuditLog.OperationType.CA_ROLLOVER_CONSUMERS_CONFIRMED,
+            target_object_id=str(rollover.pk),
+        ).exists()
+
+    def test_emergency_finalize_audits_early_root_removal(
+        self,
+        domain_instance: dict[str, object],
+        device_instance: dict[str, object],
+        second_issuing_ca_model: CaModel,
+    ) -> None:
+        """Emergency completion records a reason and audit event despite unexpired SVIDs."""
+        import pki.rollover.import_ca  # noqa: F401
+
+        domain = domain_instance['domain']
+        device = device_instance['device']
+        old_ca = domain_instance['issuing_ca']
+        domain.spiffe_enabled = True
+        domain.save()
+        call_command('create_default_cert_profiles')
+        profile = CertificateProfileModel.objects.get(unique_name='spiffe_x509_svid')
+        SpiffeIdentityAssignmentModel.objects.create(
+            device=device,
+            trust_domain=domain.unique_name,
+            path='gateway/gateway-01',
+            certificate_profile=profile,
+        )
+        issue_test_credential(device, 'spiffe_x509_svid')
+        rollover = CaRolloverModel.objects.create(
+            old_issuing_ca=old_ca,
+            new_issuing_ca=second_issuing_ca_model,
+            state=CaRolloverState.PLANNED,
+            strategy_type=CaRolloverStrategyType.IMPORT_CA,
+        )
+        rollover.start()
+        rollover.transition_to_transition()
+
+        CaRolloverService.finalize_rollover(rollover, emergency_reason='old root compromised')
+        rollover.refresh_from_db()
+        assert rollover.state == CaRolloverState.COMPLETED
+        assert rollover.emergency_removal_reason == 'old root compromised'
+        assert rollover.emergency_removal_at is not None
+        assert AuditLog.objects.filter(
+            operation_type=AuditLog.OperationType.CA_ROLLOVER_EMERGENCY_REMOVAL,
+            target_object_id=str(rollover.pk),
+        ).exists()
 
     def test_finalize_wrong_state(self, issuing_ca_model, second_issuing_ca_model):
         """Test that finalizing from PLANNED raises an error."""

@@ -7,17 +7,21 @@ from __future__ import annotations
 
 import contextlib
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from django.contrib import messages
+from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import ProtectedError
-from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
+from django.http import HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.urls import reverse_lazy
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
+from django.views.decorators.http import require_POST
 from django.views.generic.edit import FormView, UpdateView
 from django.views.generic.list import ListView
 from django_filters.rest_framework import DjangoFilterBackend
@@ -26,9 +30,18 @@ from rest_framework import filters
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import BasePermission
 
+from devices.models import GdsPushCertificateMapping
+from management.models.certificate_authentication import CertificateAuthenticationConfig
 from management.security_change_audit import audit_security_change, security_change
 from pki.forms import CertificateIssuanceForm, CertProfileConfigForm
-from pki.models import CertificateProfileModel
+from pki.forms.cert_profiles import parse_cert_profile_json, validate_cert_profile_dict
+from pki.models import (
+    CertificateProfileModel,
+    DomainAllowedCertificateProfileModel,
+    DomainModel,
+    IssuedCredentialModel,
+    RemoteIssuedCredentialModel,
+)
 from pki.serializer.cert_profile import CertProfileDetailSerializer, CertProfileSerializer
 from shared.api import AuditedModelViewSet
 from shared.views import AuditedBulkDeleteView, FormErrorMessageMixin
@@ -51,6 +64,43 @@ class CertProfileContextMixin(ContextDataMixin):
 
     context_page_category = 'pki'
     context_page_name = 'cert_profiles'
+
+
+def _profile_starters() -> list[dict[str, Any]]:
+    """Load bundled default profiles usable as starters for new profiles."""
+    profile_dir = Path(__file__).resolve().parent.parent / 'default_certificate_profiles'
+    starters: list[dict[str, Any]] = []
+    for profile_file in sorted(profile_dir.glob('*.json')):
+        if profile_file.stem == 'test':
+            continue
+        with contextlib.suppress(OSError, json.JSONDecodeError):
+            profile = json.loads(profile_file.read_text(encoding='utf-8'))
+            if isinstance(profile, dict):
+                starters.append(
+                    {
+                        'key': profile_file.stem,
+                        'label': profile.get('display_name') or profile_file.stem.replace('_', ' ').title(),
+                        'profile': profile,
+                    }
+                )
+    return sorted(starters, key=lambda starter: str(starter['label']).lower())
+
+
+@permission_required(AppPermissions.MANAGE_CERTIFICATE_PROFILES, raise_exception=True)
+@require_POST
+def validate_cert_profile_json(request: HttpRequest) -> JsonResponse:
+    """Validate and summarize a certificate profile JSON payload for live preview."""
+    try:
+        json_dict = parse_cert_profile_json(request.POST.get('profile_json', ''))
+        validated = validate_cert_profile_dict(json_dict)
+        profile_id = request.POST.get('profile_id', '')
+        if profile_id.isdecimal():
+            profile = CertificateProfileModel.objects.filter(pk=int(profile_id)).first()
+            if profile is not None:
+                profile.validate_credential_type_change(validated.credential_type)
+    except DjangoValidationError as exc:
+        return JsonResponse({'valid': False, 'errors': list(exc.messages)})
+    return JsonResponse({'valid': True, 'errors': []})
 
 
 class CertProfileTableView(
@@ -100,9 +150,7 @@ class CertProfileConfigView(
         form = context['form']
 
         raw_json = form['profile_json'].value()
-
-        if not form['unique_name'].value():
-            context['is_new'] = True
+        context['is_new'] = self.object is None
 
         default_json = {  # new profile default
             'type': 'cert_profile',
@@ -112,6 +160,25 @@ class CertProfileConfigView(
         }
 
         context['json_valid'] = True
+        if context['is_new']:
+            context['profile_starters'] = _profile_starters()
+        elif self.object is not None:
+            context['profile_usage'] = {
+                'domain_credential_count': DomainModel.objects.filter(domain_credential_profile=self.object).count(),
+                'allowed_domain_count': DomainAllowedCertificateProfileModel.objects.filter(
+                    certificate_profile=self.object
+                ).count(),
+                'issued_credential_count': (
+                    IssuedCredentialModel.objects.filter(certificate_profile=self.object).count()
+                    + RemoteIssuedCredentialModel.objects.filter(certificate_profile=self.object).count()
+                ),
+                'certificate_authentication_count': CertificateAuthenticationConfig.objects.filter(
+                    certificate_profile=self.object
+                ).count(),
+                'gds_push_mapping_count': GdsPushCertificateMapping.objects.filter(
+                    profile_override=self.object
+                ).count(),
+            }
 
         if not raw_json or raw_json == 'null':
             context['profile_json'] = default_json
@@ -146,11 +213,21 @@ class CertProfileConfigView(
         clone_id = self.request.GET.get('clone')
         if clone_id:
             clone = get_object_or_404(CertificateProfileModel, pk=clone_id)
-            initial['unique_name'] = f'{clone.unique_name}-copy'
+            base_name = f'{clone.unique_name}-copy'
+            unique_name = base_name
+            suffix = 2
+            while CertificateProfileModel.objects.filter(unique_name=unique_name).exists():
+                unique_name = f'{base_name}-{suffix}'
+                suffix += 1
+            initial['unique_name'] = unique_name
+            initial['display_name'] = clone.display_name
+            initial['credential_type'] = clone.credential_type
             initial['profile_json'] = clone.profile_json
             initial['is_default'] = False
             return initial
         initial['unique_name'] = ''
+        initial['display_name'] = ''
+        initial['credential_type'] = CertificateProfileModel.ProfileCredentialType.APPLICATION
         return initial
 
     def form_valid(self, form: CertProfileConfigForm) -> HttpResponse:

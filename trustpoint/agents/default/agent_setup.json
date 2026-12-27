@@ -30,6 +30,11 @@
       "public_key_algorithm_oid": "{{ public_key_algorithm_oid }}",
       "key_parameter": "{{ key_parameter }}"
     },
+    "spiffe": {
+      "trust_domain": "{{ trust_domain }}",
+      "bundle_url": "{{ bundle_url }}",
+      "credential_root": "{{ credential_root }}"
+    },
     "onboarding": {
       "device": "{{ device }}",
       "secret": "{{ secret }}",

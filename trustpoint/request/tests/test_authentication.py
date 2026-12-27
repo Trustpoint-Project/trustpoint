@@ -199,8 +199,8 @@ class _SetDeviceAuthentication(AuthenticationComponent):
 
 
 @pytest.mark.django_db
-def test_composite_authentication_uses_last_forwarded_hop(device_instance):
-    """Only the hop appended by the trusted proxy may set the device IP."""
+def test_composite_authentication_ignores_forwarded_header_from_untrusted_peer(device_instance):
+    """Forwarded headers are ignored unless the direct peer is a trusted proxy."""
     device = device_instance['device']
     device.ip_address = None
     device.save(update_fields=['ip_address'])
@@ -229,7 +229,7 @@ def test_composite_authentication_prefers_real_ip_over_forwarded_for(device_inst
     request = RequestFactory().post('/')
     request.META['HTTP_X_REAL_IP'] = '198.51.100.7'
     request.META['HTTP_X_FORWARDED_FOR'] = '203.0.113.5, 10.0.0.8'
-    request.META['REMOTE_ADDR'] = '10.0.0.8'
+    request.META['REMOTE_ADDR'] = '127.0.0.1'
 
     context = HttpBaseRequestContext(raw_message=request)
     auth = CompositeAuthentication()

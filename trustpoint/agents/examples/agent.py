@@ -42,14 +42,18 @@ Dependencies
 from __future__ import annotations
 
 import argparse
+import base64
 import ipaddress
 import json
 import logging
 import os
 import random
+import re
+import shlex
 import signal
 import socket
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -182,6 +186,15 @@ class LocalStorage:
 
 
 @dataclass(slots=True)
+class SpiffeConfig:
+    """SPIFFE trust bundle and credential folder settings."""
+
+    trust_domain: str = ''
+    bundle_url: str = ''
+    credential_root: Path | None = None
+
+
+@dataclass(slots=True)
 class AgentProfile:
     """Agent configuration profile read from agent_setup.json."""
 
@@ -196,6 +209,7 @@ class AgentProfile:
     subject_alt_name: str | None = None
     public_key_algorithm_oid: str | None = None
     key_parameter: str | None = None  # Either key_size (RSA) or curve name (ECC)
+    spiffe: SpiffeConfig | None = None
 
 
 @dataclass(slots=True)
@@ -213,6 +227,10 @@ class JobResult:
     profile_id: int
     success: bool
     error_message: str = ''
+    observed_certificate_sha256: str = ''
+    observed_spiffe_id: str = ''
+    reload_verified: bool | None = None
+    trust_bundle_sequences: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -235,6 +253,7 @@ class PollParams:
     max_retries: int
     initial_backoff: float
     max_backoff: float
+    spiffe: SpiffeConfig | None = None
 
 
 def read_profile(profile_path: Path) -> AgentProfile:
@@ -259,6 +278,18 @@ def read_profile(profile_path: Path) -> AgentProfile:
     base_url = _expect_non_empty_str(cert_request.get('url'), 'profile.certificate_request.url').rstrip('/')
     enrollment_path = _expect_non_empty_str(cert_request.get('path'), 'profile.certificate_request.path')
 
+    spiffe = None
+    spiffe_raw = profile.get('spiffe')
+    if isinstance(spiffe_raw, dict):
+        trust_domain = _optional_str(spiffe_raw.get('trust_domain')) or ''
+        bundle_url = _optional_str(spiffe_raw.get('bundle_url')) or ''
+        credential_root = _optional_str(spiffe_raw.get('credential_root'))
+        spiffe = SpiffeConfig(
+            trust_domain=trust_domain,
+            bundle_url=bundle_url,
+            credential_root=Path(credential_root) if credential_root else None,
+        )
+
     return AgentProfile(
         device=device,
         secret=secret,
@@ -271,6 +302,7 @@ def read_profile(profile_path: Path) -> AgentProfile:
         subject_alt_name=_optional_str(cert_request.get('subject_alt_name')),
         public_key_algorithm_oid=_optional_str(cert_request.get('public_key_algorithm_oid')),
         key_parameter=_optional_str(cert_request.get('key_parameter')),
+        spiffe=spiffe,
     )
 
 
@@ -655,6 +687,224 @@ def _pem_join(items: list[str]) -> str:
     return ''.join(item if item.endswith('\n') else item + '\n' for item in items)
 
 
+SPIFFE_CREDENTIAL_BUNDLE_NAME = 'credential-bundle.private-key.x509.pem'
+_SPIFFE_URI_RE = re.compile(r'^spiffe://([a-z0-9._-]{1,255})/([A-Za-z0-9._/-]+)$')
+_SPIFFE_ID_MAX_LENGTH = 2048
+
+
+def spiffe_trust_domain(uri: str) -> str | None:
+    """Return the trust domain from a SPIFFE URI, or ``None`` when not a SPIFFE ID."""
+    if not uri or len(uri) > _SPIFFE_ID_MAX_LENGTH:
+        return None
+    match = _SPIFFE_URI_RE.fullmatch(uri)
+    if match is None or '..' in match.group(2).split('/'):
+        return None
+    return match.group(1)
+
+
+def spiffe_trust_bundle_name(trust_domain: str) -> str:
+    """Return the SPIFFE Filesystem Delivery trust bundle filename."""
+    if not re.fullmatch(r'[a-z0-9._-]{1,255}', trust_domain):
+        msg = f'invalid SPIFFE trust domain: {trust_domain!r}'
+        raise AgentError(msg)
+    return f'{trust_domain}.spiffe-trust-bundle.x509.pem'
+
+
+def _ensure_spiffe_folder(folder: Path) -> None:
+    ensure_parent(folder / '.keep')
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        folder.chmod(0o700)
+    except OSError:
+        LOG.warning('could not restrict SPIFFE credential folder permissions', extra={'path': str(folder)})
+
+
+def _credential_bundle_pem(key_path: Path, cert_path: Path, enrollment: EnrollmentResponse) -> str:
+    """Build a SPIFFE credential bundle with private key first and no root anchor."""
+    key_pem = key_path.read_text(encoding='utf-8').rstrip('\n')
+    leaf = x509.load_pem_x509_certificate(cert_path.read_bytes())
+    blocks = [leaf.public_bytes(serialization.Encoding.PEM).decode('ascii')]
+    seen = {leaf.fingerprint(hashes.SHA256())}
+    for pem in enrollment.certificate_chain:
+        certificate = x509.load_pem_x509_certificate(pem.encode('utf-8'))
+        fingerprint = certificate.fingerprint(hashes.SHA256())
+        if fingerprint in seen:
+            continue
+        seen.add(fingerprint)
+        if certificate.subject == certificate.issuer:
+            try:
+                certificate.verify_directly_issued_by(certificate)
+            except Exception:  # noqa: BLE001 - non-self-signed issuers are kept
+                LOG.debug('keeping non-self-signed chain certificate', extra={'subject': str(certificate.subject)})
+            else:
+                continue
+        blocks.append(certificate.public_bytes(serialization.Encoding.PEM).decode('ascii'))
+    return key_pem + '\n' + _pem_join(blocks)
+
+
+def write_spiffe_credential_bundle(
+    folder: Path,
+    key_path: Path,
+    cert_path: Path,
+    enrollment: EnrollmentResponse,
+) -> None:
+    """Publish the renewed SVID in SPIFFE Filesystem Delivery layout atomically."""
+    _ensure_spiffe_folder(folder)
+    bundle_pem = _credential_bundle_pem(key_path, cert_path, enrollment)
+    atomic_write_text(folder / SPIFFE_CREDENTIAL_BUNDLE_NAME, bundle_pem, 0o600)
+    LOG.info('SPIFFE credential bundle written', extra={'path': str(folder / SPIFFE_CREDENTIAL_BUNDLE_NAME)})
+
+
+def _decode_trust_bundle(data: Mapping[str, Any]) -> list[str]:
+    keys = data.get('keys')
+    if not isinstance(keys, list):
+        msg = 'trust bundle response keys must be a list'
+        raise AgentError(msg)
+    certificates: list[str] = []
+    seen: set[bytes] = set()
+    for entry in keys:
+        if not isinstance(entry, dict) or entry.get('use') != 'x509-svid':
+            continue
+        x5c = entry.get('x5c')
+        if not isinstance(x5c, list) or not x5c or not isinstance(x5c[0], str):
+            continue
+        try:
+            der = base64.b64decode(x5c[0], validate=True)
+            certificate = x509.load_der_x509_certificate(der)
+        except Exception as exc:
+            msg = f'trust bundle contains an invalid X.509 certificate: {exc}'
+            raise AgentError(msg) from exc
+        fingerprint = certificate.fingerprint(hashes.SHA256())
+        if fingerprint in seen:
+            continue
+        seen.add(fingerprint)
+        certificates.append(certificate.public_bytes(serialization.Encoding.PEM).decode('ascii'))
+    return certificates
+
+
+def refresh_spiffe_trust_bundle(
+    params: PollParams,
+    session: Session,
+    folders: list[Path],
+    trust_domain: str,
+    bundle_url: str = '',
+) -> dict[str, int]:
+    """Fetch and atomically replace the trust bundle in each credential folder."""
+    if not folders:
+        return {}
+    url = bundle_url or (params.spiffe.bundle_url if params.spiffe is not None else '')
+    if not url:
+        url = join_url(params.base_url, f'/.well-known/spiffe/{trust_domain}/bundle.json')
+    response = request_with_retries(
+        session,
+        'GET',
+        url,
+        headers={'Accept': 'application/json'},
+        max_retries=params.max_retries,
+        initial_backoff=params.initial_backoff,
+        max_backoff=params.max_backoff,
+    )
+    bundle_name = spiffe_trust_bundle_name(trust_domain)
+    if response.status_code in (404, 410):
+        for folder in folders:
+            _ensure_spiffe_folder(folder)
+            atomic_write_text(folder / bundle_name, '', 0o644)
+            LOG.warning('SPIFFE trust bundle withdrawn; redacted local file', extra={'path': str(folder / bundle_name)})
+        msg = f'trust bundle endpoint returned HTTP {response.status_code}; local trust bundle redacted'
+        raise AgentError(msg)
+    require_success(response, 'trust bundle fetch')
+    data = response_json_object(response, 'trust bundle fetch')
+    certificates = _decode_trust_bundle(data)
+    if not certificates:
+        msg = 'trust bundle response contains no x509-svid trust anchors'
+        raise AgentError(msg)
+    bundle_pem = _pem_join(certificates)
+    for folder in folders:
+        _ensure_spiffe_folder(folder)
+        atomic_write_text(folder / bundle_name, bundle_pem, 0o644)
+    LOG.info(
+        'SPIFFE trust bundle written',
+        extra={'trust_domain': trust_domain, 'folders': len(folders), 'cursor': data.get('spiffe_sequence')},
+    )
+    sequence = data.get('spiffe_sequence')
+    return {trust_domain: sequence} if isinstance(sequence, int) and not isinstance(sequence, bool) else {}
+
+
+def _parse_command(raw: object, field_name: str) -> list[str] | None:
+    if raw in (None, '', []):
+        return None
+    if isinstance(raw, str):
+        parts = shlex.split(raw)
+    elif isinstance(raw, list) and all(isinstance(part, str) for part in raw):
+        parts = list(raw)
+    else:
+        msg = f'{field_name} must be a string or list of strings'
+        raise AgentError(msg)
+    if not parts:
+        return None
+    return parts
+
+
+def _run_service_hook(command: list[str] | None, action: str) -> None:
+    if command is None:
+        return
+    try:
+        result = subprocess.run(  # noqa: S603 - administrator-configured service hook
+            command, capture_output=True, text=True, timeout=30, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        msg = f'{action} failed: {exc}'
+        raise AgentError(msg) from exc
+    if result.returncode != 0:
+        output = (result.stderr or result.stdout).strip()[:500]
+        msg = f'{action} exited with status {result.returncode}: {output}'
+        raise AgentError(msg)
+
+
+def spiffe_credential_folder(
+    params: PollParams,
+    job_spiffe: Mapping[str, Any],
+    cert_profile: str,
+    profile_id: int,
+) -> Path:
+    """Return the SPIFFE Filesystem Delivery folder for one job assignment."""
+    configured = job_spiffe.get('credential_folder')
+    if isinstance(configured, str) and configured and '{{' not in configured:
+        return Path(configured)
+    root = (
+        params.spiffe.credential_root
+        if params.spiffe is not None and params.spiffe.credential_root is not None
+        else params.local_storage.private_key_path.parent / 'spiffe'
+    )
+    safe_profile = ''.join(ch if ch.isalnum() or ch in {'-', '_', '.'} else '_' for ch in cert_profile)
+    return root / f'{safe_profile}-{profile_id}'
+
+
+def refresh_configured_spiffe_bundles(params: PollParams, session: Session) -> dict[int, dict[str, int]]:
+    """Refresh trust bundles for all deployed SPIFFE credential folders."""
+    if params.spiffe is None or not params.spiffe.trust_domain:
+        return {}
+    root = (
+        params.spiffe.credential_root
+        if params.spiffe.credential_root is not None
+        else params.local_storage.private_key_path.parent / 'spiffe'
+    )
+    if not root.exists():
+        return {}
+    folders = [path for path in root.iterdir() if path.is_dir()]
+    if not folders:
+        return {}
+    sequences = refresh_spiffe_trust_bundle(params, session, folders, params.spiffe.trust_domain)
+    reports = {}
+    for folder in folders:
+        marker = folder / '.trustpoint-assignment'
+        if marker.is_file():
+            assignment = marker.read_text(encoding='ascii').strip()
+            if re.fullmatch(r'[1-9][0-9]{0,17}', assignment):
+                reports[int(assignment)] = sequences
+    return reports
+
+
 def enroll_initial(profile: AgentProfile, args: argparse.Namespace) -> ActiveCredential:
     """Perform initial enrollment to obtain domain credential."""
     storage = profile.local_storage
@@ -710,10 +960,19 @@ def cert_header_value(cert_path: Path) -> str:
     return urllib.parse.quote(cert_pem)
 
 
-def fetch_jobs(params: PollParams, session: Session, cert_pem_urlencoded: str) -> tuple[int, list[dict[str, Any]]]:
+def fetch_jobs(
+    params: PollParams,
+    session: Session,
+    cert_pem_urlencoded: str,
+    *,
+    bundle_sequences: dict[int, dict[str, int]] | None = None,
+) -> tuple[int, list[dict[str, Any]]]:
     """Fetch certificate renewal jobs from Trustpoint."""
     jobs_url = join_url(params.base_url, '/api/agents/jobs/')
     LOG.info('fetching jobs', extra={'url': jobs_url})
+    request_extra: dict[str, Any] = {}
+    if bundle_sequences:
+        request_extra['params'] = {'bundle_sequences': json.dumps(bundle_sequences, separators=(',', ':'))}
     response = request_with_retries(
         session,
         'GET',
@@ -722,6 +981,7 @@ def fetch_jobs(params: PollParams, session: Session, cert_pem_urlencoded: str) -
         max_retries=params.max_retries,
         initial_backoff=params.initial_backoff,
         max_backoff=params.max_backoff,
+        **request_extra,
     )
     require_success(response, 'job fetch')
     data = response_json_object(response, 'job fetch')
@@ -768,6 +1028,50 @@ def deterministic_paths_for_job(
         base_dir / f'{stem}-csr.pem',
         base_dir / f'{stem}-certificate.pem',
         base_dir / f'{stem}-chain.pem',
+    )
+
+
+def _deliver_spiffe_result(  # noqa: PLR0913 - explicit delivery inputs for one job.
+    params: PollParams,
+    session: Session,
+    workflow_profile: Mapping[str, Any],
+    cert_profile: str,
+    profile_id: int,
+    installed: x509.Certificate,
+    enrollment: EnrollmentResponse,
+    key_path: Path,
+    cert_path: Path,
+    uris: list[str],
+) -> JobResult | None:
+    if len(uris) != 1 or not uris[0].lower().startswith('spiffe:'):
+        return None
+    trust_domain = spiffe_trust_domain(uris[0])
+    if trust_domain is None:
+        return None
+    raw_job_spiffe = workflow_profile.get('spiffe')
+    job_spiffe: Mapping[str, Any] = raw_job_spiffe if isinstance(raw_job_spiffe, dict) else {}
+    reload_command = _parse_command(job_spiffe.get('reload_command'), 'reload_command')
+    verify_command = _parse_command(job_spiffe.get('verify_command'), 'verify_command')
+    folder = spiffe_credential_folder(params, job_spiffe, cert_profile, profile_id)
+    bundle_url = job_spiffe.get('bundle_url')
+    sequences = refresh_spiffe_trust_bundle(
+        params,
+        session,
+        [folder],
+        trust_domain,
+        bundle_url if isinstance(bundle_url, str) else '',
+    )
+    write_spiffe_credential_bundle(folder, key_path, cert_path, enrollment)
+    atomic_write_text(folder / '.trustpoint-assignment', str(profile_id), 0o600)
+    _run_service_hook(reload_command, 'reload command')
+    _run_service_hook(verify_command, 'reload verification')
+    return JobResult(
+        profile_id=profile_id,
+        success=True,
+        observed_certificate_sha256=installed.fingerprint(hashes.SHA256()).hex().upper(),
+        observed_spiffe_id=uris[0],
+        reload_verified=True if verify_command is not None else None,
+        trust_bundle_sequences=sequences,
     )
 
 
@@ -863,6 +1167,26 @@ def execute_renewal_job(
             params.active_credential = ActiveCredential(cert_path=cert_path, key_path=key_path)
             LOG.info('domain credential rotated', extra={'profile_id': profile_id})
 
+        installed = x509.load_pem_x509_certificate(cert_path.read_bytes())
+        try:
+            san = installed.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+            uris = san.get_values_for_type(x509.UniformResourceIdentifier)
+        except x509.ExtensionNotFound:
+            uris = []
+        spiffe_result = _deliver_spiffe_result(
+            params,
+            session,
+            workflow_profile,
+            cert_profile,
+            profile_id,
+            installed,
+            enrollment,
+            key_path,
+            cert_path,
+            uris,
+        )
+        if spiffe_result is not None:
+            return spiffe_result
         return JobResult(profile_id=profile_id, success=True)
 
     except Exception as exc:
@@ -974,6 +1298,14 @@ def acknowledge_job(
     }
     if job_token:
         body['job_token'] = job_token
+    if result.observed_certificate_sha256:
+        body['observed_certificate_sha256'] = result.observed_certificate_sha256
+    if result.observed_spiffe_id:
+        body['observed_spiffe_id'] = result.observed_spiffe_id
+    if result.reload_verified is not None:
+        body['reload_verified'] = result.reload_verified
+    if result.trust_bundle_sequences:
+        body['trust_bundle_sequences'] = result.trust_bundle_sequences
     response = request_with_retries(
         session,
         'POST',
@@ -999,7 +1331,18 @@ def poll_once(params: PollParams) -> int:
     # credential that authenticated the poll; the next cycle uses the new files.
     session = mtls_session(params)
     cert_pem_urlencoded = cert_header_value(params.active_credential.cert_path)
-    poll_interval, jobs = fetch_jobs(params, session, cert_pem_urlencoded)
+    bundle_sequences: dict[int, dict[str, int]] = {}
+    if params.spiffe is not None and params.spiffe.trust_domain:
+        try:
+            bundle_sequences = refresh_configured_spiffe_bundles(params, session)
+        except Exception:
+            LOG.exception('independent SPIFFE trust bundle refresh failed')
+    poll_interval, jobs = fetch_jobs(
+        params,
+        session,
+        cert_pem_urlencoded,
+        bundle_sequences=bundle_sequences or None,
+    )
 
     for job in jobs:
         if _stop_requested:
@@ -1118,6 +1461,7 @@ def main(argv: list[str] | None = None) -> int:
             max_retries=args.max_retries,
             initial_backoff=args.initial_backoff,
             max_backoff=args.max_backoff,
+            spiffe=profile.spiffe,
         )
         poll_loop(poll_params, once=args.once)
     except AgentError as exc:

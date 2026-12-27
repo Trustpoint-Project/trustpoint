@@ -13,11 +13,20 @@ from django.utils import timezone
 from management.models import NotificationModel, NotificationStatus
 
 
+def parse_pk(value: str) -> int | None:
+    """Parse a bounded positive database primary key from a query value."""
+    if not value.isascii() or not value.isdecimal() or len(value) > len(str(2**63 - 1)):
+        return None
+    number = int(value)
+    return number if number < 2**63 else None
+
+
 class NotificationFilter(django_filters.FilterSet):
     """Filters notifications based on various criteria such as date range and status."""
 
     notification_type = django_filters.CharFilter(method='filter_by_multiple_types', label='Notification Type')
     notification_source = django_filters.CharFilter(method='filter_by_multiple_sources', label='Notification Source')
+    issuing_ca = django_filters.CharFilter(method='filter_by_issuing_ca', label='Issuing CA')
     date_range = django_filters.CharFilter(method='filter_by_date_range', label='Date Range')
     is_read = django_filters.BooleanFilter(method='filter_by_read_state', label='Read')
     is_solved = django_filters.BooleanFilter(method='filter_by_solved_state', label='Solved')
@@ -26,7 +35,7 @@ class NotificationFilter(django_filters.FilterSet):
         """Configures the filter set's model and fields for filtering."""
 
         model = NotificationModel
-        fields: ClassVar[list[str]] = ['notification_type', 'notification_source']
+        fields: ClassVar[list[str]] = ['notification_type', 'notification_source', 'issuing_ca']
 
     @staticmethod
     def filter_by_multiple_types(
@@ -64,6 +73,14 @@ class NotificationFilter(django_filters.FilterSet):
         if value:
             sources = value.split(',')
             return queryset.filter(notification_source__in=sources)
+        return queryset
+
+    @staticmethod
+    def filter_by_issuing_ca(queryset: QuerySet[NotificationModel], _: str, value: str) -> QuerySet[NotificationModel]:
+        """Filter notifications by the numeric primary key of their issuing CA."""
+        pk = parse_pk(value)
+        if pk is not None:
+            return queryset.filter(issuing_ca_id=pk)
         return queryset
 
     @staticmethod

@@ -15,7 +15,9 @@ from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
 from django.urls import reverse_lazy
 from django.utils import timezone
+from django.utils.decorators import method_decorator
 from django.utils.http import content_disposition_header
+from django.views.decorators.vary import vary_on_headers
 from django.views.generic.base import RedirectView
 from django.views.generic.detail import DetailView
 from django.views.generic.list import ListView
@@ -165,7 +167,7 @@ class CertificateTableView(
 
         if len(sort_params) > 1:
             first_sort_parameter = sort_params[0]
-            safe_base_url = str(reverse_lazy('pki:certificates'))
+            safe_base_url = request.path if 'record' in kwargs else str(reverse_lazy('pki:certificates'))
             new_url = f'{safe_base_url}?{urlencode({"sort": first_sort_parameter})}'
             return HttpResponseRedirect(new_url)
 
@@ -190,6 +192,8 @@ class CertificateTableView(
     def get_queryset(self) -> QuerySet[CertificateModel]:
         """Filter and sort the certificates queryset used by the list page."""
         base_qs = self.get_base_queryset()
+        if 'record' in self.kwargs:
+            base_qs = base_qs.filter(pk=self.kwargs['record'])
         filtered_qs = self.apply_filters(base_qs)
         sort_param = safe_sort_param(
             self.model,
@@ -221,6 +225,7 @@ class CertificateTableView(
 OID_MAP = {oid.dotted_string: oid.verbose_name for oid in NameOid}
 
 
+@method_decorator(vary_on_headers('X-Topology-Check', 'X-Topology-Read'), name='dispatch')
 class CertificateDetailView(CertificateViewPermissionMixin, CertificatesContextMixin, DetailView[CertificateModel]):
     """The certificate detail view."""
 

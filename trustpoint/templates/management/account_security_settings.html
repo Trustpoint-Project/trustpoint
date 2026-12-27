@@ -1,7 +1,7 @@
-{% extends 'trustpoint/base.html' %}
+{% extends "management/base.html" %}
 {% load i18n %}
 
-{% block content %}
+{% block canvas %}
 <div class="tp-settings-layout">
   <div class="d-flex justify-content-between align-items-center mb-4">
     <div>
@@ -12,4 +12,4 @@
   </div>
         {% include 'management/includes/account_security_configuration.html' with form=form %}
       </div>
-{% endblock content %}
+{% endblock canvas %}

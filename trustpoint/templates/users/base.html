@@ -1,46 +1,53 @@
-{% load static %}
+{% load static i18n %}
 <!doctype html>
-<html lang="en" data-bs-theme="dark">
+<html
+    lang="{{ request.LANGUAGE_CODE|default:'en' }}"
+    data-theme="{% if request.user.is_authenticated and request.user.theme %}{{ request.user.theme }}{% else %}system{% endif %}"
+    data-bs-theme="{% if request.user.is_authenticated and request.user.theme %}{{ request.user.theme }}{% else %}light{% endif %}"
+    data-user-theme="{% if request.user.is_authenticated %}{{ request.user.theme }}{% endif %}"
+>
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>Trustpoint</title>
-        <script src="{% static 'js/theme.js' %}"></script>
+        <meta name="color-scheme" content="light dark">
+        <title>{% block title %}Trustpoint{% endblock %}</title>
+        <script src="{% static 'js/theme.js' %}?v=3"></script>
         <link rel="stylesheet" href="{% static 'css/bootstrap.min.css' %}">
-        <link rel="stylesheet" href="{% static 'css/trustpoint.css' %}">
+        <link rel="stylesheet" href="{% static 'css/tokens.css' %}?v=1">
+        <link rel="stylesheet" href="{% static 'css/trustpoint.css' %}?v=2">
+        <link rel="stylesheet" href="{% static 'css/ui-layout.css' %}?v=2">
         <link rel="icon" href="{% static 'img/trustpoint_favicon.png' %}">
         {% block head %}{% endblock head %}
-        <script src="{% static 'js/ui-actions.js' %}" defer></script>
-    <link rel="stylesheet" href="{% static 'css/ui-layout.css' %}">
-</head>
+        <script src="{% static 'js/ui-actions.js' %}?v=2" defer></script>
+    </head>
 
     <body id="bs-override" class="body-users">
-        <header class="tp-page-header tp-page-header-users navbar border-bottom border-body">
-            <a class="navbar-brand tp-primary" href="#">
-                <img src="{% static 'img/trustpoint_logo_default.png' %}" alt="Trustpoint" id="tp-logo" class="light-only">
-                <img src="{% static 'img/trustpoint_logo_white.png' %}" alt="Trustpoint" id="tp-logo" class="dark-only">
+        <header class="tp-page-header tp-page-header-users border-bottom">
+            <a class="tp-brand" href="{% url 'home:index' %}" aria-label="{% trans 'Trustpoint' %}">
+                <img src="{% static 'img/trustpoint_logo_default.png' %}" alt="Trustpoint" class="light-only">
+                <img src="{% static 'img/trustpoint_logo_white.png' %}" alt="Trustpoint" class="dark-only">
             </a>
-            <div class="d-flex align-items-center gap-2">
+            <div class="tp-utilities">
                 {% block header_actions %}
-                    <div class="theme-toggle theme-toggle-icon">
-                        <svg class="bi theme-icon dark-only" width="20" height="20" fill="#ffffff" role="img" aria-label="Change theme">
-                            <use href="{% static 'img/icons.svg' %}#icon-sun-fill"></use></svg>
-                        <svg class="bi theme-icon light-only" width="20" height="20" fill="#000000" role="img" aria-label="Change theme">
-                            <use href="{% static 'img/icons.svg' %}#icon-night"></use></svg>
-                    </div>
+                    <button type="button" class="theme-toggle" aria-label="{% trans 'Change theme' %}" title="{% trans 'Change theme' %}">
+                        <svg class="bi theme-icon dark-only" width="20" height="20" fill="currentColor" aria-hidden="true">
+                            <use href="{% static 'img/icons.svg' %}#icon-sun-fill"></use>
+                        </svg>
+                        <svg class="bi theme-icon light-only" width="20" height="20" fill="currentColor" aria-hidden="true">
+                            <use href="{% static 'img/icons.svg' %}#icon-night"></use>
+                        </svg>
+                    </button>
                 {% endblock header_actions %}
             </div>
         </header>
 
-        <main class="tp-main tp-main-users">
+        <main class="tp-main tp-main-users" id="main-content">
             <div class="tp-users-main-content">
                 {% include 'includes/trustpoint_runtime_banner.html' %}
-                {% block content %}
-                {% endblock content %}
+                {% block content %}{% endblock content %}
             </div>
         </main>
 
         <script src="{% static 'js/bootstrap.bundle.min.js' %}"></script>
     </body>
-
 </html>

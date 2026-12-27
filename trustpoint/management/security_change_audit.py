@@ -179,9 +179,22 @@ _SECURITY_AUDIT_SPECS: Final[dict[str, SecurityAuditSpec]] = {
         fields=('order', 'certificate', 'trust_store'),
         category=_SECURITY_CATEGORY,
     ),
+    'pki.SpiffeIdentityAssignmentModel': SecurityAuditSpec(
+        operation_prefix='SPIFFE_ASSIGNMENT',
+        fields=('device', 'certificate_profile', 'trust_domain', 'path', 'enabled'),
+        category=_SECURITY_CATEGORY,
+    ),
     'pki.DomainModel': SecurityAuditSpec(
         operation_prefix='DOMAIN',
-        fields=('unique_name', 'issuing_ca', 'organization', 'domain_credential_profile', 'is_active'),
+        fields=(
+            'unique_name',
+            'issuing_ca',
+            'organization',
+            'domain_credential_profile',
+            'is_active',
+            'spiffe_enabled',
+            'spiffe_bundle_enabled',
+        ),
         category=_SECURITY_CATEGORY,
     ),
     'pki.DomainAllowedCertificateProfileModel': SecurityAuditSpec(

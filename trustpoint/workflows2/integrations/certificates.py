@@ -13,9 +13,12 @@ from django.dispatch import receiver
 from pki.models import CredentialModel, IssuedCredentialModel, RemoteIssuedCredentialModel, RevokedCertificateModel
 from workflows2.events.payloads import build_certificate_snapshot, build_device_snapshot, serialize_source
 from workflows2.events.triggers import Triggers
+from workflows2.models import Workflow2Run
 from workflows2.services.dispatch import EventSource, WorkflowDispatchService
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from pki.models.certificate import CertificateModel
     from pki.models.domain import DomainModel
 
@@ -24,8 +27,14 @@ type CertificateRecord = IssuedCredentialModel | RemoteIssuedCredentialModel
 
 def _issued_credential_type_slug(record: CertificateRecord) -> str:
     """Return a stable slug for the issued credential type."""
-    display = record.get_issued_credential_type_display()
-    return display.strip().lower().replace(' ', '_')
+    if isinstance(record, RemoteIssuedCredentialModel):
+        kind = RemoteIssuedCredentialModel.RemoteIssuedCredentialType(record.issued_credential_type)
+        return (
+            'devownerid'
+            if kind == RemoteIssuedCredentialModel.RemoteIssuedCredentialType.DEV_OWNER_ID
+            else kind.name.lower()
+        )
+    return IssuedCredentialModel.IssuedCredentialType(record.issued_credential_type).name.lower()
 
 
 def _resolve_ca_id(*, domain: DomainModel | None, ca_id: int | None = None) -> int | None:
@@ -60,12 +69,38 @@ def _build_event_source_for_record(
     )
 
 
+def _is_first_domain_credential(record: CertificateRecord) -> bool:
+    """Return whether this record is the device's first domain credential."""
+    if _issued_credential_type_slug(record) != 'domain_credential':
+        return False
+    device = getattr(record, 'device', None)
+    device_id = getattr(device, 'id', None)
+    if not isinstance(device_id, int):
+        return False
+    local = IssuedCredentialModel.objects.filter(
+        device_id=device_id,
+        issued_credential_type=IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL,
+        credential__certificate__isnull=False,
+    )
+    remote = RemoteIssuedCredentialModel.objects.filter(
+        device_id=device_id,
+        issued_credential_type=RemoteIssuedCredentialModel.RemoteIssuedCredentialType.DOMAIN_CREDENTIAL,
+        credential__certificate__isnull=False,
+    )
+    if isinstance(record, IssuedCredentialModel):
+        local = local.exclude(pk=record.pk)
+    if isinstance(record, RemoteIssuedCredentialModel):
+        remote = remote.exclude(pk=record.pk)
+    return not local.exists() and not remote.exists()
+
+
 def _build_certificate_event_payload(
     *,
     certificate: CertificateModel,
     record: CertificateRecord | None,
     source: EventSource,
     revocation_reason: str | None = None,
+    first_domain_credential: bool | None = None,
 ) -> dict[str, Any]:
     """Build the JSON payload for a certificate lifecycle event."""
     cert_profile = getattr(record, 'issued_using_cert_profile', None) if record is not None else None
@@ -77,6 +112,7 @@ def _build_certificate_event_payload(
             cert_profile=cert_profile,
             issued_credential_type=issued_credential_type,
             revocation_reason=revocation_reason,
+            first_domain_credential=first_domain_credential,
         ),
         'source': serialize_source(source),
     }
@@ -88,23 +124,64 @@ def _build_certificate_event_payload(
     return event
 
 
-def emit_certificate_issued_for_record(record: CertificateRecord) -> None:
+def emit_certificate_issued_for_record(
+    record: CertificateRecord,
+    *,
+    first_domain_credential: bool | None = None,
+) -> None:
     """Emit ``certificate.issued`` for an issued credential record."""
     certificate = record.credential.certificate
     if certificate is None:
         return
 
+    if first_domain_credential is None:
+        first_domain_credential = _is_first_domain_credential(record)
     source = _build_event_source_for_record(record)
     event = _build_certificate_event_payload(
         certificate=certificate,
         record=record,
         source=source,
+        first_domain_credential=first_domain_credential,
     )
     WorkflowDispatchService().emit_event(
         on=Triggers.CERTIFICATE_ISSUED,
         event=event,
         source=source,
         initial_vars={},
+    )
+
+
+def _expiring_idempotency_key(certificate: CertificateModel) -> str:
+    """Return the stable key for one certificate validity period."""
+    return f'certificate.expiring:{certificate.pk}:{certificate.not_valid_after.isoformat()}'
+
+
+def filter_unemitted_expiring(certificates: Iterable[CertificateModel]) -> list[CertificateModel]:
+    """Return expiring certificates without an existing run for this period."""
+    items = list(certificates)
+    keys = {_expiring_idempotency_key(certificate): certificate for certificate in items}
+    if not keys:
+        return []
+    emitted = set(
+        Workflow2Run.objects.filter(
+            trigger_on=Triggers.CERTIFICATE_EXPIRING,
+            idempotency_key__in=keys,
+        ).values_list('idempotency_key', flat=True)
+    )
+    return [certificate for key, certificate in keys.items() if key not in emitted]
+
+
+def emit_certificate_expiring_for_certificate(certificate: CertificateModel) -> None:
+    """Emit ``certificate.expiring`` once per certificate validity period."""
+    record = _resolve_record_for_certificate(certificate)
+    source = _build_event_source_for_record(record)
+    event = _build_certificate_event_payload(certificate=certificate, record=record, source=source)
+    WorkflowDispatchService().emit_event(
+        on=Triggers.CERTIFICATE_EXPIRING,
+        event=event,
+        source=source,
+        initial_vars={},
+        idempotency_key=_expiring_idempotency_key(certificate),
     )
 
 

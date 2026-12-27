@@ -34,6 +34,7 @@ from pki.services.user_client_certificate import user_client_certificate_request
 from trustpoint.views.base import ContextDataMixin, SuperuserRequiredMixin
 from users.models import lock_admin_role
 from users.permissions import AppPermissions
+from workflows2.integrations.management import emit_user_authentication_changed
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
@@ -95,12 +96,18 @@ class UserAuthenticationView(
             elif issuing_ca.pk != form.cleaned_data['issuing_ca_id']:
                 form.add_error(None, _('The management CA has changed. Reload the page and try again.'))
             else:
+                was_enabled = CertificateAuthenticationConfig.objects.filter(
+                    issuing_ca=issuing_ca,
+                    enabled=True,
+                ).exists()
                 config, _created = CertificateAuthenticationConfig.objects.update_or_create(
                     issuing_ca=issuing_ca,
                     defaults={'enabled': form.cleaned_data['enabled']},
                 )
                 if config.enabled:
                     CertificateAuthenticationConfig.objects.exclude(pk=config.pk).update(enabled=False)
+                if config.enabled != was_enabled:
+                    emit_user_authentication_changed('certificate', ['enabled'], self.request.user)
                 record_operational_settings_change(
                     target=config,
                     actor=self.request.user,
@@ -171,6 +178,12 @@ class CertificateAuthenticationConfigureView(
                     action='certificate_authentication_configuration_updated',
                     details={'issuing_ca': selected_ca.pk, 'certificate_profile': config.certificate_profile_id},
                 )
+                if form.changed_data:
+                    emit_user_authentication_changed(
+                        'certificate',
+                        list(form.changed_data),
+                        self.request.user,
+                    )
         except ValidationError as exc:
             form.add_error(None, exc)
         except ValueError as exc:
@@ -264,6 +277,7 @@ class OidcAuthenticationConfigureView(
                         action='oidc_configuration_updated',
                         details={'fields': sorted(changed)},
                     )
+                    emit_user_authentication_changed('oidc', sorted(changed), self.request.user)
         except ValidationError:
             form.add_error('client_secret', _('The replacement client secret could not be stored.'))
             return self.form_invalid(form)
@@ -315,6 +329,7 @@ class PasswordPolicyConfigureView(
                     action='password_policy_updated',
                     details={'fields': form.changed_data},
                 )
+                emit_user_authentication_changed('password', list(form.changed_data), self.request.user)
         messages.success(self.request, _('Password policy saved.'))
         return super().form_valid(form)
 

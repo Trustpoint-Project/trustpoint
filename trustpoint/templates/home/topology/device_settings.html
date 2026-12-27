@@ -1,0 +1,32 @@
+{% load i18n crispy_forms_tags internationalization_tags %}
+{% if device_form %}
+<details class="tp-node tp-device-settings"{% if device_form.errors %} open{% endif %}>
+    <summary>{% translate 'Device settings and details' %}</summary>
+    <div class="tp-device-settings-body">
+        <dl class="tp-protocols">
+            {% if device.domain_id and perms.users.manage_domains %}
+                <dt>{% translate 'Domain' %}</dt>
+                <dd><a href="{% url 'home:domain' device.domain_id %}">{{ device.domain.unique_name }} ›</a></dd>
+            {% endif %}
+            {% if device.domain_id and device.domain.issuing_ca_id and perms.users.manage_cas %}
+                <dt>{% translate 'Issuing CA' %}</dt>
+                <dd><a href="{% url 'home:authority' device.domain.issuing_ca_id %}">{{ device.domain.issuing_ca.unique_name }} ›</a></dd>
+            {% endif %}
+            <dt>{% translate 'Device UUID' %}</dt>
+            <dd class="font-monospace">{{ device.rfc_4122_uuid }}</dd>
+            <dt>{% translate 'Created' %}</dt>
+            <dd>{{ device.created_at|local_datetime }}</dd>
+        </dl>
+        <form method="post" action="">
+            {% csrf_token %}
+            {% crispy device_form %}
+            <div class="tp-row">
+                <button type="submit" class="btn btn-primary">{% translate 'Apply Changes' %}</button>
+                {% if can_change_secret %}
+                    <a class="btn btn-outline-secondary" href="{% url 'devices:devices_change_secret' pk=device.pk %}?next={{ request.get_full_path|urlencode }}">{% translate 'Change device secret' %}</a>
+                {% endif %}
+            </div>
+        </form>
+    </div>
+</details>
+{% endif %}

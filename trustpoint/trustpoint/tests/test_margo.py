@@ -241,3 +241,20 @@ def test_trust_endpoint_rate_limit_fails_closed_when_cache_is_unavailable(client
 def test_configuration_rejects_json_publications(raw):
     with pytest.raises(ImproperlyConfigured, match='comma-separated list'):
         parse_margo_domains(raw, '')
+
+
+def test_spiffe_bundle_is_independent_of_margo(client, settings, publications):
+    domain, _ = publications['domain_abc']
+    url = '/.well-known/spiffe/domain_abc/bundle.json'
+    assert client.get(url, secure=True, HTTP_HOST=HOST).status_code == 404
+    margo = client.get(f'{ROOT}/domain_abc/bundle.json', secure=True, HTTP_HOST=HOST)
+    settings.TRUSTPOINT_MARGO_DOMAINS = frozenset()
+    domain.spiffe_bundle_enabled = True
+    domain.save()
+    assert client.get(url, secure=True, HTTP_HOST=HOST).json() == margo.json()
+    assert client.get(url, secure=True, HTTP_HOST='alternate.example.com').status_code == 404
+    assert client.get(url, HTTP_HOST=HOST).status_code == 404
+    assert client.get(f'{ROOT}/domain_abc/bundle.json', secure=True, HTTP_HOST=HOST).status_code == 404
+    domain.spiffe_bundle_enabled = False
+    domain.save()
+    assert client.get(url, secure=True, HTTP_HOST=HOST).status_code == 404

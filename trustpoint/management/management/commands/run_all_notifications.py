@@ -12,6 +12,7 @@ from django.core.management import CommandError, call_command
 from django.core.management.base import BaseCommand
 
 from management.models import NotificationConfig
+from workflows2.integrations.expiry import check_workflow_expiry
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +32,7 @@ class Command(BaseCommand):
         notification_config = NotificationConfig.get()
 
         if not notification_config.enabled:
+            check_workflow_expiry()
             self.stdout.write(self.style.WARNING('Notifications are disabled. Enable them in Management > Settings.'))
             return
 

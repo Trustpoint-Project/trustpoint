@@ -15,6 +15,7 @@ from django_q.tasks import schedule
 from management.models import AuditLog
 from pki.models import CaModel
 from pki.models.ca_rollover import CaRolloverModel, CaRolloverState
+from pki.services.ca_rollover import CaRolloverService, TransitionPendingError
 
 logger = logging.getLogger(__name__)
 MAX_CRL_ATTEMPTS = 3
@@ -97,7 +98,12 @@ def check_rollover_transition(rollover_id: int) -> None:
                     rollover.id,
                     rollover.transition_scheduled_at,
                 )
-                rollover.transition_to_transition()
+                try:
+                    CaRolloverService.transition_rollover(rollover)
+                except TransitionPendingError as exc:
+                    logger.info('Rollover %s is waiting: %s', rollover.pk, exc)
+                    rollover.schedule_transition_check(retry_at=timezone.now() + timedelta(minutes=5))
+                    return
                 AuditLog.create_entry(
                     operation_type=AuditLog.OperationType.CA_ROLLOVER_TRANSITIONED,
                     target=rollover,

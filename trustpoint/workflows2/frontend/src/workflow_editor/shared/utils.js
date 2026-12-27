@@ -11,6 +11,11 @@ export function deepClone(value) {
   return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 }
 
+export function normalizeDeviceIds(values) {
+  if (!Array.isArray(values)) return [];
+  return uniqStrings(values.filter(value => typeof value === 'string' || Number.isInteger(value)).map(String));
+}
+
 export function uniqStrings(values) {
   const out = [];
   const seen = new Set();

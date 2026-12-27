@@ -144,7 +144,7 @@ class TrustpointProfileViewTest(TestCase):
         self.assertEqual(form.initial['view_mode'], User.ViewModeChoices.STANDARD)
 
     def test_saving_simplified_view_mode_redirects_to_user_dashboard(self) -> None:
-        """Saving Simplified View applies it immediately for the current user."""
+        """Saving Simplified View preserves the preference and returns to Overview."""
         self.user.user_permissions.set(
             Permission.objects.filter(
                 content_type__app_label='users',
@@ -173,10 +173,10 @@ class TrustpointProfileViewTest(TestCase):
         self.assertEqual(self.user.view_mode, User.ViewModeChoices.SIMPLIFIED)
 
         dashboard_response = self.client.get(reverse('home:index'))
-        self.assertRedirects(dashboard_response, reverse('home:simplified_overview'), fetch_redirect_response=False)
+        self.assertRedirects(dashboard_response, reverse('home:overview'), fetch_redirect_response=False)
 
-    def test_login_routes_simplified_user_to_simplified_view(self) -> None:
-        """Login enters the user-aware dashboard selector for simplified users."""
+    def test_login_routes_simplified_user_to_overview(self) -> None:
+        """Simplified users also land on the topology overview."""
         self.user.user_permissions.set(
             Permission.objects.filter(
                 content_type__app_label='users',
@@ -193,7 +193,7 @@ class TrustpointProfileViewTest(TestCase):
 
         self.assertRedirects(response, reverse('home:index'), fetch_redirect_response=False)
         dashboard_response = self.client.get(reverse('home:index'))
-        self.assertRedirects(dashboard_response, reverse('home:simplified_overview'), fetch_redirect_response=False)
+        self.assertRedirects(dashboard_response, reverse('home:overview'), fetch_redirect_response=False)
 
     def test_get_uses_saved_user_theme(self) -> None:
         """The base page exposes the persisted theme to the theme script."""
@@ -548,7 +548,9 @@ class TrustpointOTPLoginSecurityTest(TestCase):
         self.start_otp_login()
         expected_backend = self.client.session[PENDING_OTP_SESSION_KEY]['backend']
 
-        failed = self.client.post(self.otp_url, {'token': '000000'})
+        with patch('users.views.emit_login_failed') as failure:
+            failed = self.client.post(self.otp_url, {'token': '000000'})
+        failure.assert_called_once_with(username=self.user.get_username(), user=self.user, request=failed.wsgi_request)
         assert failed.status_code == 200
         self.assertContains(failed, 'Invalid or already used code')
         assert PENDING_OTP_SESSION_KEY in self.client.session

@@ -1,0 +1,15 @@
+{% extends "home/topology/base.html" %}
+{% load i18n %}
+{% block trail %}<span aria-current="page">{% translate 'Domains' %}</span>{% endblock %}
+{% block canvas %}
+<div class="tp-row">
+    <h1>{% translate 'Domains' %}</h1>
+    {% if perms.users.manage_domains %}
+        <a class="tp-action" href="{% url 'pki:domains-add' %}">+ {% translate 'Domain' %}</a>
+    {% endif %}
+</div>
+<section class="tp-boundary">
+    <h2>{% translate 'Records managed by this instance' %}</h2>
+    {% include "home/topology/domain_list.html" %}
+</section>
+{% endblock %}

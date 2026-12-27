@@ -261,13 +261,22 @@ class WorkflowCompiler:
         ca_ids = sources.get('ca_ids', []) or []
         domain_ids = sources.get('domain_ids', []) or []
         device_ids = sources.get('device_ids', []) or []
+        user_ids = sources.get('user_ids', []) or []
+        role_ids = sources.get('role_ids', []) or []
+        organization_ids = sources.get('organization_ids', []) or []
+        tls_ids = sources.get('tls_ids', []) or []
 
-        if not isinstance(ca_ids, list) or any(not isinstance(x, int) for x in ca_ids):
-            msg = '"trigger.sources.ca_ids" must be a list[int]'
-            raise CompileError(msg, path=f'{path}.sources.ca_ids')
-        if not isinstance(domain_ids, list) or any(not isinstance(x, int) for x in domain_ids):
-            msg = '"trigger.sources.domain_ids" must be a list[int]'
-            raise CompileError(msg, path=f'{path}.sources.domain_ids')
+        for key, value in (
+            ('ca_ids', ca_ids),
+            ('domain_ids', domain_ids),
+            ('user_ids', user_ids),
+            ('role_ids', role_ids),
+            ('organization_ids', organization_ids),
+            ('tls_ids', tls_ids),
+        ):
+            if not isinstance(value, list) or any(isinstance(x, bool) or not isinstance(x, int) for x in value):
+                msg = f'"trigger.sources.{key}" must be a list[int]'
+                raise CompileError(msg, path=f'{path}.sources.{key}')
         if not isinstance(device_ids, list) or any(
             isinstance(x, bool) or not isinstance(x, (int, str)) or not str(x).strip() for x in device_ids
         ):
@@ -275,8 +284,13 @@ class WorkflowCompiler:
             raise CompileError(msg, path=f'{path}.sources.device_ids')
         device_ids = [str(x).strip() for x in device_ids]
 
-        if not trustpoint and not (ca_ids or domain_ids or device_ids):
-            msg = 'If trigger.sources.trustpoint is false, at least one of ca_ids/domain_ids/device_ids must be set'
+        if not trustpoint and not (
+            ca_ids or domain_ids or device_ids or user_ids or role_ids or organization_ids or tls_ids
+        ):
+            msg = (
+                'If trigger.sources.trustpoint is false, at least one of '
+                'ca_ids/domain_ids/device_ids/user_ids/role_ids/organization_ids/tls_ids must be set'
+            )
             raise CompileError(
                 msg,
                 path=f'{path}.sources',
@@ -290,6 +304,10 @@ class WorkflowCompiler:
                 'ca_ids': ca_ids,
                 'domain_ids': domain_ids,
                 'device_ids': device_ids,
+                'user_ids': user_ids,
+                'role_ids': role_ids,
+                'organization_ids': organization_ids,
+                'tls_ids': tls_ids,
             },
         )
 

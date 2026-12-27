@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Generic, TypeVar, cast
 
+from cryptography.hazmat.primitives import hashes
+
 from pki.models.credential import CredentialModel
 from pki.models.issued_credential import IssuedCredentialModel, RemoteIssuedCredentialModel
 from trustpoint.logger import LoggerMixin
@@ -37,6 +39,7 @@ class KeylessCredentialSaveConfig(Generic[TKeylessSavedRecord]):  # noqa: UP046
     create_record: Callable[[], TKeylessSavedRecord]
     certificate_profile: CertificateProfileModel
     success_log: str
+    replace_existing: bool
 
 
 class SaveCredentialToDbMixin(LoggerMixin):
@@ -116,7 +119,7 @@ class SaveCredentialToDbMixin(LoggerMixin):
     ) -> TKeylessSavedRecord:
         """Save or update a keyless credential record while preserving the existing record semantics."""
         try:
-            existing_record = save_config.existing_records.first()
+            existing_record = save_config.existing_records.first() if save_config.replace_existing else None
             if existing_record is not None:
                 cred_model = existing_record.credential
                 cred_model.update_keyless_credential(save_config.certificate, save_config.certificate_chain)
@@ -124,7 +127,7 @@ class SaveCredentialToDbMixin(LoggerMixin):
 
                 existing_record.certificate_profile = save_config.certificate_profile
                 existing_record.save(update_fields=['certificate_profile'])
-                emit_certificate_issued_for_record(existing_record)
+                emit_certificate_issued_for_record(existing_record, first_domain_credential=False)
                 return existing_record  # type: ignore[no-any-return]
 
             saved_record = save_config.create_record()
@@ -154,6 +157,8 @@ class SaveCredentialToDbMixin(LoggerMixin):
         certificate_profile: CertificateProfileModel,
         *,
         remote: bool = False,
+        replace_existing: bool = False,
+        replace_certificate: x509.Certificate | None = None,
     ) -> IssuedCredentialModel | RemoteIssuedCredentialModel:
         record_model = RemoteIssuedCredentialModel if remote else IssuedCredentialModel
 
@@ -185,16 +190,23 @@ class SaveCredentialToDbMixin(LoggerMixin):
             record.save()
             return record
 
+        existing_records = record_model.objects.filter(
+            device=self.device,
+            domain=self.domain,
+            issued_credential_type=issued_credential_type,
+            common_name=common_name,
+        )
+        if replace_certificate is not None:
+            existing_records = existing_records.filter(
+                credential__certificates__sha256_fingerprint=replace_certificate.fingerprint(hashes.SHA256())
+                .hex()
+                .upper()
+            )
         return self._save_or_update_keyless_credential_record(
             KeylessCredentialSaveConfig(
                 certificate=certificate,
                 certificate_chain=certificate_chain,
-                existing_records=record_model.objects.filter(
-                    device=self.device,
-                    domain=self.domain,
-                    issued_credential_type=issued_credential_type,
-                    common_name=common_name,
-                ),
+                existing_records=existing_records,
                 create_record=create_record,
                 certificate_profile=certificate_profile,
                 success_log=(
@@ -202,6 +214,7 @@ class SaveCredentialToDbMixin(LoggerMixin):
                     if remote
                     else "Successfully saved keyless IssuedCredentialModel (ID: %s) for device '%s'"
                 ),
+                replace_existing=replace_existing,
             )
         )
 
@@ -252,23 +265,32 @@ class CredentialSaver(SaveCredentialToDbMixin):
             certificate_profile,
         )
 
-    def save_keyless_credential(
+    def save_keyless_credential(  # noqa: PLR0913 - explicit persistence options
         self,
         certificate: x509.Certificate,
         certificate_chain: list[x509.Certificate],
         common_name: str,
         issued_credential_type: IssuedCredentialModel.IssuedCredentialType,
         certificate_profile: CertificateProfileModel,
+        *,
+        replace_existing: bool = False,
+        replace_certificate: x509.Certificate | None = None,
     ) -> IssuedCredentialModel:
         """Saves a keyless (i.e. private key stays on requesting device) credential to the database."""
         return cast(
             'IssuedCredentialModel',
             self._save_keyless_credential(
-                certificate, certificate_chain, common_name, issued_credential_type, certificate_profile
+                certificate,
+                certificate_chain,
+                common_name,
+                issued_credential_type,
+                certificate_profile,
+                replace_existing=replace_existing,
+                replace_certificate=replace_certificate,
             ),
         )
 
-    def save_remote_keyless_credential(
+    def save_remote_keyless_credential(  # noqa: PLR0913 - explicit persistence options
         self,
         certificate: x509.Certificate,
         certificate_chain: list[x509.Certificate],
@@ -278,6 +300,8 @@ class CredentialSaver(SaveCredentialToDbMixin):
         issued_credential_type: RemoteIssuedCredentialModel.RemoteIssuedCredentialType = (
             RemoteIssuedCredentialModel.RemoteIssuedCredentialType.RA_DEVICE
         ),
+        replace_existing: bool = False,
+        replace_certificate: x509.Certificate | None = None,
     ) -> RemoteIssuedCredentialModel:
         """Saves a keyless credential issued via a remote/RA CA as a RemoteIssuedCredentialModel."""
         return cast(
@@ -289,5 +313,7 @@ class CredentialSaver(SaveCredentialToDbMixin):
                 issued_credential_type,
                 certificate_profile,
                 remote=True,
+                replace_existing=replace_existing,
+                replace_certificate=replace_certificate,
             ),
         )

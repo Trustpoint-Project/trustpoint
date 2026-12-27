@@ -1,0 +1,18 @@
+{% load i18n %}
+<footer class="tp-legend">
+    <details>
+        <summary>
+            <strong>{% translate 'Status legend' %}</strong>
+            <span class="tp-critical">× {% translate 'Critical' %}</span>
+            <span class="tp-warning">! {% translate 'Warning' %}</span>
+            <span class="tp-valid">✓ {% translate 'Valid / Active' %}</span>
+            <span>— {% translate 'Unknown / Inactive' %}</span>
+        </summary>
+        <dl>
+            <div><dt class="tp-critical">× {% translate 'Critical' %}</dt><dd>{% translate 'Revoked, expired or failed record, or an issuer in that state.' %}</dd></div>
+            <div><dt class="tp-warning">! {% translate 'Warning' %}</dt><dd>{% translate 'Expiring, not yet valid or pending or unverified deployment, or an issuer in that state.' %}</dd></div>
+            <div><dt class="tp-valid">✓ {% translate 'Valid / Active' %}</dt><dd>{% translate 'Current evidence for the displayed object.' %}</dd></div>
+            <div><dt>— {% translate 'Unknown / Inactive' %}</dt><dd>{% translate 'No comparable state is recorded or the object is inactive.' %}</dd></div>
+        </dl>
+    </details>
+</footer>

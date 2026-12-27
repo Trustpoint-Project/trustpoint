@@ -221,7 +221,7 @@ urlpatterns = [
     path(
         'certificate-lifecycle-management/<int:pk>/onboarding/issue-application-credential/',
         views.DeviceOnboardingIssueNewApplicationCredentialView.as_view(),
-        name=f'{DEVICES_PAGE_DEVICES_SUBCATEGORY}_onboarding_clm_issue_application_credential',
+        name=f'{DEVICES_PAGE_DEVICES_SUBCATEGORY}_generic_onboarding_clm_issue_application_credential',
     ),
     path(
         'opc-ua-gds-push/certificate-lifecycle-management/<int:pk>/onboarding/issue-application-credential/',

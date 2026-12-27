@@ -1,0 +1,282 @@
+/* Copyright (c) 2026 The Trustpoint Project Authors. SPDX-License-Identifier: MIT */
+/* Single source of truth for Trustpoint design tokens (docs/source/development/STYLE_GUIDE.md). */
+
+@font-face {
+    font-family: "Open Sans";
+    font-style: normal;
+    font-weight: 400 700;
+    font-stretch: 100%;
+    font-display: swap;
+    src: url("/static/css/fonts/open-sans-latin-ext.woff2") format("woff2");
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+    font-family: "Open Sans";
+    font-style: normal;
+    font-weight: 400 700;
+    font-stretch: 100%;
+    font-display: swap;
+    src: url("/static/css/fonts/open-sans-latin.woff2") format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root,
+[data-theme="light"] {
+    /* Color tokens: light */
+    --tp-brand-blue: #004AAD;
+    --tp-canvas: #F5F6F8;
+    --tp-surface: #FFFFFF;
+    --tp-surface-raised: #FFFFFF;
+    --tp-surface-subtle: #EDF0F3;
+    --tp-text: #18212B;
+    --tp-text-muted: #586575;
+    --tp-border: #D9DDE3;
+    --tp-control-border: #85909E;
+    --tp-link: #004AAD;
+    --tp-link-hover: #003E94;
+    --tp-action: #0054C7;
+    --tp-on-action: #FFFFFF;
+    --tp-action-hover: #003E94;
+    --tp-focus: #0054C7;
+    --tp-selected: #E7EFFC;
+    --tp-success: #166534;
+    --tp-success-bg: #E7F5ED;
+    --tp-warning: #854D0E;
+    --tp-warning-bg: #FFF4DA;
+    --tp-danger: #B42318;
+    --tp-danger-bg: #FDEBE9;
+    --tp-danger-action: #B42318;
+    --tp-info: #174EA6;
+    --tp-info-bg: #E7EFFC;
+    --tp-neutral: #4B5563;
+    --tp-neutral-bg: #E9EDF1;
+
+    --tp-canvas-rgb: 245, 246, 248;
+    --tp-surface-rgb: 255, 255, 255;
+    --tp-surface-subtle-rgb: 237, 240, 243;
+    --tp-text-rgb: 24, 33, 43;
+    --tp-text-muted-rgb: 88, 101, 117;
+    --tp-border-rgb: 217, 221, 227;
+    --tp-link-rgb: 0, 74, 173;
+    --tp-action-rgb: 0, 84, 199;
+    --tp-success-rgb: 22, 101, 52;
+    --tp-warning-rgb: 133, 77, 14;
+    --tp-danger-rgb: 180, 35, 24;
+    --tp-info-rgb: 23, 78, 166;
+    --tp-neutral-rgb: 75, 85, 99;
+
+    /* Typography */
+    --tp-font-family: "Open Sans", sans-serif;
+    --tp-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --tp-text-page: 1.5rem;
+    --tp-leading-page: 2rem;
+    --tp-text-section: 1.125rem;
+    --tp-leading-section: 1.625rem;
+    --tp-text-entity: 1rem;
+    --tp-leading-entity: 1.5rem;
+    --tp-text-body: 0.875rem;
+    --tp-leading-body: 1.375rem;
+    --tp-text-nav: 0.875rem;
+    --tp-leading-nav: 1.25rem;
+    --tp-text-breadcrumb: 0.8125rem;
+    --tp-leading-breadcrumb: 1.25rem;
+    --tp-text-control: 0.8125rem;
+    --tp-leading-control: 1.25rem;
+    --tp-text-meta: 0.75rem;
+    --tp-leading-meta: 1.125rem;
+    --tp-text-metric: 1.75rem;
+    --tp-leading-metric: 2.25rem;
+    --tp-weight-regular: 400;
+    --tp-weight-medium: 500;
+    --tp-weight-semibold: 600;
+
+    /* Spacing (4 px base) */
+    --tp-space-1: 0.25rem;
+    --tp-space-2: 0.5rem;
+    --tp-space-3: 0.75rem;
+    --tp-space-4: 1rem;
+    --tp-space-6: 1.5rem;
+    --tp-space-8: 2rem;
+    --tp-space-10: 2.5rem;
+    --tp-space-12: 3rem;
+    --tp-space-16: 4rem;
+
+    /* Geometry */
+    --tp-header-height: 3.5rem;
+    --tp-breadcrumb-min: 2.5rem;
+    --tp-workspace-max: 90rem;
+    --tp-gutter: 1rem;
+    --tp-form-max: 45rem;
+    --tp-grid-gap: 1rem;
+    --tp-card-padding: 1rem;
+    --tp-card-padding-compact: 0.75rem;
+    --tp-control-height: 2.25rem;
+    --tp-row-height-compact: 2.5rem;
+    --tp-row-height: 3rem;
+    --tp-touch-target: 2.75rem;
+    --tp-radius-control: 4px;
+    --tp-radius-card: 6px;
+    --tp-radius-dialog: 8px;
+    --tp-radius-status: 4px;
+    --tp-focus-width: 2px;
+    --tp-focus-offset: 2px;
+    --tp-shadow-menu: 0 4px 12px rgba(0, 0, 0, 0.14);
+    --tp-shadow-dialog: 0 12px 32px rgba(0, 0, 0, 0.24);
+
+    /* Motion */
+    --tp-motion-button: 100ms;
+    --tp-motion-card: 120ms;
+    --tp-motion-menu: 150ms;
+    --tp-motion-dialog: 180ms;
+
+    color-scheme: light;
+}
+
+@media (min-width: 768px) {
+    :root {
+        --tp-gutter: 1.5rem;
+    }
+}
+
+@media (min-width: 1024px) {
+    :root {
+        --tp-gutter: 2rem;
+    }
+}
+
+:root[data-theme="dark"],
+[data-bs-theme="dark"],
+[data-theme="dark"] {
+    --tp-brand-blue: #004AAD;
+    --tp-canvas: #202327;
+    --tp-surface: #282C31;
+    --tp-surface-raised: #30353B;
+    --tp-surface-subtle: #24282D;
+    --tp-text: #EDF0F3;
+    --tp-text-muted: #B1BAC5;
+    --tp-border: #3B4149;
+    --tp-control-border: #75818F;
+    --tp-link: #79ACFF;
+    --tp-link-hover: #A6C8FF;
+    --tp-action: #0054C7;
+    --tp-on-action: #FFFFFF;
+    --tp-action-hover: #004AAD;
+    --tp-focus: #79ACFF;
+    --tp-selected: #233B5B;
+    --tp-success: #8DDBAF;
+    --tp-success-bg: #18382B;
+    --tp-warning: #F5CB75;
+    --tp-warning-bg: #3D321C;
+    --tp-danger: #FFAAA5;
+    --tp-danger-bg: #452729;
+    --tp-danger-action: #B42318;
+    --tp-info: #A6C8FF;
+    --tp-info-bg: #233B5B;
+    --tp-neutral: #B1BAC5;
+    --tp-neutral-bg: #343A42;
+
+    --tp-canvas-rgb: 32, 35, 39;
+    --tp-surface-rgb: 40, 44, 49;
+    --tp-surface-subtle-rgb: 36, 40, 45;
+    --tp-text-rgb: 237, 240, 243;
+    --tp-text-muted-rgb: 177, 186, 197;
+    --tp-border-rgb: 59, 65, 73;
+    --tp-link-rgb: 121, 172, 255;
+    --tp-action-rgb: 0, 84, 199;
+    --tp-success-rgb: 141, 219, 175;
+    --tp-warning-rgb: 245, 203, 117;
+    --tp-danger-rgb: 255, 170, 165;
+    --tp-info-rgb: 166, 200, 255;
+    --tp-neutral-rgb: 177, 186, 197;
+
+    color-scheme: dark;
+}
+
+/* Bootstrap 5.3 bridge: components use the semantic tokens above. */
+:root,
+[data-bs-theme="light"],
+[data-bs-theme="dark"] {
+    --bs-body-font-family: var(--tp-font-family);
+    --bs-body-font-size: var(--tp-text-body);
+    --bs-body-font-weight: var(--tp-weight-regular);
+    --bs-body-line-height: 1.5714;
+    --bs-body-bg: var(--tp-canvas);
+    --bs-body-bg-rgb: var(--tp-canvas-rgb);
+    --bs-body-color: var(--tp-text);
+    --bs-body-color-rgb: var(--tp-text-rgb);
+    --bs-emphasis-color: var(--tp-text);
+    --bs-emphasis-color-rgb: var(--tp-text-rgb);
+    --bs-secondary-color: var(--tp-text-muted);
+    --bs-secondary-color-rgb: var(--tp-text-muted-rgb);
+    --bs-tertiary-color: var(--tp-text-muted);
+    --bs-tertiary-color-rgb: var(--tp-text-muted-rgb);
+    --bs-secondary-bg: var(--tp-surface-subtle);
+    --bs-secondary-bg-rgb: var(--tp-surface-subtle-rgb);
+    --bs-tertiary-bg: var(--tp-surface-subtle);
+    --bs-tertiary-bg-rgb: var(--tp-surface-subtle-rgb);
+    --bs-border-color: var(--tp-border);
+    --bs-border-color-translucent: color-mix(in srgb, var(--tp-border) 70%, transparent);
+    --bs-border-width: 1px;
+    --bs-border-radius: var(--tp-radius-card);
+    --bs-border-radius-sm: var(--tp-radius-control);
+    --bs-border-radius-lg: var(--tp-radius-dialog);
+    --bs-border-radius-xl: var(--tp-radius-dialog);
+    --bs-link-color: var(--tp-link);
+    --bs-link-color-rgb: var(--tp-link-rgb);
+    --bs-link-hover-color: var(--tp-link-hover);
+    --bs-link-hover-color-rgb: var(--tp-link-rgb);
+    --bs-primary: var(--tp-action);
+    --bs-primary-rgb: var(--tp-action-rgb);
+    --bs-primary-text-emphasis: var(--tp-link);
+    --bs-primary-bg-subtle: var(--tp-info-bg);
+    --bs-primary-border-subtle: color-mix(in srgb, var(--tp-link) 35%, var(--tp-border));
+    --bs-secondary: var(--tp-neutral);
+    --bs-secondary-rgb: var(--tp-neutral-rgb);
+    --bs-success: var(--tp-success);
+    --bs-success-rgb: var(--tp-success-rgb);
+    --bs-success-text-emphasis: var(--tp-success);
+    --bs-success-bg-subtle: var(--tp-success-bg);
+    --bs-success-border-subtle: color-mix(in srgb, var(--tp-success) 35%, var(--tp-border));
+    --bs-warning: var(--tp-warning);
+    --bs-warning-rgb: var(--tp-warning-rgb);
+    --bs-warning-text-emphasis: var(--tp-warning);
+    --bs-warning-bg-subtle: var(--tp-warning-bg);
+    --bs-warning-border-subtle: color-mix(in srgb, var(--tp-warning) 35%, var(--tp-border));
+    --bs-danger: var(--tp-danger);
+    --bs-danger-rgb: var(--tp-danger-rgb);
+    --bs-danger-text-emphasis: var(--tp-danger);
+    --bs-danger-bg-subtle: var(--tp-danger-bg);
+    --bs-danger-border-subtle: color-mix(in srgb, var(--tp-danger) 35%, var(--tp-border));
+    --bs-info: var(--tp-info);
+    --bs-info-rgb: var(--tp-info-rgb);
+    --bs-info-text-emphasis: var(--tp-info);
+    --bs-info-bg-subtle: var(--tp-info-bg);
+    --bs-info-border-subtle: color-mix(in srgb, var(--tp-info) 35%, var(--tp-border));
+    --bs-card-bg: var(--tp-surface);
+    --bs-card-color: var(--tp-text);
+    --bs-card-border-color: var(--tp-border);
+    --bs-card-border-radius: var(--tp-radius-card);
+    --bs-card-inner-border-radius: calc(var(--tp-radius-card) - 1px);
+    --bs-card-spacer-x: var(--tp-card-padding);
+    --bs-card-spacer-y: var(--tp-card-padding);
+    --bs-card-cap-padding-x: var(--tp-card-padding);
+    --bs-card-cap-padding-y: var(--tp-card-padding-compact);
+    --bs-card-cap-bg: transparent;
+    --bs-modal-bg: var(--tp-surface-raised);
+    --bs-modal-border-color: var(--tp-border);
+    --bs-modal-border-radius: var(--tp-radius-dialog);
+    --bs-dropdown-bg: var(--tp-surface-raised);
+    --bs-dropdown-border-color: var(--tp-border);
+    --bs-dropdown-border-radius: var(--tp-radius-card);
+    --bs-dropdown-link-color: var(--tp-text);
+    --bs-dropdown-link-hover-bg: var(--tp-surface-subtle);
+    --bs-dropdown-link-hover-color: var(--tp-text);
+    --bs-dropdown-link-active-bg: var(--tp-selected);
+    --bs-dropdown-link-active-color: var(--tp-text);
+    --bs-tooltip-bg: var(--tp-text);
+    --bs-tooltip-color: var(--tp-surface);
+    --bs-tooltip-border-radius: var(--tp-radius-control);
+    --bs-focus-ring-color: var(--tp-focus);
+    --bs-focus-ring-width: 2px;
+}

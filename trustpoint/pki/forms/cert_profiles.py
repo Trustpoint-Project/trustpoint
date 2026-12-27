@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 from django import forms
 from django.core.exceptions import ValidationError
 from django.utils.html import format_html
+from django.utils.translation import gettext as _t
 from django.utils.translation import gettext_lazy as _
 from pydantic import ValidationError as PydanticValidationError
 
@@ -45,8 +46,9 @@ if TYPE_CHECKING:
 
 def _format_field_label(label: str, *, required: bool) -> str:
     """Escape a dynamic profile label and optionally append the required badge."""
+    label = _t(label)
     if required:
-        return format_html('{} <span class="badge bg-danger text-white">Required</span>', label)
+        return format_html('{} <span class="badge bg-danger text-white">{}</span>', label, _t('Required'))
     return label
 
 
@@ -108,6 +110,41 @@ def check_validity_days_against_security_config(total_days: float, *, credential
         )
 
 
+def parse_cert_profile_json(profile_json: Any) -> dict[str, Any]:
+    """Parse certificate profile JSON input into a dictionary."""
+    if isinstance(profile_json, dict):
+        return dict(profile_json)
+    try:
+        parsed = json.loads(str(profile_json))
+    except json.JSONDecodeError as e:
+        error_message = f'Invalid JSON format: {e!s}'
+        raise forms.ValidationError(error_message) from e
+    if not isinstance(parsed, dict):
+        error_message = 'This JSON is not a valid certificate profile: expected a JSON object.'
+        raise forms.ValidationError(error_message)
+    return parsed
+
+
+def validate_cert_profile_dict(json_dict: dict[str, Any]) -> CertProfilePydanticModel:
+    """Validate a parsed profile object against the profile model and security policy."""
+    try:
+        validated = CertProfilePydanticModel.model_validate(json_dict)
+        validate_ca_credential_type(validated)
+    except PydanticValidationError as e:
+        error_message = f'This JSON is not a valid certificate profile: {e!s}'
+        raise forms.ValidationError(error_message) from e
+    except ValueError as e:
+        raise forms.ValidationError(str(e)) from e
+    max_name_length = CertificateProfileModel.MAX_DISPLAY_NAME_LENGTH
+    if validated.display_name is not None and len(validated.display_name) > max_name_length:
+        raise ValidationError(_('The profile display name is too long.'))
+    check_validity_days_against_security_config(
+        validity_days(validated.validity.model_dump()) or 0.0,
+        credential_type=validated.credential_type,
+    )
+    return validated
+
+
 class CertProfileConfigForm(LoggerMixin, forms.ModelForm[CertificateProfileModel]):
     """Form for creating or updating Certificate Profiles.
 
@@ -124,7 +161,12 @@ class CertProfileConfigForm(LoggerMixin, forms.ModelForm[CertificateProfileModel
         """Meta information for the CertProfileConfigForm."""
 
         model = CertificateProfileModel
-        fields: ClassVar[list[str]] = ['unique_name', 'profile_json', 'is_default']
+        fields: ClassVar[list[str]] = ['unique_name', 'display_name', 'credential_type', 'profile_json', 'is_default']
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Allow older callers that submit only profile JSON to omit metadata fields."""
+        super().__init__(*args, **kwargs)
+        self.fields['credential_type'].required = False
 
     def clean_unique_name(self) -> str:
         """Validates the unique name to ensure it is not already in use.
@@ -148,44 +190,20 @@ class CertProfileConfigForm(LoggerMixin, forms.ModelForm[CertificateProfileModel
             ValidationError: If the profile JSON is not a valid certificate profile,
                 or if the configured validity exceeds the security policy limit.
         """
-        profile_json = self.cleaned_data['profile_json']
-        if type(profile_json) is dict:
-            json_dict = profile_json
-        else:
-            try:
-                json_dict = json.loads(str(profile_json))
-            except json.JSONDecodeError as e:
-                error_message = f'Invalid JSON format: {e!s}'
-                raise forms.ValidationError(error_message) from e
-        try:
-            validated = CertProfilePydanticModel.model_validate(json_dict)
-            validate_ca_credential_type(validated)
-        except PydanticValidationError as e:
-            error_message = f'This JSON is not a valid certificate profile: {e!s}'
-            raise forms.ValidationError(error_message) from e
-        except ValueError as e:
-            raise forms.ValidationError(str(e)) from e
-        max_name_length = CertificateProfileModel.MAX_DISPLAY_NAME_LENGTH
-        if validated.display_name is not None and len(validated.display_name) > max_name_length:
-            raise ValidationError(_('The profile display name is too long.'))
+        json_dict = parse_cert_profile_json(self.cleaned_data['profile_json'])
+        if 'display_name' in self.data:
+            json_dict['display_name'] = self.cleaned_data.get('display_name') or ''
+        if 'credential_type' in self.data:
+            credential_type = self.cleaned_data.get('credential_type')
+            if credential_type:
+                json_dict['credential_type'] = credential_type
+        validated = validate_cert_profile_dict(json_dict)
         self.instance.validate_credential_type_change(validated.credential_type)
         self.instance.display_name = validated.display_name or ''
         self.instance.credential_type = validated.credential_type
-
-        self._check_validity_against_security_config(validated)
-
+        self.cleaned_data['display_name'] = self.instance.display_name
+        self.cleaned_data['credential_type'] = self.instance.credential_type
         return json.dumps(json_dict)
-
-    @staticmethod
-    def _validity_total_days(validated: CertProfilePydanticModel) -> float:
-        """Return the total validity of *validated*, including absolute dates."""
-        return validity_days(validated.validity.model_dump()) or 0.0
-
-    @staticmethod
-    def _check_validity_against_security_config(validated: CertProfilePydanticModel) -> None:
-        """Raise ValidationError if the profile's validity exceeds the security policy limit."""
-        total_days = CertProfileConfigForm._validity_total_days(validated)
-        check_validity_days_against_security_config(total_days, credential_type=validated.credential_type)
 
 
 class ProfileBasedFormFieldBuilder(LoggerMixin):
@@ -547,6 +565,7 @@ class CertificateIssuanceForm(LoggerMixin, forms.Form):
         *args: Any,
         device: DeviceModel | None = None,
         domain: DomainModel | None = None,
+        spiffe_assignment: Any | None = None,
         **kwargs: Any,
     ) -> None:
         """Initialize the form with a profile.
@@ -557,16 +576,20 @@ class CertificateIssuanceForm(LoggerMixin, forms.Form):
             device: Optional device model for resolving template variables
                 in field initial values (e.g. ``{{ device.rfc_4122_uuid }}``).
             domain: Optional domain model for resolving template variables.
+            spiffe_assignment: Optional SPIFFE assignment for identity template fields.
             **kwargs: Additional keyword arguments passed to parent form
         """
         super().__init__(*args, **kwargs)
         self.profile = profile
+        self.spiffe_assignment = spiffe_assignment
         self.verifier = JSONProfileVerifier(profile)
         self.profile = self.verifier.get_profile()  # Normalize profile to ensure consistent field generation
         field_builder = ProfileBasedFormFieldBuilder(self.profile)
         self.fields = field_builder.build_all_fields()
 
-        template_vars = build_variable_map_from_models(device=device, domain=domain)
+        template_vars = build_variable_map_from_models(
+            device=device, domain=domain, spiffe_assignment=spiffe_assignment
+        )
         if template_vars:
             for field in self.fields.values():
                 if isinstance(field.initial, str):
@@ -604,6 +627,8 @@ class CertificateIssuanceForm(LoggerMixin, forms.Form):
         validated_request = self.verifier.apply_profile_to_request(cert_request)
 
         if request_context is not None:
+            if getattr(request_context, 'spiffe_assignment', None) is None and self.spiffe_assignment is not None:
+                request_context.spiffe_assignment = self.spiffe_assignment
             validated_request = resolve_template_variables(validated_request, request_context)
 
         return JSONCertRequestConverter.from_json(validated_request)

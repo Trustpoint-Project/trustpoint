@@ -58,6 +58,46 @@
                 </div>
 
                 <div class="mb-4">
+                    <div class="form-check mb-2">
+                        <input
+                            class="form-check-input"
+                            type="checkbox"
+                            id="id_spiffe_enabled"
+                            name="spiffe_enabled"
+                            {% if domain.spiffe_enabled %}checked{% endif %}
+                        >
+                        <label class="form-check-label" for="id_spiffe_enabled">
+                            {% trans 'Enable SPIFFE identity issuance' %}
+                        </label>
+                        <div class="form-text">
+                            {% trans 'When enabled, every SPIFFE identity requires an enabled assignment, including Margo identities. When disabled, only the built-in Margo profiles can issue their standard identities.' %}
+                        </div>
+                    </div>
+                    <div class="form-check">
+                        <input
+                            class="form-check-input"
+                            type="checkbox"
+                            id="id_spiffe_bundle_enabled"
+                            name="spiffe_bundle_enabled"
+                            {% if domain.spiffe_bundle_enabled %}checked{% endif %}
+                        >
+                        <label class="form-check-label" for="id_spiffe_bundle_enabled">
+                            {% trans 'Enable SPIFFE trust bundle publication' %}
+                        </label>
+                        <div class="form-text">
+                            {% url 'spiffe-bundle' slug=domain.unique_name as spiffe_bundle_url %}
+                            {% if spiffe_bundle_url %}
+                                {% trans 'Publish the trust bundle publicly over HTTPS at' %}
+                                <code>{{ spiffe_bundle_url }}</code>.
+                            {% else %}
+                                {% trans 'Publication requires a valid SPIFFE trust domain.' %}
+                            {% endif %}
+                            {% trans 'Margo publication is configured separately.' %}
+                        </div>
+                    </div>
+                </div>
+
+                <div class="mb-4">
                     <label for="id_organization" class="form-label">{% trans 'Organization' %}</label>
                     <select class="form-select" id="id_organization" name="organization">
                         <option value="">{% trans 'No organization' %}</option>
@@ -307,6 +347,86 @@
             </section>
 
         </form>
+
+        <section class="mt-5">
+            <div class="mb-3">
+                <h2 class="h4 mb-1">
+                    {% trans 'SPIFFE Identity Assignments' %}
+                </h2>
+                <p class="text-muted mb-0">
+                    {% trans 'Assign authorized SPIFFE ID paths and certificate profiles to devices in this domain.' %}
+                    {% if not domain.spiffe_enabled %}
+                        <span class="text-warning">{% trans 'SPIFFE issuance is currently disabled for this domain.' %}</span>
+                    {% endif %}
+                </p>
+            </div>
+
+            <hr class="mb-4">
+
+            <form method="post" class="border rounded p-3 mb-4">
+                {% csrf_token %}
+                <input type="hidden" name="spiffe_assignment_action" value="create">
+                <h3 class="h6 mb-3">{% trans 'Add Assignment' %}</h3>
+                <div class="row g-3 align-items-start">
+                    <div class="col-md-4">
+                        <label class="form-label" for="new_assignment_device">{% trans 'Device' %}</label>
+                        <select class="form-select" id="new_assignment_device" name="assignment_device" required>
+                            {% for device in spiffe_devices %}
+                                <option value="{{ device.pk }}">{{ device.common_name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label" for="new_assignment_profile">{% trans 'Certificate Profile' %}</label>
+                        <select class="form-select" id="new_assignment_profile" name="assignment_profile" required>
+                            {% for profile in spiffe_profiles %}
+                                <option value="{{ profile.pk }}">{{ profile.display_name|default:profile.unique_name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label" for="new_assignment_path">{% trans 'Authorized Path' %}</label>
+                        <input
+                            class="form-control font-monospace"
+                            type="text"
+                            id="new_assignment_path"
+                            name="assignment_path"
+                            placeholder="{% trans 'Default from device/profile' %}"
+                        >
+                        <div class="form-text">
+                            {% trans 'Leave empty to use the default path derived from the selected device and profile.' %}
+                        </div>
+                    </div>
+                    <div class="col-md-2">
+                        <div class="form-check mt-md-4 pt-md-2">
+                            <input class="form-check-input" type="checkbox" id="new_assignment_confirm_shared" name="assignment_confirm_shared">
+                            <label class="form-check-label" for="new_assignment_confirm_shared">
+                                {% trans 'Confirm shared identity' %}
+                            </label>
+                        </div>
+                    </div>
+                </div>
+                <button type="submit" class="btn btn-primary mt-3">
+                    {% trans 'Add Assignment' %}
+                </button>
+            </form>
+
+            {% for assignment, holders in spiffe_assignments %}
+                {% include 'pki/domains/spiffe_assignment_item.html' %}
+            {% empty %}
+                <p class="text-muted">{% trans 'No enabled SPIFFE identity assignments.' %}</p>
+            {% endfor %}
+
+            {% if disabled_spiffe_assignments %}
+                <h3 class="h5 mt-4">{% trans 'Disabled Assignments' %}</h3>
+                <p class="text-muted">
+                    {% trans 'Disabled assignments block new issuance but do not revoke certificates already in circulation.' %}
+                </p>
+                {% for assignment, holders in disabled_spiffe_assignments %}
+                    {% include 'pki/domains/spiffe_assignment_item.html' %}
+                {% endfor %}
+            {% endif %}
+        </section>
     </div>
 
     <div class="card-footer d-flex justify-content-between align-items-center">

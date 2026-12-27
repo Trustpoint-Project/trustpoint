@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import TYPE_CHECKING
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.db.models import Q
@@ -16,6 +17,7 @@ from django_stubs_ext.db.models import TypedModelMeta
 from trustpoint_core import oid
 
 from pki.util.signature_suite import format_signature_suite
+from pki.util.spiffe import validate_trust_domain
 from util.field import UniqueNameValidator
 
 if TYPE_CHECKING:
@@ -65,6 +67,18 @@ class DomainModel(models.Model):
         default=True,
     )
 
+    spiffe_enabled = models.BooleanField(
+        _('SPIFFE issuance'),
+        default=False,
+        help_text=_('Allow assigned SPIFFE identities to be issued in this domain.'),
+    )
+    spiffe_bundle_enabled = models.BooleanField(
+        _('SPIFFE bundle publication'),
+        default=False,
+        help_text=_('Publish this domain trust anchors for SPIFFE consumers.'),
+    )
+
+    bundle_published_at = models.DateTimeField(null=True, editable=False)
     margo_bundle_sequence = models.PositiveBigIntegerField(default=0, editable=False)
     margo_bundle_digest = models.CharField(max_length=64, default='', editable=False)
 
@@ -92,11 +106,23 @@ class DomainModel(models.Model):
     def save(self, **kwargs: Any) -> None:
         """Save the Domain model and add default certificate profiles."""
         self.clean()
+        fields = kwargs.get('update_fields')
+        if (
+            fields is None or {'is_active', 'spiffe_bundle_enabled'}.intersection(fields)
+        ) and not self.bundle_available:
+            self.bundle_published_at = None
+            if fields is not None:
+                kwargs['update_fields'] = {*fields, 'bundle_published_at'}
         is_new_instance = not self.pk
         super().save(**kwargs)
         if is_new_instance:
             self._add_default_profiles()
         self._ensure_domain_credential_profile_allowed()
+
+    @property
+    def bundle_available(self) -> bool:
+        """Return whether this domain has an active public trust bundle endpoint."""
+        return self.is_active and (self.spiffe_bundle_enabled or self.unique_name in settings.TRUSTPOINT_MARGO_DOMAINS)
 
     def get_domain_credential_profile(self) -> CertificateProfileModel:
         """Get the certificate profile used for domain credentials."""
@@ -175,6 +201,33 @@ class DomainModel(models.Model):
         ):
             exc_msg = 'The domain credential profile must be a domain credential profile.'
             raise ValidationError(exc_msg)
+        if self.spiffe_enabled or self.spiffe_bundle_enabled:
+            try:
+                validate_trust_domain(self.unique_name)
+            except ValueError as exc:
+                raise ValidationError({'unique_name': str(exc)}) from exc
+        if self.pk:
+            previous = (
+                DomainModel.objects.filter(pk=self.pk)
+                .values('unique_name', 'spiffe_enabled', 'spiffe_bundle_enabled')
+                .first()
+            )
+            if previous and previous['unique_name'] != self.unique_name:
+                from pki.models.spiffe import SpiffeIdentityAssignmentModel  # noqa: PLC0415
+
+                has_assignments = SpiffeIdentityAssignmentModel.objects.filter(
+                    trust_domain=previous['unique_name']
+                ).exists()
+                if (
+                    previous['spiffe_enabled']
+                    or previous['spiffe_bundle_enabled']
+                    or self.spiffe_enabled
+                    or self.spiffe_bundle_enabled
+                    or has_assignments
+                ):
+                    raise ValidationError(
+                        {'unique_name': 'Changing an active trust domain requires an explicit identity migration.'}
+                    )
 
     def get_issuing_ca_or_value_error(self) -> CaModel:
         """Gets the corresponding Issuing CA.

@@ -218,6 +218,25 @@ class TestCertProfileConfigForm:
         assert not form.is_valid()
         assert 'already taken' in str(form.errors['unique_name'])
 
+    def test_form_metadata_fields_update_profile_json(self) -> None:
+        """Display name and credential type inputs stay in sync with profile JSON."""
+        form = CertProfileConfigForm(
+            data={
+                'unique_name': 'synced_profile',
+                'display_name': 'Synced Profile',
+                'credential_type': 'domain',
+                'profile_json': json.dumps(_profile()),
+            }
+        )
+
+        assert form.is_valid(), form.errors
+        profile = form.save()
+        stored = json.loads(profile.profile_json)
+        assert profile.display_name == 'Synced Profile'
+        assert profile.credential_type == 'domain'
+        assert stored['display_name'] == 'Synced Profile'
+        assert stored['credential_type'] == 'domain'
+
     def test_existing_profile_keeps_its_own_name(self) -> None:
         """Editing a profile does not clash with its own stored name."""
         profile = CertificateProfileModel.objects.create(

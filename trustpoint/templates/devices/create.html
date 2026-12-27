@@ -18,6 +18,7 @@
         </h1>
 
         <p class="mb-0 text-muted">
+            <a class="tp-action tp-subtle" href="{% url 'home:new_workflow' %}?scope=trustpoint&group=devices">{% trans 'Workflows' %}</a>
             {% if page_name == DEVICES_PAGE_DEVICES_SUBCATEGORY %}
                 {% trans 'Register a new device and define its initial configuration in Trustpoint.' %}
             {% elif page_name == DEVICES_PAGE_OPC_UA_GDS_PUSH_SUBCATEGORY %}

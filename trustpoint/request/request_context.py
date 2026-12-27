@@ -31,6 +31,7 @@ if TYPE_CHECKING:
         DomainModel,
         IssuedCredentialModel,
         RemoteIssuedCredentialModel,
+        SpiffeIdentityAssignmentModel,
         TruststoreModel,
     )
     from workflows2.events.request_events import Event
@@ -70,6 +71,7 @@ class BaseRequestContext(LoggerMixin):
     domain_str: str | None = None
     domain: DomainModel | None = None
     device: DeviceModel | None = None
+    spiffe_assignment: SpiffeIdentityAssignmentModel | None = None
 
     authenticated_secret_field: str | None = None
     authenticated_secret_version: int | None = None

@@ -32,7 +32,14 @@ function initializeFieldCatalog() {
         { name: 'Serial Number', fullPath: 'subj.serial_number', aliases: ['subj.serialNumber', 'subj.sn'], valueType: 'profile_property', description: 'Serial Number' },
         { name: 'Domain Component', fullPath: 'subj.domain_component', aliases: ['subj.dc', 'subj.DC'], valueType: 'profile_property', description: 'Domain Component (DC)' },
         { name: 'UID', fullPath: 'subj.uid', valueType: 'profile_property', description: 'User ID' },
-        { name: 'Title', fullPath: 'subj.title', valueType: 'profile_property', description: 'Job Title' }
+        { name: 'Title', fullPath: 'subj.title', valueType: 'profile_property', description: 'Job Title' },
+        { name: 'Surname', fullPath: 'subj.surname', valueType: 'profile_property', description: 'Family Name' },
+        { name: 'Given Name', fullPath: 'subj.given_name', valueType: 'profile_property', description: 'Given Name' },
+        { name: 'Name', fullPath: 'subj.name', valueType: 'profile_property', description: 'Display Name' },
+        { name: 'Initials', fullPath: 'subj.initials', valueType: 'profile_property', description: 'Initials' },
+        { name: 'Pseudonym', fullPath: 'subj.pseudonym', valueType: 'profile_property', description: 'Pseudonym' },
+        { name: 'Description', fullPath: 'subj.description', valueType: 'profile_property', description: 'Description' },
+        { name: 'Postal Code', fullPath: 'subj.postal_code', valueType: 'profile_property', description: 'Postal Code' }
       ]
     },
 
@@ -50,15 +57,15 @@ function initializeFieldCatalog() {
         { name: 'Key Encipherment', fullPath: 'ext.key_usage.key_encipherment', valueType: 'boolean', description: 'Usage: Key Encipherment' },
         { name: 'Data Encipherment', fullPath: 'ext.key_usage.data_encipherment', valueType: 'boolean', description: 'Usage: Data Encipherment' },
         { name: 'Key Agreement', fullPath: 'ext.key_usage.key_agreement', valueType: 'boolean', description: 'Usage: Key Agreement' },
-        { name: 'Key Cert Sign', fullPath: 'ext.key_usage.key_cert_sign', valueType: 'boolean', description: 'Usage: Key Cert Sign (CA)' },
-        { name: 'CRL Sign', fullPath: 'ext.key_usage.crl_sign', valueType: 'boolean', description: 'Usage: CRL Sign' },
+        { name: 'Key Cert Sign', fullPath: 'ext.key_usage.key_cert_sign', valueType: 'boolean', credentialTypes: ['ca'], description: 'Usage: Key Cert Sign (CA)' },
+        { name: 'CRL Sign', fullPath: 'ext.key_usage.crl_sign', valueType: 'boolean', credentialTypes: ['ca'], description: 'Usage: CRL Sign' },
         { name: 'Encipher Only', fullPath: 'ext.key_usage.encipher_only', valueType: 'boolean', description: 'Usage: Encipher Only' },
         { name: 'Decipher Only', fullPath: 'ext.key_usage.decipher_only', valueType: 'boolean', description: 'Usage: Decipher Only' },
         { name: 'Critical', fullPath: 'ext.key_usage.critical', valueType: 'boolean', description: 'Mark Key Usage as Critical' },
 
         { name: 'Basic Constraints', fullPath: 'ext.basic_constraints', valueType: 'object', description: 'Basic Constraints (CA/Path)' },
         { name: 'Is CA?', fullPath: 'ext.basic_constraints.ca', valueType: 'boolean', description: 'Is this certificate a CA?' },
-        { name: 'Path Length', fullPath: 'ext.basic_constraints.path_length', valueType: 'number', description: 'Max Path Length' },
+        { name: 'Path Length', fullPath: 'ext.basic_constraints.path_length', valueType: 'number', credentialTypes: ['ca'], description: 'Max Path Length' },
         { name: 'Critical', fullPath: 'ext.basic_constraints.critical', valueType: 'boolean', description: 'Mark Basic Constraints as Critical' },
 
         { name: 'Extended Key Usage', fullPath: 'ext.extended_key_usage', valueType: 'object', description: 'Extended Key Usage (EKU)' },
@@ -83,6 +90,12 @@ function initializeFieldCatalog() {
       icon: '',
       fields: [
         { name: 'Days', fullPath: 'validity.days', valueType: 'number', description: 'Validity in days', suggestions: [30, 90, 365] },
+        { name: 'Hours', fullPath: 'validity.hours', valueType: 'number', description: 'Additional validity hours' },
+        { name: 'Minutes', fullPath: 'validity.minutes', valueType: 'number', description: 'Additional validity minutes' },
+        { name: 'Seconds', fullPath: 'validity.seconds', valueType: 'number', description: 'Additional validity seconds' },
+        { name: 'Not Before', fullPath: 'validity.not_before', valueType: 'string', description: 'Absolute start date or template expression, e.g. {{ time.now }}' },
+        { name: 'Not After', fullPath: 'validity.not_after', valueType: 'string', description: 'Absolute end date or template expression' },
+        { name: 'Mutable', fullPath: 'validity.mutable', valueType: 'boolean', description: 'Allow the requester to override the validity period' }
       ]
     }
   };

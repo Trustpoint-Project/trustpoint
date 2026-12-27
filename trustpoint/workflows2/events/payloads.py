@@ -17,7 +17,6 @@ if TYPE_CHECKING:
 DEVICE_TRACKED_FIELDS: tuple[str, ...] = (
     'common_name',
     'serial_number',
-
     'domain_id',
     'opc_server_port',
     'device_type',
@@ -52,7 +51,10 @@ def build_enrollment_request_snapshot(certificate: x509.Certificate) -> dict[str
         subject[field] = value if isinstance(value, str) else None
 
     sans: dict[str, list[str]] = {
-        'dns_names': [], 'ip_addresses': [], 'uris': [], 'email_addresses': [],
+        'dns_names': [],
+        'ip_addresses': [],
+        'uris': [],
+        'email_addresses': [],
     }
     try:
         extension = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
@@ -85,12 +87,22 @@ def _isoformat_or_none(value: Any) -> str | None:
 
 def serialize_source(source: Any) -> dict[str, Any]:
     """Serialize an event source object into plain JSON-compatible data."""
-    return {
+    payload = {
         'trustpoint': bool(getattr(source, 'trustpoint', False)),
         'ca_id': _json_scalar(getattr(source, 'ca_id', None)),
         'domain_id': _json_scalar(getattr(source, 'domain_id', None)),
         'device_id': _json_scalar(getattr(source, 'device_id', None)),
     }
+    for key, attr in (
+        ('user_id', 'user_id'),
+        ('role_id', 'role_id'),
+        ('organization_id', 'organization_id'),
+        ('tls_id', 'tls_id'),
+    ):
+        value = _json_scalar(getattr(source, attr, None))
+        if value is not None:
+            payload[key] = value
+    return payload
 
 
 def build_device_snapshot(device: Any) -> dict[str, Any]:
@@ -134,6 +146,7 @@ def build_certificate_snapshot(
     cert_profile: str | None = None,
     issued_credential_type: str | None = None,
     revocation_reason: str | None = None,
+    first_domain_credential: bool | None = None,
 ) -> dict[str, Any]:
     """Return a JSON-safe snapshot for certificate lifecycle triggers."""
     payload = {
@@ -151,4 +164,6 @@ def build_certificate_snapshot(
         payload['issued_credential_type'] = issued_credential_type
     if revocation_reason:
         payload['revocation_reason'] = revocation_reason
+    if first_domain_credential is not None:
+        payload['first_domain_credential'] = first_domain_credential
     return payload

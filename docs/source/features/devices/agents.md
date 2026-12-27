@@ -131,9 +131,52 @@ Result request:
 {
   "profile_id": 42,
   "success": true,
-  "job_token": "6f3f1e0e-5b8a-4c1f-9f3a-3f1c2b7a9d10"
+  "job_token": "6f3f1e0e-5b8a-4c1f-9f3a-3f1c2b7a9d10",
+  "observed_certificate_sha256": "A1B2...64 lowercase or uppercase hex characters",
+  "observed_spiffe_id": "spiffe://plant.example/gateway/gateway-01",
+  "reload_verified": true,
+  "trust_bundle_sequences": {
+    "plant.example": 3
+  }
 }
 ```
+
+The example agent reports success after installing the certificate files.
+For SPIFFE jobs, it reads the installed certificate and sends its SHA-256
+fingerprint and SPIFFE ID. Trustpoint checks both against the issued
+certificate. Missing or mismatched values count as a failed attempt.
+
+Reload verification is optional. Omit `reload_verified` or send `null` if
+you only checked the files. Trustpoint records the renewal as successful
+and displays **Reload not checked**. If you also check the running service,
+send the fingerprint and SPIFFE ID from the certificate it presents.
+Set `reload_verified` to `true` if the check succeeds or `false` if it
+fails. A failed check counts as a failed attempt.
+
+Optionally, send `trust_bundle_sequences` to record the installed bundle
+sequence for each trust domain.
+
+SPIFFE credentials are also written in SPIFFE Filesystem Delivery layout in a
+per-assignment folder (`<os_path>/spiffe/<certificate-profile>-<profile_id>` or
+the job's `spiffe.credential_folder`):
+
+- `credential-bundle.private-key.x509.pem`
+- `<trust-domain>.spiffe-trust-bundle.x509.pem`
+
+The example agent writes the assignment ID to `.trustpoint-assignment` on delivery.
+During polling it refreshes folders immediately under the configured credential
+root and reports the sequence for each marked folder it refreshed. The optional
+`bundle_sequences` query parameter on `GET /api/agents/jobs/` is a JSON object
+keyed by assignment ID, for example `{"42":{"plant.example":3}}`. Omitted
+assignments and domains keep their last reported sequence. Existing folders
+receive a marker on their next renewal. Custom folders outside the credential
+root report their sequence through the renewal result.
+
+Optional
+`spiffe.reload_command` and `spiffe.verify_command` hooks run after delivery;
+the agent reports `reload_verified` only when `verify_command` is configured
+and succeeds. A `404` or `410` from the bundle endpoint overwrites the local
+trust-bundle file with empty content so services unload it.
 
 On failure, send `"success": false` and an optional `error_message`. The response
 returns `profile_id`, `last_certificate_update`, and `next_certificate_update`.

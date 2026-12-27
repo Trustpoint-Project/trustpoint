@@ -1,337 +1,89 @@
-{% extends 'trustpoint/base.html' %}
+{% extends "home/topology/base.html" %}
 {% load i18n %}
+{% block trail %}
+    <a href="{% url 'home:authorities' 'all' %}">{% translate 'Certificate authorities' %}</a>
+    <span aria-current="page">{% translate 'Add new CA' %}</span>
+{% endblock %}
+{% block canvas %}
+<div class="tp-row">
+    <h1>
+        {% if management_ca %}{% translate 'Add new Management CA' %}{% else %}{% translate 'Add new Issuing CA' %}{% endif %}
+    </h1>
+    <a class="tp-action" href="{% url 'pki:issuing_cas-add-role_select' %}">← {% translate 'Back' %}</a>
+</div>
+<p class="tp-relation">
+    {% translate 'Choose how the new CA should be created or connected.' %}
+    <a class="tp-action tp-subtle" href="{% url 'home:new_workflow' %}?scope=trustpoint&group=cas">{% translate 'Workflows' %}</a>
+</p>
 
-{% block content %}
-<div class="card">
-
-    <div class="card-header">
-        <h1 class="mb-1">
-            {% if management_ca %}
-                {% trans 'Add new Management CA' %}
-            {% else %}
-                {% trans 'Add new Issuing CA' %}
-            {% endif %}
-        </h1>
-        <p class="mb-0 text-muted">
-            {% trans 'Choose how the new CA should be created or connected.' %}
-        </p>
-    </div>
-
-    <div class="card-body">
-
-        {# ============================================================ #}
-        {# Import Existing CA                                           #}
-        {# ============================================================ #}
-        <section class="mb-5">
-
-            <div class="mb-3">
-                <h2 class="h4 mb-1">
-                    {% trans 'Import existing Issuing CA' %}
-                </h2>
-                <p class="text-muted mb-0">
-                    {% trans 'Import an existing private key and CA certificate into Trustpoint.' %}
-                </p>
-            </div>
-
-            <div class="row g-3">
-
-                <div class="col-md-6">
-                    <a
-                        href="{% url 'pki:issuing_cas-add-file_import-pkcs12' %}"
-                        class="text-decoration-none text-reset"
-                    >
-                        <div class="card h-100 shadow-sm">
-                            <div class="card-body">
-                                    <div class="d-flex justify-content-between align-items-start">
-                                        <h3 class="h5 mb-2">
-                                            {% trans 'Import From PKCS#12 File' %}
-                                        </h3>
-
-                                        <span class="badge text-bg-primary">
-                                            {% trans 'CA' %}
-                                        </span>
-                                    </div>
-
-                                <p class="text-muted mb-3">
-                                    {% trans 'Import the private key and CA certificate from a single PKCS#12 container.' %}
-                                </p>
-
-                                <span class="btn btn-primary">
-                                    {% trans 'Import PKCS#12' %}
-                                </span>
-                            </div>
-                        </div>
-                    </a>
-                </div>
-
-                <div class="col-md-6">
-                    <a
-                        href="{% url 'pki:issuing_cas-add-file_import-separate_files' %}"
-                        class="text-decoration-none text-reset"
-                    >
-                        <div class="card h-100 shadow-sm">
-                            <div class="card-body">
-                                    <div class="d-flex justify-content-between align-items-start">
-                                        <h3 class="h5 mb-2">
-                                            {% trans 'Import From Separate Key and Certificate Files' %}
-                                        </h3>
-
-                                        <span class="badge text-bg-primary">
-                                            {% trans 'CA' %}
-                                        </span>
-                                    </div>
-
-                                <p class="text-muted mb-3">
-                                    {% trans 'Import the private key and CA certificate from separate files.' %}
-                                </p>
-
-                                <span class="btn btn-primary">
-                                    {% trans 'Import Files' %}
-                                </span>
-                            </div>
-                        </div>
-                    </a>
-                </div>
-
-            </div>
-        </section>
-
-
-        {# ============================================================ #}
-        {# Generate Keypair                                             #}
-        {# ============================================================ #}
-        <section class="mb-5">
-
-            <div class="mb-3">
-                <h2 class="h4 mb-1">
-                    {% trans 'Generate keypair and request certificate' %}
-                </h2>
-                <p class="text-muted mb-0">
-                    {% trans 'Generate and securely store the CA keypair in Trustpoint and request the certificate from an external PKI.' %}
-                </p>
-            </div>
-
-            <div class="row g-3">
-
-                <div class="col-lg-4">
-                    <a
-                        href="{% url 'pki:issuing_cas-add-request-est' %}"
-                        class="text-decoration-none text-reset"
-                    >
-                        <div class="card h-100 shadow-sm">
-                            <div class="card-body d-flex flex-column">
-                                <div>
-                                    <div class="d-flex justify-content-between align-items-start">
-                                        <h3 class="h5 mb-2">
-                                            {% trans 'EST' %}
-                                        </h3>
-
-                                        <span class="badge text-bg-primary">
-                                            {% trans 'CA' %}
-                                        </span>
-                                    </div>
-
-                                    <p class="text-muted">
-                                        {% trans 'Automatically request the Issuing CA certificate using Enrollment over Secure Transport.' %}
-                                    </p>
-                                </div>
-
-                                <div class="mt-auto">
-                                    <span class="btn btn-primary">
-                                        {% trans 'Use EST' %}
-                                    </span>
-                                </div>
-                            </div>
-                        </div>
-                    </a>
-                </div>
-
-                <div class="col-lg-4">
-                    <a
-                        href="{% url 'pki:issuing_cas-add-request-cmp' %}"
-                        class="text-decoration-none text-reset"
-                    >
-                        <div class="card h-100 shadow-sm">
-                            <div class="card-body d-flex flex-column">
-                                <div>
-                                    <div class="d-flex justify-content-between align-items-start">
-                                        <h3 class="h5 mb-2">
-                                            {% trans 'CMP' %}
-                                        </h3>
-
-                                        <span class="badge text-bg-primary">
-                                            {% trans 'CA' %}
-                                        </span>
-                                    </div>
-        
-
-                                    <p class="text-muted">
-                                        {% trans 'Automatically request the Issuing CA certificate using the Certificate Management Protocol.' %}
-                                    </p>
-                                </div>
-
-                                <div class="mt-auto">
-                                    <span class="btn btn-primary">
-                                        {% trans 'Use CMP' %}
-                                    </span>
-                                </div>
-                            </div>
-                        </div>
-                    </a>
-                </div>
-
-                <div class="col-lg-4">
-                    <a
-                        href="{% url 'pki:issuing_cas-add-request-external-csr' %}"
-                        class="text-decoration-none text-reset"
-                    >
-                        <div class="card h-100 shadow-sm">
-                            <div class="card-body d-flex flex-column">
-                                <div>
-                                    <div class="d-flex justify-content-between align-items-start">
-                                        <h3 class="h5 mb-2">
-                                            {% trans 'Generate CSR' %}
-                                        </h3>
-
-                                        <span class="badge text-bg-primary">
-                                            {% trans 'CA' %}
-                                        </span>
-                                    </div>
-
-                                    <p class="text-muted">
-                                        {% trans 'Generate a CSR in Trustpoint, have it signed by an external PKI and upload the issued certificate.' %}
-                                    </p>
-                                </div>
-
-                                <div class="mt-auto">
-                                    <span class="btn btn-primary">
-                                        {% trans 'Use External PKI' %}
-                                    </span>
-                                </div>
-                            </div>
-                        </div>
-                    </a>
-                </div>
-
-            </div>
-        </section>
-
-
-        {# ============================================================ #}
-        {# Remote Issuing CA                                            #}
-        {# ============================================================ #}
-        <section>
-
-            <div class="mb-3">
-                <h2 class="h4 mb-1">
-                    {% trans 'Configure Remote Issuing CA' %}
-                </h2>
-                <p class="text-muted mb-0">
-                    {% trans 'Connect Trustpoint to an existing remote CA and use Trustpoint as a Registration Authority.' %}
-                </p>
-            </div>
-
-            <div class="row g-3">
-
-                <div class="col-md-6">
-                    <a
-                        href="{% url 'pki:issuing_cas-add-est-ra' %}"
-                        class="text-decoration-none text-reset"
-                    >
-                        <div class="card h-100 shadow-sm">
-                            <div class="card-body">
-                                <div class="d-flex justify-content-between align-items-start">
-                                    <h3 class="h5 mb-2">
-                                        {% trans 'Remote CA using EST' %}
-                                    </h3>
-
-                                    <span class="badge text-bg-primary">
-                                        {% trans 'RA' %}
-                                    </span>
-                                </div>                                
-
-                                <p class="text-muted mb-3">
-                                    {% trans 'Configure an external CA using EST and operate Trustpoint as a Registration Authority.' %}
-                                </p>
-
-                                <span class="btn btn-primary">
-                                    {% trans 'Configure EST' %}
-                                </span>
-                            </div>
-                        </div>
-                    </a>
-                </div>
-
-                <div class="col-md-6">
-                    <a
-                        href="{% url 'pki:issuing_cas-add-cmp-ra' %}"
-                        class="text-decoration-none text-reset"
-                    >
-                        <div class="card h-100 shadow-sm">
-                            <div class="card-body">
-                                <div class="d-flex justify-content-between align-items-start">
-                                    <h3 class="h5 mb-2">
-                                        {% trans 'Remote CA using CMP' %}
-                                    </h3>
-
-                                    <span class="badge text-bg-primary">
-                                        {% trans 'RA' %}
-                                    </span>
-                                </div>                                
-
-                                <p class="text-muted mb-3">
-                                    {% trans 'Configure an external CA using CMP and operate Trustpoint as a Registration Authority.' %}
-                                </p>
-
-                                <span class="btn btn-primary">
-                                    {% trans 'Configure CMP' %}
-                                </span>
-                            </div>
-                        </div>
-                    </a>
-                </div>
-
-            </div>
-        </section>
-
-        <section class="mt-5">
-            <div class="mb-3">
-                <h2 class="h4 mb-1">
-                    {% if management_ca %}{% trans 'Self-signed Management CA' %}{% else %}{% trans 'Self-signed Issuing CA' %}{% endif %}
-                </h2>
-                <p class="text-muted mb-0">
-                    {% trans 'Choose a unique name and any key type supported by the active crypto backend to create a self-signed CA using the default issuing CA profile.' %}
-                </p>
-            </div>
-            {% if not auto_gen_pki_allowed %}
-                <div class="alert alert-info" role="status">
-                    {% trans 'Self-signed CA creation is disabled in the Security Settings.' %}
-                    <a href="{% url 'management:settings' %}?tab=security">{% trans 'Security Settings' %}</a>
-                </div>
-            {% endif %}
-            {% if can_generate_auto_gen_pki %}
-                {% if management_ca %}
-                    <a href="{% url 'pki:issuing_cas-add-self_signed_management_ca' %}" class="btn btn-primary">{% trans 'Create Self-Signed CA' %}</a>
-                {% else %}
-                    <a href="{% url 'pki:issuing_cas-add-autogen' %}" class="btn btn-primary">{% trans 'Create Self-Signed CA' %}</a>
-                {% endif %}
-            {% else %}
-                <button class="btn btn-primary" disabled>{% trans 'Create Self-Signed CA' %}</button>
-            {% endif %}
-        </section>
-
-    </div>
-
-
-    <div class="card-footer">
-        <a
-            href="{% url 'pki:issuing_cas-add-role_select' %}"
-            class="btn btn-secondary"
-        >
-            {% trans 'Back' %}
+<section class="tp-boundary">
+    <h2>{% translate 'Import existing Issuing CA' %}</h2>
+    <p class="tp-relation">{% translate 'Import an existing private key and CA certificate into Trustpoint.' %}</p>
+    <div class="tp-grid tp-groups">
+        <a class="tp-node" href="{% url 'pki:issuing_cas-add-file_import-pkcs12' %}">
+            <strong>{% translate 'Import From PKCS#12 File' %} ›</strong>
+            <span class="tp-relation">{% translate 'Import the private key and CA certificate from a single PKCS#12 container.' %}</span>
+        </a>
+        <a class="tp-node" href="{% url 'pki:issuing_cas-add-file_import-separate_files' %}">
+            <strong>{% translate 'Import From Separate Key and Certificate Files' %} ›</strong>
+            <span class="tp-relation">{% translate 'Import the private key and CA certificate from separate files.' %}</span>
         </a>
     </div>
+</section>
 
-</div>
+<section class="tp-boundary">
+    <h2>{% translate 'Generate keypair and request certificate' %}</h2>
+    <p class="tp-relation">{% translate 'Generate and securely store the CA keypair in Trustpoint and request the certificate from an external PKI.' %}</p>
+    <div class="tp-grid tp-groups">
+        <a class="tp-node" href="{% url 'pki:issuing_cas-add-request-est' %}">
+            <strong>{% translate 'EST' %} ›</strong>
+            <span class="tp-relation">{% translate 'Automatically request the Issuing CA certificate using Enrollment over Secure Transport.' %}</span>
+        </a>
+        <a class="tp-node" href="{% url 'pki:issuing_cas-add-request-cmp' %}">
+            <strong>{% translate 'CMP' %} ›</strong>
+            <span class="tp-relation">{% translate 'Automatically request the Issuing CA certificate using the Certificate Management Protocol.' %}</span>
+        </a>
+        <a class="tp-node" href="{% url 'pki:issuing_cas-add-request-external-csr' %}">
+            <strong>{% translate 'Generate CSR' %} ›</strong>
+            <span class="tp-relation">{% translate 'Generate a CSR in Trustpoint, have it signed by an external PKI and upload the issued certificate.' %}</span>
+        </a>
+    </div>
+</section>
 
-{% endblock content %}
+<section class="tp-boundary">
+    <h2>{% translate 'Configure Remote Issuing CA' %}</h2>
+    <p class="tp-relation">{% translate 'Connect Trustpoint to an existing remote CA and use Trustpoint as a Registration Authority.' %}</p>
+    <div class="tp-grid tp-groups">
+        <a class="tp-node" href="{% url 'pki:issuing_cas-add-est-ra' %}">
+            <strong>{% translate 'Remote CA using EST' %} ›</strong>
+            <span class="tp-relation">{% translate 'Configure an external CA using EST and operate Trustpoint as a Registration Authority.' %}</span>
+        </a>
+        <a class="tp-node" href="{% url 'pki:issuing_cas-add-cmp-ra' %}">
+            <strong>{% translate 'Remote CA using CMP' %} ›</strong>
+            <span class="tp-relation">{% translate 'Configure an external CA using CMP and operate Trustpoint as a Registration Authority.' %}</span>
+        </a>
+    </div>
+</section>
+
+<section class="tp-boundary">
+    <h2>
+        {% if management_ca %}{% translate 'Self-signed Management CA' %}{% else %}{% translate 'Self-signed Issuing CA' %}{% endif %}
+    </h2>
+    <p class="tp-relation">{% translate 'Choose a unique name and any key type supported by the active crypto backend to create a self-signed CA using the default issuing CA profile.' %}</p>
+    {% if not auto_gen_pki_allowed %}
+        <p class="tp-relation">
+            {% translate 'Self-signed CA creation is disabled in the Security Settings.' %}
+            <a href="{% url 'management:settings' %}?tab=security">{% translate 'Security Settings' %}</a>
+        </p>
+    {% endif %}
+    {% if can_generate_auto_gen_pki %}
+        {% if management_ca %}
+            <a href="{% url 'pki:issuing_cas-add-self_signed_management_ca' %}" class="btn btn-primary">{% translate 'Create Self-Signed CA' %}</a>
+        {% else %}
+            <a href="{% url 'pki:issuing_cas-add-autogen' %}" class="btn btn-primary">{% translate 'Create Self-Signed CA' %}</a>
+        {% endif %}
+    {% else %}
+        <button class="btn btn-primary" disabled>{% translate 'Create Self-Signed CA' %}</button>
+    {% endif %}
+</section>
+{% endblock %}

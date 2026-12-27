@@ -73,6 +73,7 @@
                         <td class="text-end">
                             <div class="d-flex justify-content-end gap-2">
                                 <a href="config/{{ profile.id }}/" class="btn btn-sm btn-outline-secondary">{% trans 'Configure' %}</a>
+                                <a href="{% url 'pki:cert_profiles-add' %}?clone={{ profile.id }}" class="btn btn-sm btn-outline-secondary">{% trans 'Duplicate' %}</a>
                                 <a href="issuance/{{ profile.id }}/" class="btn btn-sm btn-outline-secondary">{% trans 'Issue' %}</a>
                             </div>
                         </td>

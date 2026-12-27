@@ -45,8 +45,12 @@ class CertificateProfileModel(models.Model):
         return self.unique_name
 
     def validate_credential_type_change(self, credential_type: str) -> None:
-        """Protect domains that use this profile for their domain credentials."""
-        if self.pk is None or credential_type == self.ProfileCredentialType.DOMAIN:
+        """Protect profiles referenced by SPIFFE assignments and domain credentials."""
+        if self.pk is None:
+            return
+        if credential_type != self.ProfileCredentialType.APPLICATION and self.spiffe_assignments.exists():
+            raise ValidationError(_('SPIFFE assignments require an application credential profile.'))
+        if credential_type == self.ProfileCredentialType.DOMAIN:
             return
         domains = list(self.domains_as_credential_profile.order_by('unique_name').values_list('unique_name', flat=True))
         if domains:

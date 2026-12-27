@@ -101,6 +101,9 @@ class AuditLog(models.Model):
         TRUSTSTORE_ENTRY_CREATED = 'TRUSTSTORE_ENTRY_CREATED', _('Truststore Certificate Created')
         TRUSTSTORE_ENTRY_UPDATED = 'TRUSTSTORE_ENTRY_UPDATED', _('Truststore Certificate Updated')
         TRUSTSTORE_ENTRY_DELETED = 'TRUSTSTORE_ENTRY_DELETED', _('Truststore Certificate Deleted')
+        SPIFFE_ASSIGNMENT_CREATED = 'SPIFFE_ASSIGNMENT_CREATED', _('SPIFFE Assignment Created')
+        SPIFFE_ASSIGNMENT_UPDATED = 'SPIFFE_ASSIGNMENT_UPDATED', _('SPIFFE Assignment Updated')
+        SPIFFE_ASSIGNMENT_DELETED = 'SPIFFE_ASSIGNMENT_DELETED', _('SPIFFE Assignment Deleted')
         DOMAIN_UPDATED = 'DOMAIN_UPDATED', _('Domain Updated')
         DOMAIN_PROFILE_CREATED = 'DOMAIN_PROFILE_CREATED', _('Domain Certificate Profile Assignment Created')
         DOMAIN_PROFILE_UPDATED = 'DOMAIN_PROFILE_UPDATED', _('Domain Certificate Profile Assignment Updated')
@@ -131,6 +134,11 @@ class AuditLog(models.Model):
         CA_ROLLOVER_TRANSITIONED = 'CA_ROLLOVER_TRANSITIONED', _('CA Rollover Transitioned')
         CA_ROLLOVER_COMPLETED = 'CA_ROLLOVER_COMPLETED', _('CA Rollover Completed')
         CA_ROLLOVER_CANCELLED = 'CA_ROLLOVER_CANCELLED', _('CA Rollover Cancelled')
+        CA_ROLLOVER_CONSUMERS_CONFIRMED = (
+            'CA_ROLLOVER_CONSUMERS_CONFIRMED',
+            _('CA Rollover Unmanaged Consumers Confirmed'),
+        )
+        CA_ROLLOVER_EMERGENCY_REMOVAL = 'CA_ROLLOVER_EMERGENCY_REMOVAL', _('CA Rollover Emergency Removal')
         DOMAIN_CREATED = 'DOMAIN_CREATED', _('Domain Created')
         DOMAIN_DELETED = 'DOMAIN_DELETED', _('Domain Deleted')
         TLS_CERTIFICATE_CHANGED = 'TLS_CERTIFICATE_CHANGED', _('TLS Certificate Changed')

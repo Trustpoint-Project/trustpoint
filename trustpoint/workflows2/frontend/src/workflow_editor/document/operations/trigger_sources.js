@@ -1,6 +1,14 @@
 import { getTrigger, getTriggerSources, parseRoot, stringifyRoot } from '../yaml_document.js';
 
-const SOURCE_LIST_KEYS = new Set(['ca_ids', 'domain_ids', 'device_ids']);
+const SOURCE_LIST_KEYS = new Set([
+  'ca_ids',
+  'domain_ids',
+  'device_ids',
+  'user_ids',
+  'role_ids',
+  'organization_ids',
+  'tls_ids',
+]);
 
 function ensureSourceShape(sources) {
   if (typeof sources.trustpoint !== 'boolean') {

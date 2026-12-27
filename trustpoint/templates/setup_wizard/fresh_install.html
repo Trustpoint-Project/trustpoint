@@ -42,32 +42,19 @@
         </button>
     </form>
 
-    <div
-        class="theme-toggle theme-toggle-icon"
-        role="button"
-        tabindex="0"
+    <button
+        type="button"
+        class="theme-toggle"
         aria-label="{% trans 'Change theme' %}"
+        title="{% trans 'Change theme' %}"
     >
-        <svg
-            class="bi theme-icon dark-only"
-            width="20"
-            height="20"
-            fill="currentColor"
-            aria-hidden="true"
-        >
+        <svg class="bi theme-icon dark-only" width="20" height="20" fill="currentColor" aria-hidden="true">
             <use href="{% static 'img/icons.svg' %}#icon-sun-fill"></use>
         </svg>
-
-        <svg
-            class="bi theme-icon light-only"
-            width="20"
-            height="20"
-            fill="currentColor"
-            aria-hidden="true"
-        >
+        <svg class="bi theme-icon light-only" width="20" height="20" fill="currentColor" aria-hidden="true">
             <use href="{% static 'img/icons.svg' %}#icon-night"></use>
         </svg>
-    </div>
+    </button>
 {% endblock header_actions %}
 
 

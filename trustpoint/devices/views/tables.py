@@ -202,6 +202,7 @@ class AbstractDeviceTableView(
         filter_keys = {
             'common_name',
             'domain',
+            'unassigned',
             'serial_number',
             'created_at_from',
             'created_at_to',
@@ -294,25 +295,11 @@ class AbstractDeviceTableView(
         )
 
     def _get_clm_button_html(self, record: DeviceModel) -> SafeString:
-        """Gets the HTML for the CLM button in the devices table.
-
-        Args:
-            record: The corresponding DeviceModel.
-
-        Returns:
-            The HTML of the hyperlink for the CLM button.
-        """
-        if record.device_type == DeviceModel.DeviceType.OPC_UA_GDS_PUSH:
-            clm_url = reverse('devices:opc_ua_gds_push_certificate_lifecycle_management', kwargs={'pk': record.pk})
-        elif record.device_type == DeviceModel.DeviceType.AGENT_ONE_TO_ONE:
-            clm_url = reverse('devices:devices_certificate_lifecycle_management', kwargs={'pk': record.pk})
-        else:
-            clm_url = reverse(
-                f'{self.page_category}:{self.page_name}_certificate_lifecycle_management', kwargs={'pk': record.pk}
-            )
-
+        """Gets the HTML for the Manage button in the devices table."""
         return format_html(
-            '<a href="{}" class="btn btn-primary tp-table-btn w-100">{}</a>', clm_url, gettext_lazy('Manage')
+            '<a href="{}" class="btn btn-outline-secondary tp-table-btn">{}</a>',
+            reverse('home:device', kwargs={'pk': record.pk}),
+            gettext_lazy('Manage'),
         )
 
     def _get_pki_protocols(self, record: DeviceModel) -> str:

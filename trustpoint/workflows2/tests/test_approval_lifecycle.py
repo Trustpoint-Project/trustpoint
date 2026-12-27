@@ -12,6 +12,7 @@ from django.utils import timezone
 
 from workflows2.compiler.compiler import compile_workflow_yaml
 from workflows2.engine.executor import WorkflowExecutor
+from workflows2.integrations import approvals as approval_integrations
 from workflows2.models import Workflow2Approval, Workflow2Definition, Workflow2Instance, Workflow2Run
 from workflows2.services.request_decision import Workflow2RequestDecision, resolve_request_decision
 from workflows2.services.runtime import WorkflowRuntimeService, expire_pending_approvals
@@ -94,6 +95,40 @@ class ApprovalLifecycleTests(TestCase):
         )
 
         expire_pending_approvals()
+
+        approval.refresh_from_db()
+        assert approval.status == Workflow2Approval.STATUS_EXPIRED
+
+    def test_approval_timeout_schedule_is_installed_and_sweeps_due_rows(self) -> None:
+        """Django-Q runs the recurring sweep even when no approval page is opened."""
+        from django.apps import apps
+        from django_q.models import Schedule
+
+        approval_integrations.restore_approval_expiry_schedule(
+            apps.get_app_config('workflows2'),
+            apps=apps,
+        )
+        scheduled = Schedule.objects.get(name=approval_integrations.SCHEDULE_NAME)
+        assert scheduled.func == 'workflows2.integrations.approvals.expire_due_approvals'
+        assert scheduled.schedule_type == Schedule.MINUTES
+        assert scheduled.minutes == 1
+        assert scheduled.repeats == -1
+
+        definition = _definition()
+        instance = Workflow2Instance.objects.create(
+            definition=definition,
+            event_json={},
+            status=Workflow2Instance.STATUS_AWAITING,
+            current_step='review',
+        )
+        approval = Workflow2Approval.objects.create(
+            instance=instance,
+            step_id='review',
+            status=Workflow2Approval.STATUS_PENDING,
+            expires_at=timezone.now() - timedelta(seconds=1),
+        )
+
+        approval_integrations.expire_due_approvals()
 
         approval.refresh_from_db()
         assert approval.status == Workflow2Approval.STATUS_EXPIRED

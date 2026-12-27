@@ -142,6 +142,57 @@ class TestCLMContextUrls:
             kwargs={'pk': device.pk, 'profile_id': device.domain.get_domain_credential_profile().pk},
         )
 
+    @pytest.mark.usefixtures('cert_profile_instance')
+    def test_clm_domain_credential_link_requires_target_permissions(
+        self,
+        client: Client,
+        django_user_model: Any,
+        device_instance_onboarding: dict[str, Any],
+        domain_instance: dict[str, Any],
+    ) -> None:
+        """A manage-only viewer sees no domain credential button that would return 403."""
+        from django.contrib.auth.models import Group
+        from onboarding.models import OnboardingConfigModel, OnboardingPkiProtocol, OnboardingProtocol
+
+        role = Group.objects.create(name='CLM viewer')
+        role.permissions.add(Permission.objects.get(codename='manage_devices'))
+        user = django_user_model.objects.create_user(username='clm-viewer', role=role)
+        client.force_login(user)
+
+        manual_device = device_instance_onboarding['device']
+        est_config = OnboardingConfigModel(
+            onboarding_protocol=OnboardingProtocol.EST_USERNAME_PASSWORD, est_password='test_password_12345'
+        )
+        est_config.set_pki_protocols([OnboardingPkiProtocol.EST])
+        est_config.full_clean()
+        est_config.save()
+        est_device = DeviceModel.objects.create(
+            common_name='clm-est-device',
+            domain=domain_instance['domain'],
+            onboarding_config=est_config,
+        )
+        manual_clm = reverse('devices:devices_certificate_lifecycle_management', kwargs={'pk': manual_device.pk})
+        est_clm = reverse('devices:devices_certificate_lifecycle_management', kwargs={'pk': est_device.pk})
+
+        assert client.get(manual_clm).context['issue_domain_cred_onboarding_url'] == ''
+        assert client.get(est_clm).context['issue_domain_cred_onboarding_url'] == ''
+
+        user.user_permissions.add(Permission.objects.get(codename='issue_certificates'))
+        assert client.get(manual_clm).context['issue_domain_cred_onboarding_url'] == reverse(
+            'devices:devices_certificate_lifecycle_management_choose_domain_credential_issuance_method',
+            kwargs={'pk': manual_device.pk, 'profile_id': manual_device.domain.get_domain_credential_profile().pk},
+        )
+        assert client.get(est_clm).context['issue_domain_cred_onboarding_url'] == ''
+
+        user.user_permissions.add(Permission.objects.get(codename='view_help_pages'))
+        assert client.get(est_clm).context['issue_domain_cred_onboarding_url'] == ''
+
+        user.user_permissions.add(Permission.objects.get(codename='download_credentials'))
+        assert client.get(est_clm).context['issue_domain_cred_onboarding_url'] == reverse(
+            'devices:devices_certificate_lifecycle_management_issue_domain_credential_est_username_password',
+            kwargs={'pk': est_device.pk},
+        )
+
 
 @pytest.mark.django_db
 class TestDeviceViewSetAPI:

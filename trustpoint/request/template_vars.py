@@ -16,11 +16,13 @@ from pki.models.ca_rollover import CaRolloverState
 from pki.models.truststore import ActiveTrustpointTlsServerCredentialModel
 from pki.services.ca_rollover import CaRolloverService
 from pki.util.crl_urls import CRL_PLACEHOLDER, validate_crl_url
+from pki.util.spiffe import parse_spiffe_id, validate_path
 from trustpoint.logger import LoggerMixin
 
 if TYPE_CHECKING:
     from devices.models import DeviceModel
     from pki.models.domain import DomainModel
+    from pki.models.spiffe import SpiffeIdentityAssignmentModel
     from request.request_context import BaseRequestContext
 
 _TEMPLATE_VAR_RE = re.compile(r'\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}')
@@ -35,6 +37,7 @@ class TemplateVariableResolver(LoggerMixin):
         cls,
         device: DeviceModel | None = None,
         domain: DomainModel | None = None,
+        spiffe_assignment: SpiffeIdentityAssignmentModel | None = None,
     ) -> dict[str, str]:
         """Build a mapping of template variable names to their resolved string values."""
         variables: dict[str, str] = {
@@ -52,6 +55,9 @@ class TemplateVariableResolver(LoggerMixin):
             'domain.country': '',
             'domain.state': '',
             'domain.locality': '',
+            'assignment.path': '',
+            'assignment.trust_domain': '',
+            'assignment.spiffe_id': '',
         }
 
         now = datetime.now(UTC)
@@ -81,12 +87,21 @@ class TemplateVariableResolver(LoggerMixin):
                 variables['domain.state'] = domain.organization.state
                 variables['domain.locality'] = domain.organization.locality
 
+        if spiffe_assignment is not None:
+            variables['assignment.path'] = spiffe_assignment.path
+            variables['assignment.trust_domain'] = spiffe_assignment.trust_domain
+            variables['assignment.spiffe_id'] = spiffe_assignment.spiffe_id
+
         return variables
 
     @classmethod
     def _build_variable_map(cls, context: BaseRequestContext) -> dict[str, str]:
         """Build a variable map from a request context."""
-        return cls.build_variable_map_from_models(device=context.device, domain=context.domain)
+        return cls.build_variable_map_from_models(
+            device=context.device,
+            domain=context.domain,
+            spiffe_assignment=getattr(context, 'spiffe_assignment', None),
+        )
 
     @classmethod
     def _resolve_string(cls, value: str, variables: dict[str, str]) -> str:
@@ -142,15 +157,22 @@ class TemplateVariableResolver(LoggerMixin):
     @staticmethod
     def _validate_spiffe_template(template: str, uri: str, variables: dict[str, str]) -> None:
         # A substituted value must stay within its original URI component.
-        if any(not _SPIFFE_SEGMENT_RE.fullmatch(variables.get(key, '')) for key in _TEMPLATE_VAR_RE.findall(template)):
-            msg = 'SPIFFE URI template variables must resolve to non-empty names.'
-            raise ValueError(msg)
-        authority, *path = uri.removeprefix('spiffe://').split('/')
-        if not re.fullmatch(r'[a-z0-9._-]{1,255}', authority) or any(
-            segment in {'.', '..'} or not _SPIFFE_SEGMENT_RE.fullmatch(segment) for segment in path
-        ):
+        for key in _TEMPLATE_VAR_RE.findall(template):
+            value = variables.get(key, '')
+            if key == 'assignment.path':
+                try:
+                    validate_path(value)
+                except ValueError as exc:
+                    msg = 'SPIFFE URI template variables must resolve to non-empty names.'
+                    raise ValueError(msg) from exc
+            elif not _SPIFFE_SEGMENT_RE.fullmatch(value):
+                msg = 'SPIFFE URI template variables must resolve to non-empty names.'
+                raise ValueError(msg)
+        try:
+            parse_spiffe_id(uri)
+        except ValueError as exc:
             msg = 'The SPIFFE URI template resolved to an invalid trust domain or path.'
-            raise ValueError(msg)
+            raise ValueError(msg) from exc
 
     @classmethod
     def resolve_fixed_uri_sans(cls, profile: dict[str, Any], context: BaseRequestContext) -> None:
@@ -189,9 +211,12 @@ class TemplateVariableResolver(LoggerMixin):
 def build_variable_map_from_models(
     device: DeviceModel | None = None,
     domain: DomainModel | None = None,
+    spiffe_assignment: SpiffeIdentityAssignmentModel | None = None,
 ) -> dict[str, str]:
     """Build a mapping of template variable names to their resolved string values."""
-    return TemplateVariableResolver.build_variable_map_from_models(device=device, domain=domain)
+    return TemplateVariableResolver.build_variable_map_from_models(
+        device=device, domain=domain, spiffe_assignment=spiffe_assignment
+    )
 
 
 def resolve_string(value: str, variables: dict[str, str]) -> str:

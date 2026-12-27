@@ -61,6 +61,7 @@ from trustpoint.logger import LoggerMixin
 from trustpoint.page_context import PageContextMixin
 from trustpoint.views.base import UserPermissionRequiredMixin
 from users.permissions import AppPermissions
+from workflows2.integrations.management import emit_security_changed, emit_settings_toggle
 from workflows2.models import Workflow2WorkerHeartbeat
 
 if TYPE_CHECKING:
@@ -517,6 +518,7 @@ class SettingsTabView(UserPermissionRequiredMixin, TemplateView):
                 saved = form.save()
                 if saved.enabled != before['enabled']:
                     event = 'mcp.server.enabled' if saved.enabled else 'mcp.server.disabled'
+                    emit_settings_toggle('mcp', enabled=saved.enabled, actor=request.user)
                 else:
                     event = 'mcp.configuration.updated'
                 record_mcp_event(
@@ -732,6 +734,13 @@ class SecuritySettingsView(UserPermissionRequiredMixin, SettingsFormViewMixin[Se
                     self.logger.info('Auto-generated PKI disabled')
 
             form.save()
+            if form.changed_data:
+                emit_security_changed(
+                    previous_mode=getattr(old_conf, 'security_mode', None) if old_conf else None,
+                    new_mode=getattr(form.instance, 'security_mode', None),
+                    changed_fields=list(form.changed_data),
+                    actor=self.request.user if self.request.user.is_authenticated else None,
+                )
 
             if 'security_mode' in form.changed_data:
                 old_value = getattr(old_conf, 'security_mode', None) if old_conf else None
@@ -858,6 +867,8 @@ class NotificationSettingsView(UserPermissionRequiredMixin, SettingsFormViewMixi
         form.save()
         notification_config.refresh_from_db()
         cleaned_enabled = notification_config.enabled
+        if cleaned_enabled != bool(was_enabled):
+            emit_settings_toggle('notifications', enabled=cleaned_enabled, actor=self.request.user)
         record_operational_settings_change(
             target=notification_config,
             actor=self.request.user if self.request.user.is_authenticated else None,
@@ -956,7 +967,10 @@ class MetricsSettingsView(UserPermissionRequiredMixin, SettingsFormViewMixin[Pro
         """Save the Prometheus configuration and redirect back to the metrics tab."""
         if not self.request.user.has_perm(AppPermissions.MANAGE_SYSTEM_CONFIGURATION):
             raise PermissionDenied
+        was_enabled = bool(PrometheusConfig.get().enabled)
         form.save()
+        if bool(form.instance.enabled) != was_enabled:
+            emit_settings_toggle('metrics', enabled=form.instance.enabled, actor=self.request.user)
         messages.success(self.request, _('Prometheus configuration saved successfully.'))
         return redirect(self.get_success_url())
 

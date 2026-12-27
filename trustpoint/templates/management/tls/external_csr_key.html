@@ -1,7 +1,7 @@
-{% extends 'trustpoint/base.html' %}
+{% extends "management/base.html" %}
 {% load i18n crispy_forms_filters %}
 
-{% block content %}
+{% block canvas %}
 <div class="card">
     <div class="card-header">
         <h1 class="mb-1">{% trans 'Add New TLS Certificate' %}</h1>
@@ -44,4 +44,4 @@
         </button>
     </div>
 </div>
-{% endblock content %}
+{% endblock canvas %}

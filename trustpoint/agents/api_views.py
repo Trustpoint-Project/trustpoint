@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import re
 import urllib.parse
 import uuid
@@ -13,13 +14,14 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from cryptography import x509
+from django.conf import settings
 from django.db import transaction
 from django.db.models import DurationField, ExpressionWrapper, F, IntegerField, Q, Value
 from django.db.models.functions import Cast, Coalesce
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.extensions import OpenApiAuthenticationExtension
-from drf_spectacular.utils import OpenApiExample, OpenApiResponse, extend_schema
+from drf_spectacular.utils import OpenApiExample, OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.decorators import action
@@ -34,6 +36,7 @@ from agents.security import AgentSecurity
 from devices.models import DeviceModel
 from devices.views.device_api import CanManageDevices
 from management.models import AuditLog
+from pki.util.spiffe import SPIFFE_ID_MAX_LENGTH, validate_trust_domain
 from request.request_validator.http_req import TrustedProxyHeadersValidation
 from trustpoint.logger import LoggerMixin
 
@@ -67,6 +70,49 @@ class AgentCertificateAuthenticationScheme(OpenApiAuthenticationExtension):  # t
 
 _SECRET_PLACEHOLDER = re.compile(r'\{\{\s*secret:([A-Za-z0-9_.-]+)\s*\}\}')
 _PLACEHOLDER = re.compile(r'\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}')
+_FINGERPRINT_RE = re.compile(r'[0-9A-Fa-f]{64}')
+
+
+def _resolve_success(
+    profile: AgentAssignedProfile,
+    data: dict[str, Any],
+    *,
+    success: bool,
+    error_message: str,
+) -> tuple[bool, str]:
+    if not success:
+        return False, error_message
+    if data.get('reload_verified') is False:
+        return False, 'Job success cannot be recorded when reload verification failed.'
+    observed_error = _validate_observed_success(profile, data)
+    if observed_error is None:
+        return True, ''
+    return False, observed_error
+
+
+def _validate_observed_success(profile: AgentAssignedProfile, data: dict[str, Any]) -> str | None:
+    """Return an error when a reported success does not match the issued certificate."""
+    certificate = profile.latest_issued_certificate()
+    if certificate is None:
+        required = profile.workflow_definition.certificate_profile_name() == 'spiffe_x509_svid'
+        return 'No issued SPIFFE certificate found for this device and profile.' if required else None
+    x509_certificate = certificate.get_certificate_serializer().as_crypto()
+    try:
+        san = x509_certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        uris = san.get_values_for_type(x509.UniformResourceIdentifier)
+    except x509.ExtensionNotFound:
+        uris = []
+    if not any(uri.lower().startswith('spiffe:') for uri in uris):
+        return None
+    fingerprint = str(data.get('observed_certificate_sha256', '')).strip().upper()
+    observed_id = str(data.get('observed_spiffe_id', '')).strip()
+    if not fingerprint or not observed_id:
+        return 'SPIFFE job success requires observed_certificate_sha256 and observed_spiffe_id.'
+    if fingerprint != certificate.sha256_fingerprint.upper():
+        return 'Observed certificate fingerprint does not match the issued certificate.'
+    if len(uris) != 1 or observed_id != uris[0]:
+        return 'Observed SPIFFE ID does not match the issued certificate.'
+    return None
 
 
 def _parse_client_cert(request: Request) -> x509.Certificate | None:
@@ -178,6 +224,32 @@ def _resolve_secrets(value: Any, secrets: dict[str, str]) -> Any:
     )
 
 
+def _resolve_spiffe_profile(
+    agent: TrustpointAgent,
+    profile: dict[str, Any],
+    cert_profile: str,
+    mapping: dict[str, Any],
+) -> None:
+    """Add resolved SPIFFE delivery settings when the profile or domain uses SPIFFE."""
+    domain_name = str(mapping.get('domain', ''))
+    bundle_url = str(mapping.get('bundle_url', ''))
+    credential_folder = str(mapping.get('credential_folder', ''))
+    spiffe_enabled = bool(
+        (agent.device is not None and agent.device.domain is not None and agent.device.domain.spiffe_enabled)
+        or cert_profile in {'spiffe_x509_svid', 'margo_wfm', 'margo_wfm_client'}
+        or isinstance(profile.get('spiffe'), dict)
+    )
+    if not spiffe_enabled or not domain_name:
+        return
+    raw_spiffe = profile.get('spiffe')
+    resolved_spiffe = _resolve_named_placeholders(raw_spiffe if isinstance(raw_spiffe, dict) else {}, mapping)
+    resolved_spiffe.setdefault('trust_domain', domain_name)
+    resolved_spiffe.setdefault('credential_folder', credential_folder)
+    if bundle_url:
+        resolved_spiffe.setdefault('bundle_url', bundle_url)
+    profile['spiffe'] = resolved_spiffe
+
+
 def _build_resolved_profile(  # noqa: C901, PLR0912 - one pass over the profile's known fields.
     agent: TrustpointAgent,
     raw_profile: dict[str, Any],
@@ -231,12 +303,20 @@ def _build_resolved_profile(  # noqa: C901, PLR0912 - one pass over the profile'
             cert_req.pop(key, None)
 
     domain_name = agent.device.domain.unique_name if agent.device and agent.device.domain else ''
+    credential_folder = f'{agent.os_path}/spiffe/{cert_profile}-{assigned_profile.pk}'
+    origin = str(getattr(settings, 'TRUSTPOINT_PUBLIC_ORIGIN', '') or '').rstrip('/')
+    bundle_url = ''
+    if origin and domain_name and agent.device and agent.device.domain and agent.device.domain.spiffe_bundle_enabled:
+        bundle_url = f'{origin}/.well-known/spiffe/{domain_name}/bundle.json'
     mapping = {
         'os_path': agent.os_path,
         'certificate_profile': cert_profile,
         'profile_id': assigned_profile.pk,
         'agent_id': agent.agent_id,
         'domain': domain_name,
+        'trust_domain': domain_name,
+        'bundle_url': bundle_url,
+        'credential_folder': credential_folder,
     }
     if isinstance(cert_req.get('url'), str) and '{{' in cert_req['url']:
         cert_req.pop('url', None)
@@ -248,6 +328,8 @@ def _build_resolved_profile(  # noqa: C901, PLR0912 - one pass over the profile'
         profile['local_storage'] = {
             key: value for key, value in resolved_storage.items() if not (isinstance(value, str) and '{{' in value)
         }
+
+    _resolve_spiffe_profile(agent, profile, cert_profile, mapping)
 
     workflow_definition = getattr(assigned_profile, 'workflow_definition', None)
     secrets = getattr(workflow_definition, 'secrets', None) if workflow_definition is not None else None
@@ -323,6 +405,57 @@ class AgentJobsResponseSerializer(serializers.Serializer):  # type: ignore[type-
     )
 
 
+def _validate_sequences(value: object) -> None:
+    if not isinstance(value, dict):
+        msg = 'Expected a mapping of trust domains to sequences.'
+        raise serializers.ValidationError(msg)
+    for domain, sequence in value.items():
+        try:
+            validate_trust_domain(domain)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+        if not isinstance(sequence, int) or isinstance(sequence, bool) or sequence < 0:
+            msg = 'Bundle sequences must be non-negative integers.'
+            raise serializers.ValidationError(msg)
+
+
+@transaction.atomic
+def _merge_bundle_sequences(agent: TrustpointAgent, reports: dict[int, dict[str, int]]) -> None:
+    """Merge reports under row locks, keeping other domains and avoiding unchanged writes."""
+    assignments = (
+        AgentAssignedProfile.objects.select_for_update()
+        .filter(agent=agent, pk__in=reports)
+        .only('last_trust_bundle_sequences')
+        .order_by('pk')
+    )
+    changed = []
+    for assignment in assignments:
+        merged = {**assignment.last_trust_bundle_sequences, **reports[assignment.pk]}
+        if merged != assignment.last_trust_bundle_sequences:
+            assignment.last_trust_bundle_sequences = merged
+            changed.append(assignment)
+    if changed:
+        AgentAssignedProfile.objects.bulk_update(changed, ['last_trust_bundle_sequences'])
+
+
+def _record_reported_bundle_sequences(request: Request, agent: TrustpointAgent) -> None:
+    """Only credit the assignments whose folders the agent actually refreshed."""
+    raw = getattr(request, 'query_params', {}).get('bundle_sequences')
+    if not raw:
+        return
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, TypeError) as exc:
+        msg = 'Invalid bundle_sequences JSON.'
+        raise serializers.ValidationError(msg) from exc
+    if not isinstance(parsed, dict) or any(not re.fullmatch(r'[1-9][0-9]{0,17}', key) for key in parsed):
+        msg = 'bundle_sequences must map assignment IDs to trust domain sequences.'
+        raise serializers.ValidationError(msg)
+    for sequences in parsed.values():
+        _validate_sequences(sequences)
+    _merge_bundle_sequences(agent, {int(key): value for key, value in parsed.items()})
+
+
 @extend_schema(tags=['Agents'])
 class AgentJobsView(LoggerMixin, APIView):
     """Return the list of pending renewal jobs for the authenticated agent."""
@@ -332,6 +465,12 @@ class AgentJobsView(LoggerMixin, APIView):
 
     @extend_schema(
         summary='Poll for pending certificate-renewal jobs',
+        parameters=[
+            OpenApiParameter(
+                'bundle_sequences',
+                description='Installed sequences by assignment ID as JSON, e.g. {"42":{"plant.example":3}}.',
+            )
+        ],
         description=(
             'Returns all enabled AgentAssignedProfile records that are due for renewal '
             '(next_certificate_update ≤ now).  The agent authenticates with its '
@@ -388,6 +527,7 @@ class AgentJobsView(LoggerMixin, APIView):
         agent: TrustpointAgent = request.user  # type: ignore[assignment]
 
         TrustpointAgent.objects.filter(pk=agent.pk).update(last_seen_at=timezone.now())
+        _record_reported_bundle_sequences(request, agent)
 
         now = timezone.now()
 
@@ -512,6 +652,40 @@ class AgentJobResultRequestSerializer(serializers.Serializer):  # type: ignore[t
         allow_null=True,
         help_text='Claim token returned by the jobs endpoint. Required; the result is refused without it.',
     )
+    observed_certificate_sha256 = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default='',
+        max_length=64,
+        help_text='SHA-256 fingerprint of the installed or served certificate.',
+    )
+    observed_spiffe_id = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default='',
+        max_length=SPIFFE_ID_MAX_LENGTH,
+        help_text='SPIFFE ID from the installed or served certificate.',
+    )
+    reload_verified = serializers.BooleanField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text='Whether the service serves the renewed certificate. Leave unset if the reload was not checked.',
+    )
+    trust_bundle_sequences = serializers.DictField(
+        required=False,
+        default=dict,
+        validators=[_validate_sequences],
+        help_text='Installed trust bundle sequence per trust domain.',
+    )
+
+    def validate_observed_certificate_sha256(self, value: str) -> str:
+        """Normalize and validate a SHA-256 fingerprint when supplied."""
+        normalized = value.strip().upper()
+        if normalized and not _FINGERPRINT_RE.fullmatch(normalized):
+            msg = 'observed_certificate_sha256 must be 64 hexadecimal characters.'
+            raise serializers.ValidationError(msg)
+        return normalized
 
 
 class AgentJobResultResponseSerializer(serializers.Serializer):  # type: ignore[type-arg]
@@ -585,6 +759,7 @@ class AgentJobResultView(LoggerMixin, APIView):
             ),
         ],
     )
+    @transaction.atomic
     def post(self, request: Request) -> Response:  # noqa: PLR0911 - explicit HTTP error responses.
         """Process a job result posted by the authenticated agent."""
         if not AgentSecurity.is_agent_protocol_permitted():
@@ -605,6 +780,10 @@ class AgentJobResultView(LoggerMixin, APIView):
         success: bool = serializer.validated_data['success']
         error_message: str = serializer.validated_data.get('error_message', '')
         job_token = serializer.validated_data.get('job_token')
+        observed_fingerprint: str = serializer.validated_data.get('observed_certificate_sha256', '')
+        observed_spiffe_id: str = serializer.validated_data.get('observed_spiffe_id', '')
+        reload_verified = serializer.validated_data.get('reload_verified')
+        trust_bundle_sequences: dict[str, int] = serializer.validated_data.get('trust_bundle_sequences', {})
 
         profile: AgentAssignedProfile | None = (
             AgentAssignedProfile.objects.filter(pk=profile_id)
@@ -642,12 +821,21 @@ class AgentJobResultView(LoggerMixin, APIView):
                 status=status.HTTP_409_CONFLICT,
             )
 
+        success, error_message = _resolve_success(
+            profile,
+            serializer.validated_data,
+            success=success,
+            error_message=error_message,
+        )
         now = timezone.now()
         if success:
             profile.last_certificate_update = now
             profile.last_attempt_at = now
             profile.last_error = ''
             profile.failure_count = 0
+            profile.last_observed_certificate_fingerprint = observed_fingerprint
+            profile.last_observed_spiffe_id = observed_spiffe_id
+            profile.last_reload_verified = reload_verified
             next_update = next_update_after_success(profile, now)
             profile.next_certificate_update_scheduled = next_update
         else:
@@ -662,6 +850,9 @@ class AgentJobResultView(LoggerMixin, APIView):
             last_attempt_at=profile.last_attempt_at,
             last_error=profile.last_error,
             failure_count=profile.failure_count,
+            last_observed_certificate_fingerprint=profile.last_observed_certificate_fingerprint,
+            last_observed_spiffe_id=profile.last_observed_spiffe_id,
+            last_reload_verified=profile.last_reload_verified,
             next_certificate_update_scheduled=profile.next_certificate_update_scheduled,
             claimed_at=None,
             claim_token=None,
@@ -673,6 +864,8 @@ class AgentJobResultView(LoggerMixin, APIView):
             )
 
         if success:
+            if trust_bundle_sequences:
+                _merge_bundle_sequences(agent, {profile.pk: trust_bundle_sequences})
             self.logger.info(
                 'Agent %s: profile %d (%s) completed successfully at %s, next update: %s',
                 agent.agent_id,
@@ -727,6 +920,10 @@ class AgentAssignedProfileSerializer(serializers.ModelSerializer[AgentAssignedPr
             'last_attempt_at',
             'last_error',
             'failure_count',
+            'last_observed_certificate_fingerprint',
+            'last_observed_spiffe_id',
+            'last_trust_bundle_sequences',
+            'last_reload_verified',
             'created_at',
             'updated_at',
         )

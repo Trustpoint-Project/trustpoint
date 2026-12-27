@@ -1,0 +1,11 @@
+{% load i18n %}
+    {% if request.GET.via == 'issuer' and perms.users.manage_domains and perms.users.manage_cas and device.domain.issuing_ca_id %}
+        <a href="{% url 'home:authorities' 'issuing' %}">{% translate 'Issuing CAs' %}</a>
+        <a href="{% url 'home:authority' device.domain.issuing_ca_id %}">{{ device.domain.issuing_ca.unique_name }}</a>
+        <a href="{% url 'home:domain' device.domain_id %}?via=issuer">{{ device.domain.unique_name }}</a>
+    {% elif request.GET.via == 'domain' and device.domain_id and perms.users.manage_domains %}
+        <a href="{% url 'home:domains' %}">{% translate 'Domains' %}</a>
+        <a href="{% url 'home:domain' device.domain_id %}">{{ device.domain.unique_name }}</a>
+    {% else %}
+        <a href="{% url 'home:devices' %}">{% translate 'All devices' %}</a>
+    {% endif %}

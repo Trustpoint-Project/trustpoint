@@ -22,7 +22,6 @@ from django.views import View
 from django.views.generic import ListView
 
 from devices.filters import DeviceFilter
-from devices.models import DeviceModel
 from devices.presentation import DeviceHealthPresentationMixin, onboarding_progress
 from management.models import NotificationModel
 from management.security_change_audit import security_change
@@ -38,6 +37,8 @@ if TYPE_CHECKING:
     from django.db.models import QuerySet
     from django.http import HttpRequest, HttpResponse, HttpResponseBase
     from django.utils.safestring import SafeString
+
+    from devices.models import DeviceModel
 
 
 class SimplifiedDomainOverviewView(DeviceHealthPresentationMixin, ContextDataMixin, ListView[DomainModel]):
@@ -103,7 +104,6 @@ class SimplifiedDomainOverviewView(DeviceHealthPresentationMixin, ContextDataMix
                 [
                     self.request.GET.get('common_name'),
                     self.request.GET.get('serial_number'),
-                    self.request.GET.get('domain'),
                     self.request.GET.get('enrollment_state'),
                     self.request.GET.get('domain_credential_state'),
                     self.request.GET.get('application_certificate_state'),
@@ -171,13 +171,10 @@ class SimplifiedDomainOverviewView(DeviceHealthPresentationMixin, ContextDataMix
 
     def _get_clm_button_html(self, record: DeviceModel) -> SafeString:
         """Gets the HTML for the CLM button in the devices table."""
-        if record.device_type == DeviceModel.DeviceType.OPC_UA_GDS_PUSH:
-            clm_url = reverse('devices:opc_ua_gds_push_certificate_lifecycle_management', kwargs={'pk': record.pk})
-        else:
-            clm_url = reverse('devices:devices_certificate_lifecycle_management', kwargs={'pk': record.pk})
+        clm_url = reverse('home:device', kwargs={'pk': record.pk})
 
         return format_html(
-            '<a href="{}" class="btn btn-primary tp-table-btn w-100">{}</a>', clm_url, gettext_lazy('Manage')
+            '<a href="{}" class="btn btn-outline-secondary tp-table-btn">{}</a>', clm_url, gettext_lazy('Manage')
         )
 
     def dispatch(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:

@@ -8,6 +8,7 @@ import asyncio
 import base64
 import uuid
 from collections.abc import Callable
+from functools import cached_property
 from typing import Any, cast
 
 from cryptography import x509
@@ -32,6 +33,7 @@ from devices.forms import (
 from devices.models import (
     DeviceModel,
 )
+from devices.presentation import can_view_secret_help
 from devices.secrets import retire_onboarding_secrets
 from onboarding.models import (
     NoOnboardingPkiProtocol,
@@ -45,8 +47,10 @@ from pki.models import IssuedCredentialModel
 from pki.models.ca import CaModel
 from pki.models.cert_profile import CertificateProfileModel
 from pki.models.domain import DomainAllowedCertificateProfileModel
+from pki.models.spiffe import SpiffeIdentityAssignmentModel
 from pki.models.truststore import TruststoreModel, TruststoreOrderModel
 from pki.services.csr import csr_to_request
+from pki.services.spiffe import find_spiffe_assignment
 from request.authorization import ManualAuthorization
 from request.operation_processor.issue_cred import CredentialIssueProcessor
 from request.request_context import ManualCredentialRequestContext, ManualIssuanceMethod
@@ -57,7 +61,7 @@ from trustpoint.page_context import (
     DEVICES_PAGE_DEVICES_SUBCATEGORY,
     PageContextMixin,
 )
-from trustpoint.views.base import UserPermissionRequiredMixin
+from trustpoint.views.base import UserPermissionRequiredMixin, safe_next_url
 from users.permissions import AppPermissions
 
 DeviceWithoutDomainErrorMsg = gettext_lazy('Device does not have an associated domain.')
@@ -140,8 +144,9 @@ class AbstractNoOnboardingIssueNewApplicationCredentialView(
             The context data for the view.
         """
         context = super().get_context_data(**kwargs)
-        context['clm_url'] = f'{self.page_category}:{self.page_name}_certificate_lifecycle_management'
-        context['heading'] = 'Issue New Application Credential'
+        context['clm_url'] = 'home:device'
+        context['next_url'] = safe_next_url(self.request)
+        context['heading'] = gettext_lazy('Issue New Application Credential')
         sections = []
 
         if not self.object.no_onboarding_config:
@@ -184,9 +189,8 @@ class AbstractNoOnboardingIssueNewApplicationCredentialView(
                 'heading': gettext_lazy('Manual Issuance'),
                 'group': gettext_lazy('Manual'),
                 'description': gettext_lazy(
-                    'This option will allow you to issue a new domain credential on the Trustpoint. '
-                    'The domain credential can then be downloaded for manual injection into the device, '
-                    'e.g., using a USB-stick.'
+                    'Choose an application certificate profile, then generate a key pair in Trustpoint '
+                    'or submit an existing certificate signing request.'
                 ),
                 'protocol': 'manual',
                 'enabled': self.object.no_onboarding_config.has_pki_protocol(NoOnboardingPkiProtocol.MANUAL),
@@ -248,12 +252,16 @@ class AbstractNoOnboardingIssueNewApplicationCredentialView(
                 'url': f'{self.page_category}:{self.page_name}_no_onboarding_est_webui_help',
             },
         )
+        if not can_view_secret_help(self.request):
+            sections = [section for section in sections if section['protocol'] == 'manual']
         context['sections'] = sections
 
         return context
 
     def _get_redirect_url(self) -> HttpResponseRedirect:
-        return redirect(f'{self.page_category}:{self.page_name}_certificate_lifecycle_management', pk=self.object.pk)
+        if next_url := safe_next_url(self.request):
+            return HttpResponseRedirect(next_url)
+        return redirect('home:device', pk=self.object.pk)
 
     def get(self, request: HttpRequest, *_args: Any, **_kwargs: Any) -> HttpResponse:
         """Adds checks if the device is configured for no-onboarding and has a domain set.
@@ -320,6 +328,7 @@ class AbstractSelectCertificateProfileNewApplicationCredentialView(
             The context data for the view.
         """
         context = super().get_context_data(**kwargs)
+        context['next_url'] = safe_next_url(self.request)
 
         domain = self.object.domain
         if not domain:
@@ -365,6 +374,7 @@ class AbstractChooseIssuanceMethodView(UserPermissionRequiredMixin, PageContextM
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         """Add the selected profile and issuance-method URLs to the context."""
         context = super().get_context_data(**kwargs)
+        context['next_url'] = safe_next_url(self.request)
         context['profile'] = self.profile
         context['generated_url'] = (
             f'{self.page_category}:{self.page_name}_certificate_lifecycle_management_issue_profile_credential'
@@ -414,8 +424,9 @@ class AbstractOnboardingIssueNewApplicationCredentialView(
             The context data for the view.
         """
         context = super().get_context_data(**kwargs)
-        context['clm_url'] = f'{self.page_category}:{self.page_name}_certificate_lifecycle_management'
-        context['heading'] = 'Issue New Application Credential'
+        context['clm_url'] = 'home:device'
+        context['next_url'] = safe_next_url(self.request)
+        context['heading'] = gettext_lazy('Issue New Application Credential')
         sections = []
 
         if not self.object.onboarding_config:
@@ -468,7 +479,7 @@ class AbstractOnboardingIssueNewApplicationCredentialView(
             }
         )
 
-        context['sections'] = sections
+        context['sections'] = sections if self.request.user.has_perm(AppPermissions.VIEW_HELP_PAGES) else []
 
         return context
 
@@ -491,25 +502,19 @@ class OpcUaGdsPushOnboardingIssueNewApplicationCredentialView(AbstractOnboarding
         if not self.object.onboarding_config:
             err_msg = gettext_lazy('Device is not configured for onboarding')
             messages.warning(request, err_msg)
-            return redirect(
-                f'{self.page_category}:{self.page_name}_certificate_lifecycle_management', pk=self.object.pk
-            )
+            return redirect('home:device', pk=self.object.pk)
 
         if not self.object.onboarding_config.get_pki_protocols():
             err_msg = gettext_lazy(
                 'All PKI protocols for this device to request application certificates are disabled.'
             )
             messages.warning(request, err_msg)
-            return redirect(
-                f'{self.page_category}:{self.page_name}_certificate_lifecycle_management', pk=self.object.pk
-            )
+            return redirect('home:device', pk=self.object.pk)
 
         if not self.object.domain:
             err_msg = gettext_lazy('No domain is configured for this device.')
             messages.warning(request, err_msg)
-            return redirect(
-                f'{self.page_category}:{self.page_name}_certificate_lifecycle_management', pk=self.object.pk
-            )
+            return redirect('home:device', pk=self.object.pk)
 
         # If CMP or EST are enabled, show the protocol selection page
         if self.object.onboarding_config.has_pki_protocol(
@@ -555,12 +560,14 @@ class AbstractIssueCredentialView[FormClass: forms.Form](
         if 'form' not in kwargs:
             context['form'] = self.form_class(**self.get_form_kwargs())
 
-        context['clm_url'] = f'devices:{self.page_name}_certificate_lifecycle_management'
+        context['clm_url'] = 'home:device'
+        context['next_url'] = safe_next_url(self.request)
+        context['back_url'] = context['next_url'] or reverse(context['clm_url'], kwargs={'pk': self.object.pk})
         return context
 
     def get_success_url(self) -> str:
         """Return to the device after successful issuance."""
-        return reverse(f'devices:{self.page_name}_certificate_lifecycle_management', kwargs={'pk': self.object.pk})
+        return safe_next_url(self.request) or reverse('home:device', kwargs={'pk': self.object.pk})
 
     def get_form_kwargs(self) -> dict[str, Any]:
         """This method adds the concerning device model to the form kwargs and returns them.
@@ -614,7 +621,7 @@ class AbstractIssueCredentialView[FormClass: forms.Form](
             except Exception as e:  # noqa: BLE001
                 messages.error(request, f'Failed to issue {self.friendly_name}: {e}')
                 return HttpResponseRedirect(
-                    reverse(f'devices:{self.page_name}_certificate_lifecycle_management', kwargs={'pk': self.object.pk})
+                    safe_next_url(request) or reverse('home:device', kwargs={'pk': self.object.pk})
                 )
             return HttpResponseRedirect(self.get_success_url())
 
@@ -902,6 +909,11 @@ class AbstractIssueProfileCredentialView(FormErrorMessageMixin, AbstractIssueCre
         """Resolve the profile selected in the issuance URL."""
         return get_object_or_404(CertificateProfileModel, pk=self.kwargs['profile_id'])
 
+    @cached_property
+    def spiffe_assignment(self) -> SpiffeIdentityAssignmentModel | None:
+        """Share the preview lookup within this request. Authorization checks the database again."""
+        return find_spiffe_assignment(self.object, self.profile, self.object.domain)
+
     def get_form_kwargs(self) -> dict[str, Any]:
         """Get form kwargs, including the profile and device/domain for template resolution."""
         kwargs = super().get_form_kwargs()
@@ -909,6 +921,7 @@ class AbstractIssueProfileCredentialView(FormErrorMessageMixin, AbstractIssueCre
         kwargs['profile'] = raw_profile
         kwargs['device'] = self.object
         kwargs['domain'] = self.object.domain
+        kwargs['spiffe_assignment'] = self.spiffe_assignment
         return kwargs
 
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
@@ -916,7 +929,6 @@ class AbstractIssueProfileCredentialView(FormErrorMessageMixin, AbstractIssueCre
         context = super().get_context_data(**kwargs)
         context['profile'] = self.profile
         context['profile_dict'] = self.get_form_kwargs()['profile']
-        context['back_url'] = reverse(context['clm_url'], kwargs={'pk': self.object.pk})
         return context
 
     def form_valid(self, form: forms.Form) -> HttpResponse:

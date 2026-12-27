@@ -129,7 +129,9 @@ def test_rollover_actions_success(view_class: type, service_method: str, success
         response = view_class().post(request(), pk=4, rollover_pk=8)
 
     assert response.status_code == HTTPStatus.FOUND
-    operation.assert_called_once_with(rollover)
+    assert operation.call_args.args == (rollover,)
+    if service_method == 'finalize_rollover':
+        assert operation.call_args.kwargs['emergency_reason'] == ''
     assert success.call_count == 1
     assert success_text in str(success.call_args.args[1]).lower()
 
@@ -157,11 +159,13 @@ def test_rollover_actions_report_service_error(view_class: type, service_method:
 
 
 def test_transition_reports_invalid_state() -> None:
-    """Transition catches invalid state errors from the rollover model."""
+    """Transition reports service gate and state errors to the operator."""
     rollover = Mock()
-    rollover.transition_to_transition.side_effect = ValueError('wrong state')
     with (
         patch('pki.views.ca_rollover.get_object_or_404', return_value=rollover),
+        patch(
+            'pki.views.ca_rollover.CaRolloverService.transition_rollover', side_effect=CaRolloverError('wrong state')
+        ),
         patch('pki.views.ca_rollover.messages.error') as error,
         patch('pki.views.ca_rollover.redirect', return_value=HttpResponse(status=302)),
     ):

@@ -27,6 +27,8 @@ class Workflow2Definition(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
 
     name = models.CharField(max_length=200)
+    # Only topology shortcuts reserve an identity. Hand-authored workflows can share a scope.
+    shortcut_key = models.CharField(max_length=160, null=True, blank=True, unique=True, editable=False)
     enabled = models.BooleanField(default=True)
 
     trigger_on = models.CharField(max_length=100, db_index=True, default='')

@@ -4,11 +4,38 @@
 """Certificate-path validation for upstream-issued device credentials."""
 
 from cryptography import x509
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.x509.general_name import UnsupportedGeneralNameType
 from cryptography.x509.oid import ExtendedKeyUsageOID
 from cryptography.x509.verification import Criticality, ExtensionPolicy, Policy, PolicyBuilder, Store, VerificationError
 
 _MINIMUM_ISSUED_PATH_LENGTH = 2
+
+
+def order_issuer_chain(leaf: x509.Certificate, certificates: list[x509.Certificate]) -> list[x509.Certificate]:
+    """Order chain certificates from the direct issuer upward, preserving unknown extras."""
+    remaining = list(certificates)
+    ordered: list[x509.Certificate] = []
+    current = leaf
+    while remaining:
+        issuer = next((cert for cert in remaining if _is_directly_issued_by(current, cert)), None)
+        if issuer is None:
+            break
+        ordered.append(issuer)
+        remaining.remove(issuer)
+        current = issuer
+    return [*ordered, *remaining]
+
+
+def _is_directly_issued_by(certificate: x509.Certificate, issuer: x509.Certificate) -> bool:
+    """Return whether ``issuer`` directly signed ``certificate``."""
+    if certificate == issuer:
+        return False
+    try:
+        certificate.verify_directly_issued_by(issuer)
+    except (InvalidSignature, TypeError, UnsupportedAlgorithm, ValueError):
+        return False
+    return True
 
 
 def _validate_optional_san(

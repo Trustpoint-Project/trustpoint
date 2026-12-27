@@ -242,6 +242,8 @@ class LocalCaCertificateIssueProcessor(CertificateIssueProcessor, LoggerMixin):
                 common_name,
                 credential_type,
                 profile,
+                replace_existing=context.client_certificate is not None,
+                replace_certificate=context.client_certificate,
             )
 
         if isinstance(context, BaseCredentialRequestContext):
@@ -509,6 +511,8 @@ class RemoteCaCertificateIssueProcessor(CertificateIssueProcessor, LoggerMixin):
                 common_name,
                 profile,
                 issued_credential_type=remote_type,
+                replace_existing=context.client_certificate is not None,
+                replace_certificate=context.client_certificate,
             )
             if isinstance(context, CmpCertificateRequestContext):
                 context.issuer_credential = self._get_keyless_issuer_credential(issuer_path)

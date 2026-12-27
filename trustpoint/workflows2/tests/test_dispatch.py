@@ -341,6 +341,17 @@ class DispatchTests(TestCase):
         self.assertEqual(instances, [])
         self.assertEqual(Workflow2Run.objects.count(), 0)
 
+    def test_emit_event_without_definitions_does_not_create_run(self) -> None:
+        """No matching enabled workflow means no run row at all."""
+        svc = WorkflowDispatchService()
+        instances = svc.emit_event(
+            on='device.created',
+            event={'device': {'common_name': 'dev1'}},
+            source=EventSource(trustpoint=True),
+        )
+        self.assertEqual(instances, [])
+        self.assertEqual(Workflow2Run.objects.count(), 0)
+
     def test_emit_event_outcome_returns_none_without_persisting_run(self) -> None:
         cfg = WorkflowExecutionConfig.load()
         cfg.mode = WorkflowExecutionConfig.Mode.WORKER

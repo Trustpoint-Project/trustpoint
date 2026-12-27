@@ -1,27 +1,98 @@
-/* Dashboard only; scoped to #dashboard */
-#dashboard .dashboard-security-card:hover { border-color:var(--bs-primary) !important; background:var(--bs-tertiary-bg); }
-  #dashboard .dashboard-security-card:focus-visible { outline:3px solid var(--bs-primary); outline-offset:2px; }
-  #dashboard .dashboard-tabs { display:flex; flex-wrap:wrap; gap:.5rem; border-bottom:1px solid var(--bs-border-color); padding-bottom:.65rem; }
-  #dashboard .dashboard-tab { appearance:none; color:var(--bs-body-color); background:var(--bs-body-bg); border:1px solid var(--bs-border-color); border-radius:.5rem; padding:.65rem 1rem; font-weight:600; cursor:pointer; min-height:44px; }
-  #dashboard .dashboard-tab:hover { background:var(--bs-tertiary-bg); border-color:var(--bs-secondary-color); }
-  #dashboard .dashboard-tab.is-active { background:var(--bs-primary); color:#fff; border-color:var(--bs-primary); }
-  #dashboard .dashboard-tab:focus-visible { outline:3px solid var(--bs-primary); outline-offset:3px; }
-  #dashboard .dashboard-panel[hidden] { display:none !important; }
-  #dashboard #dashboard-detail-controls { flex-wrap:wrap; }
-  #dashboard #dashboard-detail-controls[hidden] { display:none !important; }
-  #dashboard .dashboard-health-tile .dashboard-health-value { font-size:clamp(1.35rem,2.5vw,2rem); line-height:1.2; font-weight:700; }
-  #dashboard .dashboard-health-tile { min-height:94px; border:1px solid var(--bs-border-color); border-radius:.65rem; padding:.8rem; background:var(--bs-tertiary-bg); }
-  #dashboard .dashboard-health-tile .dashboard-health-title {font-weight:600; font-size:.9rem;}
+/* Copyright (c) 2026 The Trustpoint Project Authors. SPDX-License-Identifier: MIT */
+/* Dashboard view; scoped to #dashboard. */
+#dashboard .dashboard-security-card:hover {
+    border-color: var(--tp-control-border);
+    background: var(--tp-surface-subtle);
+}
+
+#dashboard .dashboard-security-card:focus-visible {
+    outline: var(--tp-focus-width) solid var(--tp-focus);
+    outline-offset: var(--tp-focus-offset);
+}
+
+#dashboard .dashboard-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--tp-space-2);
+    padding-bottom: var(--tp-space-2);
+    border-bottom: 1px solid var(--tp-border);
+}
+
+#dashboard .dashboard-tab {
+    min-height: var(--tp-touch-target);
+    padding: var(--tp-space-2) var(--tp-space-4);
+    border: 1px solid var(--tp-control-border);
+    border-radius: var(--tp-radius-control);
+    background: var(--tp-surface);
+    color: var(--tp-text);
+    font-size: var(--tp-text-control);
+    font-weight: var(--tp-weight-semibold);
+    cursor: pointer;
+    appearance: none;
+}
+
+#dashboard .dashboard-tab:hover {
+    border-color: var(--tp-text-muted);
+    background: var(--tp-surface-subtle);
+}
+
+#dashboard .dashboard-tab.is-active {
+    border-color: var(--tp-action);
+    background: var(--tp-action);
+    color: var(--tp-on-action);
+}
+
+#dashboard .dashboard-tab:focus-visible {
+    outline: var(--tp-focus-width) solid var(--tp-focus);
+    outline-offset: var(--tp-focus-offset);
+}
+
+#dashboard .dashboard-panel[hidden],
+#dashboard #dashboard-detail-controls[hidden] {
+    display: none !important;
+}
+
+#dashboard #dashboard-detail-controls {
+    flex-wrap: wrap;
+}
+
+#dashboard .dashboard-health-tile {
+    min-height: 94px;
+    padding: var(--tp-space-3);
+    border: 1px solid var(--tp-border);
+    border-radius: var(--tp-radius-card);
+    background: var(--tp-surface-subtle);
+}
+
+#dashboard .dashboard-health-tile .dashboard-health-value {
+    font-size: var(--tp-text-metric);
+    line-height: var(--tp-leading-metric);
+    font-weight: var(--tp-weight-semibold);
+    font-variant-numeric: tabular-nums;
+}
+
+#dashboard .dashboard-health-tile .dashboard-health-title {
+    font-size: var(--tp-text-body);
+    font-weight: var(--tp-weight-semibold);
+}
 
 #dashboard .dashboard-summary-link {
-  color: var(--bs-body-color);
-  text-decoration: none;
+    color: var(--tp-text);
+    text-decoration: none;
 }
+
 #dashboard .dashboard-summary-link:hover {
-  border-color: var(--bs-primary);
-  background: var(--bs-tertiary-bg);
+    border-color: var(--tp-control-border);
+    background: var(--tp-surface-subtle);
 }
+
 #dashboard .dashboard-summary-link:focus-visible {
-  outline: 3px solid var(--bs-primary);
-  outline-offset: 3px;
+    outline: var(--tp-focus-width) solid var(--tp-focus);
+    outline-offset: var(--tp-focus-offset);
+}
+
+#dashboard .display-6 {
+    font-size: var(--tp-text-metric);
+    line-height: var(--tp-leading-metric);
+    font-weight: var(--tp-weight-semibold);
 }

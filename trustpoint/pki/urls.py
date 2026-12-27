@@ -105,6 +105,7 @@ urlpatterns = [
         certificates.IssuingCaCertificateDownloadView.as_view(),
         name='certificate-issuing-ca-download',
     ),
+    path('certificates/record/<int:record>/', certificates.CertificateTableView.as_view(), name='certificate-record'),
     path('certificates/details/<int:pk>/', certificates.CertificateDetailView.as_view(), name='certificate-detail'),
     path('cas/', ca.CaTableView.as_view(), name='cas'),
     re_path(
@@ -412,6 +413,11 @@ urlpatterns = [
     ),
     # Certificate Profile views
     path('cert-profiles/', cert_profiles.CertProfileTableView.as_view(), name='cert_profiles'),
+    path(
+        'cert-profiles/validate/',
+        cert_profiles.validate_cert_profile_json,
+        name='cert_profiles-validate',
+    ),
     path(
         'cert-profiles/config/<int:pk>/',
         cert_profiles.CertProfileConfigView.as_view(),

@@ -1,0 +1,14 @@
+{% load i18n %}
+<form class="tp-panel-form" method="post" action="{{ request.path }}" novalidate>
+    {% csrf_token %}
+    <h3>{% translate 'CRL generation' %}</h3>
+    {{ crl_cycle_form.non_field_errors }}
+    {% for field in crl_cycle_form %}
+        <div class="mb-3">
+            {{ field.label_tag }}
+            {{ field }}
+            <div class="form-text" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</div>
+            {{ field.errors }}
+        </div>
+    {% endfor %}
+</form>

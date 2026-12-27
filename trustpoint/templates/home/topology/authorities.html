@@ -1,0 +1,87 @@
+{% extends "home/topology/base.html" %}
+{% load i18n topology_navigation %}
+{% block trail %}<span aria-current="page">{{ title }}</span>{% endblock %}
+{% block canvas %}
+<div class="tp-row">
+    <h1>{{ title }}</h1>
+    {% if group == 'management' and perms.users.manage_cas %}
+        <a class="tp-action" href="{% url 'pki:issuing_cas-add-role_select' %}?role=management">+ {% translate 'Management CA' %}</a>
+    {% elif group == 'issuing' and perms.users.manage_cas %}
+        <a class="tp-action" href="{% url 'pki:issuing_cas-add-role_select' %}?role=issuing">+ {% translate 'Issuing CA' %}</a>
+    {% endif %}
+</div>
+{% include "home/topology/search.html" %}
+{% include "home/topology/view_switch.html" %}
+{% if group == 'issuing' or group == 'all' %}<a class="tp-action" href="{% url 'home:authorities' 'external' %}">{% translate 'All keyless CAs' %} ›</a>{% endif %}
+{% if list_view == 'table' %}
+    <div class="tp-list-table tp-authority-table">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead>
+                    <tr>
+                        <th scope="col">{% translate 'Name' %}</th>
+                        <th scope="col">{% translate 'Type' %}</th>
+                        <th scope="col">{% translate 'Parent' %}</th>
+                        <th scope="col">{% translate 'State' %}</th>
+                        <th scope="col" class="text-end">{% translate 'Actions' %}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in records %}
+                        <tr>
+                            <td>
+                                <a {% if focus_record.pk == item.pk %}data-revealed{% endif %} href="{% url 'home:authority' item.pk %}"><strong>{{ item.unique_name }}</strong></a>
+                                {% if not item.is_active %}<span class="tp-relation">{% translate 'Inactive' %}</span>{% endif %}
+                            </td>
+                            <td>{{ item.get_ca_type_display }}</td>
+                            <td>
+                                {% if item.parent_ca_id and item.parent_ca %}
+                                    <a href="{% url 'home:authority' item.parent_ca_id %}">{{ item.parent_ca.unique_name }}</a>
+                                {% else %}—{% endif %}
+                            </td>
+                            <td>{% include "home/topology/ca_health.html" with health=health|summary_for:item.pk %}</td>
+                            <td class="text-end">
+                                {% if perms.users.manage_cas %}{% include "home/topology/ca_gear.html" with ca=item %}{% endif %}
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr>
+                            <td colspan="5" class="text-muted">{% translate 'No matching authorities' %}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+{% elif group == 'external' %}
+    <h2>{% translate 'External authorities' %}</h2>
+    {% if external_roots or managed_roots %}
+        <ul class="tp-tree-list">
+            {% for node in external_roots|add:managed_roots %}
+                <li class="tp-tree-branch">{% include "home/topology/authority_branch.html" with node=node %}</li>
+            {% endfor %}
+        </ul>
+    {% else %}<p>{% translate 'No matching authorities' %}</p>{% endif %}
+{% else %}
+    {% if external_roots %}
+        <ul class="tp-tree-list">
+            {% for node in external_roots %}
+                <li class="tp-tree-branch">{% include "home/topology/authority_branch.html" with node=node %}</li>
+            {% endfor %}
+        </ul>
+    {% endif %}
+    {% if managed_roots or not external_roots %}
+    <section class="tp-boundary">
+        <h2>{% translate 'Records managed by this instance' %}</h2>
+        {% if managed_roots %}
+            <ul class="tp-tree-list">
+                {% for node in managed_roots %}
+                    <li class="tp-tree-branch">{% include "home/topology/authority_branch.html" with node=node %}</li>
+                {% endfor %}
+            </ul>
+        {% else %}<p>{% translate 'No matching authorities' %}</p>{% endif %}
+    </section>
+    {% endif %}
+{% endif %}
+{% include "home/topology/disclosure.html" %}
+{% endblock %}

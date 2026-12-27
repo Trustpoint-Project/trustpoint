@@ -365,6 +365,7 @@ def test_public_paths():
         '/.well-known/est',
         '/.well-known/margo',
         '/.well-known/scep',
+        '/.well-known/spiffe/',
         '/rest',
         '/api',
         '/aoki',
