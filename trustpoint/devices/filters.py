@@ -5,6 +5,7 @@
 
 Defines the `DeviceFilter` used to filter the devices list view.
 """
+
 from datetime import datetime
 from typing import Any
 
@@ -43,43 +44,41 @@ class DeviceFilter(django_filters.FilterSet):
     common_name = django_filters.CharFilter(
         label='Device',
         lookup_expr='icontains',
-        widget=forms.TextInput(attrs={
-            'class': 'form-control form-control-sm',
-            'placeholder': _('Search…')
-        })
+        widget=forms.TextInput(attrs={'class': 'form-control form-control-sm', 'placeholder': _('Search…')}),
     )
     unassigned = django_filters.BooleanFilter(field_name='domain', lookup_expr='isnull')
 
     domain = django_filters.ModelChoiceFilter(
         queryset=DomainModel.objects.all(),
         label='Domain',
-        widget=forms.Select(attrs={'class': 'form-select form-select-sm'})
+        widget=forms.Select(attrs={'class': 'form-select form-select-sm'}),
     )
     serial_number = django_filters.CharFilter(
         label='Serial',
         lookup_expr='icontains',
-        widget=forms.TextInput(attrs={
-            'class': 'form-control form-control-sm',
-            'placeholder': _('Serial…')
-        })
+        widget=forms.TextInput(attrs={'class': 'form-control form-control-sm', 'placeholder': _('Serial…')}),
     )
     created_at_from = django_filters.DateFilter(
         field_name='created_at',
         label=_('Created from'),
         lookup_expr='date__gte',
-        widget=forms.DateInput(attrs={
-            'class': 'form-control form-control-sm',
-            'type': 'date',
-        })
+        widget=forms.DateInput(
+            attrs={
+                'class': 'form-control form-control-sm',
+                'type': 'date',
+            }
+        ),
     )
     created_at_to = django_filters.DateFilter(
         field_name='created_at',
         label=_('Created to'),
         lookup_expr='date__lte',
-        widget=forms.DateInput(attrs={
-            'class': 'form-control form-control-sm',
-            'type': 'date',
-        })
+        widget=forms.DateInput(
+            attrs={
+                'class': 'form-control form-control-sm',
+                'type': 'date',
+            }
+        ),
     )
     enrollment_state = django_filters.ChoiceFilter(
         label=_('Enrollment'),
@@ -89,7 +88,7 @@ class DeviceFilter(django_filters.FilterSet):
             ('onboarded', _('Onboarded')),
         ),
         method='filter_enrollment_state',
-        widget=forms.Select(attrs={'class': 'form-select form-select-sm'})
+        widget=forms.Select(attrs={'class': 'form-select form-select-sm'}),
     )
     domain_credential_state = django_filters.ChoiceFilter(
         label=_('Domain credential'),
@@ -102,7 +101,7 @@ class DeviceFilter(django_filters.FilterSet):
             ('revoked', _('Revoked')),
         ),
         method='filter_domain_credential_state',
-        widget=forms.Select(attrs={'class': 'form-select form-select-sm'})
+        widget=forms.Select(attrs={'class': 'form-select form-select-sm'}),
     )
     application_certificate_state = django_filters.ChoiceFilter(
         label=_('Application certificates'),
@@ -114,7 +113,7 @@ class DeviceFilter(django_filters.FilterSet):
             ('revoked', _('Revoked')),
         ),
         method='filter_application_certificate_state',
-        widget=forms.Select(attrs={'class': 'form-select form-select-sm'})
+        widget=forms.Select(attrs={'class': 'form-select form-select-sm'}),
     )
     expired_device = django_filters.CharFilter(
         method='filter_expired_device',
@@ -152,8 +151,10 @@ class DeviceFilter(django_filters.FilterSet):
             return filter_devices_with_expired_or_revoked_domain_credential(queryset, self.health_as_of)
         if value in ('not_yet_valid', 'revoked'):
             return filter_credential_health(
-                queryset, IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL,
-                ['not_yet_valid'] if value == 'not_yet_valid' else ['revoked'], as_of=self.health_as_of,
+                queryset,
+                IssuedCredentialModel.IssuedCredentialType.DOMAIN_CREDENTIAL,
+                ['not_yet_valid'] if value == 'not_yet_valid' else ['revoked'],
+                as_of=self.health_as_of,
             )
         return queryset
 
@@ -174,8 +175,10 @@ class DeviceFilter(django_filters.FilterSet):
             return filter_devices_with_expired_or_revoked_application_certificates(queryset, self.health_as_of)
         if value in ('not_yet_valid', 'revoked'):
             return filter_credential_health(
-                queryset, IssuedCredentialModel.IssuedCredentialType.APPLICATION_CREDENTIAL,
-                ['not_yet_valid'] if value == 'not_yet_valid' else ['revoked'], as_of=self.health_as_of,
+                queryset,
+                IssuedCredentialModel.IssuedCredentialType.APPLICATION_CREDENTIAL,
+                ['not_yet_valid'] if value == 'not_yet_valid' else ['revoked'],
+                as_of=self.health_as_of,
             )
         return queryset
 

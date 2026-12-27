@@ -214,10 +214,7 @@ def test_check_otp_stale_copies_share_attempt_count(
     """Independently loaded requests count every failure without invalidating the OTP."""
     download = remote_device_credential_download_instance['remote_credential']
     otp = download.otp
-    copies = [
-        RemoteDeviceCredentialDownloadModel.objects.get(pk=download.pk)
-        for _ in range(3)
-    ]
+    copies = [RemoteDeviceCredentialDownloadModel.objects.get(pk=download.pk) for _ in range(3)]
 
     for attempt, stale_download in enumerate(copies, start=1):
         assert not stale_download.check_otp('wrong-otp')

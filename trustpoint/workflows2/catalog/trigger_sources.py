@@ -101,15 +101,13 @@ def build_trigger_source_catalog() -> dict[str, Any]:
             'organization': organization.organization or '',
             'country': organization.country or '',
         }
-        for organization in OrganizationModel.objects.only(
-            'id', 'name', 'organization', 'country'
-        ).order_by('name')[:MAX_TRIGGER_SOURCE_ITEMS]
+        for organization in OrganizationModel.objects.only('id', 'name', 'organization', 'country').order_by('name')[
+            :MAX_TRIGGER_SOURCE_ITEMS
+        ]
     ]
 
     active_tls_id = (
-        ActiveTrustpointTlsServerCredentialModel.objects.filter(id=1)
-        .values_list('credential_id', flat=True)
-        .first()
+        ActiveTrustpointTlsServerCredentialModel.objects.filter(id=1).values_list('credential_id', flat=True).first()
     )
     tls_credentials = [
         {

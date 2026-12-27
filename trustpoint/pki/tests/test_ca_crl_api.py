@@ -319,7 +319,8 @@ def test_rollover_api_reports_wait_and_confirmation(api, domain_instance, second
     domain.spiffe_bundle_enabled = True
     domain.save()
     rollover = CaRolloverModel.objects.create(
-        old_issuing_ca=domain.issuing_ca, new_issuing_ca=second_issuing_ca_model,
+        old_issuing_ca=domain.issuing_ca,
+        new_issuing_ca=second_issuing_ca_model,
         strategy_type=CaRolloverStrategyType.IMPORT_CA,
     )
     rollover.start()

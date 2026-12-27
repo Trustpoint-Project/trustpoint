@@ -5,7 +5,6 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
         ('agents', '0002_tp_v1_0_1'),
     ]
@@ -14,21 +13,43 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='agentassignedprofile',
             name='last_observed_certificate_fingerprint',
-            field=models.CharField(blank=True, default='', help_text='SHA-256 fingerprint of the certificate the service reported serving.', max_length=64, verbose_name='Last Observed Certificate Fingerprint'),
+            field=models.CharField(
+                blank=True,
+                default='',
+                help_text='SHA-256 fingerprint of the certificate the service reported serving.',
+                max_length=64,
+                verbose_name='Last Observed Certificate Fingerprint',
+            ),
         ),
         migrations.AddField(
             model_name='agentassignedprofile',
             name='last_observed_spiffe_id',
-            field=models.CharField(blank=True, default='', help_text='SPIFFE ID the service reported serving.', max_length=512, verbose_name='Last Observed SPIFFE ID'),
+            field=models.CharField(
+                blank=True,
+                default='',
+                help_text='SPIFFE ID the service reported serving.',
+                max_length=512,
+                verbose_name='Last Observed SPIFFE ID',
+            ),
         ),
         migrations.AddField(
             model_name='agentassignedprofile',
             name='last_reload_verified',
-            field=models.BooleanField(blank=True, help_text='Whether the service reported serving the renewed certificate.', null=True, verbose_name='Last Reload Verified'),
+            field=models.BooleanField(
+                blank=True,
+                help_text='Whether the service reported serving the renewed certificate.',
+                null=True,
+                verbose_name='Last Reload Verified',
+            ),
         ),
         migrations.AddField(
             model_name='agentassignedprofile',
             name='last_trust_bundle_sequences',
-            field=models.JSONField(blank=True, default=dict, help_text='Installed trust bundle sequence per trust domain reported by the agent.', verbose_name='Last Trust Bundle Sequences'),
+            field=models.JSONField(
+                blank=True,
+                default=dict,
+                help_text='Installed trust bundle sequence per trust domain reported by the agent.',
+                verbose_name='Last Trust Bundle Sequences',
+            ),
         ),
     ]

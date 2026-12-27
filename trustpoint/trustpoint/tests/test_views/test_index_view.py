@@ -10,6 +10,7 @@ from home.views import IndexView
 
 User = get_user_model()
 
+
 class TestIndexView(TestCase):
     """Test cases for the IndexView."""
 

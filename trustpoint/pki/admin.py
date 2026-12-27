@@ -29,6 +29,7 @@ from .models.spiffe import SpiffeIdentityAssignmentModel
 class IssuedCredentialModelAdmin(admin.ModelAdmin[IssuedCredentialModel]):
     """Registers the IssuedCredentialModelAdmin with Django Admin."""
 
+
 class RemoteIssuedCredentialModelAdmin(admin.ModelAdmin[RemoteIssuedCredentialModel]):
     """Registers the RemoteIssuedCredentialModelAdmin with Django Admin."""
 
@@ -66,7 +67,7 @@ class CaModelAdmin(admin.ModelAdmin[CaModel]):
                     'ca_type',
                     'parent_ca',
                 )
-            }
+            },
         ),
         (
             'Certificates and Credentials',
@@ -76,7 +77,7 @@ class CaModelAdmin(admin.ModelAdmin[CaModel]):
                     'credential',
                     'chain_truststore',
                 )
-            }
+            },
         ),
         (
             'Remote Configuration',
@@ -90,7 +91,7 @@ class CaModelAdmin(admin.ModelAdmin[CaModel]):
                     'no_onboarding_config',
                 ),
                 'classes': ('collapse',),
-            }
+            },
         ),
         (
             'CRL Cycle Configuration',
@@ -102,7 +103,7 @@ class CaModelAdmin(admin.ModelAdmin[CaModel]):
                     'auto_crl_on_revocation_enabled',
                 ),
                 'description': 'Configure automatic periodic CRL generation',
-            }
+            },
         ),
     )
 
