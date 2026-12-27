@@ -47,7 +47,12 @@ from pki.models.domain import DomainAllowedCertificateProfileModel
 from pki.models.truststore import TruststoreModel
 from pki.serializer.devid_registration import DevIdRegistrationDetailSerializer, DevIdRegistrationSerializer
 from pki.serializer.domain import DomainDetailSerializer, DomainSerializer
-from pki.services.spiffe import assignments_with_holders, create_spiffe_assignment, update_spiffe_assignment
+from pki.services.spiffe import (
+    assignments_with_holders,
+    create_spiffe_assignment,
+    suggest_spiffe_path,
+    update_spiffe_assignment,
+)
 from pki.services.spiffe_visibility import get_domain_spiffe_visibility
 from pki.views.certificates import CertificateViewPermissionMixin
 from shared.api import AuditedModelViewSet
@@ -312,10 +317,11 @@ class DomainConfigView(
                 messages.error(request, _('Invalid device or certificate profile selected.'))
                 return self._config_redirect(domain)
             try:
+                path = request.POST.get('assignment_path', '').strip() or suggest_spiffe_path(device, profile)
                 create_spiffe_assignment(
                     device=device,
                     certificate_profile=profile,
-                    path=request.POST.get('assignment_path', '').strip(),
+                    path=path,
                     confirm_shared=request.POST.get('assignment_confirm_shared') == 'on',
                 )
             except (ValidationError, ValueError) as exc:

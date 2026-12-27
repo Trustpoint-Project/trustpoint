@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from typing import TYPE_CHECKING, Any
 
@@ -88,6 +89,17 @@ def ensure_no_unconfirmed_shared_holder(
             f'"{holder.device.common_name}". Confirm shared identity assignment to continue.'
         )
         raise ValueError(msg)
+
+
+def suggest_spiffe_path(device: DeviceModel, certificate_profile: CertificateProfileModel) -> str:
+    """Suggest a default authorized path from the device and profile information."""
+    if certificate_profile.unique_name == 'margo_wfm':
+        return 'margo/wfm/wfm'
+    if certificate_profile.unique_name == 'margo_wfm_client':
+        return f'margo/wfm/wfm/client/{device.rfc_4122_uuid}'
+    common_name = re.sub(r'[^a-z0-9._-]+', '-', device.common_name.strip().lower()).strip('-._')
+    segment = common_name or str(device.rfc_4122_uuid)
+    return f'device/{segment}'
 
 
 def create_spiffe_assignment(

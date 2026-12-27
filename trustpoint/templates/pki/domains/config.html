@@ -386,7 +386,16 @@
                     </div>
                     <div class="col-md-3">
                         <label class="form-label" for="new_assignment_path">{% trans 'Authorized Path' %}</label>
-                        <input class="form-control font-monospace" type="text" id="new_assignment_path" name="assignment_path" required>
+                        <input
+                            class="form-control font-monospace"
+                            type="text"
+                            id="new_assignment_path"
+                            name="assignment_path"
+                            placeholder="{% trans 'Default from device/profile' %}"
+                        >
+                        <div class="form-text">
+                            {% trans 'Leave empty to use the default path derived from the selected device and profile.' %}
+                        </div>
                     </div>
                     <div class="col-md-2">
                         <div class="form-check mt-md-4 pt-md-2">

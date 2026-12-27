@@ -38,7 +38,7 @@ from pki.models.ca_rollover import CaRolloverModel, CaRolloverState, CaRolloverS
 from pki.models.domain import DomainAllowedCertificateProfileModel
 from pki.models.issued_credential import IssuedCredentialModel
 from pki.services.ca_rollover import CaRolloverError, CaRolloverService
-from pki.services.spiffe import create_spiffe_assignment, enforce_spiffe_identity
+from pki.services.spiffe import create_spiffe_assignment, enforce_spiffe_identity, suggest_spiffe_path
 from pki.tests.credential_helpers import issue_test_credential
 from pki.util.spiffe import is_margo_identity_path, parse_spiffe_id
 from request.profile_validator import ProfileValidator
@@ -569,6 +569,43 @@ def test_domain_detail_shows_spiffe_operator_visibility(
     disabled_content = disabled_page.content.decode()
     assert 'Disabled Assignments with Valid Certificates' in disabled_content
     assert assignment.spiffe_id in disabled_content
+
+
+def test_domain_config_assignment_default_path(
+    admin_client: Client,
+    spiffe_domain: DomainModel,
+    spiffe_device: DeviceModel,
+    spiffe_profile: CertificateProfileModel,
+) -> None:
+    """A blank path creates the default derived path while an explicit path is preserved."""
+    spiffe_device.common_name = 'Gateway 01'
+    spiffe_device.save()
+    url = reverse('pki:domains-config', args=[spiffe_domain.pk])
+    response = admin_client.post(
+        url,
+        {
+            'spiffe_assignment_action': 'create',
+            'assignment_device': spiffe_device.pk,
+            'assignment_profile': spiffe_profile.pk,
+            'assignment_path': '',
+        },
+    )
+    assert response.status_code == HTTPStatus.FOUND
+    assignment = SpiffeIdentityAssignmentModel.objects.get(device=spiffe_device, certificate_profile=spiffe_profile)
+    assert assignment.path == suggest_spiffe_path(spiffe_device, spiffe_profile) == 'device/gateway-01'
+
+    assignment.delete()
+    admin_client.post(
+        url,
+        {
+            'spiffe_assignment_action': 'create',
+            'assignment_device': spiffe_device.pk,
+            'assignment_profile': spiffe_profile.pk,
+            'assignment_path': 'gateway/gateway-01',
+        },
+    )
+    assignment = SpiffeIdentityAssignmentModel.objects.get(device=spiffe_device, certificate_profile=spiffe_profile)
+    assert assignment.path == 'gateway/gateway-01'
 
 
 def test_margo_exception_is_limited_to_shipped_identity(
