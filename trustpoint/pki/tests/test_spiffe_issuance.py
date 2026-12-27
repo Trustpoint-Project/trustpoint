@@ -26,7 +26,7 @@ from pki.forms.cert_profiles import CertificateIssuanceForm
 from pki.models import CertificateProfileModel, DomainModel, SpiffeIdentityAssignmentModel
 from pki.models.domain import DomainAllowedCertificateProfileModel
 from pki.models.issued_credential import IssuedCredentialModel
-from pki.services.spiffe import enforce_spiffe_identity
+from pki.services.spiffe import create_spiffe_assignment, enforce_spiffe_identity
 from pki.util.spiffe import is_margo_identity_path, parse_spiffe_id
 from request.profile_validator import ProfileValidator
 from request.request_context import ManualCredentialRequestContext
@@ -411,3 +411,119 @@ def test_domain_settings_show_bundle_url_and_persist(admin_client: Client, spiff
     assert admin_client.post(url, {'spiffe_bundle_enabled': 'on'}).status_code == HTTPStatus.FOUND
     spiffe_domain.refresh_from_db()
     assert spiffe_domain.spiffe_bundle_enabled and not spiffe_domain.spiffe_enabled
+
+
+def test_assignment_service_requires_shared_confirmation(
+    assignment: SpiffeIdentityAssignmentModel,
+    spiffe_domain: DomainModel,
+    admin_user: Any,
+) -> None:
+    second_device = DeviceModel.objects.create(
+        common_name='replica-device',
+        domain=spiffe_domain,
+        no_onboarding_config=assignment.device.no_onboarding_config,
+    )
+    token = set_current_user(admin_user)
+    try:
+        with pytest.raises(ValueError, match='Confirm shared identity'):
+            create_spiffe_assignment(
+                device=second_device,
+                certificate_profile=assignment.certificate_profile,
+                path=assignment.path,
+            )
+        assert SpiffeIdentityAssignmentModel.objects.filter(device=second_device).count() == 0
+
+        shared = create_spiffe_assignment(
+            device=second_device,
+            certificate_profile=assignment.certificate_profile,
+            path=assignment.path,
+            confirm_shared=True,
+        )
+    finally:
+        reset_current_user(token)
+    assert shared.spiffe_id == assignment.spiffe_id
+    event = AuditLog.objects.filter(
+        target_object_id=str(shared.pk),
+        operation_type=AuditLog.OperationType.SPIFFE_ASSIGNMENT_CREATED,
+    ).get()
+    assert event.actor == admin_user
+
+
+def test_domain_config_assignment_ui(
+    admin_client: Client,
+    spiffe_domain: DomainModel,
+    spiffe_device: DeviceModel,
+    spiffe_profile: CertificateProfileModel,
+) -> None:
+    url = reverse('pki:domains-config', args=[spiffe_domain.pk])
+    response = admin_client.post(
+        url,
+        {
+            'spiffe_assignment_action': 'create',
+            'assignment_device': spiffe_device.pk,
+            'assignment_profile': spiffe_profile.pk,
+            'assignment_path': 'gateway/gateway-01',
+        },
+    )
+    assert response.status_code == HTTPStatus.FOUND
+    assignment = SpiffeIdentityAssignmentModel.objects.get(device=spiffe_device, certificate_profile=spiffe_profile)
+    assert assignment.spiffe_id == 'spiffe://plant.example/gateway/gateway-01'
+
+    second_device = DeviceModel.objects.create(
+        common_name='second-gateway',
+        domain=spiffe_domain,
+        no_onboarding_config=spiffe_device.no_onboarding_config,
+    )
+    admin_client.post(
+        url,
+        {
+            'spiffe_assignment_action': 'create',
+            'assignment_device': second_device.pk,
+            'assignment_profile': spiffe_profile.pk,
+            'assignment_path': assignment.path,
+        },
+    )
+    assert not SpiffeIdentityAssignmentModel.objects.filter(device=second_device).exists()
+
+    admin_client.post(
+        url,
+        {
+            'spiffe_assignment_action': 'create',
+            'assignment_device': second_device.pk,
+            'assignment_profile': spiffe_profile.pk,
+            'assignment_path': assignment.path,
+            'assignment_confirm_shared': 'on',
+        },
+    )
+    assert SpiffeIdentityAssignmentModel.objects.filter(device=second_device).exists()
+
+    page = admin_client.get(url)
+    assert assignment.spiffe_id.encode() in page.content
+    assert b'second-gateway' in page.content
+
+    response = admin_client.post(
+        url,
+        {
+            'spiffe_assignment_action': 'update',
+            'assignment_id': assignment.pk,
+            'assignment_profile': spiffe_profile.pk,
+            'assignment_path': 'gateway/gateway-02',
+        },
+    )
+    assert response.status_code == HTTPStatus.FOUND
+    assignment.refresh_from_db()
+    assert assignment.path == 'gateway/gateway-02'
+    assert not assignment.enabled
+    updated_event = (
+        AuditLog.objects.filter(
+            target_object_id=str(assignment.pk),
+            operation_type=AuditLog.OperationType.SPIFFE_ASSIGNMENT_UPDATED,
+        )
+        .order_by('-pk')
+        .first()
+    )
+    assert updated_event is not None
+    assert updated_event.details['changed_fields']['path'] == {
+        'before': 'gateway/gateway-01',
+        'after': 'gateway/gateway-02',
+    }

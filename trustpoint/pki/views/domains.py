@@ -40,11 +40,13 @@ from pki.models import (
     CertificateProfileModel,
     DevIdRegistration,
     DomainModel,
+    SpiffeIdentityAssignmentModel,
 )
 from pki.models.domain import DomainAllowedCertificateProfileModel
 from pki.models.truststore import TruststoreModel
 from pki.serializer.devid_registration import DevIdRegistrationDetailSerializer, DevIdRegistrationSerializer
 from pki.serializer.domain import DomainDetailSerializer, DomainSerializer
+from pki.services.spiffe import create_spiffe_assignment, update_spiffe_assignment
 from pki.views.certificates import CertificateViewPermissionMixin
 from shared.api import AuditedModelViewSet
 from shared.exports import ExportColumn, ExportConfig, ExportMixin
@@ -73,6 +75,14 @@ class DomainContextMixin(ContextDataMixin):
 
     context_page_category = 'pki'
     context_page_name = 'domains'
+
+
+def _posted_int(request: HttpRequest, key: str) -> int | None:
+    """Return a posted integer identifier or ``None`` when it is missing or malformed."""
+    try:
+        return int(request.POST.get(key, ''))
+    except (TypeError, ValueError):
+        return None
 
 
 class DomainTableView(
@@ -272,24 +282,101 @@ class DomainConfigView(
         context['domain_verbose_name'] = {}
         context['organizations'] = OrganizationModel.objects.order_by('name', 'organization', 'id')
 
+        assignments = list(
+            SpiffeIdentityAssignmentModel.objects.filter(trust_domain=domain.unique_name)
+            .select_related('device', 'certificate_profile')
+            .order_by('device__common_name', 'path')
+        )
+
+        def holders_for(assignment: SpiffeIdentityAssignmentModel) -> list[SpiffeIdentityAssignmentModel]:
+            return [
+                other
+                for other in assignments
+                if other.pk != assignment.pk
+                and other.enabled
+                and other.path == assignment.path
+                and other.certificate_profile_id == assignment.certificate_profile_id
+            ]
+
+        context['spiffe_assignments'] = [
+            (assignment, holders_for(assignment)) for assignment in assignments if assignment.enabled
+        ]
+        context['disabled_spiffe_assignments'] = [
+            (assignment, holders_for(assignment)) for assignment in assignments if not assignment.enabled
+        ]
+        context['spiffe_devices'] = domain.devices.order_by('common_name')
+        context['spiffe_profiles'] = CertificateProfileModel.objects.filter(
+            credential_type=CertificateProfileModel.ProfileCredentialType.APPLICATION
+        ).order_by('unique_name')
         return context
 
-    def post(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
-        """Handle config form submission."""
-        if not self.request.user.has_perm(AppPermissions.MANAGE_DOMAINS):
-            raise PermissionDenied
-        del args
-        del kwargs
+    def _config_redirect(self, domain: DomainModel) -> HttpResponse:
+        return HttpResponseRedirect(reverse('pki:domains-config', kwargs={'pk': domain.pk}))
 
-        domain: DomainModel = cast('DomainModel', self.get_object())
+    def _selected_profile(self, request: HttpRequest) -> CertificateProfileModel | None:
+        profile_id = _posted_int(request, 'assignment_profile')
+        if profile_id is None:
+            return None
+        return CertificateProfileModel.objects.filter(pk=profile_id).first()
 
+    def _handle_spiffe_assignment_post(self, request: HttpRequest, domain: DomainModel) -> HttpResponse:
+        action = request.POST.get('spiffe_assignment_action')
+        profile = self._selected_profile(request)
+        if action == 'create':
+            device_id = _posted_int(request, 'assignment_device')
+            device = domain.devices.filter(pk=device_id).first() if device_id is not None else None
+            if device is None or profile is None:
+                messages.error(request, _('Invalid device or certificate profile selected.'))
+                return self._config_redirect(domain)
+            try:
+                create_spiffe_assignment(
+                    device=device,
+                    certificate_profile=profile,
+                    path=request.POST.get('assignment_path', '').strip(),
+                    confirm_shared=request.POST.get('assignment_confirm_shared') == 'on',
+                )
+            except (ValidationError, ValueError) as exc:
+                messages.error(request, ' '.join(exc.messages) if isinstance(exc, ValidationError) else str(exc))
+            else:
+                messages.success(request, _('SPIFFE identity assignment created.'))
+            return self._config_redirect(domain)
+        if action == 'update':
+            assignment_id = _posted_int(request, 'assignment_id')
+            assignment = (
+                SpiffeIdentityAssignmentModel.objects.filter(
+                    pk=assignment_id,
+                    trust_domain=domain.unique_name,
+                ).first()
+                if assignment_id is not None
+                else None
+            )
+            if assignment is None or profile is None:
+                messages.error(request, _('Invalid SPIFFE identity assignment or certificate profile selected.'))
+                return self._config_redirect(domain)
+            try:
+                update_spiffe_assignment(
+                    assignment=assignment,
+                    certificate_profile=profile,
+                    path=request.POST.get('assignment_path', '').strip(),
+                    enabled=request.POST.get('assignment_enabled') == 'on',
+                    confirm_shared=request.POST.get('assignment_confirm_shared') == 'on',
+                )
+            except (ValidationError, ValueError) as exc:
+                messages.error(request, ' '.join(exc.messages) if isinstance(exc, ValidationError) else str(exc))
+            else:
+                messages.success(request, _('SPIFFE identity assignment updated.'))
+            return self._config_redirect(domain)
+        messages.error(request, _('Unknown SPIFFE identity assignment action.'))
+        return self._config_redirect(domain)
+
+    def _handle_settings_post(self, request: HttpRequest, domain: DomainModel) -> HttpResponse:
         domain.spiffe_enabled = request.POST.get('spiffe_enabled') == 'on'
         domain.spiffe_bundle_enabled = request.POST.get('spiffe_bundle_enabled') == 'on'
         try:
             domain.clean()
         except ValidationError as exc:
             messages.error(request, ' '.join(exc.messages))
-            return HttpResponseRedirect(reverse('pki:domains-config', kwargs={'pk': domain.pk}))
+            return self._config_redirect(domain)
 
         allowed_profile_data = {
             profile_id: request.POST.get(f'cert_p_alias_{profile_id}', '').strip()
@@ -307,7 +394,7 @@ class DomainConfigView(
                 _('Aliases for profiles %(ids)s must be at most %(length)s characters.')
                 % {'ids': ', '.join(invalid_aliases), 'length': DomainAllowedCertificateProfileModel.MAX_ALIAS_LENGTH},
             )
-            return HttpResponseRedirect(reverse('pki:domains-config', kwargs={'pk': domain.pk}))
+            return self._config_redirect(domain)
 
         with security_change(target=domain, actor=request.user):
             organization_id = request.POST.get('organization', '')
@@ -316,7 +403,7 @@ class DomainConfigView(
                     domain.organization = OrganizationModel.objects.get(pk=int(organization_id))
                 except (OrganizationModel.DoesNotExist, TypeError, ValueError):
                     messages.error(request, _('Invalid organization selected.'))
-                    return HttpResponseRedirect(reverse('pki:domains-config', kwargs={'pk': domain.pk}))
+                    return self._config_redirect(domain)
             else:
                 domain.organization = None
 
@@ -326,11 +413,11 @@ class DomainConfigView(
                     profile = CertificateProfileModel.objects.get(pk=int(domain_cred_profile_id))
                     if profile.credential_type != CertificateProfileModel.ProfileCredentialType.DOMAIN:
                         messages.error(request, _('The selected profile is not a domain credential profile.'))
-                        return HttpResponseRedirect(reverse('pki:domains-config', kwargs={'pk': domain.pk}))
+                        return self._config_redirect(domain)
                     domain.domain_credential_profile = profile
                 except (CertificateProfileModel.DoesNotExist, ValueError):
                     messages.error(request, _('Invalid domain credential profile selected.'))
-                    return HttpResponseRedirect(reverse('pki:domains-config', kwargs={'pk': domain.pk}))
+                    return self._config_redirect(domain)
             else:
                 domain.domain_credential_profile = None
 
@@ -348,6 +435,18 @@ class DomainConfigView(
 
             messages.success(request, _('Settings updated successfully.'))
             return HttpResponseRedirect(self.success_url)
+
+    def post(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
+        """Handle config form submission."""
+        if not self.request.user.has_perm(AppPermissions.MANAGE_DOMAINS):
+            raise PermissionDenied
+        del args
+        del kwargs
+
+        domain: DomainModel = cast('DomainModel', self.get_object())
+        if request.POST.get('spiffe_assignment_action'):
+            return self._handle_spiffe_assignment_post(request, domain)
+        return self._handle_settings_post(request, domain)
 
 
 class DomainDetailView(

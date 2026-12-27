@@ -1,0 +1,91 @@
+{% load i18n %}
+<form method="post" class="border rounded p-3 mb-3">
+    {% csrf_token %}
+    <input type="hidden" name="spiffe_assignment_action" value="update">
+    <input type="hidden" name="assignment_id" value="{{ assignment.pk }}">
+
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+        <div>
+            <div class="font-monospace fw-semibold">{{ assignment.spiffe_id }}</div>
+            <div class="small text-muted">
+                {% trans 'Device' %}: {{ assignment.device.common_name }}
+                &middot;
+                {% trans 'Current profile' %}: {{ assignment.certificate_profile.display_name|default:assignment.certificate_profile.unique_name }}
+            </div>
+        </div>
+        <span class="badge {% if assignment.enabled %}bg-success{% else %}bg-secondary{% endif %}">
+            {% if assignment.enabled %}{% trans 'Enabled' %}{% else %}{% trans 'Disabled' %}{% endif %}
+        </span>
+    </div>
+
+    <div class="row g-3 align-items-start">
+        <div class="col-md-4">
+            <label class="form-label" for="assignment_path_{{ assignment.pk }}">
+                {% trans 'Authorized Path' %}
+            </label>
+            <input
+                class="form-control font-monospace"
+                type="text"
+                id="assignment_path_{{ assignment.pk }}"
+                name="assignment_path"
+                value="{{ assignment.path }}"
+                required
+            >
+            <div class="form-text">
+                {% trans 'Relative path below spiffe://' %}{{ assignment.trust_domain }}/.
+            </div>
+        </div>
+
+        <div class="col-md-4">
+            <label class="form-label" for="assignment_profile_{{ assignment.pk }}">
+                {% trans 'Certificate Profile' %}
+            </label>
+            <select class="form-select" id="assignment_profile_{{ assignment.pk }}" name="assignment_profile" required>
+                {% for profile in spiffe_profiles %}
+                    <option value="{{ profile.pk }}"{% if profile.pk == assignment.certificate_profile_id %} selected{% endif %}>
+                        {{ profile.display_name|default:profile.unique_name }}
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div class="col-md-4">
+            <div class="form-check mb-2">
+                <input
+                    class="form-check-input"
+                    type="checkbox"
+                    id="assignment_enabled_{{ assignment.pk }}"
+                    name="assignment_enabled"
+                    {% if assignment.enabled %}checked{% endif %}
+                >
+                <label class="form-check-label" for="assignment_enabled_{{ assignment.pk }}">
+                    {% trans 'Enabled' %}
+                </label>
+            </div>
+            <div class="form-check">
+                <input
+                    class="form-check-input"
+                    type="checkbox"
+                    id="assignment_confirm_shared_{{ assignment.pk }}"
+                    name="assignment_confirm_shared"
+                >
+                <label class="form-check-label" for="assignment_confirm_shared_{{ assignment.pk }}">
+                    {% trans 'Confirm shared identity' %}
+                </label>
+            </div>
+        </div>
+    </div>
+
+    {% if holders %}
+        <div class="alert alert-warning mt-3 mb-0 py-2">
+            {% trans 'Also held by' %}:
+            {% for holder in holders %}
+                {{ holder.device.common_name }}{% if not forloop.last %}, {% endif %}
+            {% endfor %}
+        </div>
+    {% endif %}
+
+    <button type="submit" class="btn btn-secondary mt-3">
+        {% trans 'Update Assignment' %}
+    </button>
+</form>
