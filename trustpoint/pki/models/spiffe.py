@@ -7,14 +7,20 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar
 
-from django.core.exceptions import ValidationError
+from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
 from django.db import models, transaction
 from django.utils.translation import gettext_lazy as _
 from django_stubs_ext.db.models import TypedModelMeta
 
 from management.i18n_context import get_current_user
 from management.security_change_audit import audit_security_change, security_change
-from pki.util.spiffe import make_spiffe_id, validate_identity_namespace, validate_path, validate_trust_domain
+from pki.util.spiffe import (
+    SPIFFE_PATH_MAX_LENGTH,
+    make_spiffe_id,
+    validate_identity_namespace,
+    validate_path,
+    validate_trust_domain,
+)
 
 if TYPE_CHECKING:
     from typing import Any
@@ -34,7 +40,7 @@ class SpiffeIdentityAssignmentModel(models.Model):
         verbose_name=_('Device'),
     )
     trust_domain = models.CharField(_('Trust Domain'), max_length=255)
-    path = models.CharField(_('Authorized Path'), max_length=512)
+    path = models.CharField(_('Authorized Path'), max_length=SPIFFE_PATH_MAX_LENGTH)
     certificate_profile = models.ForeignKey(
         CertificateProfileModel,
         on_delete=models.CASCADE,
@@ -89,7 +95,7 @@ class SpiffeIdentityAssignmentModel(models.Model):
         try:
             validate_trust_domain(self.trust_domain)
         except ValueError as exc:
-            errors['trust_domain'] = str(exc)
+            errors[NON_FIELD_ERRORS] = str(exc)
         try:
             validate_path(self.path)
             validate_identity_namespace(self.path)
@@ -115,6 +121,6 @@ class SpiffeIdentityAssignmentModel(models.Model):
             and self.trust_domain
             and self.trust_domain != device_domain.unique_name
         ):
-            errors['trust_domain'] = 'The trust domain must match the device domain while the assignment is enabled.'
+            errors[NON_FIELD_ERRORS] = 'The trust domain must match the device domain while the assignment is enabled.'
         if errors:
             raise ValidationError(errors)

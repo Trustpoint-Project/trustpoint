@@ -131,7 +131,7 @@ def valid_private_key() -> rsa.RSAPrivateKey:
 
 
 @pytest.fixture
-def valid_cert_pem(valid_private_key: rsa.RSAPrivateKey) -> str:
+def valid_cert_pem(valid_private_key: rsa.RSAPrivateKey, request: pytest.FixtureRequest) -> str:
     """Generate a valid certificate PEM for testing."""
     import datetime
 
@@ -144,9 +144,12 @@ def valid_cert_pem(valid_private_key: rsa.RSAPrivateKey) -> str:
         .serial_number(1)
         .not_valid_before(datetime.datetime(2024, 1, 1, tzinfo=datetime.timezone.utc))
         .not_valid_after(datetime.datetime(2025, 1, 1, tzinfo=datetime.timezone.utc))
-        .sign(valid_private_key, hashes.SHA256())
     )
-    return cert.public_bytes(serialization.Encoding.PEM).decode('ascii')
+    if getattr(request, 'param', False):
+        san = x509.SubjectAlternativeName([x509.UniformResourceIdentifier('spiffe://plant.example/gateway/a')])
+        cert = cert.add_extension(san, critical=True)
+    signed = cert.sign(valid_private_key, hashes.SHA256())
+    return signed.public_bytes(serialization.Encoding.PEM).decode('ascii')
 
 
 # ============================================================================
@@ -1022,6 +1025,7 @@ class TestJobExecution:
         assert result.success is False
         assert 'must be an integer' in result.error_message
 
+    @pytest.mark.parametrize(('valid_cert_pem', 'is_spiffe'), [(False, False), (True, True)], indirect=['valid_cert_pem'])
     @patch('agent._verify_cert_key_pair')
     @patch('agent.request_with_retries')
     def test_execute_renewal_job_success(
@@ -1030,8 +1034,9 @@ class TestJobExecution:
         _mock_verify: Mock,
         temp_dir: Path,
         valid_cert_pem: str,
+        is_spiffe: bool,
     ):
-        """Test successful job execution."""
+        """Installing a certificate cannot prove that a service reloaded it."""
         # Setup storage paths
         storage = LocalStorage(
             private_key_path=temp_dir / 'domain-key.pem',
@@ -1075,6 +1080,13 @@ class TestJobExecution:
 
         # Verify
         assert result.success is True
+        assert result.reload_verified is None
+        if is_spiffe:
+            installed = x509.load_pem_x509_certificate(storage.certificate_path.read_bytes())
+            assert result.observed_certificate_sha256 == installed.fingerprint(hashes.SHA256()).hex().upper()
+            assert result.observed_spiffe_id == 'spiffe://plant.example/gateway/a'
+        else:
+            assert not result.observed_certificate_sha256
         assert result.profile_id == 1
         # Check files were created
         assert storage.certificate_path.exists()

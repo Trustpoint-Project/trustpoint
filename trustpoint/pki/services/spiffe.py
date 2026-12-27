@@ -45,7 +45,6 @@ def ensure_no_unconfirmed_shared_holder(
     *,
     trust_domain: str,
     path: str,
-    certificate_profile_id: int,
     confirm_shared: bool,
     exclude_pk: int | None = None,
 ) -> None:
@@ -55,7 +54,6 @@ def ensure_no_unconfirmed_shared_holder(
     holders = SpiffeIdentityAssignmentModel.objects.filter(
         trust_domain=trust_domain,
         path=path,
-        certificate_profile_id=certificate_profile_id,
         enabled=True,
     ).select_related('device')
     if exclude_pk is not None:
@@ -88,7 +86,6 @@ def create_spiffe_assignment(
             ensure_no_unconfirmed_shared_holder(
                 trust_domain=trust_domain,
                 path=path,
-                certificate_profile_id=certificate_profile.pk,
                 confirm_shared=confirm_shared,
             )
         return SpiffeIdentityAssignmentModel.objects.create(
@@ -115,7 +112,6 @@ def update_spiffe_assignment(
             ensure_no_unconfirmed_shared_holder(
                 trust_domain=assignment.trust_domain,
                 path=path,
-                certificate_profile_id=certificate_profile.pk,
                 confirm_shared=confirm_shared,
                 exclude_pk=assignment.pk,
             )

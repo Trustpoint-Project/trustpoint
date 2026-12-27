@@ -34,7 +34,7 @@ from agents.security import AgentSecurity
 from devices.models import DeviceModel
 from devices.views.device_api import CanManageDevices
 from management.models import AuditLog
-from pki.util.spiffe import validate_trust_domain
+from pki.util.spiffe import SPIFFE_ID_MAX_LENGTH, validate_trust_domain
 from request.request_validator.http_req import TrustedProxyHeadersValidation
 from trustpoint.logger import LoggerMixin
 
@@ -71,22 +71,6 @@ _PLACEHOLDER = re.compile(r'\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}')
 _FINGERPRINT_RE = re.compile(r'[0-9A-Fa-f]{64}')
 
 
-def _profile_requires_spiffe_ack(profile: AgentAssignedProfile) -> bool:
-    """Return whether this assignment uses an SPIFFE identity certificate profile."""
-    from pki.models import CertificateProfileModel  # noqa: PLC0415
-
-    profile_name = profile.workflow_definition.certificate_profile_name()
-    certificate_profile = CertificateProfileModel.objects.filter(
-        Q(unique_name=profile_name) | Q(display_name=profile_name)
-    ).first()
-    if certificate_profile is None:
-        return False
-    return (
-        certificate_profile.unique_name == 'spiffe_x509_svid'
-        or certificate_profile.spiffe_assignments.filter(enabled=True).exists()
-    )
-
-
 def _resolve_success(
     profile: AgentAssignedProfile,
     data: dict[str, Any],
@@ -96,6 +80,8 @@ def _resolve_success(
 ) -> tuple[bool, str]:
     if not success:
         return False, error_message
+    if data.get('reload_verified') is False:
+        return False, 'Job success cannot be recorded when reload verification failed.'
     observed_error = _validate_observed_success(profile, data)
     if observed_error is None:
         return True, ''
@@ -104,23 +90,24 @@ def _resolve_success(
 
 def _validate_observed_success(profile: AgentAssignedProfile, data: dict[str, Any]) -> str | None:
     """Return an error when a reported success does not match the issued certificate."""
-    if data.get('reload_verified') is False:
-        return 'Job success cannot be recorded when reload verification failed.'
-    if not _profile_requires_spiffe_ack(profile):
-        return None
-    fingerprint = str(data.get('observed_certificate_sha256', '')).strip().upper()
-    observed_id = str(data.get('observed_spiffe_id', '')).strip()
-    if data.get('reload_verified') is not True or not fingerprint or not observed_id:
-        return 'SPIFFE job success requires reload_verified=true, observed_certificate_sha256 and observed_spiffe_id.'
     certificate = profile.latest_issued_certificate()
-    if certificate is None or fingerprint != certificate.sha256_fingerprint.upper():
-        return 'Observed certificate fingerprint does not match the issued certificate.'
+    if certificate is None:
+        required = profile.workflow_definition.certificate_profile_name() == 'spiffe_x509_svid'
+        return 'No issued SPIFFE certificate found for this device and profile.' if required else None
     x509_certificate = certificate.get_certificate_serializer().as_crypto()
     try:
         san = x509_certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
         uris = san.get_values_for_type(x509.UniformResourceIdentifier)
     except x509.ExtensionNotFound:
         uris = []
+    if not any(uri.lower().startswith('spiffe:') for uri in uris):
+        return None
+    fingerprint = str(data.get('observed_certificate_sha256', '')).strip().upper()
+    observed_id = str(data.get('observed_spiffe_id', '')).strip()
+    if not fingerprint or not observed_id:
+        return 'SPIFFE job success requires observed_certificate_sha256 and observed_spiffe_id.'
+    if fingerprint != certificate.sha256_fingerprint.upper():
+        return 'Observed certificate fingerprint does not match the issued certificate.'
     if len(uris) != 1 or observed_id != uris[0]:
         return 'Observed SPIFFE ID does not match the issued certificate.'
     return None
@@ -574,20 +561,20 @@ class AgentJobResultRequestSerializer(serializers.Serializer):  # type: ignore[t
         allow_blank=True,
         default='',
         max_length=64,
-        help_text='SHA-256 fingerprint of the certificate the service reported serving.',
+        help_text='SHA-256 fingerprint of the installed or served certificate.',
     )
     observed_spiffe_id = serializers.CharField(
         required=False,
         allow_blank=True,
         default='',
-        max_length=512,
-        help_text='SPIFFE ID the service reported serving.',
+        max_length=SPIFFE_ID_MAX_LENGTH,
+        help_text='SPIFFE ID from the installed or served certificate.',
     )
     reload_verified = serializers.BooleanField(
         required=False,
         allow_null=True,
         default=None,
-        help_text='Whether the service reported serving the renewed certificate.',
+        help_text='Whether the service serves the renewed certificate. Leave unset if the reload was not checked.',
     )
     trust_bundle_sequences = serializers.DictField(
         required=False,

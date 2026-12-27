@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from cryptography import x509
-from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, mldsa, rsa
 from django.conf import settings
@@ -28,14 +28,13 @@ from jwt.exceptions import InvalidKeyError
 from trustpoint_core.oid import PublicKeyAlgorithmOid
 
 from pki.models.domain import DomainModel
+from pki.services.ca_chain import require_ca_signer, root_anchor
 from pki.services.ca_rollover import CaRolloverService
 from util.client_address import client_address
 from util.rate_limit import increment_counter_below
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
-
-    from pki.models.ca import CaModel
 
 
 def _published_domain(request: HttpRequest, slug: str, *, spiffe: bool = False) -> DomainModel:
@@ -54,68 +53,20 @@ def _published_domain(request: HttpRequest, slug: str, *, spiffe: bool = False) 
     )
 
 
-def _require_ca_signer(certificate: x509.Certificate) -> None:
-    if not certificate.extensions.get_extension_for_class(x509.BasicConstraints).value.ca:
-        msg = 'Certificate must be a CA certificate.'
-        raise ValueError(msg)
-    try:
-        usage = certificate.extensions.get_extension_for_class(x509.KeyUsage).value
-    except x509.ExtensionNotFound:
-        usage = None
-    if usage is not None and not usage.key_cert_sign:
-        msg = 'CA certificate must permit certificate signing.'
-        raise ValueError(msg)
-
-
-def _issued_by(certificate: x509.Certificate, issuer: x509.Certificate) -> bool:
-    if certificate.issuer != issuer.subject:
-        return False
-    try:
-        _require_ca_signer(issuer)
-        certificate.verify_directly_issued_by(issuer)
-    except (InvalidSignature, ValueError, x509.ExtensionNotFound, UnsupportedAlgorithm):
-        return False
-    return True
-
-
-def _root_anchor(ca: CaModel) -> x509.Certificate:
-    certificate = ca.get_certificate()
-    if certificate is None:
-        msg = 'The domain CA has no certificate.'
-        raise ValueError(msg)
-    credential = ca.get_credential()
-    if credential is not None:
-        candidates = set(credential.get_certificate_chain())
-    elif ca.chain_truststore is not None:
-        candidates = set(ca.chain_truststore.get_certificate_collection_serializer().as_crypto())
-    else:
-        candidates = set()
-
-    # Follow the signed CA path, including for upstream truststores with unrelated certificates.
-    while not _issued_by(certificate, certificate):
-        candidates.discard(certificate)
-        issuers = [candidate for candidate in candidates if _issued_by(certificate, candidate)]
-        if len(issuers) != 1:
-            msg = 'The domain CA has no unambiguous chain to a self-signed root.'
-            raise ValueError(msg)
-        [certificate] = issuers
-    return certificate
-
-
 def _domain_anchors(domain: DomainModel) -> list[x509.Certificate]:
     ca = domain.issuing_ca
     if ca is None:
         msg = 'The domain has no issuing CA.'
         raise ValueError(msg)
     rollover = CaRolloverService.get_rollovers_distributing_trust({ca.pk}).get(ca.pk)
-    anchors = [_root_anchor(ca)]
+    anchors = [root_anchor(ca)]
     if rollover is not None and rollover.new_issuing_ca is not None:
-        anchors.append(_root_anchor(rollover.new_issuing_ca))
+        anchors.append(root_anchor(rollover.new_issuing_ca))
     return list(dict.fromkeys(anchors))
 
 
 def _anchor_jwk(certificate: x509.Certificate) -> dict[str, object]:
-    _require_ca_signer(certificate)
+    require_ca_signer(certificate)
     public_key = certificate.public_key()
     jwk: dict[str, object]
     if isinstance(public_key, rsa.RSAPublicKey):

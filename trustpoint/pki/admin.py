@@ -124,7 +124,6 @@ class SpiffeIdentityAssignmentAdminForm(forms.ModelForm[SpiffeIdentityAssignment
         """Validate shared-holder confirmation before saving."""
         cleaned_data = super().clean() or {}
         enabled = bool(cleaned_data.get('enabled'))
-        profile = cleaned_data.get('certificate_profile')
         path = cleaned_data.get('path')
         device = cleaned_data.get('device')
         trust_domain = (
@@ -132,12 +131,15 @@ class SpiffeIdentityAssignmentAdminForm(forms.ModelForm[SpiffeIdentityAssignment
             if self.instance.pk
             else (device.domain.unique_name if device is not None and device.domain is not None else '')
         )
-        if enabled and trust_domain and isinstance(path, str) and profile is not None:
+        if not self.instance.pk:
+            self.instance.trust_domain = trust_domain
+            if device is not None and device.domain is None:
+                self.add_error('device', 'Select a device that belongs to a domain.')
+        if enabled and trust_domain and isinstance(path, str):
             try:
                 ensure_no_unconfirmed_shared_holder(
                     trust_domain=trust_domain,
                     path=path,
-                    certificate_profile_id=profile.pk,
                     confirm_shared=bool(cleaned_data.get('confirm_shared')),
                     exclude_pk=self.instance.pk,
                 )

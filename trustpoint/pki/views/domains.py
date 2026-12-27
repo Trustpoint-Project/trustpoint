@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from typing import TYPE_CHECKING, Any, cast
 
 from django.contrib import messages
@@ -288,15 +289,13 @@ class DomainConfigView(
             .order_by('device__common_name', 'path')
         )
 
+        by_path: dict[str, list[SpiffeIdentityAssignmentModel]] = defaultdict(list)
+        for assignment in assignments:
+            if assignment.enabled:
+                by_path[assignment.path].append(assignment)
+
         def holders_for(assignment: SpiffeIdentityAssignmentModel) -> list[SpiffeIdentityAssignmentModel]:
-            return [
-                other
-                for other in assignments
-                if other.pk != assignment.pk
-                and other.enabled
-                and other.path == assignment.path
-                and other.certificate_profile_id == assignment.certificate_profile_id
-            ]
+            return [other for other in by_path[assignment.path] if other.pk != assignment.pk]
 
         context['spiffe_assignments'] = [
             (assignment, holders_for(assignment)) for assignment in assignments if assignment.enabled

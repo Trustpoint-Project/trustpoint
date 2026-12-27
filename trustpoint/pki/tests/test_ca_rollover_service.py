@@ -308,10 +308,17 @@ class TestCaRolloverServiceFinalize:
         rollover.start()
         rollover.transition_to_transition()
 
+        renewed = issue_test_credential(device, 'spiffe_x509_svid')
+        renewed.credential.get_certificate().verify_directly_issued_by(second_issuing_ca_model.get_certificate())
+        with (
+            patch('pki.services.ca_rollover.root_anchor', side_effect=ValueError('ambiguous chain')),
+            pytest.raises(CaRolloverError, match='ambiguous chain'),
+        ):
+            CaRolloverService.finalize_rollover(rollover)
         with pytest.raises(CaRolloverError, match='unexpired SPIFFE'):
             CaRolloverService.finalize_rollover(rollover)
         dependencies = CaRolloverService.get_unexpired_spiffe_dependencies(rollover)
-        assert dependencies
+        assert len(dependencies) == 1
         assert dependencies[0]['spiffe_id'] == assignment.spiffe_id
         assert dependencies[0]['holder'] == device.common_name
 

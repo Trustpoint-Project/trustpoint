@@ -141,12 +141,20 @@ Result request:
 }
 ```
 
-For SPIFFE certificate profiles, a successful result must include
-`reload_verified: true`, the SHA-256 fingerprint of the certificate the
-service reports serving, and the observed SPIFFE ID. Trustpoint compares them
-with the issued certificate and records a failed attempt when they do not
-match. `trust_bundle_sequences` records the installed bundle sequence for each
-trust domain when supplied.
+The example agent reports success after installing the certificate files.
+For SPIFFE jobs, it reads the installed certificate and sends its SHA-256
+fingerprint and SPIFFE ID. Trustpoint checks both against the issued
+certificate. Missing or mismatched values count as a failed attempt.
+
+Reload verification is optional. Omit `reload_verified` or send `null` if
+you only checked the files. Trustpoint records the renewal as successful
+and displays **Reload not checked**. If you also check the running service,
+send the fingerprint and SPIFFE ID from the certificate it presents.
+Set `reload_verified` to `true` if the check succeeds or `false` if it
+fails. A failed check counts as a failed attempt.
+
+Optionally, send `trust_bundle_sequences` to record the installed bundle
+sequence for each trust domain.
 
 On failure, send `"success": false` and an optional `error_message`. The response
 returns `profile_id`, `last_certificate_update`, and `next_certificate_update`.

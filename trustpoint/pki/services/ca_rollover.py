@@ -12,12 +12,13 @@ from cryptography import x509
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 
 from pki.models import CaModel
 from pki.models.ca_rollover import CaRolloverModel, CaRolloverState, CaRolloverStrategyType
 from pki.rollover.registry import rollover_registry
+from pki.services.ca_chain import is_issued_by, root_anchor
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -33,55 +34,6 @@ logger = logging.getLogger(__name__)
 
 class CaRolloverError(Exception):
     """Raised when a CA rollover operation fails."""
-
-
-_SPIFFE_PROFILE_NAMES = ('spiffe_x509_svid', 'margo_wfm', 'margo_wfm_client')
-
-
-def _root_certificate(ca: CaModel) -> x509.Certificate | None:
-    """Return the self-signed root of a CA chain, or ``None`` when it cannot be resolved."""
-    certificate = ca.get_certificate()
-    if certificate is None:
-        return None
-    credential = ca.get_credential()
-    if credential is not None:
-        candidates = set(credential.get_certificate_chain())
-    elif ca.chain_truststore is not None:
-        candidates = set(ca.chain_truststore.get_certificate_collection_serializer().as_crypto())
-    else:
-        candidates = set()
-
-    def issued_by(child: x509.Certificate, issuer: x509.Certificate) -> bool:
-        if child.issuer != issuer.subject:
-            return False
-        try:
-            child.verify_directly_issued_by(issuer)
-        except (InvalidSignature, ValueError, x509.ExtensionNotFound, UnsupportedAlgorithm):
-            return False
-        return True
-
-    while not issued_by(certificate, certificate):
-        candidates.discard(certificate)
-        issuers = [candidate for candidate in candidates if issued_by(certificate, candidate)]
-        if len(issuers) != 1:
-            return None
-        certificate = issuers[0]
-    return certificate
-
-
-def _spiffe_uri(certificate_model: object) -> str | None:
-    """Return the single SPIFFE URI SAN of a certificate model, if present."""
-    get_serializer = getattr(certificate_model, 'get_certificate_serializer', None)
-    if get_serializer is None:
-        return None
-    try:
-        certificate = get_serializer().as_crypto()
-        san = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
-        uris = san.get_values_for_type(x509.UniformResourceIdentifier)
-    except (x509.ExtensionNotFound, ValueError):
-        return None
-    spiffe_uris = [uri for uri in uris if isinstance(uri, str) and uri.startswith('spiffe://')]
-    return spiffe_uris[0] if len(spiffe_uris) == 1 else None
 
 
 class CaRolloverService:
@@ -340,60 +292,54 @@ class CaRolloverService:
         replacement = rollover.new_issuing_ca
         if replacement is None:
             return []
-        old_root = _root_certificate(rollover.old_issuing_ca)
-        new_root = _root_certificate(replacement)
-        if old_root is None or new_root is None or old_root == new_root:
-            return []
+        from pki.models import IssuedCredentialModel, RemoteIssuedCredentialModel  # noqa: PLC0415
 
-        from pki.models import (  # noqa: PLC0415
-            CertificateModel,
-            IssuedCredentialModel,
-            RemoteIssuedCredentialModel,
-        )
-
-        domain_ids = list(rollover.old_issuing_ca.domains.values_list('pk', flat=True))
-        if not domain_ids:
-            return []
+        domain_ids = rollover.old_issuing_ca.domains.values_list('pk', flat=True)
         now = timezone.now()
-        profile_filter = Q(certificate_profile__unique_name__in=_SPIFFE_PROFILE_NAMES) | Q(
-            certificate_profile__spiffe_assignments__isnull=False
+        uri_field = (
+            'credential__certificate__subject_alternative_name_extension__subject_alt_name__'
+            'uniform_resource_identifiers__value'
         )
-        querysets = (
-            IssuedCredentialModel.objects.filter(
+        querysets = [
+            model.objects.filter(
                 domain_id__in=domain_ids,
                 credential__certificate__not_valid_after__gt=now,
+                credential__certificate__revoked_certificate__isnull=True,
             )
-            .filter(profile_filter)
+            .annotate(spiffe_uri=F(uri_field))
+            .filter(spiffe_uri__startswith='spiffe://')
             .select_related('credential__certificate', 'device')
-            .distinct(),
-            RemoteIssuedCredentialModel.objects.filter(
-                domain_id__in=domain_ids,
-                credential__certificate__not_valid_after__gt=now,
-            )
-            .filter(profile_filter)
-            .select_related('credential__certificate', 'device')
-            .distinct(),
-        )
+            for model in (IssuedCredentialModel, RemoteIssuedCredentialModel)
+        ]
+        if not any(queryset.exists() for queryset in querysets):
+            return []
+        try:
+            if root_anchor(rollover.old_issuing_ca) == root_anchor(replacement):
+                return []
+            old_ca = rollover.old_issuing_ca.get_certificate()
+            new_ca = replacement.get_certificate()
+        except (ValueError, x509.ExtensionNotFound, x509.DuplicateExtension, UnsupportedAlgorithm) as exc:
+            msg = f'Cannot verify SPIFFE trust anchors for rollover: {exc}'
+            raise CaRolloverError(msg) from exc
+        if old_ca is None or new_ca is None:
+            msg = 'Missing CA certificate for SPIFFE rollover.'
+            raise CaRolloverError(msg)
         dependencies: list[dict[str, object]] = []
         seen_certificates: set[int] = set()
         for queryset in querysets:
             for credential in queryset:
                 certificate_model = credential.credential.certificate
-                if (
-                    certificate_model is None
-                    or certificate_model.pk in seen_certificates
-                    or certificate_model.certificate_status == CertificateModel.CertificateStatus.REVOKED
-                ):
+                if certificate_model is None or certificate_model.pk in seen_certificates:
                     continue
-                spiffe_id = _spiffe_uri(certificate_model)
-                if spiffe_id is None:
+                certificate = certificate_model.get_certificate_serializer().as_crypto()
+                if is_issued_by(certificate, new_ca) or not is_issued_by(certificate, old_ca):
                     continue
                 seen_certificates.add(certificate_model.pk)
                 holder = credential.device if credential.device is not None else None
                 dependencies.append(
                     {
                         'holder': holder.common_name if holder is not None else credential.common_name,
-                        'spiffe_id': spiffe_id,
+                        'spiffe_id': credential.spiffe_uri,
                         'not_after': certificate_model.not_valid_after,
                     }
                 )

@@ -867,22 +867,20 @@ def execute_renewal_job(
             params.active_credential = ActiveCredential(cert_path=cert_path, key_path=key_path)
             LOG.info('domain credential rotated', extra={'profile_id': profile_id})
 
-        observed_certificate = x509.load_pem_x509_certificate(cert_path.read_bytes())
-        observed_spiffe_id = ''
+        installed = x509.load_pem_x509_certificate(cert_path.read_bytes())
         try:
-            san = observed_certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+            san = installed.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
             uris = san.get_values_for_type(x509.UniformResourceIdentifier)
-            if len(uris) == 1:
-                observed_spiffe_id = uris[0]
         except x509.ExtensionNotFound:
-            pass
-        return JobResult(
-            profile_id=profile_id,
-            success=True,
-            observed_certificate_sha256=observed_certificate.fingerprint(hashes.SHA256()).hex().upper(),
-            observed_spiffe_id=observed_spiffe_id,
-            reload_verified=True,
-        )
+            uris = []
+        if len(uris) == 1 and uris[0].lower().startswith('spiffe:'):
+            return JobResult(
+                profile_id=profile_id,
+                success=True,
+                observed_certificate_sha256=installed.fingerprint(hashes.SHA256()).hex().upper(),
+                observed_spiffe_id=uris[0],
+            )
+        return JobResult(profile_id=profile_id, success=True)
 
     except Exception as exc:
         LOG.exception('renewal job failed', extra={'profile_id': profile_id})

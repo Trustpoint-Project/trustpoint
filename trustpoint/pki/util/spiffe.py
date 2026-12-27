@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import re
 
+SPIFFE_PATH_MAX_LENGTH = 512
+SPIFFE_ID_MAX_LENGTH = len('spiffe://') + 255 + 1 + SPIFFE_PATH_MAX_LENGTH
 SPIFFE_TRUST_DOMAIN_RE = re.compile(r'[a-z0-9._-]{1,255}')
 SPIFFE_PATH_SEGMENT_RE = re.compile(r'[A-Za-z0-9._-]+')
 _MARGO_WFM_PATH_LENGTH = 3
@@ -26,6 +28,7 @@ def validate_path(path: str) -> str:
     segments = path.split('/')
     if (
         not path
+        or len(path) > SPIFFE_PATH_MAX_LENGTH
         or path.startswith('/')
         or path.endswith('/')
         or any(segment in {'', '.', '..'} or not SPIFFE_PATH_SEGMENT_RE.fullmatch(segment) for segment in segments)

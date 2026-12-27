@@ -22,6 +22,7 @@ from django.utils import timezone
 from devices.models import DeviceModel
 from management.i18n_context import reset_current_user, set_current_user
 from management.models import AuditLog, SecurityConfig
+from pki.admin import SpiffeIdentityAssignmentAdminForm
 from pki.forms.cert_profiles import CertificateIssuanceForm
 from pki.models import CertificateProfileModel, DomainModel, SpiffeIdentityAssignmentModel
 from pki.models.domain import DomainAllowedCertificateProfileModel
@@ -413,6 +414,21 @@ def test_domain_settings_show_bundle_url_and_persist(admin_client: Client, spiff
     assert spiffe_domain.spiffe_bundle_enabled and not spiffe_domain.spiffe_enabled
 
 
+def test_admin_derives_trust_domain_before_validation(
+    spiffe_device: DeviceModel, spiffe_profile: CertificateProfileModel
+) -> None:
+    form = SpiffeIdentityAssignmentAdminForm(
+        data={
+            'device': spiffe_device.pk,
+            'certificate_profile': spiffe_profile.pk,
+            'path': 'gateway/a',
+            'enabled': True,
+        }
+    )
+    assert form.is_valid(), form.errors
+    assert form.instance.trust_domain == 'plant.example'
+
+
 def test_assignment_service_requires_shared_confirmation(
     assignment: SpiffeIdentityAssignmentModel,
     spiffe_domain: DomainModel,
@@ -433,6 +449,12 @@ def test_assignment_service_requires_shared_confirmation(
             )
         assert SpiffeIdentityAssignmentModel.objects.filter(device=second_device).count() == 0
 
+        with pytest.raises(ValueError, match='Confirm shared identity'):
+            create_spiffe_assignment(
+                device=second_device,
+                certificate_profile=CertificateProfileModel.objects.get(unique_name='margo_wfm'),
+                path=assignment.path,
+            )
         shared = create_spiffe_assignment(
             device=second_device,
             certificate_profile=assignment.certificate_profile,

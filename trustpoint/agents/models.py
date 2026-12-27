@@ -19,6 +19,7 @@ from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
+from pki.util.spiffe import SPIFFE_ID_MAX_LENGTH
 from util.encrypted_fields import EncryptedJSONField
 
 WORKFLOW_STEP_SCHEMA = {
@@ -416,14 +417,14 @@ class AgentAssignedProfile(models.Model):
         max_length=64,
         blank=True,
         default='',
-        help_text=_('SHA-256 fingerprint of the certificate the service reported serving.'),
+        help_text=_('SHA-256 fingerprint of the installed or served certificate.'),
     )
     last_observed_spiffe_id = models.CharField(
         verbose_name=_('Last Observed SPIFFE ID'),
-        max_length=512,
+        max_length=SPIFFE_ID_MAX_LENGTH,
         blank=True,
         default='',
-        help_text=_('SPIFFE ID the service reported serving.'),
+        help_text=_('SPIFFE ID from the installed or served certificate.'),
     )
     last_trust_bundle_sequences = models.JSONField(
         verbose_name=_('Last Trust Bundle Sequences'),
@@ -435,7 +436,7 @@ class AgentAssignedProfile(models.Model):
         verbose_name=_('Last Reload Verified'),
         null=True,
         blank=True,
-        help_text=_('Whether the service reported serving the renewed certificate.'),
+        help_text=_('Whether the service serves the renewed certificate. Leave unset if the reload was not checked.'),
     )
     enabled = models.BooleanField(
         verbose_name=_('Enabled'),

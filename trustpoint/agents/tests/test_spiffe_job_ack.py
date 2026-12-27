@@ -12,14 +12,19 @@ from unittest.mock import patch
 
 import pytest
 from django.core.management import call_command
+from django.test import Client
+from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from agents.api_views import AgentJobResultRequestSerializer
 from agents.models import AgentAssignedProfile, AgentProfileDefinition, TrustpointAgent
+from devices.models import DeviceModel
 from management.models import SecurityConfig
 from onboarding.models import OnboardingProtocol
 from pki.models import CertificateProfileModel, SpiffeIdentityAssignmentModel
 from pki.tests.credential_helpers import issue_test_credential
+from pki.util.spiffe import make_spiffe_id
 
 pytestmark = pytest.mark.django_db
 
@@ -103,13 +108,72 @@ def _payload(
     }
 
 
+def test_longest_assignment_can_be_acknowledged() -> None:
+    identity = make_spiffe_id('a' * 255, 'b' * 512)
+    data = {'profile_id': 1, 'success': True, 'job_token': str(uuid.uuid4()), 'observed_spiffe_id': identity}
+    serializer = AgentJobResultRequestSerializer(data=data)
+    assert serializer.is_valid(), serializer.errors
+    with pytest.raises(ValueError, match='path'):
+        make_spiffe_id('a', 'b' * 513)
+
+
+def test_other_device_assignment_does_not_require_spiffe_ack(
+    spiffe_agent: tuple[TrustpointAgent, AgentAssignedProfile, Any, SpiffeIdentityAssignmentModel],
+    api_client: APIClient,
+) -> None:
+    agent, assigned, _, assignment = spiffe_agent
+    device = assignment.device
+    other = DeviceModel.objects.create(
+        common_name='other-holder', domain=device.domain, no_onboarding_config=device.no_onboarding_config
+    )
+    profile = CertificateProfileModel.objects.get(unique_name='tls_client')
+    SpiffeIdentityAssignmentModel.objects.create(
+        device=other, trust_domain=assignment.trust_domain, path='other/device', certificate_profile=profile
+    )
+    issue_test_credential(device, profile.unique_name, profile_data=profile.profile)
+    definition = assigned.workflow_definition
+    definition.profile['certificate_request']['certificate_profile'] = profile.unique_name
+    definition.save(update_fields=['profile'])
+    payload = {'profile_id': assigned.pk, 'success': True, 'job_token': _claim(assigned)}
+    with patch('agents.api_views.AgentCertificateAuthentication.authenticate', return_value=(agent, None)):
+        response = api_client.post('/api/agents/jobs/result/', payload, format='json')
+    assert response.status_code == 200
+    assigned.refresh_from_db()
+    assert assigned.last_certificate_update is not None
+
+
+def test_custom_svid_still_requires_ack_after_assignment_removal(
+    spiffe_agent: tuple[TrustpointAgent, AgentAssignedProfile, Any, SpiffeIdentityAssignmentModel],
+    api_client: APIClient,
+) -> None:
+    agent, assigned, _, assignment = spiffe_agent
+    profile = assignment.certificate_profile
+    assignment.delete()
+    profile.unique_name = 'custom_svid'
+    profile.save(update_fields=['unique_name'])
+    definition = assigned.workflow_definition
+    definition.profile['certificate_request']['certificate_profile'] = profile.unique_name
+    definition.save(update_fields=['profile'])
+    payload = {'profile_id': assigned.pk, 'success': True, 'job_token': _claim(assigned)}
+    with patch('agents.api_views.AgentCertificateAuthentication.authenticate', return_value=(agent, None)):
+        response = api_client.post('/api/agents/jobs/result/', payload, format='json')
+    assert response.status_code == 200
+    assigned.refresh_from_db()
+    assert 'requires observed_certificate_sha256' in assigned.last_error
+
+
+@pytest.mark.parametrize('verification', [{'reload_verified': True}, {'reload_verified': None}, {}])
 def test_spiffe_success_requires_matching_observed_certificate(
+    verification: dict[str, bool | None],
+    admin_client: Client,
     spiffe_agent: tuple[TrustpointAgent, AgentAssignedProfile, Any, SpiffeIdentityAssignmentModel],
     api_client: APIClient,
 ) -> None:
     agent, assigned, certificate, assignment = spiffe_agent
     token = _claim(assigned)
     payload = _payload(assigned, certificate.sha256_fingerprint, assignment.spiffe_id, token)
+    payload.pop('reload_verified')
+    payload.update(verification)
     with patch('agents.api_views.AgentCertificateAuthentication.authenticate', return_value=(agent, None)):
         response = api_client.post('/api/agents/jobs/result/', payload, format='json')
 
@@ -119,8 +183,10 @@ def test_spiffe_success_requires_matching_observed_certificate(
     assert assigned.last_observed_certificate_fingerprint == certificate.sha256_fingerprint
     assert assigned.last_observed_spiffe_id == assignment.spiffe_id
     assert assigned.last_trust_bundle_sequences == {'plant.example': 3}
-    assert assigned.last_reload_verified is True
+    assert assigned.last_reload_verified is verification.get('reload_verified')
     assert assigned.failure_count == 0
+    page = admin_client.get(reverse('agents:assigned-profiles-list', kwargs={'agent_id': agent.pk}))
+    assert (b'Reload verified' if assigned.last_reload_verified else b'Reload not checked') in page.content
 
 
 def test_spiffe_mismatched_fingerprint_is_not_recorded_as_success(
@@ -146,7 +212,7 @@ def test_spiffe_mismatched_fingerprint_is_not_recorded_as_success(
     ('extra', 'message'),
     [
         ({'reload_verified': False}, 'reload verification failed'),
-        ({'reload_verified': None}, 'requires reload_verified=true'),
+        ({'reload_verified': None, 'observed_spiffe_id': ''}, 'requires observed_certificate_sha256'),
         ({'observed_spiffe_id': 'spiffe://example.invalid/gateway/other'}, 'SPIFFE ID does not match'),
     ],
 )
