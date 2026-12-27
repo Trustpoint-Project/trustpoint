@@ -16,7 +16,7 @@ class Migration(migrations.Migration):
             field=models.CharField(
                 blank=True,
                 default='',
-                help_text='SHA-256 fingerprint of the certificate the service reported serving.',
+                help_text='SHA-256 fingerprint of the installed or served certificate.',
                 max_length=64,
                 verbose_name='Last Observed Certificate Fingerprint',
             ),
@@ -27,8 +27,8 @@ class Migration(migrations.Migration):
             field=models.CharField(
                 blank=True,
                 default='',
-                help_text='SPIFFE ID the service reported serving.',
-                max_length=512,
+                help_text='SPIFFE ID from the installed or served certificate.',
+                max_length=777,
                 verbose_name='Last Observed SPIFFE ID',
             ),
         ),
@@ -37,7 +37,7 @@ class Migration(migrations.Migration):
             name='last_reload_verified',
             field=models.BooleanField(
                 blank=True,
-                help_text='Whether the service reported serving the renewed certificate.',
+                help_text='Whether the service serves the renewed certificate. Leave unset if the reload was not checked.',
                 null=True,
                 verbose_name='Last Reload Verified',
             ),
