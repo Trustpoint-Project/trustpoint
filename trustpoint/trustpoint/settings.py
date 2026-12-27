@@ -798,7 +798,7 @@ LOGGING = {
         },
         'rotatingFile': {
             'level': 'DEBUG',
-            'class': 'logging.handlers.RotatingFileHandler',
+            'class': 'trustpoint.logger.MultiprocessRotatingFileHandler',
             'formatter': 'defaultFormatter',
             'filename': LOG_FILE_PATH,
             'maxBytes': 1048576,  # 1MB

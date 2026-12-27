@@ -628,7 +628,6 @@ class GdsPushOperationLock(models.Model):
 class RemoteDeviceCredentialDownloadModel(models.Model):
     """Model to associate a credential model with an OTP and token for unauthenticated remoted download."""
 
-    BROWSER_MAX_OTP_ATTEMPTS = 3
     OTP_VALIDITY = dt.timedelta(minutes=30)
     TOKEN_VALIDITY = dt.timedelta(minutes=3)
 
@@ -707,12 +706,7 @@ class RemoteDeviceCredentialDownloadModel(models.Model):
         matches = constant_time_compare(otp, self.otp)
         if not matches:
             self.attempts += 1
-            if self.attempts >= self.BROWSER_MAX_OTP_ATTEMPTS:
-                # Rotate instead of deleting: unauthenticated guessing must not
-                # end an onboarding an operator is working on.
-                self.rotate_otp()
-            else:
-                self.save()
+            self.save(update_fields=['attempts'])
             return False
         self.otp = '-'
         self.download_token = secrets.token_urlsafe(32)

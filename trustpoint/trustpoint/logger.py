@@ -4,7 +4,11 @@
 """Contains logging utilities for the trustpoint project."""
 from __future__ import annotations
 
+import fcntl
 import logging
+import logging.handlers
+import os
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -22,3 +26,35 @@ class LoggerMixin:
         super().__init_subclass__(**kwargs)
 
         cls.logger = logging.getLogger('trustpoint').getChild(cls.__module__).getChild(cls.__name__)
+
+
+class MultiprocessRotatingFileHandler(logging.handlers.RotatingFileHandler):
+    """Rotate one log file safely across worker processes sharing the path."""
+
+    def _reopen_if_rotated(self) -> None:
+        """Reopen the current file when another process rotated it."""
+        if self.stream is None:
+            return
+        try:
+            path_stat = Path(self.baseFilename).stat()
+            stream_stat = os.fstat(self.stream.fileno())
+        except (OSError, ValueError):
+            self.stream.close()
+            self.stream = None
+            return
+        if (path_stat.st_dev, path_stat.st_ino) != (stream_stat.st_dev, stream_stat.st_ino):
+            self.stream.close()
+            self.stream = self._open()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        """Write and rotate under an interprocess lock."""
+        try:
+            with Path(f'{self.baseFilename}.lock').open('a', encoding='utf-8') as lock_file:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+                try:
+                    self._reopen_if_rotated()
+                    super().emit(record)
+                finally:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            self.handleError(record)

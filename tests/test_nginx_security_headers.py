@@ -67,7 +67,7 @@ def test_unauthenticated_pki_paths_are_rate_limited(location: str) -> None:
 def test_login_and_token_paths_are_rate_limited() -> None:
     """Password, single sign-on, and token endpoints get a much stricter limit."""
     https_server = CONFIG.read_text().split('# HTTPS server', 1)[1]
-    for location in ('= /api/token/', '= /users/login/', '/users/login/oidc/'):
+    for location in ('= /api/token/', '= /users/login/', '= /devices/browser/', '/users/login/oidc/'):
         body = https_server.split(f'location {location} {{', 1)[1].split('}', 1)[0]
         assert 'limit_req zone=tp_auth' in body
 

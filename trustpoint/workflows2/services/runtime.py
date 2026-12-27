@@ -745,9 +745,9 @@ class WorkflowRuntimeService:
 def expire_pending_approvals(*, limit: int = 100, drain_inline: bool = True) -> None:
     """Expire a bounded batch of due approvals and continue their instances once each.
 
-    This runs from the worker as well as the approval pages, so a configured
-    timeout fires even when nobody opens the UI. The limit keeps a page load
-    from executing a large batch of workflows after downtime.
+    This runs from the worker, the recurring Django-Q sweep, and the approval
+    pages, so a configured timeout fires even when nobody opens the UI. The limit
+    keeps a page load from executing a large batch of workflows after downtime.
     """
     now = timezone.now()
     candidates = list(

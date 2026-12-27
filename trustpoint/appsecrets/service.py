@@ -1138,9 +1138,6 @@ def get_app_secret_service() -> BaseAppSecretService:
         _SERVICE_CACHE['service'] = service
     return service
 
-    msg = f'Unsupported app-secret backend kind {backend.backend_kind!r}.'
-    raise AppSecretConfigurationError(msg)
-
 
 def encrypt_app_secret(plaintext: str) -> str:
     """Encrypt plaintext via the configured app-secret backend."""

@@ -13,15 +13,93 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.connection import HTTPConnection, HTTPSConnection
+from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+from urllib3.poolmanager import PoolManager
 
 from util.validation import ValidationError as WebhookUrlError
 from util.validation import validate_webhook_url
 
 MAX_RESPONSE_BYTES = 1_000_000
 READ_CHUNK_BYTES = 65_536
+
+
+class _PinnedHTTPConnection(HTTPConnection):
+    """Connect to the checked IP while keeping the original Host for HTTP."""
+
+    def __init__(self, host: str, port: int | None = None, *, pinned_ip: str, **kwargs: Any) -> None:
+        super().__init__(host, port, **kwargs)
+        self._dns_host = pinned_ip
+
+
+class _PinnedHTTPSConnection(HTTPSConnection):
+    """Connect to the checked IP while keeping the original host for TLS verification."""
+
+    def __init__(self, host: str, port: int | None = None, *, pinned_ip: str, **kwargs: Any) -> None:
+        super().__init__(host, port, **kwargs)
+        self._dns_host = pinned_ip
+
+
+class _PinnedHTTPConnectionPool(HTTPConnectionPool):
+    ConnectionCls = _PinnedHTTPConnection
+
+
+class _PinnedHTTPSConnectionPool(HTTPSConnectionPool):
+    ConnectionCls = _PinnedHTTPSConnection
+
+
+class _PinnedPoolManager(PoolManager):
+    """Inject the validated IP into pools without changing urllib3's pool key."""
+
+    def __init__(self, *, pinned_ip: str, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._pinned_ip = pinned_ip
+        self.pool_classes_by_scheme = {
+            'http': _PinnedHTTPConnectionPool,
+            'https': _PinnedHTTPSConnectionPool,
+        }
+
+    def _new_pool(
+        self,
+        scheme: str,
+        host: str,
+        port: int,
+        request_context: dict[str, Any] | None = None,
+    ) -> HTTPConnectionPool:
+        pool = super()._new_pool(scheme, host, port, request_context)
+        pool.conn_kw['pinned_ip'] = self._pinned_ip
+        return pool
+
+
+class _PinnedHTTPAdapter(HTTPAdapter):
+    """Route both schemes through connections pinned to one validated address."""
+
+    def __init__(self, pinned_ip: str) -> None:
+        self._pinned_ip = pinned_ip
+        super().__init__()
+
+    @override
+    def init_poolmanager(
+        self,
+        connections: int,
+        maxsize: int,
+        block: bool = False,
+        **pool_kwargs: Any,
+    ) -> None:
+        self._pool_connections = connections
+        self._pool_maxsize = maxsize
+        self._pool_block = block
+        self.poolmanager = _PinnedPoolManager(
+            num_pools=connections,
+            maxsize=maxsize,
+            block=block,
+            pinned_ip=self._pinned_ip,
+            **pool_kwargs,
+        )
 
 
 @dataclass(frozen=True)
@@ -89,66 +167,18 @@ class RequestsWebhookAdapter:
 
         return True
 
-    def _check_destination(self, url: str) -> None:
+    def _check_destination(self, url: str) -> tuple[str, ...] | None:
         """Apply SSRF host restrictions unless the caller opted out for a trusted endpoint."""
         if not self.enforce_ssrf_policy:
-            return
+            return None
         try:
-            validate_webhook_url(url)
+            return validate_webhook_url(url)
         except WebhookUrlError as exc:
             raise ValueError(str(exc)) from exc
 
-    def request(
-        self,
-        *,
-        method: str,
-        url: str,
-        headers: dict[str, str],
-        body: Any,
-        timeout_seconds: int,
-    ) -> WebhookResponse:
-        """Execute one webhook HTTP request and normalize the response."""
-        normalized_method = method.upper().strip()
-        if normalized_method not in {'GET', 'POST', 'PUT', 'PATCH', 'DELETE'}:
-            error_msg = f'Unsupported method: {method}'
-            raise ValueError(error_msg)
-
-        self._check_destination(url)
-        verify = self._resolve_verify()
-        request_kwargs: dict[str, Any] = {
-            'headers': headers or {},
-            'verify': verify,
-        }
-
-        if body is None:
-            pass
-        elif isinstance(body, (dict, list)):
-            request_kwargs['json'] = body
-        else:
-            request_kwargs['data'] = body
-
-        try:
-            resp = requests.request(
-                normalized_method,
-                url,
-                timeout=timeout_seconds,
-                allow_redirects=False,
-                stream=True,
-                **request_kwargs,
-            )
-        except requests.exceptions.SSLError as exc:
-            error_msg = (
-                'TLS verification failed while calling webhook.\n'
-                'Fix options:\n'
-                '- Install newer CA certificates in the runtime (container/VM).\n'
-                '- If you are behind a corporate proxy, add the corporate root CA to the OS trust store.\n'
-                '- Or configure REQUESTS_CA_BUNDLE=/path/to/ca-bundle.pem '
-                '(or SSL_CERT_FILE=...).\n'
-                f'Effective verify setting was: {verify!r}\n'
-                f'Original error: {exc!r}'
-            )
-            raise RuntimeError(error_msg) from exc
-
+    @staticmethod
+    def _read_response(resp: requests.Response) -> tuple[dict[str, str], Any]:
+        """Read a bounded response body and parse JSON when possible."""
         try:
             resp_headers = {str(k): str(v) for k, v in resp.headers.items()}
             raw_body = bytearray()
@@ -167,6 +197,69 @@ class RequestsWebhookAdapter:
                 parsed_body = raw_body.decode('utf-8', errors='replace')
         else:
             parsed_body = ''
+        return resp_headers, parsed_body
+
+    def request(
+        self,
+        *,
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        body: Any,
+        timeout_seconds: int,
+    ) -> WebhookResponse:
+        """Execute one webhook HTTP request and normalize the response."""
+        normalized_method = method.upper().strip()
+        if normalized_method not in {'GET', 'POST', 'PUT', 'PATCH', 'DELETE'}:
+            error_msg = f'Unsupported method: {method}'
+            raise ValueError(error_msg)
+
+        addresses = self._check_destination(url)
+        verify = self._resolve_verify()
+        request_kwargs: dict[str, Any] = {
+            'headers': headers or {},
+            'verify': verify,
+        }
+
+        if body is None:
+            pass
+        elif isinstance(body, (dict, list)):
+            request_kwargs['json'] = body
+        else:
+            request_kwargs['data'] = body
+
+        session = requests.Session()
+        session.trust_env = addresses is None
+        if addresses:
+            adapter = _PinnedHTTPAdapter(addresses[0])
+            session.mount('http://', adapter)
+            session.mount('https://', adapter)
+        try:
+            try:
+                resp = session.request(
+                    normalized_method,
+                    url,
+                    timeout=timeout_seconds,
+                    allow_redirects=False,
+                    stream=True,
+                    **request_kwargs,
+                )
+            except requests.exceptions.SSLError as exc:
+                error_msg = (
+                    'TLS verification failed while calling webhook.\n'
+                    'Fix options:\n'
+                    '- Install newer CA certificates in the runtime (container/VM).\n'
+                    '- If you are behind a corporate proxy, add the corporate root CA to the OS trust store.\n'
+                    '- Or configure REQUESTS_CA_BUNDLE=/path/to/ca-bundle.pem '
+                    '(or SSL_CERT_FILE=...).\n'
+                    f'Effective verify setting was: {verify!r}\n'
+                    f'Original error: {exc!r}'
+                )
+                raise RuntimeError(error_msg) from exc
+
+            resp_headers, parsed_body = self._read_response(resp)
+        finally:
+            session.close()
 
         return WebhookResponse(
             status_code=int(resp.status_code),

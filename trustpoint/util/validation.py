@@ -137,21 +137,24 @@ def _validate_port(parsed: ParseResult, *, allow_dangerous_ports: bool = False) 
 
 def _validate_hostname_and_ip(
     hostname: str, *, allow_localhost: bool = False, skip_dns_resolution: bool = False
-) -> None:
+) -> tuple[str, ...]:
     """Validate hostname and resolve to safe IP addresses.
 
     Args:
         hostname: The hostname or IP address to validate.
         allow_localhost: Whether to allow localhost/loopback addresses.
         skip_dns_resolution: Whether to skip DNS resolution and IP blocking checks.
+
+    Returns:
+        The validated IP addresses, or the hostname when DNS resolution was skipped.
     """
     _check_localhost_forbidden(hostname, allow_localhost=allow_localhost)
 
     if skip_dns_resolution:
         _validate_hostname_format_only(hostname)
-        return
+        return (hostname,)
 
-    _resolve_and_check_ips(hostname, allow_localhost=allow_localhost)
+    return _resolve_and_check_ips(hostname, allow_localhost=allow_localhost)
 
 
 def _check_localhost_forbidden(hostname: str, *, allow_localhost: bool) -> None:
@@ -186,20 +189,23 @@ def _validate_hostname_format_only(hostname: str) -> None:
             raise ValidationError(msg) from None
 
 
-def _resolve_and_check_ips(hostname: str, *, allow_localhost: bool) -> None:
+def _resolve_and_check_ips(hostname: str, *, allow_localhost: bool) -> tuple[str, ...]:
     """Resolve hostname and check resolved IPs for safety."""
     try:
         ip_addresses = socket.getaddrinfo(hostname, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
+        resolved: list[str] = []
         for addr_info in ip_addresses:
-            ip_str = addr_info[4][0]
+            ip_str = str(addr_info[4][0])
             ip = ipaddress.ip_address(ip_str)
 
             if allow_localhost and ip.is_loopback:
+                resolved.append(ip_str)
                 continue
 
             if _is_ip_blocked(ip):
                 msg = f'Hostname cannot target blocked IP address: {ip_str}'
                 raise ValidationError(msg)
+            resolved.append(str(ip))
 
     except socket.gaierror:
         msg = f'Hostname could not be resolved: {hostname}'
@@ -207,10 +213,14 @@ def _resolve_and_check_ips(hostname: str, *, allow_localhost: bool) -> None:
     except ValueError as exc:
         msg = f'Invalid IP address: {exc}'
         raise ValidationError(msg) from exc
+    if not resolved:
+        msg = f'Hostname could not be resolved: {hostname}'
+        raise ValidationError(msg)
+    return tuple(dict.fromkeys(resolved))
 
 
-def validate_webhook_url(url: str) -> None:
-    """Validate a workflow webhook URL and reject hosts this server must not call.
+def validate_webhook_url(url: str) -> tuple[str, ...]:
+    """Validate a workflow webhook URL and return the checked destination IPs.
 
     Workflow authors hold ``manage_workflows`` and are expected to reach services
     on the internal network: the demo stack posts to ``webhook-echo``. Loopback,
@@ -228,7 +238,7 @@ def validate_webhook_url(url: str) -> None:
         msg = 'Webhook URL must have a valid hostname.'
         raise ValidationError(msg)
 
-    _validate_hostname_and_ip(hostname, allow_localhost=False)
+    return _validate_hostname_and_ip(hostname, allow_localhost=False)
 
 
 def _validate_remote_path(path: str) -> None:

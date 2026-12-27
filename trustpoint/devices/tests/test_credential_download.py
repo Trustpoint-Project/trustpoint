@@ -59,17 +59,14 @@ def test_otp_use_once(mock_models: dict[str, Any]) -> None:
     assert len(rcd.otp) < 2  # noqa: PLR2004
 
 
-def test_otp_max_attempts(mock_models: dict[str, Any]) -> None:
-    """Test that the OTP is invalidated after too many incorrect attempts."""
+def test_otp_failed_attempts_keep_otp_valid(mock_models: dict[str, Any]) -> None:
+    """Repeated wrong guesses leave the OTP usable; public login throttling handles guessing."""
     rcd = mock_models['remote_credential_download']
     rcd.save()
     valid_otp = rcd.otp
-    for _ in range(rcd.BROWSER_MAX_OTP_ATTEMPTS):
+    for _ in range(5):
         assert not rcd.check_otp('invalid_otp')
 
-    assert not rcd.check_otp(valid_otp)
-
-    # the grant survives with a fresh OTP so an unauthenticated attacker cannot end onboarding
     rcd.refresh_from_db()
-    assert rcd.otp != valid_otp
-    assert rcd.check_otp(rcd.otp)
+    assert rcd.otp == valid_otp
+    assert rcd.check_otp(valid_otp)

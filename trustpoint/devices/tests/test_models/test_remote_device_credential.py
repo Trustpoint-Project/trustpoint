@@ -208,27 +208,24 @@ def test_check_otp_stale_copy_cannot_change_used_code(
 
 
 @pytest.mark.django_db
-def test_check_otp_stale_copies_share_attempt_limit(
+def test_check_otp_stale_copies_share_attempt_count(
     remote_device_credential_download_instance: dict[str, Any],
 ) -> None:
-    """Independently loaded requests count every failure and cannot revive a deleted OTP."""
+    """Independently loaded requests count every failure without invalidating the OTP."""
     download = remote_device_credential_download_instance['remote_credential']
     otp = download.otp
     copies = [
         RemoteDeviceCredentialDownloadModel.objects.get(pk=download.pk)
-        for _ in range(download.BROWSER_MAX_OTP_ATTEMPTS)
+        for _ in range(3)
     ]
 
     for attempt, stale_download in enumerate(copies, start=1):
         assert not stale_download.check_otp('wrong-otp')
-        if attempt < download.BROWSER_MAX_OTP_ATTEMPTS:
-            download.refresh_from_db()
-            assert download.attempts == attempt
+        download.refresh_from_db()
+        assert download.attempts == attempt
+        assert download.otp == otp
 
-    download.refresh_from_db()
-    assert download.attempts == 0
-    assert download.otp != otp
-    assert not download.check_otp(otp)
+    assert download.check_otp(otp)
 
 
 @pytest.mark.django_db
@@ -271,37 +268,23 @@ def test_check_otp_invalid(remote_device_credential_download_instance: dict[str,
 
 
 @pytest.mark.django_db
-def test_check_otp_exceed_max_attempts(remote_device_credential_download_instance: dict[str, Any]) -> None:
-    """Test that the OTP is invalidated after exceeding the maximum number of allowed attempts."""
+def test_check_otp_failed_attempts_keep_the_otp_usable(
+    remote_device_credential_download_instance: dict[str, Any],
+) -> None:
+    """Repeated wrong guesses never rotate the operator's OTP or end onboarding."""
     remote_device_credential_download = remote_device_credential_download_instance['remote_credential']
+    original_otp = remote_device_credential_download.otp
 
-    max_attempts = RemoteDeviceCredentialDownloadModel.BROWSER_MAX_OTP_ATTEMPTS
-    invalid_otp = 'wrong-otp'
-
-    for attempt in range(max_attempts):
-        assert remote_device_credential_download.check_otp(invalid_otp) is False, (
+    failed_attempts = 10
+    for attempt in range(failed_attempts):
+        assert remote_device_credential_download.check_otp('wrong-otp') is False, (
             f'Attempt {attempt + 1}: Invalid OTP should return False.'
         )
 
     remote_device_credential_download.refresh_from_db()
-    assert remote_device_credential_download.attempts == 0, 'Attempts reset when the OTP is rotated.'
-    assert remote_device_credential_download.otp not in {'', '-'}, 'A fresh OTP should be available to the operator.'
-    assert remote_device_credential_download.otp != invalid_otp
-
-
-@pytest.mark.django_db
-def test_check_otp_rotates_on_max_attempts(remote_device_credential_download_instance: dict[str, Any]) -> None:
-    """Test that exhausting attempts rotates the OTP instead of ending the onboarding."""
-    remote_device_credential_download = remote_device_credential_download_instance['remote_credential']
-    original_otp = remote_device_credential_download.otp
-
-    for _ in range(RemoteDeviceCredentialDownloadModel.BROWSER_MAX_OTP_ATTEMPTS):
-        remote_device_credential_download.check_otp('wrong-otp')
-
-    remote_device_credential_download.refresh_from_db()
-    assert remote_device_credential_download.pk is not None
-    assert remote_device_credential_download.otp != original_otp
-    assert remote_device_credential_download.check_otp(remote_device_credential_download.otp) is True
+    assert remote_device_credential_download.attempts == failed_attempts
+    assert remote_device_credential_download.otp == original_otp
+    assert remote_device_credential_download.check_otp(original_otp) is True
 
 
 @pytest.mark.django_db

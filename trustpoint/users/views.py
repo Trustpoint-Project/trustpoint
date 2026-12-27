@@ -16,15 +16,15 @@ from urllib.parse import quote, urlencode
 from django import forms
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth import get_user_model, login, logout, update_session_auth_hash
+from django.contrib.auth import BACKEND_SESSION_KEY, get_user_model, login, logout, update_session_auth_hash
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.contrib.auth.views import LoginView, PasswordChangeView
+from django.contrib.auth.views import LoginView, PasswordChangeView, redirect_to_login
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models import ProtectedError
 from django.http import FileResponse, Http404, HttpResponseBase
 from django.shortcuts import get_object_or_404, redirect, render, resolve_url
-from django.urls import reverse_lazy
+from django.urls import reverse, reverse_lazy
 from django.utils import timezone, translation
 from django.utils.crypto import constant_time_compare
 from django.utils.decorators import method_decorator
@@ -55,7 +55,10 @@ from trustpoint.views.base import ContextDataMixin
 from users import audit, oidc
 from users.authentication import (
     CERTIFICATE_LOGIN_ERROR_SESSION_KEY,
+    OIDC_BACKEND,
     OIDC_ERROR_SESSION_KEY,
+    OIDC_REAUTHENTICATED_AT_KEY,
+    OIDC_REAUTHENTICATION_KEY,
     REJECTED_CERTIFICATE_SESSION_KEY,
 )
 from users.form import TrustpointUserDetailsForm, UserClientCertificateForm, UserOTPResetForm
@@ -343,11 +346,39 @@ class UserProfileCertificateAuthenticationView(UserProfileMixin, LoggerMixin, Fo
 
     template_name = 'users/profile_certificate_authentication.html'
     form_class = UserClientCertificateForm
+    OIDC_REAUTH_MAX_AGE_SECONDS = 300
+
+    def _has_recent_oidc_reauth(self) -> bool:
+        timestamp = self.request.session.get(OIDC_REAUTHENTICATED_AT_KEY)
+        return (
+            isinstance(timestamp, (int, float))
+            and not isinstance(timestamp, bool)
+            and 0 <= time.time() - timestamp < self.OIDC_REAUTH_MAX_AGE_SECONDS
+        )
+
+    def dispatch(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
+        """Require a fresh provider confirmation for passwordless OIDC accounts."""
+        if not request.user.is_authenticated:
+            return super().dispatch(request, *args, **kwargs)
+        user = request.user
+        if (
+            not user.has_usable_password()
+            and request.session.get(BACKEND_SESSION_KEY) == OIDC_BACKEND
+            and not self._has_recent_oidc_reauth()
+        ):
+            if request.method == 'GET':
+                request.session[OIDC_REAUTHENTICATION_KEY] = [user.pk, user.oidc_issuer, user.oidc_subject]
+                return redirect_to_login(request.get_full_path(), f'{reverse("users:oidc_login")}?renew=1')
+            return redirect('users:profile_certificate_authentication')
+        return super().dispatch(request, *args, **kwargs)
 
     def get_form_kwargs(self) -> dict[str, Any]:
         """Bind the new certificate association to the authenticated user only."""
         kwargs = super().get_form_kwargs()
         kwargs['instance'] = UserClientCertificate(user=cast('TrustpointUser', self.request.user))
+        kwargs['oidc_reauth_verified'] = (
+            self.request.session.get(BACKEND_SESSION_KEY) == OIDC_BACKEND and self._has_recent_oidc_reauth()
+        )
         return kwargs
 
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:

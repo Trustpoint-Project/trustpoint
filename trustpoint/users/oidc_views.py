@@ -35,6 +35,7 @@ from users.authentication import (
     OIDC_BROWSER_SESSION_KEY,
     OIDC_CONFIGURATION_SESSION_KEY,
     OIDC_ERROR_SESSION_KEY,
+    OIDC_REAUTHENTICATED_AT_KEY,
     OIDC_REAUTHENTICATION_KEY,
     OIDC_ROLE_SESSION_KEY,
 )
@@ -207,6 +208,10 @@ class OidcCallbackView(View):
 
         login(request, user)
         request.session.pop(OIDC_REAUTHENTICATION_KEY, None)
+        if expected_identity is not None:
+            request.session[OIDC_REAUTHENTICATED_AT_KEY] = timezone.now().timestamp()
+        else:
+            request.session.pop(OIDC_REAUTHENTICATED_AT_KEY, None)
         request.session[OIDC_BROWSER_SESSION_KEY] = session.pk
         request.session[OIDC_CONFIGURATION_SESSION_KEY] = oidc.session_configuration(config)
         request.session[OIDC_ROLE_SESSION_KEY] = role.pk if role is not None else None

@@ -273,6 +273,11 @@ class UserClientCertificateForm(forms.ModelForm[UserClientCertificate]):
         model = UserClientCertificate
         fields: ClassVar = ['identifier', 'p12_password', 'current_password', 'otp_token']
 
+    def __init__(self, *args: Any, oidc_reauth_verified: bool = False, **kwargs: Any) -> None:
+        """Remember whether a recent OIDC re-authentication satisfies re-authentication."""
+        self.oidc_reauth_verified = oidc_reauth_verified
+        super().__init__(*args, **kwargs)
+
     def clean_identifier(self) -> str:
         """Reject identifiers already assigned to this user, including disabled certificates."""
         identifier: str = self.cleaned_data['identifier']
@@ -283,8 +288,12 @@ class UserClientCertificateForm(forms.ModelForm[UserClientCertificate]):
     def clean(self) -> dict[str, Any]:
         """Require the password (or an authenticator code) that a login would require."""
         cleaned = super().clean() or {}
+        if self.errors:
+            return cleaned
         user = self.instance.user
         has_password = user.has_usable_password()
+        if not has_password and self.oidc_reauth_verified:
+            return cleaned
         if has_password and not user.check_password(str(cleaned.get('current_password') or '')):
             self.add_error('current_password', _('The current password is not correct.'))
             return cleaned

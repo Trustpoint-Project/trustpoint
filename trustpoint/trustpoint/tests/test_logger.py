@@ -7,7 +7,7 @@ import logging
 
 import pytest
 
-from trustpoint.logger import LoggerMixin
+from trustpoint.logger import LoggerMixin, MultiprocessRotatingFileHandler
 
 
 @pytest.fixture
@@ -62,5 +62,31 @@ class TestLoggerMixin:
         assert MockModule.SampleClass.logger.name == expected_logger_name, (
             f"Expected logger name '{expected_logger_name}', but got '{MockModule.SampleClass.logger.name}'"
         )
+
+
+def test_multiprocess_rotating_handler_preserves_records(tmp_path):
+    """Two handlers sharing one path must rotate without losing or duplicating records."""
+    log_path = tmp_path / 'trustpoint.log'
+    formatter = logging.Formatter('%(message)s')
+    handlers = [
+        MultiprocessRotatingFileHandler(log_path, maxBytes=120, backupCount=50, encoding='utf8')
+        for _ in range(2)
+    ]
+    for handler in handlers:
+        handler.setFormatter(formatter)
+    for index in range(30):
+        record = logging.LogRecord('test', logging.INFO, __file__, 1, f'message-{index:03d}', (), None)
+        handlers[index % 2].emit(record)
+    for handler in handlers:
+        handler.close()
+
+    files = [
+        path
+        for path in tmp_path.glob('trustpoint.log*')
+        if path.name == 'trustpoint.log'
+        or (path.name.startswith('trustpoint.log.') and not path.name.endswith('.lock'))
+    ]
+    lines = [line for path in files for line in path.read_text(encoding='utf8').splitlines()]
+    assert sorted(lines) == [f'message-{index:03d}' for index in range(30)]
 
 

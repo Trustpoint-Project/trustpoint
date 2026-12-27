@@ -3,13 +3,14 @@
 
 """Provides the 'RestAuthentication' class using the Composite pattern for modular REST authentication."""
 
-from request.request_context import BaseRequestContext, RestBaseRequestContext
+from request.request_context import BaseRequestContext, RestBaseRequestContext, RestCertificateRequestContext
 
 from .base import (
     ClientCertificateAuthentication,
     CompositeAuthentication,
     DevicePasswordAuthentication,
     ReenrollmentAuthentication,
+    update_device_ip_from_request,
 )
 
 
@@ -22,9 +23,15 @@ class RestReenrollmentAuthentication(ReenrollmentAuthentication):
     """
 
     def authenticate(self, context: BaseRequestContext) -> None:
-        """Skip application-credential identity outside re-enrollment."""
+        """Require an existing credential certificate for re-enrollment."""
         if context.operation != 'reenroll':
             return
+        if not isinstance(context, RestCertificateRequestContext):
+            msg = 'REST reenrollment authentication requires a RestCertificateRequestContext.'
+            raise TypeError(msg)
+        if not context.client_certificate:
+            msg = 'Client certificate is required for reenrollment.'
+            raise ValueError(msg)
         super().authenticate(context)
 
 
@@ -63,3 +70,11 @@ class RestAuthentication(CompositeAuthentication):
         self.add(RestReenrollmentAuthentication())
         self.add(RestUsernamePasswordAuthentication())
         self.add(ClientCertificateAuthentication())
+
+    def authenticate(self, context: BaseRequestContext) -> None:
+        """Keep re-enrollment on the existing-certificate path without fallback."""
+        if context.operation != 'reenroll':
+            super().authenticate(context)
+            return
+        RestReenrollmentAuthentication().authenticate(context)
+        update_device_ip_from_request(context)
