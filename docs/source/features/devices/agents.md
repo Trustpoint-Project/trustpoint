@@ -156,6 +156,19 @@ fails. A failed check counts as a failed attempt.
 Optionally, send `trust_bundle_sequences` to record the installed bundle
 sequence for each trust domain.
 
+SPIFFE credentials are also written in SPIFFE Filesystem Delivery layout in a
+per-assignment folder (`<os_path>/spiffe/<certificate-profile>-<profile_id>` or
+the job's `spiffe.credential_folder`):
+
+- `credential-bundle.private-key.x509.pem`
+- `<trust-domain>.spiffe-trust-bundle.x509.pem`
+
+The bundle is refreshed independently during polling. Optional
+`spiffe.reload_command` and `spiffe.verify_command` hooks run after delivery;
+the agent reports `reload_verified` only when `verify_command` is configured
+and succeeds. A `404` or `410` from the bundle endpoint overwrites the local
+trust-bundle file with empty content so services unload it.
+
 On failure, send `"success": false` and an optional `error_message`. The response
 returns `profile_id`, `last_certificate_update`, and `next_certificate_update`.
 A stale claim token returns `409`; poll again for the current job.

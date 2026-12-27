@@ -50,3 +50,5 @@ def test_agent_setup_profile_uses_https_port(
 
     assert profile['certificate_request']['url'] == expected_url
     assert profile['certificate_request']['path'] == '/rest/test-domain/domain_credential/enroll/'
+    assert profile['spiffe']['trust_domain'] == 'test-domain'
+    assert profile['spiffe']['credential_root'] == '/etc/trustpoint/spiffe'

@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from cryptography import x509
+from django.conf import settings
 from django.db import transaction
 from django.db.models import DurationField, ExpressionWrapper, F, IntegerField, Q, Value
 from django.db.models.functions import Cast, Coalesce
@@ -222,6 +223,32 @@ def _resolve_secrets(value: Any, secrets: dict[str, str]) -> Any:
     )
 
 
+def _resolve_spiffe_profile(
+    agent: TrustpointAgent,
+    profile: dict[str, Any],
+    cert_profile: str,
+    mapping: dict[str, Any],
+) -> None:
+    """Add resolved SPIFFE delivery settings when the profile or domain uses SPIFFE."""
+    domain_name = str(mapping.get('domain', ''))
+    bundle_url = str(mapping.get('bundle_url', ''))
+    credential_folder = str(mapping.get('credential_folder', ''))
+    spiffe_enabled = bool(
+        (agent.device is not None and agent.device.domain is not None and agent.device.domain.spiffe_enabled)
+        or cert_profile in {'spiffe_x509_svid', 'margo_wfm', 'margo_wfm_client'}
+        or isinstance(profile.get('spiffe'), dict)
+    )
+    if not spiffe_enabled or not domain_name:
+        return
+    raw_spiffe = profile.get('spiffe')
+    resolved_spiffe = _resolve_named_placeholders(raw_spiffe if isinstance(raw_spiffe, dict) else {}, mapping)
+    resolved_spiffe.setdefault('trust_domain', domain_name)
+    resolved_spiffe.setdefault('credential_folder', credential_folder)
+    if bundle_url:
+        resolved_spiffe.setdefault('bundle_url', bundle_url)
+    profile['spiffe'] = resolved_spiffe
+
+
 def _build_resolved_profile(  # noqa: C901, PLR0912 - one pass over the profile's known fields.
     agent: TrustpointAgent,
     raw_profile: dict[str, Any],
@@ -275,12 +302,20 @@ def _build_resolved_profile(  # noqa: C901, PLR0912 - one pass over the profile'
             cert_req.pop(key, None)
 
     domain_name = agent.device.domain.unique_name if agent.device and agent.device.domain else ''
+    credential_folder = f'{agent.os_path}/spiffe/{cert_profile}-{assigned_profile.pk}'
+    origin = str(getattr(settings, 'TRUSTPOINT_PUBLIC_ORIGIN', '') or '').rstrip('/')
+    bundle_url = ''
+    if origin and domain_name and agent.device and agent.device.domain and agent.device.domain.spiffe_bundle_enabled:
+        bundle_url = f'{origin}/.well-known/spiffe/{domain_name}/bundle.json'
     mapping = {
         'os_path': agent.os_path,
         'certificate_profile': cert_profile,
         'profile_id': assigned_profile.pk,
         'agent_id': agent.agent_id,
         'domain': domain_name,
+        'trust_domain': domain_name,
+        'bundle_url': bundle_url,
+        'credential_folder': credential_folder,
     }
     if isinstance(cert_req.get('url'), str) and '{{' in cert_req['url']:
         cert_req.pop('url', None)
@@ -292,6 +327,8 @@ def _build_resolved_profile(  # noqa: C901, PLR0912 - one pass over the profile'
         profile['local_storage'] = {
             key: value for key, value in resolved_storage.items() if not (isinstance(value, str) and '{{' in value)
         }
+
+    _resolve_spiffe_profile(agent, profile, cert_profile, mapping)
 
     workflow_definition = getattr(assigned_profile, 'workflow_definition', None)
     secrets = getattr(workflow_definition, 'secrets', None) if workflow_definition is not None else None

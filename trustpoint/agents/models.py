@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import random
 import re
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, ClassVar
@@ -507,7 +508,11 @@ class AgentAssignedProfile(models.Model):
         if target <= current_time:
             # A threshold at or above the certificate lifetime would otherwise renew on every poll.
             remaining = not_after - current_time
-            return current_time + min(timedelta(days=1), max(remaining / 2, timedelta(0)))
+            delay = min(timedelta(days=1), max(remaining / 2, timedelta(0)))
+            if remaining <= timedelta(days=2):
+                jitter = delay * random.uniform(-0.1, 0.1)  # noqa: S311 - scheduling jitter only
+                delay = max(timedelta(0), delay + jitter)
+            return current_time + delay
         return target
 
     def clean(self) -> None:

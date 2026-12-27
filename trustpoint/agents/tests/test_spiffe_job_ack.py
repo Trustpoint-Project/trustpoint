@@ -239,3 +239,41 @@ def test_spiffe_invalid_acknowledgement_becomes_failed_job(
     assert assigned.last_certificate_update is None
     assert assigned.failure_count == 1
     assert message in assigned.last_error
+
+
+def test_resolved_spiffe_profile_contains_delivery_settings(
+    spiffe_agent: tuple[TrustpointAgent, AgentAssignedProfile, Any, SpiffeIdentityAssignmentModel],
+) -> None:
+    from agents.api_views import _build_resolved_profile
+
+    agent, assigned, _certificate, _assignment = spiffe_agent
+    domain = agent.device.domain
+    assert domain is not None
+    resolved = _build_resolved_profile(
+        agent,
+        {
+            'certificate_request': {'certificate_profile': 'spiffe_x509_svid', 'path': '/enroll/'},
+            'spiffe': {
+                'credential_folder': '{{ credential_folder }}',
+                'reload_command': ['reload', '{{ trust_domain }}'],
+            },
+        },
+        assigned,
+    )
+    assert resolved['spiffe']['trust_domain'] == domain.unique_name
+    assert resolved['spiffe']['credential_folder'].startswith(f'{agent.os_path}/spiffe/spiffe_x509_svid-')
+    assert resolved['spiffe']['reload_command'] == ['reload', domain.unique_name]
+
+
+def test_short_lived_renewal_has_jitter(
+    spiffe_agent: tuple[TrustpointAgent, AgentAssignedProfile, Any, SpiffeIdentityAssignmentModel],
+) -> None:
+    from agents.api_views import next_update_after_success
+
+    _agent, assigned_profile, _certificate, _assignment = spiffe_agent
+    now = timezone.now()
+    assigned_profile.renewal_threshold_days = 1
+    with patch.object(AgentAssignedProfile, 'certificate_not_after', return_value=now + timedelta(days=1)):
+        result = next_update_after_success(assigned_profile, now)
+    delay = result - now
+    assert timedelta(hours=10, minutes=48) <= delay <= timedelta(hours=13, minutes=12)

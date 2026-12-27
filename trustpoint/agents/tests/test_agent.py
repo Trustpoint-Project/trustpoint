@@ -14,7 +14,9 @@ This test suite focuses on high-value scenarios with maximum branch coverage:
 
 from __future__ import annotations
 
+import base64
 import json
+import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -29,8 +31,6 @@ from cryptography.x509.oid import NameOID
 
 if TYPE_CHECKING:
     from collections.abc import Generator
-
-import sys
 
 sys.path.insert(0, str(Path(__file__).parent.parent / 'examples'))
 
@@ -75,6 +75,7 @@ from agent import (
     require_success,
     response_json_object,
     save_credentials,
+    refresh_spiffe_trust_bundle,
 )
 
 
@@ -1025,7 +1026,9 @@ class TestJobExecution:
         assert result.success is False
         assert 'must be an integer' in result.error_message
 
-    @pytest.mark.parametrize(('valid_cert_pem', 'is_spiffe'), [(False, False), (True, True)], indirect=['valid_cert_pem'])
+    @pytest.mark.parametrize(
+        ('valid_cert_pem', 'is_spiffe'), [(False, False), (True, True)], indirect=['valid_cert_pem']
+    )
     @patch('agent._verify_cert_key_pair')
     @patch('agent.request_with_retries')
     def test_execute_renewal_job_success(
@@ -1068,12 +1071,24 @@ class TestJobExecution:
             },
         }
 
-        # Mock enrollment response
-        response = Mock()
-        response.status_code = 200
-        response.headers = {'Content-Type': 'application/json'}
-        response.json.return_value = {'certificate': valid_cert_pem, 'certificate_chain': []}
-        mock_request.return_value = response
+        # Mock enrollment response and the public trust bundle fetch.
+        enrollment_response = Mock()
+        enrollment_response.status_code = 200
+        enrollment_response.headers = {'Content-Type': 'application/json'}
+        enrollment_response.json.return_value = {'certificate': valid_cert_pem, 'certificate_chain': []}
+        cert_der = x509.load_pem_x509_certificate(valid_cert_pem.encode()).public_bytes(serialization.Encoding.DER)
+        bundle_response = Mock()
+        bundle_response.status_code = 200
+        bundle_response.headers = {'Content-Type': 'application/json'}
+        bundle_response.json.return_value = {
+            'spiffe_sequence': 7,
+            'keys': [{'use': 'x509-svid', 'x5c': [base64.b64encode(cert_der).decode('ascii')]}],
+        }
+
+        def respond(_session: object, method: str, *_args: Any, **_kwargs: Any) -> Mock:
+            return bundle_response if method == 'GET' else enrollment_response
+
+        mock_request.side_effect = respond
 
         # Execute
         result = execute_renewal_job(params, Mock(), job, 'cert')
@@ -1085,6 +1100,14 @@ class TestJobExecution:
             installed = x509.load_pem_x509_certificate(storage.certificate_path.read_bytes())
             assert result.observed_certificate_sha256 == installed.fingerprint(hashes.SHA256()).hex().upper()
             assert result.observed_spiffe_id == 'spiffe://plant.example/gateway/a'
+            folder = storage.private_key_path.parent / 'spiffe' / 'domain_credential-1'
+            credential_bundle = (folder / 'credential-bundle.private-key.x509.pem').read_text()
+            assert credential_bundle.startswith('-----BEGIN PRIVATE KEY-----')
+            assert credential_bundle.count('-----BEGIN CERTIFICATE-----') == 1
+            assert (folder / 'plant.example.spiffe-trust-bundle.x509.pem').read_text().count(
+                '-----BEGIN CERTIFICATE-----'
+            ) == 1
+            assert result.trust_bundle_sequences == {'plant.example': 7}
         else:
             assert not result.observed_certificate_sha256
         assert result.profile_id == 1
@@ -1092,6 +1115,105 @@ class TestJobExecution:
         assert storage.certificate_path.exists()
         assert storage.certificate_chain_path.exists()
         assert storage.private_key_path.exists()
+
+    @pytest.mark.parametrize('valid_cert_pem', [True], indirect=['valid_cert_pem'])
+    @pytest.mark.parametrize('verify_fails', [False, True])
+    @patch('agent._verify_cert_key_pair')
+    @patch('agent.request_with_retries')
+    def test_spiffe_reload_hooks(
+        self,
+        mock_request: Mock,
+        _mock_verify: Mock,
+        temp_dir: Path,
+        valid_cert_pem: str,
+        verify_fails: bool,
+    ) -> None:
+        storage = LocalStorage(
+            private_key_path=temp_dir / 'domain-key.pem',
+            csr_path=temp_dir / 'domain-csr.pem',
+            tls_cert_path=temp_dir / 'tls.pem',
+            certificate_path=temp_dir / 'domain-cert.pem',
+            certificate_chain_path=temp_dir / 'domain-chain.pem',
+        )
+        params = PollParams(
+            base_url='https://example.com',
+            ca_cert_path=temp_dir / 'ca.pem',
+            active_credential=ActiveCredential(cert_path=storage.certificate_path, key_path=storage.private_key_path),
+            local_storage=storage,
+            request_timeout=30,
+            max_retries=1,
+            initial_backoff=0.1,
+            max_backoff=1.0,
+        )
+        bundle_folder = temp_dir / 'spiffe'
+        job = {
+            'profile_id': 2,
+            'workflow_profile': {
+                'certificate_request': {'certificate_profile': 'spiffe_x509_svid', 'path': '/api/renew/'},
+                'spiffe': {
+                    'credential_folder': str(bundle_folder),
+                    'reload_command': [sys.executable, '-c', 'print("reloaded")'],
+                    'verify_command': [
+                        sys.executable,
+                        '-c',
+                        'import sys; sys.exit(1 if ' + str(verify_fails) + ' else 0)',
+                    ],
+                },
+            },
+        }
+        enrollment_response = Mock(status_code=200, headers={'Content-Type': 'application/json'})
+        enrollment_response.json.return_value = {'certificate': valid_cert_pem, 'certificate_chain': []}
+        bundle_response = Mock(status_code=200, headers={'Content-Type': 'application/json'})
+        bundle_response.json.return_value = {
+            'spiffe_sequence': 2,
+            'keys': [
+                {
+                    'use': 'x509-svid',
+                    'x5c': [
+                        base64.b64encode(
+                            x509.load_pem_x509_certificate(valid_cert_pem.encode()).public_bytes(
+                                serialization.Encoding.DER
+                            )
+                        ).decode('ascii')
+                    ],
+                }
+            ],
+        }
+
+        def respond(_session: object, method: str, *_args: Any, **_kwargs: Any) -> Mock:
+            return bundle_response if method == 'GET' else enrollment_response
+
+        mock_request.side_effect = respond
+        result = execute_renewal_job(params, Mock(), job, 'cert')
+        if verify_fails:
+            assert result.success is False
+            assert 'reload verification exited with status 1' in result.error_message
+        else:
+            assert result.success is True
+            assert result.reload_verified is True
+            assert result.trust_bundle_sequences == {'plant.example': 2}
+
+
+@patch('agent.request_with_retries')
+def test_refresh_trust_bundle_redacts_on_404(mock_request: Mock, temp_dir: Path) -> None:
+    folder = temp_dir / 'credential-folder'
+    folder.mkdir()
+    bundle_file = folder / 'plant.example.spiffe-trust-bundle.x509.pem'
+    bundle_file.write_text('old bundle')
+    mock_request.return_value = Mock(status_code=404, headers={})
+    params = PollParams(
+        base_url='https://example.com',
+        ca_cert_path=temp_dir / 'ca.pem',
+        active_credential=ActiveCredential(cert_path=temp_dir / 'cert.pem', key_path=temp_dir / 'key.pem'),
+        local_storage=LocalStorage.from_mapping({}),
+        request_timeout=30,
+        max_retries=1,
+        initial_backoff=0.1,
+        max_backoff=1.0,
+    )
+    with pytest.raises(AgentError, match='redacted'):
+        refresh_spiffe_trust_bundle(params, Mock(), [folder], 'plant.example')
+    assert bundle_file.read_text() == ''
 
 
 class TestJobAcknowledgement:
