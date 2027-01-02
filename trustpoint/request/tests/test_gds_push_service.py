@@ -2427,6 +2427,141 @@ class TestGdsPushServiceAdditionalCoverage:
         assert merged.TrustedCertificates == [b'root']
         assert merged.IssuerCertificates == [b'intermediate']
 
+    def test_merge_trustlists_moves_root_crl_out_of_issuer_list(self, mock_opc_device):
+        """A CRL whose issuing CA moved to TrustedCertificates must not remain in IssuerCrls."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        now = datetime.datetime.now(datetime.UTC)
+
+        def make_ca(common_name: str, *, include_ski: bool = True):
+            key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+            name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, common_name)])
+            builder = (
+                x509.CertificateBuilder()
+                .subject_name(name)
+                .issuer_name(name)
+                .public_key(key.public_key())
+                .serial_number(x509.random_serial_number())
+                .not_valid_before(now - datetime.timedelta(days=1))
+                .not_valid_after(now + datetime.timedelta(days=30))
+                .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+            )
+            if include_ski:
+                builder = builder.add_extension(
+                    x509.SubjectKeyIdentifier.from_public_key(key.public_key()),
+                    critical=False,
+                )
+            cert = builder.sign(key, hashes.SHA256())
+            return key, cert, cert.public_bytes(serialization.Encoding.DER)
+
+        def make_crl(ca_key, ca_cert, number: int, *, include_aki: bool = True) -> bytes:
+            builder = (
+                x509.CertificateRevocationListBuilder()
+                .issuer_name(ca_cert.subject)
+                .last_update(now)
+                .next_update(now + datetime.timedelta(days=1))
+                .add_extension(x509.CRLNumber(number), critical=False)
+            )
+            if include_aki:
+                builder = builder.add_extension(
+                    x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()),
+                    critical=False,
+                )
+            return builder.sign(ca_key, hashes.SHA256()).public_bytes(serialization.Encoding.DER)
+
+        root_key, root_cert, root_der = make_ca('Root CA')
+        inter_key, inter_cert, inter_der = make_ca('Intermediate CA')
+        root_crl_old = make_crl(root_key, root_cert, 1)
+        root_crl_new = make_crl(root_key, root_cert, 2)
+        inter_crl = make_crl(inter_key, inter_cert, 1)
+
+        # Case 1: Root CA & newer CRL held in current Issuer*; managed update trusts Root CA.
+        current = ua.TrustListDataType()
+        current.TrustedCertificates = []
+        current.TrustedCrls = []
+        current.IssuerCertificates = [root_der, inter_der]
+        current.IssuerCrls = [root_crl_new, inter_crl]
+
+        new = ua.TrustListDataType()
+        new.TrustedCertificates = [root_der]
+        new.TrustedCrls = [root_crl_old]
+        new.IssuerCertificates = [inter_der]
+        new.IssuerCrls = [inter_crl]
+
+        merged = service._merge_trustlists(current, new)
+        assert merged.TrustedCertificates == [root_der]
+        assert merged.IssuerCertificates == [inter_der]
+        assert merged.TrustedCrls == [root_crl_new]
+        assert merged.IssuerCrls == [inter_crl]
+
+        # Case 2: CRL without AKI also moves when its CA subject is only in TrustedCertificates.
+        root_no_ski_key, root_no_ski_cert, root_no_ski_der = make_ca('Root No SKI', include_ski=False)
+        root_no_aki_crl = make_crl(root_no_ski_key, root_no_ski_cert, 1, include_aki=False)
+        current_no_aki = ua.TrustListDataType()
+        current_no_aki.IssuerCertificates = [root_no_ski_der]
+        current_no_aki.IssuerCrls = [root_no_aki_crl]
+        new_no_aki = ua.TrustListDataType()
+        new_no_aki.TrustedCertificates = [root_no_ski_der]
+
+        merged_no_aki = service._merge_trustlists(current_no_aki, new_no_aki)
+        assert merged_no_aki.TrustedCrls == [root_no_aki_crl]
+        assert merged_no_aki.IssuerCrls == []
+
+    def test_merge_trustlists_rollover_moves_only_trusted_ca_crl(self, mock_opc_device):
+        """When two CAs share a subject DN, match SKI/AKI so the issuer CA's CRL stays."""
+        service = GdsPushService(mock_opc_device, insecure=True)
+        now = datetime.datetime.now(datetime.UTC)
+        shared_dn = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, 'Rollover CA')])
+
+        def make_rollover_ca():
+            key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+            cert = (
+                x509.CertificateBuilder()
+                .subject_name(shared_dn)
+                .issuer_name(shared_dn)
+                .public_key(key.public_key())
+                .serial_number(x509.random_serial_number())
+                .not_valid_before(now - datetime.timedelta(days=1))
+                .not_valid_after(now + datetime.timedelta(days=30))
+                .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+                .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+                .sign(key, hashes.SHA256())
+            )
+            return key, cert.public_bytes(serialization.Encoding.DER)
+
+        def make_crl(ca_key, *, include_aki: bool = True) -> bytes:
+            builder = (
+                x509.CertificateRevocationListBuilder()
+                .issuer_name(shared_dn)
+                .last_update(now)
+                .next_update(now + datetime.timedelta(days=1))
+                .add_extension(x509.CRLNumber(1), critical=False)
+            )
+            if include_aki:
+                builder = builder.add_extension(
+                    x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()),
+                    critical=False,
+                )
+            return builder.sign(ca_key, hashes.SHA256()).public_bytes(serialization.Encoding.DER)
+
+        trusted_key, trusted_der = make_rollover_ca()
+        issuer_key, issuer_der = make_rollover_ca()
+        trusted_crl = make_crl(trusted_key)
+        issuer_crl = make_crl(issuer_key)
+        ambiguous_crl = make_crl(issuer_key, include_aki=False)
+
+        current = ua.TrustListDataType()
+        current.IssuerCertificates = [trusted_der, issuer_der]
+        current.IssuerCrls = [trusted_crl, issuer_crl, ambiguous_crl]
+        new = ua.TrustListDataType()
+        new.TrustedCertificates = [trusted_der]
+        new.IssuerCertificates = [issuer_der]
+
+        merged = service._merge_trustlists(current, new)
+        assert merged.TrustedCertificates == [trusted_der]
+        assert merged.IssuerCertificates == [issuer_der]
+        assert merged.TrustedCrls == [trusted_crl]
+        assert merged.IssuerCrls == [issuer_crl, ambiguous_crl]
+
     def test_trustlist_limits_allow_shared_entries_within_bounds(self, mock_opc_device):
         """Count unique DER objects and accept a trust list within the configured limits."""
         service = GdsPushService(mock_opc_device, insecure=True)
