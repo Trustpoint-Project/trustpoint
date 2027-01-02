@@ -2141,6 +2141,20 @@ class GdsPushService(LoggerMixin):
             return None
 
     @staticmethod
+    def _cert_subject_key(cert_der: bytes) -> tuple[bytes, bytes] | None:
+        """Identify a CA certificate by subject DN and optional SKI."""
+        try:
+            cert = x509.load_der_x509_certificate(cert_der)
+            subject = cert.subject.public_bytes()
+            try:
+                ski = cert.extensions.get_extension_for_class(x509.SubjectKeyIdentifier).value.digest
+            except x509.ExtensionNotFound:
+                ski = b''
+            return subject, ski  # noqa: TRY300
+        except Exception:  # noqa: BLE001
+            return None
+
+    @staticmethod
     def _crl_number(crl_der: bytes) -> int | None:
         """Return a CRL number when it is present."""
         try:
@@ -2210,7 +2224,28 @@ class GdsPushService(LoggerMixin):
             for cert in self._merge_byte_lists(current.IssuerCertificates or [], new.IssuerCertificates or [])
             if cert not in trusted
         ]
-        merged.IssuerCrls = self._merge_crls(current.IssuerCrls or [], new.IssuerCrls or [])
+
+        trusted_keys = {key for cert in merged.TrustedCertificates if (key := self._cert_subject_key(cert)) is not None}
+        issuer_keys = {key for cert in merged.IssuerCertificates if (key := self._cert_subject_key(cert)) is not None}
+        trusted_only_keys = trusted_keys - issuer_keys
+        trusted_only_subjects = {dn for dn, _ in trusted_keys} - {dn for dn, _ in issuer_keys}
+
+        merged_issuer_crls = self._merge_crls(current.IssuerCrls or [], new.IssuerCrls or [])
+        moved_crls: list[bytes] = []
+        remaining_issuer_crls: list[bytes] = []
+        for crl in merged_issuer_crls:
+            crl_key = self._crl_issuer_key(crl)
+            is_trusted_only = crl_key is not None and (
+                crl_key[0] in trusted_only_subjects or (bool(crl_key[1]) and crl_key in trusted_only_keys)
+            )
+            if is_trusted_only:
+                moved_crls.append(crl)
+            else:
+                remaining_issuer_crls.append(crl)
+
+        merged.IssuerCrls = remaining_issuer_crls
+        if moved_crls:
+            merged.TrustedCrls = self._merge_crls(merged.TrustedCrls, moved_crls)
         return merged
 
     def _validate_trustlist_limits(self, trustlist: ua.TrustListDataType, serialized_size: int = 0) -> None:
